@@ -10,10 +10,14 @@
 <body>
   <header class="top">
     <div class="brand">
-      <h1>Voracious bench</h1>
-      <span class="muted small">bench file viewer</span>
+      <span class="brand-name">Voracious</span>
+      <div class="mode-switch" role="radiogroup" aria-label="View">
+        <label class="mode-opt"><input type="radio" name="mode" value="bench"> Bench viewer</label>
+        <label class="mode-opt"><input type="radio" name="mode" value="articles"> Articles</label>
+      </div>
     </div>
-    <div class="runs" id="runs" aria-label="Loaded files"></div>
+    <div class="repo" id="repo"></div>
+    <div class="runs" id="runs" aria-label="Files opened by hand"></div>
     <div class="actions">
       <button class="btn primary" id="open">Open…</button>
       <button class="btn" id="theme">Theme: auto</button>
@@ -28,6 +32,8 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="js/parse.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/markdown.js"></script>
+  <script src="js/articles.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
