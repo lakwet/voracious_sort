@@ -17,6 +17,8 @@ mod scatter;
 #[macro_use]
 mod passes;
 pub(crate) mod short16;
+#[cfg(feature = "ab")]
+pub(crate) mod plan_ab;
 
 pub(crate) use super::counter::Counter;
 use std::mem::MaybeUninit;

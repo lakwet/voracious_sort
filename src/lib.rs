@@ -118,6 +118,12 @@ pub fn ab_i16_copy(keys: &mut [i16]) {
     v2::devour::ab_copy::ci16::sort(v2::devour::keys::bits_of(keys))
 }
 
+/// Dev only (feature `ab`): an LSD with the digits given, `(shift, width)`
+/// lowest first (the radix grid of `examples/ab_radix.rs`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_lsd_plan(keys: &mut [u32], digits: &[(u32, u32)]) { v2::engines::lsd::plan_ab::lsd_plan(keys, digits) }
+
 /// Dev only (feature `ab`): the u32 LSD engine alone, no detector (the
 /// floor of the chain's radix path).
 #[cfg(feature = "ab")]
