@@ -103,11 +103,17 @@ const state = {
   lossAll: true,
   sortBy: { key: null, dir: 1 },
   lossSort: { key: 'factor', dir: -1 },
+  repoPath: null, // the repository file shown (path under resultsbenchs/), if any
 };
+
+// The bench files published in the repository (branch master), listed by the
+// GitHub API and read from raw.githubusercontent.com; cached for the session.
+const REPO = { owner: 'lakwet', name: 'voracious_sort', branch: 'master', dir: 'resultsbenchs/' };
+const repo = { files: null, articles: null, error: null };
 
 function saveUi() {
   try {
-    const { runs, hidden, hiddenSizes, hiddenGens, ...rest } = state;
+    const { runs, hidden, hiddenSizes, hiddenGens, mode, ...rest } = state;
     localStorage.setItem(STORE_UI, JSON.stringify({ ...rest, hidden: [...hidden], hiddenSizes: [...hiddenSizes], hiddenGens: [...hiddenGens] }));
   } catch (e) {}
 }
@@ -127,7 +133,8 @@ function loadUi() {
 
 function saveFiles() {
   try {
-    const files = state.runs.map((r) => ({ file: r.file, text: r.text }));
+    // Only the files opened by hand: the repository ones are read again.
+    const files = state.runs.filter((r) => !r.repo).map((r) => ({ file: r.file, text: r.text }));
     const size = files.reduce((a, f) => a + f.text.length, 0);
     if (size > 4.5e6) {
       localStorage.removeItem(STORE_FILES);
@@ -305,6 +312,95 @@ function addRun(text, file, persist = true) {
   return true;
 }
 
+async function cachedFetch(key, url, json) {
+  try {
+    const hit = sessionStorage.getItem(key);
+    if (hit) return json ? JSON.parse(hit) : hit;
+  } catch (e) {}
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+  const text = await res.text();
+  try {
+    sessionStorage.setItem(key, text);
+  } catch (e) {}
+  return json ? JSON.parse(text) : text;
+}
+
+// The .csv files of the repository's result folder, newest folder first.
+async function loadRepoTree() {
+  const { owner, name, branch, dir } = REPO;
+  try {
+    const tree = await cachedFetch('vbv-tree', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
+    repo.files = tree.tree
+      .filter((t) => t.type === 'blob' && t.path.startsWith(dir) && t.path.endsWith('.csv'))
+      .map((t) => t.path.slice(dir.length));
+    repo.articles = tree.tree
+      .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
+      .map((t) => t.path)
+      .sort();
+  } catch (e) {
+    repo.error = 'The bench files of the repository could not be listed (' + e.message + ').';
+  }
+  render();
+}
+
+// Opens a repository file (path under resultsbenchs/) as the run shown; it
+// replaces the repository file shown before (the files opened by hand stay).
+async function openRepoFile(path) {
+  const { owner, name, branch, dir } = REPO;
+  try {
+    const text = await cachedFetch('vbv-file:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${dir}${path}`, false);
+    const run = parseBench(text, path.split('/').pop());
+    if (!run.labels.size) {
+      toast(`${path}: no measurement found in this file.`);
+      return;
+    }
+    run.repo = true;
+    run.path = path;
+    run.text = text;
+    const old = state.runs.findIndex((r) => r.repo);
+    if (old >= 0) state.runs.splice(old, 1);
+    state.runs.unshift(run);
+    set({ run: 0, repoPath: path });
+  } catch (e) {
+    toast(`${path} could not be read (${e.message}).`);
+  }
+}
+
+// Folders newest first (benchmark_2_1_2 before benchmark_1_2_0), files by name.
+function repoGroups() {
+  const groups = new Map();
+  for (const p of repo.files) {
+    const cut = p.lastIndexOf('/');
+    const folder = cut < 0 ? '' : p.slice(0, cut);
+    if (!groups.has(folder)) groups.set(folder, []);
+    groups.get(folder).push(p);
+  }
+  const key = (f) => f.replace(/\d+/g, (d) => d.padStart(6, '0'));
+  return [...groups.entries()]
+    .sort((a, b) => (key(a[0]) < key(b[0]) ? 1 : -1))
+    .map(([folder, files]) => [folder, files.sort()]);
+}
+
+function repoSelect() {
+  if (repo.error) return html('span', { class: 'muted small', text: repo.error });
+  if (!repo.files) return html('span', { class: 'muted small', text: 'Listing the bench files…' });
+  const active = currentRun();
+  const shown = active && active.repo ? active.path : '';
+  const s = html('select', { class: 'repo-select', 'aria-label': 'Bench file of the repository', onchange: (e) => e.target.value && openRepoFile(e.target.value) });
+  s.append(html('option', { value: '', text: 'Bench files of the repository…' }));
+  for (const [folder, files] of repoGroups()) {
+    const g = html('optgroup', { label: folder.replaceAll('/', ' / ') || 'resultsbenchs' });
+    for (const p of files) {
+      const o = html('option', { value: p, text: p.split('/').pop() });
+      if (p === shown) o.selected = true;
+      g.append(o);
+    }
+    s.append(g);
+  }
+  return s;
+}
+
 async function openFiles(fileList) {
   let ok = false;
   for (const f of fileList) {
@@ -345,8 +441,31 @@ const TABS = [
   ['machine', 'Machine info'],
 ];
 
+// The two views: the bench viewer and the articles (address ?article=...).
+function setMode(mode) {
+  if (mode === state.mode) return;
+  state.mode = mode;
+  history.pushState(null, '', mode === 'articles' ? '?article=' + (currentArticle() ? articleSlug(currentArticle()) : '') : location.pathname);
+  if (mode === 'bench') document.title = 'Voracious Bench';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function modeFromUrl() {
+  const q = new URLSearchParams(location.search);
+  return q.has('article') ? 'articles' : 'bench';
+}
+
 function render() {
+  document.body.classList.toggle('articles-mode', state.mode === 'articles');
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === state.mode;
+  applyTheme();
+  if (state.mode === 'articles') {
+    renderArticles(document.getElementById('main'));
+    return;
+  }
   const run = currentRun();
+  document.getElementById('repo').replaceChildren(repoSelect());
   document.getElementById('runs').replaceChildren(...runChips());
   const main = document.getElementById('main');
   if (!run) {
@@ -387,23 +506,28 @@ function render() {
 }
 
 function runChips() {
-  return state.runs.map((r, i) =>
+  // The repository file is chosen in the select; chips for the files opened by hand.
+  return state.runs.map((r, i) => (r.repo ? null : runChip(r, i))).filter(Boolean);
+}
+
+function runChip(r, i) {
+  return (
     html('span', { class: 'run-chip' + (i === state.run ? ' active' : ''), title: r.file }, [
       html('button', { class: 'run-name', onclick: () => set({ run: i }), text: r.name }),
       html('button', { class: 'run-x', 'aria-label': 'Remove ' + r.file, onclick: () => removeRun(i), text: '×' }),
-    ]),
+    ])
   );
 }
 
 function emptyState() {
   return html('div', { class: 'empty' }, [
     html('div', { class: 'empty-box' }, [
-      html('h2', { text: 'Drop a bench file here' }),
+      html('h2', { text: 'Choose a bench file above, or drop your own' }),
       html('p', {
-        html: 'The <code>.csv</code> file written by <code>make bench</code> (in <code>resultsbenchs/&lt;machine&gt;/</code>), or an older <code>bench-cpu-*.txt</code>. Several files at once: one per machine, to compare them.',
+        html: 'The select at the top lists the bench files published in the repository. You can also open the <code>.csv</code> written by <code>make bench</code> on your machine (in <code>resultsbenchs/&lt;cpu&gt;/</code>), or an older <code>bench-cpu-*.txt</code>; several files at once (one per machine) to compare them.',
       }),
       html('button', { class: 'btn primary', onclick: () => document.getElementById('file').click(), text: 'Choose files' }),
-      html('p', { class: 'muted small', text: 'Everything stays in the browser: nothing is sent anywhere.' }),
+      html('p', { class: 'muted small', text: 'The files you open stay in the browser: nothing is sent anywhere.' }),
     ]),
   ]);
 }
@@ -1039,7 +1163,23 @@ function machine(main, run) {
 
 // ---------------------------------------------------------------- theme
 
+// The articles have their own theme, dark by default (dark / light).
+function articleTheme() {
+  try {
+    return localStorage.getItem('vbv-art-theme') || 'dark';
+  } catch (e) {
+    return 'dark';
+  }
+}
+
 function applyTheme() {
+  const btn = document.getElementById('theme');
+  if (state.mode === 'articles') {
+    const t = articleTheme();
+    document.body.classList.toggle('art-light', t === 'light');
+    btn.textContent = t === 'light' ? 'Theme: light' : 'Theme: dark';
+    return;
+  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1049,11 +1189,17 @@ function applyTheme() {
   else root.dataset.theme = pref;
   const dark = pref === 'dark' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   root.dataset.resolvedTheme = dark ? 'dark' : 'light';
-  const btn = document.getElementById('theme');
   btn.textContent = { auto: 'Theme: auto', light: 'Theme: light', dark: 'Theme: dark' }[pref];
 }
 
 function cycleTheme() {
+  if (state.mode === 'articles') {
+    try {
+      localStorage.setItem('vbv-art-theme', articleTheme() === 'dark' ? 'light' : 'dark');
+    } catch (e) {}
+    applyTheme();
+    return;
+  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1069,6 +1215,12 @@ function cycleTheme() {
 // ---------------------------------------------------------------- start
 
 function start() {
+  state.mode = modeFromUrl();
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener('change', () => r.checked && setMode(r.value));
+  window.addEventListener('popstate', () => {
+    state.mode = modeFromUrl();
+    render();
+  });
   applyTheme();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     applyTheme();
@@ -1103,9 +1255,17 @@ function start() {
   });
   loadUi();
   const keep = state.run;
+  const path = state.repoPath;
   loadFiles();
   state.run = Math.min(keep, Math.max(0, state.runs.length - 1));
   render();
+  // The repository file shown last time, else (nothing open) the first file
+  // of the newest folder.
+  loadRepoTree().then(() => {
+    if (!repo.files || !repo.files.length) return;
+    if (path && repo.files.includes(path)) openRepoFile(path);
+    else if (!state.runs.length) openRepoFile(repoGroups()[0][1][0]);
+  });
 }
 
 start();
