@@ -211,6 +211,16 @@ gros-intel-route: ## the Core Ultra: abench-route generic (~1 h)
 	@$(MAKE) --no-print-directory abench-route
 	@echo "done: send bench_work/$(ABENCH_HOST)/route-*.csv"
 
+abench-plan: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-plan: ## sentinel of the copy's AB_PLAN trial (cells it moves + controls, AB_PLAN 0 / 1, 5 rounds)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3 4 5; do for v in 0 1; do 	  AB_PLAN=$$v T=u32 GENS="Composite,FakeZipf,Normale_16,Normale_20,Prefix_20b,Sparse_90%,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2,copy DOM_SIZES=700,1000,2000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/plan-$(CPU_SLUG)-u32_$${v}_$$r.csv ./target/release/examples/ab_u32 > /dev/null || exit 1; 	  AB_PLAN=$$v T=i32 GENS="FakeZipf,Bimodal,Heavy_4,Small2,Normale_16,Int_late_out,Prefix_20b,Sparse_90%,Unif,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2,copy DOM_SIZES=700,1000,2000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/plan-$(CPU_SLUG)-i32_$${v}_$$r.csv ./target/release/examples/ab_u32 > /dev/null || exit 1; done; done
+
+gros-intel-plan: ## the Core Ultra: abench-plan (~40 min)
+	@$(MAKE) --no-print-directory abench-plan
+	@echo "done: send bench_work/$(ABENCH_HOST)/plan-*.csv"
+
 gros-intel-oracle: ## the Core Ultra: abench-oracle generic then native (~1 h 30)
 	@$(MAKE) --no-print-directory abench-oracle
 	@$(MAKE) --no-print-directory abench-oracle NATIVE=1
