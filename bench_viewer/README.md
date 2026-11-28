@@ -11,6 +11,16 @@ newest first; the newest one opens by default. Your own files can still be
 opened or dropped on the page: they appear as chips next to the select, and
 the Machines view compares every file loaded.
 
+The button at the top left switches to the **articles**: a dark page with
+every article of `articles/` (branch `master`) on the left and the one chosen
+on the right, rendered by a small Markdown formatter of our own
+(`js/markdown.js`: headings, paragraphs, emphasis, code, links, images, lists,
+quotes, tables). Each article has a fixed address,
+`index.html?article=<file name without .md>`, for example
+`index.html?article=sorting_16_bits_keys_benchmark_results`; links between
+articles stay in the page, links to other files of the repository open them
+on GitHub.
+
 Files read: the `.csv` written by `make bench` / `make bench-type` /
 `make bench-records` (in `resultsbenchs/<machine>/`), and the older
 `bench-cpu-*.txt` (same raw lines). The `.txt` next to a `.csv` is the
@@ -41,4 +51,5 @@ files and the choices are kept in the browser (localStorage), nothing is
 sent anywhere.
 
 Files: `index.html`, `style.css`, `js/parse.js` (the file format),
-`js/charts.js` (SVG charts, colour scale), `js/app.js` (views).
+`js/charts.js` (SVG charts, colour scale), `js/markdown.js` (the article
+formatter), `js/articles.js` (the articles view), `js/app.js` (views).

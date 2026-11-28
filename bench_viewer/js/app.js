@@ -109,11 +109,11 @@ const state = {
 // The bench files published in the repository (branch master), listed by the
 // GitHub API and read from raw.githubusercontent.com; cached for the session.
 const REPO = { owner: 'lakwet', name: 'voracious_sort', branch: 'master', dir: 'resultsbenchs/' };
-const repo = { files: null, error: null };
+const repo = { files: null, articles: null, error: null };
 
 function saveUi() {
   try {
-    const { runs, hidden, hiddenSizes, hiddenGens, ...rest } = state;
+    const { runs, hidden, hiddenSizes, hiddenGens, mode, ...rest } = state;
     localStorage.setItem(STORE_UI, JSON.stringify({ ...rest, hidden: [...hidden], hiddenSizes: [...hiddenSizes], hiddenGens: [...hiddenGens] }));
   } catch (e) {}
 }
@@ -334,6 +334,10 @@ async function loadRepoTree() {
     repo.files = tree.tree
       .filter((t) => t.type === 'blob' && t.path.startsWith(dir) && t.path.endsWith('.csv'))
       .map((t) => t.path.slice(dir.length));
+    repo.articles = tree.tree
+      .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
+      .map((t) => t.path)
+      .sort();
   } catch (e) {
     repo.error = 'The bench files of the repository could not be listed (' + e.message + ').';
   }
@@ -437,7 +441,29 @@ const TABS = [
   ['machine', 'Machine info'],
 ];
 
+// The two views: the bench viewer and the articles (address ?article=...).
+function setMode(mode) {
+  if (mode === state.mode) return;
+  state.mode = mode;
+  history.pushState(null, '', mode === 'articles' ? '?article=' + (currentArticle() ? articleSlug(currentArticle()) : '') : location.pathname);
+  if (mode === 'bench') document.title = 'Voracious Bench';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function modeFromUrl() {
+  const q = new URLSearchParams(location.search);
+  return q.has('article') ? 'articles' : 'bench';
+}
+
 function render() {
+  document.body.classList.toggle('articles-mode', state.mode === 'articles');
+  document.getElementById('mode-name').textContent = state.mode === 'articles' ? 'Articles' : 'Bench viewer';
+  for (const b of document.querySelectorAll('#mode-menu [data-mode]')) b.classList.toggle('on', b.dataset.mode === state.mode);
+  if (state.mode === 'articles') {
+    renderArticles(document.getElementById('main'));
+    return;
+  }
   const run = currentRun();
   document.getElementById('repo').replaceChildren(repoSelect());
   document.getElementById('runs').replaceChildren(...runChips());
@@ -1167,6 +1193,29 @@ function cycleTheme() {
 // ---------------------------------------------------------------- start
 
 function start() {
+  state.mode = modeFromUrl();
+  const modeBtn = document.getElementById('mode');
+  const menu = document.getElementById('mode-menu');
+  modeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    modeBtn.setAttribute('aria-expanded', String(!menu.hidden));
+  });
+  for (const b of menu.querySelectorAll('[data-mode]')) {
+    b.addEventListener('click', () => {
+      menu.hidden = true;
+      modeBtn.setAttribute('aria-expanded', 'false');
+      setMode(b.dataset.mode);
+    });
+  }
+  document.addEventListener('click', () => {
+    menu.hidden = true;
+    modeBtn.setAttribute('aria-expanded', 'false');
+  });
+  window.addEventListener('popstate', () => {
+    state.mode = modeFromUrl();
+    render();
+  });
   applyTheme();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     applyTheme();
