@@ -279,7 +279,7 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   and from 30 million up to what the memory holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
-- **The sorts**: voracious 2.x, voracious 1.x, the standard library sort
+- **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
   cases the two others do not (chosen on an earlier full benchmark over three
@@ -327,7 +327,7 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   (CPU, caches, memory, OS, compiler, commit), how the report reads, then
   for every type and size a table with one line per distribution and, for
   each sort, the duration of one sort, the time per element and the ratio
-  to voracious 2.x (above 1: voracious is faster); the title of each table
+  to voracious 2.1.x (above 1: voracious is faster); the title of each table
   gives the array size, the arrays per measurement and the number of
   measurements; summary lines give the geometric mean and median of each
   column and how many distributions voracious wins;
