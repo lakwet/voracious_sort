@@ -784,7 +784,8 @@ macro_rules! chain32_ab {
                 // SIMD merges: merging beats the radix sort up to a few merge levels.
                 let segments = separators.len().saturating_sub(1);
                 let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
-                let simd_merge = simd_rule && levels <= merge::SIMD_LEVELS;
+                let max_levels = if crate::v2::runs::verge::ab_runs_on() { 6 } else { merge::SIMD_LEVELS };
+                let simd_merge = simd_rule && levels <= max_levels;
                 let unpredictable = merges_unpredictable(arr, &separators, &chunks, levels);
                 let sort_chunks = |arr: &mut [$t]| {
                     for &(start, len) in chunks.iter() {

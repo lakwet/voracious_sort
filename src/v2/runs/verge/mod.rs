@@ -150,6 +150,10 @@ where
 {
     let size = arr.len();
     let big_enough = compute_big_enough_run(size);
+    // Dev only (feature `ab`, `AB_RUNS=1`): runs from n / 128 kept.
+    #[cfg(feature = "ab")]
+    let big_enough =
+        if ab_runs_on() && size >= 1 << 16 { big_enough.min(size / 128) } else { big_enough };
     let mut last_sorted = 0;
     let mut separators: Vec<usize> = vec![0];
     let mut position = jump(size, 0, big_enough);
@@ -183,6 +187,14 @@ where
     }
 
     separators
+}
+
+/// Dev only: trial switch `AB_RUNS=1` (shorter runs kept, more merge
+/// levels by SIMD blocks in the A/B copy of the 32-bit chain).
+#[cfg(feature = "ab")]
+pub(crate) fn ab_runs_on() -> bool {
+    static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("AB_RUNS").is_ok_and(|v| v == "1"))
 }
 
 #[cfg(test)] mod tests;

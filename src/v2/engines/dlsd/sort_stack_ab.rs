@@ -70,6 +70,12 @@ macro_rules! dlsd_sort_stack_ab {
             (8..=64).contains(&distinct) && span >= 16 * distinct && groups >= 4 && wide * 4 >= groups * 3
         }
 
+        /// Trial switch of the copy (env `AB_PLAN2=1`).
+        fn plan2_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_PLAN2").is_ok_and(|v| v == "1"))
+        }
+
         /// Trial switch of the copy (env `AB_PLAN=1`).
         fn plan_on() -> bool {
             static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -158,7 +164,14 @@ macro_rules! dlsd_sort_stack_ab {
                 // this sample (free: it is taken anyway), to the LSD (the
                 // chain's own test, on 256 keys, starts at 65 536: below,
                 // its cost outweighed its gain).
-                if comp_on() && n >= 16_384 && composite_sample(sample) {
+                // Kept on x86 below 65 536 keys (sentinels: Composite 0.74-0.92,
+                // Bimodal i32 0.77-0.97; Bimodal i32 100k 1.05 on the Ryzen;
+                // ARM: Bimodal i32 50k 1.15).
+                if comp_on()
+                    && cfg!(not(target_arch = "aarch64"))
+                    && (16_384..65_536).contains(&n)
+                    && composite_sample(sample)
+                {
                     trace!("lsd_composite_s");
                     w::lsd(bits);
                     return;
@@ -319,6 +332,15 @@ macro_rules! dlsd_sort_stack_ab {
                 && wide_digit + 1 <= log_n
             {
                 trace!("plan2");
+                exact2::<RAW>(keys, scratch, min, low_c, top - low_c);
+                return;
+            }
+            // Trial (AB_PLAN2=1): above 8192 keys, 17 to 22 varying bits:
+            // the same exact LSD in two balanced digits, every architecture
+            // (the radix grid: 0.80-0.95 of the best engine at 10k-1M on the
+            // Ryzen and the Surface).
+            if plan2_on() && n > 8192 && (17..=22).contains(&(top - low_c)) {
+                trace!("plan2_big");
                 exact2::<RAW>(keys, scratch, min, low_c, top - low_c);
                 return;
             }
