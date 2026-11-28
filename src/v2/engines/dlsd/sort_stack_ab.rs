@@ -70,6 +70,12 @@ macro_rules! dlsd_sort_stack_ab {
             (8..=64).contains(&distinct) && span >= 16 * distinct && groups >= 4 && wide * 4 >= groups * 3
         }
 
+        /// Trial switch (env `AB_GAP2=1`): composite test up to 262 144 keys.
+        fn gap2_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_GAP2").is_ok_and(|v| v == "1"))
+        }
+
         /// Trial switch of the copy (env `AB_GAP=1`).
         fn gap_on() -> bool {
             static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -227,7 +233,7 @@ macro_rules! dlsd_sort_stack_ab {
                 // ARM: Bimodal i32 50k 1.15).
                 if comp_on()
                     && (cfg!(not(target_arch = "aarch64")) || gap_on())
-                    && (16_384..65_536).contains(&n)
+                    && (16_384..if gap2_on() { 262_144 } else { 65_536 }).contains(&n)
                     && composite_sample(sample)
                 {
                     trace!("lsd_composite_s");

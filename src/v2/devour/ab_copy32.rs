@@ -65,6 +65,13 @@ macro_rules! chain32_ab {
                 })
             }
 
+            /// Trial switch (env `AB_GAP2=1`): the composite test moves into
+            /// the DLSD (after its gap cut) up to `DLSD_MAX`.
+            fn gap2_on() -> bool {
+                static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *P.get_or_init(|| std::env::var("AB_GAP2").is_ok_and(|v| v == "1"))
+            }
+
             /// Trial switch (env `AB_LRUNS=1`).
             fn lruns_on() -> bool {
                 static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -700,7 +707,7 @@ macro_rules! chain32_ab {
                 {
                     trace!("lsd_trend");
                     $ls::lsd(bits);
-                } else if (comp_min()..DLSD_MAX).contains(&n) && composite_like(bits) {
+                } else if !gap2_on() && (comp_min()..DLSD_MAX).contains(&n) && composite_like(bits) {
                     trace!("lsd_composite");
                     $ls::lsd(bits);
                 } else if n < DLSD_MAX {
