@@ -47,7 +47,18 @@ fn wide_max_32() -> usize {
             return w;
         }
     }
-    crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4)
+    let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
+    // Dev only (feature `ab`): `AB_WIDE_MUL` multiplies the bound.
+    #[cfg(feature = "ab")]
+    {
+        static M: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        return base
+            * *M.get_or_init(|| {
+                std::env::var("AB_WIDE_MUL").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
+            });
+    }
+    #[allow(unreachable_code)]
+    base
 }
 
 macro_rules! fused_lsd {
