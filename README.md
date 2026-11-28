@@ -19,14 +19,16 @@ reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
 
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
-down another. Version 2.1 reworks the 16-bit integers (`u16`, `i16`); the
-other sizes follow, one small release each, listed in
-[RELEASES.md](RELEASES.md).
+down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
+2.1.2 brings a new sort for the 32-bit integers (`u32`, `i32`); the other
+sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
-Benchmark results are published family by family as they are reworked,
-in `resultsbenchs/` (those of the 16-bit integers for 2.1 follow shortly
-after the release; those of 1.x are there). You can run the benchmarks on
-your own machine (see below): they show how long each sort takes there.
+Benchmark results are published family by family as they are reworked, in
+`resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
+`resultsbenchs/benchmark_2_1_2/` (summary below), those of the 32-bit
+integers come with the next release, those of 1.x are there too. You can run
+the benchmarks on your own machine (see below): they show how long each sort
+takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
 > Claude Opus 5.5 (Anthropic's AI model), used as a pair programmer:
@@ -102,9 +104,10 @@ created with a smaller stack may not.
 ## How it works
 
 Each key type has its own chain of decisions (one chain shared by the
-signed and unsigned integers of a size once that size is reworked, as `u16`
-and `i16` in 2.1): very small arrays go to
-sorting networks and merges; already sorted or reversed arrays are found in
+signed and unsigned integers of a size once that size is reworked: `u16`
+and `i16` in 2.1, `u32` and `i32` in 2.1.2): very small arrays go to
+sorting networks and merges (for `u32` / `i32`, comparison networks in SIMD
+registers, AVX2 detected at run time or NEON, up to a few hundred keys); already sorted or reversed arrays are found in
 one scan; then the array is read for its shape (nearly sorted, long sorted
 runs, few distinct values, narrow ranges, heavy duplicates, clusters...) and
 the cheapest method is chosen: a counting sort, an LSD or MSD radix sort, a
@@ -149,8 +152,12 @@ Algorithms and ideas from others:
   sample of 16 spread keys; the float detectors (constant arrays,
   integer-valued floats, power-of-two grids, few distinct values); for
   `u8` / `i8`, each key placed at the start of its cell through a small
-  stack buffer.
-- **turbosort**: sorted, reversed and constant arrays found in one scan.
+  stack buffer; for `u16` / `i16` and `u32` / `i32`, at most four values
+  proposed by a sample, counted by comparisons and verified before any
+  write, and a narrow range counted up to as many values as keys.
+- **turbosort**: sorted, reversed and constant arrays found in one scan;
+  for `u32` / `i32`, small arrays sorted by networks in SIMD registers, then
+  merged.
 - **Chao1** (Anne Chao, 1984): estimating the number of distinct values from
   the values seen once and twice in a sample.
 - **IPS4o** (Axtmann, Witt, Ferizovic & Sanders, 2017): handling heavy
@@ -272,7 +279,7 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   and from 30 million up to what the memory holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
-- **The sorts**: voracious 2.0, voracious 1.x, the standard library sort
+- **The sorts**: voracious 2.x, voracious 1.x, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
   cases the two others do not (chosen on an earlier full benchmark over three
@@ -320,7 +327,7 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   (CPU, caches, memory, OS, compiler, commit), how the report reads, then
   for every type and size a table with one line per distribution and, for
   each sort, the duration of one sort, the time per element and the ratio
-  to voracious 2.0 (above 1: voracious is faster); the title of each table
+  to voracious 2.x (above 1: voracious is faster); the title of each table
   gives the array size, the arrays per measurement and the number of
   measurements; summary lines give the geometric mean and median of each
   column and how many distributions voracious wins;
