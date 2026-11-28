@@ -48,6 +48,18 @@ fn wide_max_32() -> usize {
         }
     }
     let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
+    // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
+    // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
+    // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
+    #[cfg(feature = "ab")]
+    let base = {
+        static L: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *L.get_or_init(|| std::env::var("AB_WIDE_L3").is_ok_and(|v| v == "1")) {
+            base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
+        } else {
+            base
+        }
+    };
     // Dev only (feature `ab`): `AB_WIDE_MUL` multiplies the bound.
     #[cfg(feature = "ab")]
     {
