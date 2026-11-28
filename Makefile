@@ -232,9 +232,10 @@ gros-intel-plan: ## the Core Ultra: abench-plan (~40 min)
 	@echo "done: send bench_work/$(ABENCH_HOST)/plan-*.csv"
 
 abench-batch2: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
-abench-batch2: ## sentinels of the copy's trials kept on the Ryzen / Haswell (AVX2 merge, runs, composite, gap, gap2, plan2), 3 rounds each
+abench-batch2: ## sentinels of the copy's trials kept on the Ryzen / Haswell (11-bit bound from the L3, AVX2 merge, runs, composite, gap, gap2, plan2), 3 rounds each
 	@mkdir -p bench_work/$(ABENCH_HOST)
 	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_WIDE_L3=$$v T=$$t GENS="Clusters,Timestamps,Unif,Small3,Normale_20,Prefix_20b,Bimodal,Zipf,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2 DOM_SIZES=20000,50000,100000,200000,300000,500000 CSV=bench_work/$(ABENCH_HOST)/b2wl3-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
 	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2 DOM_SIZES=5000,20000,100000,1000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2avx-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
 	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_RUNS=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Almost_Asc,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=100000,200000,1000000,2000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2runs-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
 	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_LRUNS=$$v T=$$t GENS="Runs_8,Runs_64,Almost_Asc,Almost_Desc,Asc_Saw,Desc_Saw,RootDup,Unif,Zipf,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=2000,3000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/b2lruns-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
