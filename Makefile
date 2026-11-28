@@ -265,6 +265,18 @@ gros-intel-night: ## the Core Ultra, several hours (pinned): oracle, routing tri
 	@$(MAKE) --no-print-directory abench-grid
 	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv route-*.csv grid-*.csv"
 
+abench-allon: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-allon: ## the copy with every x86 trial kept (off then on, same binary), all distributions, against the rivals, 3 rounds
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do ( if [ $$v = 1 ]; then export AB_GAP=1 AB_GAP2=1 AB_COMP=1 AB_AVXMERGE=1 AB_RUNS=1 AB_LRUNS=1 AB_PLAN=1 AB_PLAN2=1 AB_WIDE_L3=1; fi; T=$$t FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy,blz,turbo,glide DOM_SIZES=1000,5000,20000,100000,1000000 CSV=bench_work/$(ABENCH_HOST)/allon-$(CPU_SLUG)_$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null ) || exit 1; done; done; done
+
+gros-intel-night2: ## the Core Ultra's night (pinned): batch2, then all trials on / off, then the oracle with all trials on (~6-7 h)
+	@$(MAKE) --no-print-directory abench-batch2
+	@$(MAKE) --no-print-directory abench-allon
+	@AB_GAP=1 AB_GAP2=1 AB_COMP=1 AB_AVXMERGE=1 AB_RUNS=1 AB_LRUNS=1 AB_PLAN=1 AB_PLAN2=1 AB_WIDE_L3=1 $(MAKE) --no-print-directory abench-oracle
+	@echo "done: send bench_work/$(ABENCH_HOST)/b2*.csv allon-*.csv oracle-*.csv"
+
 gros-intel-oracle: ## the Core Ultra: abench-oracle generic then native (~1 h 30)
 	@$(MAKE) --no-print-directory abench-oracle
 	@$(MAKE) --no-print-directory abench-oracle NATIVE=1
