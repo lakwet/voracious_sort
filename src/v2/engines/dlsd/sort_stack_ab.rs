@@ -185,22 +185,6 @@ macro_rules! dlsd_sort_stack_ab {
                     *slot = w::encode_key(bits[spread_position(i, n)]);
                 }
                 sample.sort_unstable();
-                // Trial (AB_COMP=1): composite keys from 16 384 keys, seen on
-                // this sample (free: it is taken anyway), to the LSD (the
-                // chain's own test, on 256 keys, starts at 65 536: below,
-                // its cost outweighed its gain).
-                // Kept on x86 below 65 536 keys (sentinels: Composite 0.74-0.92,
-                // Bimodal i32 0.77-0.97; Bimodal i32 100k 1.05 on the Ryzen;
-                // ARM: Bimodal i32 50k 1.15).
-                if comp_on()
-                    && cfg!(not(target_arch = "aarch64"))
-                    && (16_384..65_536).contains(&n)
-                    && composite_sample(sample)
-                {
-                    trace!("lsd_composite_s");
-                    w::lsd(bits);
-                    return;
-                }
                 let (smin, smax) = (sample[0], sample[sample.len() - 1]);
                 // Trial (AB_GAP=1): two narrow packs far apart (Bimodal):
                 // cut at the middle of the widest gap of the sample, each
@@ -234,6 +218,23 @@ macro_rules! dlsd_sort_stack_ab {
                         return;
                     }
                 }
+                // Trial (AB_COMP=1): composite keys from 16 384 keys, seen on
+                // this sample (free: it is taken anyway), to the LSD (the
+                // chain's own test, on 256 keys, starts at 65 536: below,
+                // its cost outweighed its gain).
+                // Kept on x86 below 65 536 keys (sentinels: Composite 0.74-0.92,
+                // Bimodal i32 0.77-0.97; Bimodal i32 100k 1.05 on the Ryzen;
+                // ARM: Bimodal i32 50k 1.15).
+                if comp_on()
+                    && (cfg!(not(target_arch = "aarch64")) || gap_on())
+                    && (16_384..65_536).contains(&n)
+                    && composite_sample(sample)
+                {
+                    trace!("lsd_composite_s");
+                    w::lsd(bits);
+                    return;
+                }
+                let (smin, smax) = (sample[0], sample[sample.len() - 1]);
                 if smax > smin {
                     let top = <$uint>::BITS - (smax - smin).leading_zeros();
                     let mut rel = [0 as $uint; STACK_SAMPLE];
