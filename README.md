@@ -90,6 +90,15 @@ ones are sorted in place, but which path is taken depends on the data, so
 **plan for a buffer as large as the array** to avoid a bad surprise on
 memory. A strictly in-place sort (no buffer at all) will be added later.
 
+The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
+131 072 keys or more (a table of counters over the whole 16-bit domain,
+faster there than on the heap, whose new pages fault at each call), and a
+few tens of KiB (buffers and counters) for `u32` and `i32` arrays below 4096
+keys. The
+default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
+of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
+created with a smaller stack may not.
+
 ## How it works
 
 Each key type has its own chain of decisions (one chain shared by the
@@ -156,9 +165,8 @@ Algorithms and ideas from others:
   and Orson Peters): the fallback where they are faster, and the
   `random_binary` distribution of their benchmark suite
   ([sort-research-rs](https://github.com/Voultapher/sort-research-rs)).
-- **Fast radix sort** ([AwardOfSky](https://github.com/AwardOfSky/Fast-Radix-Sort),
-  after Thiel et al., SEA 2015) and **Ska sort**: kept from 1.x as
-  references.
+- **Fast radix sort** ([AwardOfSky](https://github.com/AwardOfSky/Fast-Radix-Sort))
+  and **Ska sort**: kept from 1.x as references.
 
 The other crates in the benchmarks (glidesort, blazing-radix, rdst,
 radsort, turbosort) are compared as they are published, untouched.
@@ -268,7 +276,7 @@ that CPU; the report lists the target features used.
 
 ### What you get
 
-Each run writes two files in `resultsbenchs/<machine>/`:
+Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no machine name), named `bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>`:
 
 - a **report** to read (`.txt`, also printed while it runs): the machine
   (CPU, caches, memory, OS, compiler, commit), how the report reads, then
@@ -305,6 +313,9 @@ How the sort is built, measured and tested, in [`articles/`](articles/):
 
 - [Engineering voracious radix sort for 16-bit keys](articles/engineering_16_bits.md):
   how the u16 / i16 sort was rebuilt for 2.1, what paid and what did not;
+- [Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md):
+  the official benchmark of 2.1.2 on four machines, won / tied / lost cell
+  by cell, and where it still loses;
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
 - [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how
@@ -342,11 +353,12 @@ the tools below, before it is kept.
 
 Pull requests are welcome. The CI checks that the code is formatted
 (`cargo +nightly fmt`) and that the correctness tests pass on Linux, Windows
-and macOS.
+and macOS. Line endings are LF only, never CRLF, on every platform
+(`.gitattributes` enforces it; on Windows, set your editor to LF).
 
 **You can also help without writing code: run a benchmark on your machine.**
 One key type is enough, for example `make bench-type T=u64` (or `T=u32`,
-`T=f64`..., or `make bench-16` for the 16-bit integers), and send the two files it writes in `resultsbenchs/<machine>/`
+`T=f64`..., or `make bench-16` for the 16-bit integers), and send the two files it writes in `resultsbenchs/<cpu>/`
 (`.txt` and `.csv`) to the email address in `Cargo.toml`. Each file records
 the characteristics of the machine (CPU, cores, caches, memory, operating
 system, compiler, commit), so results from many machines can be compared:

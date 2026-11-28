@@ -48,7 +48,7 @@ clean: ## remove the build files
 # ---------------------------------------------------------------------------
 # Benchmarks (src/tests/bench/bench_cpu.rs): voracious 2.0 against 1.x, std
 # and the best rivals of each type. Two files per run in
-# resultsbenchs/<machine>/: a report to read (.txt, also printed) and the
+# resultsbenchs/<cpu>/: a report to read (.txt, also printed) and the
 # raw data (.csv, for tools/bench_report.py).
 
 ifeq ($(OS),Windows_NT)
@@ -86,6 +86,7 @@ bench: ## every key type, 1k to 10M keys (several hours)
 
 bench-type: export RUSTFLAGS = $(BENCH_RUSTFLAGS) $(PLACE_FLAGS)
 bench-type: export BENCH_NAME = bench-type-$(T)$(if $(filter 1,$(NATIVE)),-native)$(PLACE_NAME)
+bench-type: export BENCH_FILE = bench-$(CPU_SLUG)-$(T)-$(BUILD_KIND)$(PLACE_NAME)-$(BENCH_STAMP)
 bench-type: export BENCH_PARTS = int,float,wide
 bench-type: export BENCH_TYPES = $(T)
 bench-type: export BENCH_SORTS = best
@@ -93,14 +94,15 @@ bench-type: export BENCH_SIZES = $(BENCH_SIZES_TYPE)
 bench-type: export BENCH_MIN_ARRAYS = 1
 bench-type: export BENCH_MIN_SORTS = $(BENCH_MIN_SORTS_TYPE)
 bench-type: export BENCH_COLD = 1
+bench-type: export FRESH = 1
 bench-type: export BENCH_REPS = 11
-bench-type: ## one key type, 500 to 30M keys, cold (median of 11): make bench-type T=u32 (u8 ... i128, f32, f64, char)
+bench-type: ## one key type, 500 to 30M keys, cold, fresh pages (median of 11): make bench-type T=u32 (u8 ... i128, f32, f64, char)
 	@test -n "$(T)" || (echo "usage: make bench-type T=u32" && exit 1)
 	@$(BENCH_RUN)
 
 # The bench of one type over several code placements of the same source
 # (PLACEMENTS="align:units ...", as abench-align): one build and one file
-# per placement (bench-type-<T>[-native]-place-<align>-<units>-...); the
+# per placement (bench-<cpu>-<T>-<generic|native>-place-<align>-<units>-...); the
 # placement alone moves some cells by 5-35 %, tools/bench_placements.py
 # gives each cell's range and counts only what holds in every placement.
 bench-type-placed: ## bench-type over PLACEMENTS (6 builds by default): make bench-type-placed T=u16 [NATIVE=1]
@@ -121,6 +123,13 @@ else
 ABENCH_CPU := $(shell grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')
 endif
 
+# Bench file names: bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>
+# (local time), <cpu> the processor's name in lower case, words joined by
+# dashes (intel-core-ultra-9-185h), in resultsbenchs/<cpu>/.
+CPU_SLUG := $(shell echo "$(ABENCH_CPU)" | sed -e 's/[(][A-Za-z]*[)]//g' -e 's/ CPU//; s/ Processor//; s/@.*//' | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9]\{1,\}/-/g' -e 's/^-//; s/-$$//')
+BUILD_KIND = $(if $(filter 1,$(NATIVE)),native,generic)
+BENCH_STAMP := $(shell date +%Y%m%d%H%M)
+
 abench-u16: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 abench-u16: ## simulated u16 bench, cold, a few minutes (for the bench viewer)
 	@mkdir -p bench_work/$(ABENCH_HOST)
@@ -128,13 +137,27 @@ abench-u16: ## simulated u16 bench, cold, a few minutes (for the bench viewer)
 
 # The 16-bit family (u16 and i16): the full bench of each type (bench-type,
 # cold), generic build then native build (-C target-cpu=native), each in its
-# own files (bench-type-u16-..., bench-type-u16-native-...); two builds of
+# own files (bench-<cpu>-u16-generic-..., bench-<cpu>-u16-native-...); two builds of
 # the test binary (several minutes each).
 bench-16: ## u16 and i16, generic then native: 4 bench-type runs (long; one file each)
 	@$(MAKE) --no-print-directory bench-type T=u16 NATIVE=0
 	@$(MAKE) --no-print-directory bench-type T=i16 NATIVE=0
 	@$(MAKE) --no-print-directory bench-type T=u16 NATIVE=1
 	@$(MAKE) --no-print-directory bench-type T=i16 NATIVE=1
+
+# A borrowed machine for one hour at most: u16 and i16 up to 10M keys (no
+# 30M), median of 7, one build (generic, or native with the -native target);
+# ~30-40 min with the build on an Apple M3 Pro.
+BENCH16_SHORT = BENCH_SIZES=$(BENCH_SIZES_RECORDS) BENCH_REPS=7 PLACE_NAME=-short
+bench-16-short: ## u16 and i16 up to 10M, median of 7, generic build (< 1 h; borrowed machines)
+	@$(MAKE) --no-print-directory bench-type T=u16 NATIVE=0 $(BENCH16_SHORT)
+	@$(MAKE) --no-print-directory bench-type T=i16 NATIVE=0 $(BENCH16_SHORT)
+	@echo "done: send the bench-type-u16-short-* and bench-type-i16-short-* files (.csv and .txt)"
+
+bench-16-short-native: ## bench-16-short with -C target-cpu=native (< 1 h; borrowed machines)
+	@$(MAKE) --no-print-directory bench-type T=u16 NATIVE=1 $(BENCH16_SHORT)
+	@$(MAKE) --no-print-directory bench-type T=i16 NATIVE=1 $(BENCH16_SHORT)
+	@echo "done: send the bench-type-u16-native-short-* and bench-type-i16-native-short-* files (.csv and .txt)"
 
 # Simulated i16 bench (examples/ab_i16.rs, cold, median of 11): the generic
 # chain against std, turbosort and blazing, written to
@@ -157,6 +180,26 @@ abench-align: ## A/B over 6 code placements (EX, SORTS=v2,copy, DOM_SIZES): wins
 	@mkdir -p bench_work/$(ABENCH_HOST)
 	@for p in $(PLACEMENTS); do a=$${p%%:*}; u=$${p##*:}; 	  CARGO_TARGET_DIR=target/place-$$a-$$u CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$$u 	  RUSTFLAGS="$(BENCH_RUSTFLAGS) -C llvm-args=-align-loops=$$a" 	    cargo build -q --release --example $(EX) --features "bench ab" || exit 1; 	  COLD=1 TOTAL=12000000 REPS=11 ./target/place-$$a-$$u/release/examples/$(EX) 	    > bench_work/$(ABENCH_HOST)/abench-place-$$a-$$u.txt || exit 1; 	done
 	python3 tools/ab_align.py $(foreach p,$(PLACEMENTS),bench_work/$(ABENCH_HOST)/abench-place-$(subst :,-,$(p)).txt)
+
+gather-check: export RUSTFLAGS = $(BENCH_RUSTFLAGS) -C target-cpu=native
+gather-check: ## native A/B of the 16-bit copy without vector gathers (Core Ultra): two files in bench_work/<host>/
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	CARGO_TARGET_DIR=target/native 	  cargo build -q --release --example ab_u16 --example ab_i16 --features "bench ab"
+	CHECK=1 SORTS=v2,copy DOM_SIZES=1000,10000,100000,1000000 TOTAL=4000000 	  ./target/native/release/examples/ab_u16 > bench_work/$(ABENCH_HOST)/gather-native-u16.txt
+	CHECK=1 SORTS=gen,copy DOM_SIZES=1000,10000,100000,1000000 TOTAL=4000000 	  ./target/native/release/examples/ab_i16 > bench_work/$(ABENCH_HOST)/gather-native-i16.txt
+
+ABENCH32_SIZES ?= 500,1000,5000,10000,20000,50000,100000,200000,500000,1000000
+abench-32: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-32: ## cold A/B (fresh pages for every buffer) of the 32-bit chain and its copy against std, blazing, turbosort, glidesort (u32, i32; viewer CSV in bench_work/<host>/; NATIVE=1)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  FRESH=1 COLD=1 TOTAL=12000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 example, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/abench-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=$(ABENCH32_SIZES) SORTS=v2,copy,std,blz,turbo,glide 	  ./target/release/examples/ab_u32 > bench_work/$(ABENCH_HOST)/abench-cold-$$t.txt || exit 1; done
+
+gros-intel: ## the Core Ultra's night (~7 h): bench-16 (u16, i16, generic then native), then abench-32 generic and native
+	@$(MAKE) --no-print-directory bench-16
+	@$(MAKE) --no-print-directory abench-32
+	@$(MAKE) --no-print-directory abench-32 NATIVE=1
+	@echo "done: send resultsbenchs/$(CPU_SLUG)/bench-*.csv and .txt, bench_work/$(ABENCH_HOST)/abench-*.csv"
 
 bench-records: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 bench-records: export BENCH_NAME = bench-records$(if $(T),-$(T))

@@ -118,6 +118,65 @@ pub fn ab_i16_copy(keys: &mut [i16]) {
     v2::devour::ab_copy::ci16::sort(v2::devour::keys::bits_of(keys))
 }
 
+/// Dev only (feature `ab`): the u32 LSD engine alone, no detector (the
+/// floor of the chain's radix path).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_u32_lsd(keys: &mut [u32]) { v2::engines::lsd::wu32::lsd(keys) }
+
+/// Dev only (feature `ab`): the i32 LSD engine alone.
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_i32_lsd(keys: &mut [i32]) { v2::engines::lsd::wi32::lsd(v2::devour::keys::bits_of(keys)) }
+
+#[cfg(feature = "ab")]
+thread_local! {
+    static SCRATCH32: std::cell::RefCell<Vec<std::mem::MaybeUninit<u32>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
+/// i32 through their signed codec).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
+    use v2::engines::{dlsd::du32, roller::ru32};
+    match name {
+        "dlsd" => du32::dlsd(keys),
+        // Upper bound of a buffer that costs nothing: one scratch kept per
+        // thread (measure only, never in the library).
+        "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
+        "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
+        "rollo" => v2::engines::roller_ab::ou32::roller(keys),
+        _ => ru32::roller(keys),
+    }
+}
+
+/// Dev only (feature `ab`): i32 engines alone (see `ab_u32_engine`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
+    use v2::engines::{dlsd::di32, roller::ri32};
+    let bits = v2::devour::keys::bits_of(keys);
+    match name {
+        "dlsd" => di32::dlsd(bits),
+        "dlsdr" => SCRATCH32.with(|s| di32::dlsd_with(bits, &mut s.borrow_mut())),
+        "dlsds" => v2::engines::dlsd::si32::dlsd(bits),
+        "rollo" => v2::engines::roller_ab::oi32::roller(bits),
+        _ => ri32::roller(bits),
+    }
+}
+
+/// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_u32_copy(keys: &mut [u32]) { v2::devour::ab_copy32::cu32::sort(keys) }
+
+/// Dev only (feature `ab`): the i32 chain of the A/B copy (`ab_copy32`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_i32_copy(keys: &mut [i32]) { v2::devour::ab_copy32::ci32::sort(keys) }
+
 /// Dev only (features `ab` and `v2_trace`): the decision labels noted
 /// since the last call.
 #[cfg(all(feature = "ab", feature = "v2_trace"))]
