@@ -2,7 +2,14 @@
 
 A static page that reads the bench files of voracious_radix_sort and draws
 them for humans. No server, no build, no dependency: open `index.html` in a
-browser (double click), then drop one or more files on the page.
+browser (double click), or host the folder as it is (any static hosting).
+
+The select at the top lists the bench files published in the repository
+(every `.csv` under `resultsbenchs/` on the branch `master`, read through the
+GitHub API and `raw.githubusercontent.com`, cached for the session), folders
+newest first; the newest one opens by default. Your own files can still be
+opened or dropped on the page: they appear as chips next to the select, and
+the Machines view compares every file loaded.
 
 Files read: the `.csv` written by `make bench` / `make bench-type` /
 `make bench-records` (in `resultsbenchs/<machine>/`), and the older

@@ -122,6 +122,8 @@ code { font-family: var(--mono); font-size: .92em; background: var(--surface-2);
 .brand h1 { font-size: 17px; margin: 0; letter-spacing: -.01em; }
 
 .runs { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.repo { display: flex; align-items: center; min-width: 0; }
+select.repo-select { min-width: 340px; max-width: 560px; padding: 7px 10px; font-size: 14px; border-color: var(--accent); }
 
 .run-chip {
   display: inline-flex;
@@ -397,4 +399,6 @@ main { padding: 16px 24px 48px; display: flex; flex-direction: column; gap: 16px
   .top, .tabs, .filters, main { padding-left: 16px; padding-right: 16px; }
   .card { padding: 14px; }
   select { min-width: 0; max-width: 100%; }
+  select.repo-select { min-width: 0; width: 100%; }
+  .repo { width: 100%; }
 }
