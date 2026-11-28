@@ -231,6 +231,21 @@ gros-intel-plan: ## the Core Ultra: abench-plan (~40 min)
 	@$(MAKE) --no-print-directory abench-plan
 	@echo "done: send bench_work/$(ABENCH_HOST)/plan-*.csv"
 
+abench-batch2: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-batch2: ## sentinels of the copy's trials kept on the Ryzen / Haswell (AVX2 merge, runs, composite, gap, plan2), 3 rounds each
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2 DOM_SIZES=5000,20000,100000,1000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2avx-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_RUNS=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Almost_Asc,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=100000,200000,1000000,2000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2runs-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_LRUNS=$$v T=$$t GENS="Runs_8,Runs_64,Almost_Asc,Almost_Desc,Asc_Saw,Desc_Saw,RootDup,Unif,Zipf,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=2000,3000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/b2lruns-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_COMP=$$v T=$$t GENS="Composite,Bimodal,Exponential,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=20000,30000,50000 CSV=bench_work/$(ABENCH_HOST)/b2comp-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_COMP=1 AB_GAP=$$v T=$$t GENS="Bimodal,Composite,Almost_Asc,Unif,Zipf,Clusters,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=5000,10000,20000,50000,100000,200000 CSV=bench_work/$(ABENCH_HOST)/b2gap-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_PLAN2=$$v T=$$t GENS="Prefix_20b,Normale_16,Normale_13,Normale_20,Small2,TwoDup,EightDup,Int_0..n,Asc_rnd_tail,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=10000,20000,50000,100000,200000,1000000 CSV=bench_work/$(ABENCH_HOST)/b2plan2-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+
+gros-intel-batch2: ## the Core Ultra (pinned): abench-batch2 (~2 h)
+	@$(MAKE) --no-print-directory abench-batch2
+	@echo "done: send bench_work/$(ABENCH_HOST)/b2*.csv"
+
 ifeq ($(OS),Windows_NT)
 AB_RADIX = cmd //c "start /wait /b /affinity $(AFFINITY) target\\release\\examples\\ab_radix.exe"
 else
