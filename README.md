@@ -202,10 +202,22 @@ make test-fuzzy   # random arrays, for a while
 ### Results of 2.1.2: 16-bit keys
 
 Cells won / tied / lost by voracious 2.1.2 against the best other sort of each
-cell (`sort_unstable`, voracious 1.2.2, blazing-radix, turbosort, glidesort or
-radsort, whichever is fastest there), out of 465 per type and machine (31
+cell (whichever is fastest there), out of 465 per type and machine (31
 distributions × 15 sizes, 500 to 30 million keys, cold calls). A cell is a tie
 when the gap is within 3 % or under 2 ns per sort.
+
+The other sorts, at the versions measured (newer versions may differ):
+
+| Sort | Version | Types |
+|---|---|---|
+| `slice::sort_unstable` (std) | Rust 1.100.0 | `u16`, `i16` |
+| voracious_radix_sort | 1.2.2 | `u16`, `i16` |
+| blazing-radix | 0.1.0 | `u16`, `i16` |
+| turbosort | 0.2.2 | `u16` |
+| glidesort | 0.1.2 | `i16` |
+| radsort | 0.1.1 | `i16` |
+
+All machines built with rustc 1.100.0 (0ef1bc386 2026-11-09).
 
 | Machine | `u16` generic | `i16` generic | `u16` native | `i16` native |
 |---|---|---|---|---|
