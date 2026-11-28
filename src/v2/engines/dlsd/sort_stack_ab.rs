@@ -70,6 +70,12 @@ macro_rules! dlsd_sort_stack_ab {
             (8..=64).contains(&distinct) && span >= 16 * distinct && groups >= 4 && wide * 4 >= groups * 3
         }
 
+        /// Trial switch of the copy (env `AB_GAP=1`).
+        fn gap_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_GAP").is_ok_and(|v| v == "1"))
+        }
+
         /// Trial switch of the copy (env `AB_PLAN2=1`).
         fn plan2_on() -> bool {
             static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -171,7 +177,7 @@ macro_rules! dlsd_sort_stack_ab {
             // max pass (Clusters paid that pass and the sample for nothing);
             // the sample is then handed to the DLSD.
             let n = bits.len();
-            if (cfg!(not(target_arch = "aarch64")) || route_on() || comp_on()) && n > small_limit() {
+            if (cfg!(not(target_arch = "aarch64")) || route_on() || comp_on() || gap_on()) && n > small_limit() {
                 let mut sst = [0 as $uint; STACK_SAMPLE];
                 let mut sheap: Vec<$uint> = Vec::new();
                 let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -196,6 +202,38 @@ macro_rules! dlsd_sort_stack_ab {
                     return;
                 }
                 let (smin, smax) = (sample[0], sample[sample.len() - 1]);
+                // Trial (AB_GAP=1): two narrow packs far apart (Bimodal):
+                // cut at the middle of the widest gap of the sample, each
+                // side sorted alone (its own narrow range).
+                if gap_on() && smax > smin {
+                    let (mut g, mut at) = (0 as $uint, 0);
+                    for i in 1..sample.len() {
+                        let d = sample[i] - sample[i - 1];
+                        if d > g {
+                            g = d;
+                            at = i;
+                        }
+                    }
+                    let total = smax - smin;
+                    let left = sample[at - 1] - smin;
+                    let right = smax - sample[at];
+                    if at > 0 && left <= total >> 8 && right <= total >> 8 {
+                        trace!("gap_split");
+                        let t = sample[at - 1] + g / 2;
+                        let mut j = 0;
+                        for i in 0..n {
+                            let x = bits[i];
+                            let c = w::encode_key(x) <= t;
+                            bits[i] = bits[j];
+                            bits[j] = x;
+                            j += c as usize;
+                        }
+                        let (lo, hi) = bits.split_at_mut(j);
+                        dlsd_rec::<true>(lo, &mut scratch, None, None);
+                        dlsd_rec::<true>(hi, &mut scratch, None, None);
+                        return;
+                    }
+                }
                 if smax > smin {
                     let top = <$uint>::BITS - (smax - smin).leading_zeros();
                     let mut rel = [0 as $uint; STACK_SAMPLE];
