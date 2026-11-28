@@ -38,6 +38,62 @@ macro_rules! dlsd_sort_stack_ab {
             }
         }
 
+        /// Trial switch of the copy (env `AB_PLAN=1`).
+        fn plan_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_PLAN").is_ok_and(|v| v == "1"))
+        }
+
+        /// Exact LSD in two digits over the `b` bits of `key - min` above
+        /// `low` (low digit `b / 2` bits, high digit the rest, at most 11),
+        /// raw bits moved as they are; decoded at the end when `RAW` is false.
+        fn exact2<const RAW: bool>(keys: &mut [$uint], scratch: &mut Scratch, min: $uint, low: u32, b: u32) {
+            let n = keys.len();
+            let w0 = b / 2;
+            let w1 = b - w0;
+            let (m0, m1) = (((1u32 << w0) - 1) as $uint, ((1u32 << w1) - 1) as $uint);
+            let d0 = |k: $uint| ((enc::<RAW>(k).wrapping_sub(min) >> low) & m0) as usize;
+            let d1 = |k: $uint| ((enc::<RAW>(k).wrapping_sub(min) >> (low + w0)) & m1) as usize;
+            let (mut c0, mut c1) = ([0u32; 2048], [0u32; 2048]);
+            for &k in keys.iter() {
+                // SAFETY: masked digits below 2^11.
+                unsafe {
+                    *c0.get_unchecked_mut(d0(k)) += 1;
+                    *c1.get_unchecked_mut(d1(k)) += 1;
+                }
+            }
+            let (mut s0, mut s1) = (0u32, 0u32);
+            for d in 0..(1usize << w1) {
+                if d < (1usize << w0) {
+                    let v = c0[d];
+                    c0[d] = s0;
+                    s0 += v;
+                }
+                let v = c1[d];
+                c1[d] = s1;
+                s1 += v;
+            }
+            let buf = scratch.slots(n);
+            // SAFETY: both passes write each of the n slots once (prefix sums
+            // of their digit over the same keys); keys and buffer differ.
+            unsafe {
+                for &k in keys.iter() {
+                    let at = c0.get_unchecked_mut(d0(k));
+                    *buf.add(*at as usize) = k;
+                    *at += 1;
+                }
+                for i in 0..n {
+                    let k = *buf.add(i);
+                    let at = c1.get_unchecked_mut(d1(k));
+                    *keys.get_unchecked_mut(*at as usize) = k;
+                    *at += 1;
+                }
+            }
+            if !RAW {
+                decode_all(keys);
+            }
+        }
+
         /// Trial switch of the copy (env `AB_ROUTE=1`).
         fn route_on() -> bool {
             static R: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -205,6 +261,16 @@ macro_rules! dlsd_sort_stack_ab {
                 return;
             }
             let top = <$uint>::BITS - range.leading_zeros();
+            // Trial (AB_PLAN=1): up to 8192 keys whose varying bits (above
+            // the low constant ones) number 17 to 22: an exact LSD in two
+            // balanced digits (the radix grid: 0.65-0.80 of the DLSD at
+            // 1k-5k on the three machines).
+            let low_c = low.min(top - 1);
+            if plan_on() && n <= 8192 && (17..=22).contains(&(top - low_c)) {
+                trace!("plan2");
+                exact2::<RAW>(keys, scratch, min, low_c, top - low_c);
+                return;
+            }
             let layout = Layout::above(prefix_bits::<RAW>(keys, min, top, pre), top, n, low.min(top - 1));
             // An exact prefix over nearly the whole key (the sample separates
             // keys only on the whole range: Clusters, Exponential, Composite):
