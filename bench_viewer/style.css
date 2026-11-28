@@ -204,7 +204,7 @@ select.repo-select { min-width: 340px; max-width: 560px; padding: 7px 10px; font
 .run-chip .run-x { color: var(--ink-3); padding-left: 4px; font-size: 15px; line-height: 1; }
 .run-chip .run-x:hover { color: var(--lose); }
 
-.actions { display: flex; gap: 8px; }
+.actions { display: flex; gap: 8px; margin-left: auto; }
 
 .btn {
   border: 1px solid var(--border);
