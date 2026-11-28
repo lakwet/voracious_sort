@@ -199,6 +199,32 @@ make test-fuzzy   # random arrays, for a while
 
 ## Benchmarks
 
+### Results of 2.1.2: 16-bit keys
+
+Cells won / tied / lost by voracious 2.1.2 against the best other sort of each
+cell (`sort_unstable`, voracious 1.2.2, blazing-radix, turbosort, glidesort or
+radsort, whichever is fastest there), out of 465 per type and machine (31
+distributions × 15 sizes, 500 to 30 million keys, cold calls). A cell is a tie
+when the gap is within 3 % or under 2 ns per sort.
+
+| Machine | `u16` generic | `i16` generic | `u16` native | `i16` native |
+|---|---|---|---|---|
+| AMD Ryzen 9 3950X | 392 / 50 / 23 | 362 / 65 / 38 | 386 / 49 / 30 | 357 / 57 / 51 |
+| Intel Core i5-4690K | 338 / 46 / 81 | 327 / 65 / 73 | 331 / 48 / 86 | 333 / 68 / 64 |
+| Intel Core Ultra 9 185H | 335 / 38 / 92 | 323 / 58 / 84 | 308 / 42 / 115 | 307 / 65 / 93 |
+| Snapdragon X Elite X1E80100 | 367 / 49 / 49 | 359 / 42 / 64 | 367 / 57 / 41 | 355 / 51 / 59 |
+| Apple M3 Pro (2.1.1) | 352 / 68 / 45 | 340 / 63 / 62 | - | - |
+
+Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
+`-C target-cpu=native`. The Apple M3 Pro ran the generic build of 2.1.1,
+before the 2.1.2 fixes. The details (by size, by distribution, where it still
+loses) are in
+[Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md),
+and the files in [`resultsbenchs/benchmark_2_1_2/`](resultsbenchs/benchmark_2_1_2/)
+(open them in the [bench viewer](bench_viewer/index.html)).
+
+### Running them
+
 ```sh
 make bench                  # every key type, 1 000 to 10 000 000 elements
 make bench-type T=u64       # one key type (u8 ... i128, f32, f64, char), 500 to 30 000 000, cold
