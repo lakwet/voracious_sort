@@ -65,6 +65,12 @@ macro_rules! chain32_ab {
                 })
             }
 
+            /// Trial switch (env `AB_LRUNS=1`).
+            fn lruns_on() -> bool {
+                static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *P.get_or_init(|| std::env::var("AB_LRUNS").is_ok_and(|v| v == "1"))
+            }
+
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
 
@@ -114,7 +120,11 @@ macro_rules! chain32_ab {
                     // whole path. The pairs are compared here when `presorted`
                     // did not (it does only when the first key is the larger).
                     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
-                    if !(n >= 2000 && probes.equal() >= 24) {
+                    // Trial (AB_LRUNS=1): nearly all spread pairs ascending
+                    // from 2000 keys (sorted runs: Runs 8 at 5000 lost
+                    // 1.16-1.76 to glidesort on x86): the whole path.
+                    let runs = lruns_on() && n >= 2000 && probes.ascending >= 30;
+                    if !(n >= 2000 && probes.equal() >= 24) && !runs {
                         light(arr, Unsorted { probes: Some(probes), ..known });
                         return;
                     }
