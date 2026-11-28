@@ -28,6 +28,11 @@ const SHORT_MAX: usize = 4096;
 /// From this size 11-bit digits may be used.
 const WIDE_MIN: usize = 8192;
 
+/// Dev only (feature `ab`): the LSD with byte digits only (no 11-bit digits),
+/// for the A/B examples (`lsd8`).
+#[cfg(feature = "ab")]
+pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Up to this size 11-bit digits may be used on 32-bit keys: while keys and
 /// buffer fit in half the L2 (beyond, their 2048 write streams leave the
 /// cache).

@@ -164,7 +164,12 @@ macro_rules! lsd_passes {
             bits: &mut [$uint],
             buffer: &mut Vec<MaybeUninit<$uint>>,
         ) {
-            let wide = match () {
+            // Dev only (feature `ab`): byte digits forced (`FORCE_BYTES`).
+            #[cfg(feature = "ab")]
+            let force_bytes = super::FORCE_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ab"))]
+            let force_bytes = false;
+            let wide = !force_bytes && match () {
                 // Encoded input (leaves of the rollercoaster, whose top
                 // bits are equal): exact count of the passes.
                 () if !ENC => {

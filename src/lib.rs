@@ -142,6 +142,12 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        "lsd8" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            v2::engines::lsd::wu32::lsd(keys);
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsd" => du32::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
@@ -159,6 +165,12 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        "lsd8" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            v2::engines::lsd::wi32::lsd(bits);
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsd" => di32::dlsd(bits),
         "dlsdr" => SCRATCH32.with(|s| di32::dlsd_with(bits, &mut s.borrow_mut())),
         "dlsds" => v2::engines::dlsd::si32::dlsd(bits),
