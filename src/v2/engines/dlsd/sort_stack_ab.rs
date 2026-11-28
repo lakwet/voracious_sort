@@ -132,6 +132,25 @@ macro_rules! dlsd_sort_stack_ab {
             }
         }
 
+        /// `exact2` for large arrays: the keys turned into `key - min` in
+        /// place, sorted by the radix grid's engine (`lsd_plan`: two
+        /// histogram lanes, four keys read before writing) on two balanced
+        /// digits above `low`, turned back into raw bits.
+        fn exact2_big<const RAW: bool>(keys: &mut [$uint], min: $uint, low: u32, b: u32) {
+            for k in keys.iter_mut() {
+                *k = enc::<RAW>(*k).wrapping_sub(min);
+            }
+            let w0 = b / 2;
+            // SAFETY: `$uint` is u32 here (the copy's two instances).
+            let k32 = unsafe {
+                std::slice::from_raw_parts_mut(keys.as_mut_ptr() as *mut u32, keys.len())
+            };
+            crate::v2::engines::lsd::plan_ab::lsd_plan(k32, &[(low, w0), (low + w0, b - w0)]);
+            for k in keys.iter_mut() {
+                *k = w::decode_key(k.wrapping_add(min));
+            }
+        }
+
         /// Trial switch of the copy (env `AB_ROUTE=1`).
         fn route_on() -> bool {
             static R: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -341,7 +360,7 @@ macro_rules! dlsd_sort_stack_ab {
             // Ryzen and the Surface).
             if plan2_on() && n > 8192 && (17..=22).contains(&(top - low_c)) {
                 trace!("plan2_big");
-                exact2::<RAW>(keys, scratch, min, low_c, top - low_c);
+                exact2_big::<RAW>(keys, min, low_c, top - low_c);
                 return;
             }
             let layout = Layout::above(prefix_bits::<RAW>(keys, min, top, pre), top, n, low.min(top - 1));
