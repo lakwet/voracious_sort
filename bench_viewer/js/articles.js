@@ -111,4 +111,8 @@ function renderArticles(main) {
     document.title = articleTitle(cur) + ' · Voracious';
   }
   main.replaceChildren(html('div', { class: 'articles' }, [nav, body]));
+  // Phones: the list is one scrolling row; the article shown kept in view.
+  if (window.matchMedia('(max-width: 700px)').matches) {
+    nav.querySelector('.art-link.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
 }
