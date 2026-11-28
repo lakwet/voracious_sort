@@ -312,16 +312,19 @@ function addRun(text, file, persist = true) {
   return true;
 }
 
-async function cachedFetch(key, url, json) {
+// `ttl` (ms): how long the cached copy is used; none: for the session (the
+// files, whose names carry their date). The list of files expires, so that
+// files published later show up.
+async function cachedFetch(key, url, json, ttl) {
   try {
-    const hit = sessionStorage.getItem(key);
-    if (hit) return json ? JSON.parse(hit) : hit;
+    const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (hit && (!ttl || Date.now() - hit.at < ttl)) return json ? JSON.parse(hit.text) : hit.text;
   } catch (e) {}
   const res = await fetch(url);
   if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
   const text = await res.text();
   try {
-    sessionStorage.setItem(key, text);
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text }));
   } catch (e) {}
   return json ? JSON.parse(text) : text;
 }
@@ -330,7 +333,7 @@ async function cachedFetch(key, url, json) {
 async function loadRepoTree() {
   const { owner, name, branch, dir } = REPO;
   try {
-    const tree = await cachedFetch('vbv-tree', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
+    const tree = await cachedFetch('vbv-tree2', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true, 5 * 60 * 1000);
     repo.files = tree.tree
       .filter((t) => t.type === 'blob' && t.path.startsWith(dir) && t.path.endsWith('.csv'))
       .map((t) => t.path.slice(dir.length));
