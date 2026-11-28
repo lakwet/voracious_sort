@@ -741,6 +741,31 @@ fn all<T>(mut a: Gens<T>, b: Gens<T>) -> Gens<T> {
 
 /// The operating system and its version (Windows: `ver`; Linux: the
 /// distribution and the kernel; macOS: `sw_vers`).
+/// The version of each sort compared: voracious (this crate, and its 1.x code
+/// kept in `src/v1`), the standard library (the compiler's), the rival crates
+/// (read from `Cargo.lock`, built into the bench).
+fn sort_versions() -> String {
+    const LOCK: &str = include_str!("../../../Cargo.lock");
+    let locked = |name: &str| {
+        let at = LOCK.find(&format!("name = \"{}\"\n", name))?;
+        let rest = &LOCK[at..];
+        let v = rest.lines().nth(1)?.strip_prefix("version = \"")?;
+        Some(v.trim_end_matches('"').to_string())
+    };
+    let rustc = command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into());
+    let mut parts = vec![
+        format!("voracious {}", env!("CARGO_PKG_VERSION")),
+        "voracious 1.2.2 (src/v1)".to_string(),
+        format!("std ({})", rustc.split(" (").next().unwrap_or(&rustc)),
+    ];
+    for name in ["blazing-radix", "glidesort", "radsort", "rdst", "turbosort"] {
+        if let Some(v) = locked(name) {
+            parts.push(format!("{} {}", name, v));
+        }
+    }
+    parts.join("; ")
+}
+
 fn os_version() -> String {
     let os = std::env::consts::OS;
     let version = match os {
@@ -1030,6 +1055,7 @@ fn machine(report: &mut Report, cfg: &Config) {
         format!("page,{} B", page_bytes()),
         format!("target features,{}", target_features()),
         format!("rustc,{}", command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into())),
+        format!("sorts,{}", sort_versions()),
         format!(
             "commit,{}",
             command("git", &["describe", "--always", "--dirty"])
