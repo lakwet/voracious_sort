@@ -19,14 +19,16 @@ reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
 
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
-down another. Version 2.1 reworks the 16-bit integers (`u16`, `i16`); the
-other sizes follow, one small release each, listed in
-[RELEASES.md](RELEASES.md).
+down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
+2.1.2 brings a new sort for the 32-bit integers (`u32`, `i32`); the other
+sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
-Benchmark results are published family by family as they are reworked,
-in `resultsbenchs/` (those of the 16-bit integers for 2.1 follow shortly
-after the release; those of 1.x are there). You can run the benchmarks on
-your own machine (see below): they show how long each sort takes there.
+Benchmark results are published family by family as they are reworked, in
+`resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
+`resultsbenchs/benchmark_2_1_2/` (summary below), those of the 32-bit
+integers come with the next release, those of 1.x are there too. You can run
+the benchmarks on your own machine (see below): they show how long each sort
+takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
 > Claude Opus 5.5 (Anthropic's AI model), used as a pair programmer:
@@ -102,9 +104,10 @@ created with a smaller stack may not.
 ## How it works
 
 Each key type has its own chain of decisions (one chain shared by the
-signed and unsigned integers of a size once that size is reworked, as `u16`
-and `i16` in 2.1): very small arrays go to
-sorting networks and merges; already sorted or reversed arrays are found in
+signed and unsigned integers of a size once that size is reworked: `u16`
+and `i16` in 2.1, `u32` and `i32` in 2.1.2): very small arrays go to
+sorting networks and merges (for `u32` / `i32`, comparison networks in SIMD
+registers, AVX2 detected at run time or NEON, up to a few hundred keys); already sorted or reversed arrays are found in
 one scan; then the array is read for its shape (nearly sorted, long sorted
 runs, few distinct values, narrow ranges, heavy duplicates, clusters...) and
 the cheapest method is chosen: a counting sort, an LSD or MSD radix sort, a
@@ -149,8 +152,12 @@ Algorithms and ideas from others:
   sample of 16 spread keys; the float detectors (constant arrays,
   integer-valued floats, power-of-two grids, few distinct values); for
   `u8` / `i8`, each key placed at the start of its cell through a small
-  stack buffer.
-- **turbosort**: sorted, reversed and constant arrays found in one scan.
+  stack buffer; for `u16` / `i16` and `u32` / `i32`, at most four values
+  proposed by a sample, counted by comparisons and verified before any
+  write, and a narrow range counted up to as many values as keys.
+- **turbosort**: sorted, reversed and constant arrays found in one scan;
+  for `u32` / `i32`, small arrays sorted by networks in SIMD registers, then
+  merged.
 - **Chao1** (Anne Chao, 1984): estimating the number of distinct values from
   the values seen once and twice in a sample.
 - **IPS4o** (Axtmann, Witt, Ferizovic & Sanders, 2017): handling heavy
@@ -199,6 +206,44 @@ make test-fuzzy   # random arrays, for a while
 
 ## Benchmarks
 
+### Results of 2.1.2: 16-bit keys
+
+Cells won / tied / lost by voracious 2.1.2 against the best other sort of each
+cell (whichever is fastest there), out of 465 per type and machine (31
+distributions × 15 sizes, 500 to 30 million keys, cold calls). A cell is a tie
+when the gap is within 3 % or under 2 ns per sort.
+
+The other sorts, at the versions measured (newer versions may differ):
+
+| Sort | Version | Types |
+|---|---|---|
+| `slice::sort_unstable` (std) | Rust 1.100.0 | `u16`, `i16` |
+| voracious_radix_sort | 1.2.2 | `u16`, `i16` |
+| blazing-radix | 0.1.0 | `u16`, `i16` |
+| turbosort | 0.2.2 | `u16` |
+| glidesort | 0.1.2 | `i16` |
+| radsort | 0.1.1 | `i16` |
+
+All machines built with rustc 1.100.0 (0ef1bc386 2026-11-09).
+
+| Machine | `u16` generic | `i16` generic | `u16` native | `i16` native |
+|---|---|---|---|---|
+| AMD Ryzen 9 3950X | 392 / 50 / 23 | 362 / 65 / 38 | 386 / 49 / 30 | 357 / 57 / 51 |
+| Intel Core i5-4690K | 338 / 46 / 81 | 327 / 65 / 73 | 331 / 48 / 86 | 333 / 68 / 64 |
+| Intel Core Ultra 9 185H | 335 / 38 / 92 | 323 / 58 / 84 | 308 / 42 / 115 | 307 / 65 / 93 |
+| Snapdragon X Elite X1E80100 | 367 / 49 / 49 | 359 / 42 / 64 | 367 / 57 / 41 | 355 / 51 / 59 |
+| Apple M3 Pro (2.1.1) | 352 / 68 / 45 | 340 / 63 / 62 | - | - |
+
+Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
+`-C target-cpu=native`. The Apple M3 Pro ran the generic build of 2.1.1,
+before the 2.1.2 fixes. The details (by size, by distribution, where it still
+loses) are in
+[Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md),
+and the files in [`resultsbenchs/benchmark_2_1_2/`](resultsbenchs/benchmark_2_1_2/)
+(open them in the [bench viewer](bench_viewer/index.html)).
+
+### Running them
+
 ```sh
 make bench                  # every key type, 1 000 to 10 000 000 elements
 make bench-type T=u64       # one key type (u8 ... i128, f32, f64, char), 500 to 30 000 000, cold
@@ -230,11 +275,13 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
   [The data we sort](articles/generators.md).
-- **The sizes**: 1 000 to 10 000 000 elements (500 to 10 000 000 by type),
-  and from 30 million up to what the memory holds for the large benchmarks
+- **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
+  30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
+  10 000 000 for the records, and from 30 million up to what the memory
+  holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
-- **The sorts**: voracious 2.0, voracious 1.x, the standard library sort
+- **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
   cases the two others do not (chosen on an earlier full benchmark over three
@@ -282,7 +329,7 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   (CPU, caches, memory, OS, compiler, commit), how the report reads, then
   for every type and size a table with one line per distribution and, for
   each sort, the duration of one sort, the time per element and the ratio
-  to voracious 2.0 (above 1: voracious is faster); the title of each table
+  to voracious 2.1.x (above 1: voracious is faster); the title of each table
   gives the array size, the arrays per measurement and the number of
   measurements; summary lines give the geometric mean and median of each
   column and how many distributions voracious wins;
