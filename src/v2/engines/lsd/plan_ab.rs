@@ -40,25 +40,30 @@ fn sort_k<const K: usize>(keys: &mut [u32], digits: &[(u32, u32)]) {
     }
     // K tables of 4096 counters on the stack (at most 96 KiB), only the
     // part each digit uses zeroed.
+    // Two lanes of tables (consecutive keys alternate: repeated digits do
+    // not wait on one counter), summed into the first.
     let mut store = MaybeUninit::<[[u32; BUCKETS]; K]>::uninit();
+    let mut store2 = MaybeUninit::<[[u32; BUCKETS]; K]>::uninit();
     // SAFETY: each table's first `mask + 1` counters are zeroed before use,
     // and only those are read below.
-    let tables = unsafe {
+    let (tables, lane2) = unsafe {
         let p = store.as_mut_ptr() as *mut [u32; BUCKETS];
+        let p2 = store2.as_mut_ptr() as *mut [u32; BUCKETS];
         for t in 0..K {
             std::ptr::write_bytes(p.add(t) as *mut u32, 0, mask[t] as usize + 1);
+            std::ptr::write_bytes(p2.add(t) as *mut u32, 0, mask[t] as usize + 1);
         }
-        &mut *store.as_mut_ptr()
+        (&mut *store.as_mut_ptr(), &mut *store2.as_mut_ptr())
     };
     let mut quads = keys.chunks_exact(4);
     for q in &mut quads {
         for t in 0..K {
             // SAFETY: masked digits index a table of `mask + 1` counters.
             unsafe {
-                let tb = tables.get_unchecked_mut(t);
-                *tb.get_unchecked_mut(((q[0] >> shift[t]) & mask[t]) as usize) += 1;
+                let (ta, tb) = (tables.get_unchecked_mut(t), lane2.get_unchecked_mut(t));
+                *ta.get_unchecked_mut(((q[0] >> shift[t]) & mask[t]) as usize) += 1;
                 *tb.get_unchecked_mut(((q[1] >> shift[t]) & mask[t]) as usize) += 1;
-                *tb.get_unchecked_mut(((q[2] >> shift[t]) & mask[t]) as usize) += 1;
+                *ta.get_unchecked_mut(((q[2] >> shift[t]) & mask[t]) as usize) += 1;
                 *tb.get_unchecked_mut(((q[3] >> shift[t]) & mask[t]) as usize) += 1;
             }
         }
@@ -66,6 +71,11 @@ fn sort_k<const K: usize>(keys: &mut [u32], digits: &[(u32, u32)]) {
     for &k in quads.remainder() {
         for t in 0..K {
             tables[t][((k >> shift[t]) & mask[t]) as usize] += 1;
+        }
+    }
+    for t in 0..K {
+        for d in 0..=mask[t] as usize {
+            tables[t][d] += lane2[t][d];
         }
     }
     let mut buffer: Vec<MaybeUninit<u32>> = Vec::with_capacity(n);
@@ -95,11 +105,44 @@ fn sort_k<const K: usize>(keys: &mut [u32], digits: &[(u32, u32)]) {
             let (src, dst): (*const u32, *mut u32) =
                 if in_keys { (keys.as_ptr(), buf) } else { (buf as *const u32, keys.as_mut_ptr()) };
             let (s, m) = (shift[t], mask[t]);
-            for i in 0..n {
+            let dig = |k: u32| ((k >> s) & m) as usize;
+            // Four keys read before any write; four in one bucket: one
+            // counter update (as the library's scatter).
+            let mut i = 0;
+            while i + 4 <= n {
+                let (a, b, c, d) = (*src.add(i), *src.add(i + 1), *src.add(i + 2), *src.add(i + 3));
+                let (da, db, dc, dd) = (dig(a), dig(b), dig(c), dig(d));
+                if da == db && db == dc && dc == dd {
+                    let h = table.get_unchecked_mut(da);
+                    let p = *h as usize;
+                    *h += 4;
+                    let w = dst.add(p);
+                    w.write(a);
+                    w.add(1).write(b);
+                    w.add(2).write(c);
+                    w.add(3).write(d);
+                } else {
+                    let pa = *table.get_unchecked(da);
+                    *table.get_unchecked_mut(da) += 1;
+                    let pb = *table.get_unchecked(db);
+                    *table.get_unchecked_mut(db) += 1;
+                    let pc = *table.get_unchecked(dc);
+                    *table.get_unchecked_mut(dc) += 1;
+                    let pd = *table.get_unchecked(dd);
+                    *table.get_unchecked_mut(dd) += 1;
+                    dst.add(pa as usize).write(a);
+                    dst.add(pb as usize).write(b);
+                    dst.add(pc as usize).write(c);
+                    dst.add(pd as usize).write(d);
+                }
+                i += 4;
+            }
+            while i < n {
                 let k = *src.add(i);
-                let at = table.get_unchecked_mut(((k >> s) & m) as usize);
+                let at = table.get_unchecked_mut(dig(k));
                 *dst.add(*at as usize) = k;
                 *at += 1;
+                i += 1;
             }
         }
         in_keys = !in_keys;
