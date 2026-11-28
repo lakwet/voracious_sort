@@ -266,7 +266,17 @@ macro_rules! dlsd_sort_stack_ab {
             // balanced digits (the radix grid: 0.65-0.80 of the DLSD at
             // 1k-5k on the three machines).
             let low_c = low.min(top - 1);
-            if plan_on() && n <= 8192 && (17..=22).contains(&(top - low_c)) {
+            // At least two keys per bucket on average (700-1000 keys with
+            // 2048 buckets lost 1.1-1.6x: the prefix sums cost more than the
+            // sort); x86 only (Surface mixed).
+            let wide_digit = (top - low_c).div_ceil(2);
+            let log_n = usize::BITS - 1 - n.leading_zeros();
+            if plan_on()
+                && cfg!(not(target_arch = "aarch64"))
+                && n <= 8192
+                && (17..=22).contains(&(top - low_c))
+                && wide_digit + 1 <= log_n
+            {
                 trace!("plan2");
                 exact2::<RAW>(keys, scratch, min, low_c, top - low_c);
                 return;
