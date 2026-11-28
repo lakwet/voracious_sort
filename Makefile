@@ -201,6 +201,16 @@ abench-oracle: ## cold oracle of the 32-bit engines: the chain, its copy, the LS
 	cargo build -q --release --example ab_u32 --features "bench ab"
 	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  CHECK=1 FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 oracle, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/oracle-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=1000,5000,20000,100000,200000,1000000 SORTS=v2,copy,lsd,dlsds,roller,blz,turbo,glide 	  ./target/release/examples/ab_u32 > bench_work/$(ABENCH_HOST)/oracle-$$t-$(BUILD_KIND).txt || exit 1; done
 
+abench-route: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-route: ## cold A/B of the copy's routing trial (AB_ROUTE 0 then 1, same binary, 3 rounds; u32, i32; NATIVE=1)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for t in u32 i32; do for v in 0 1; do 	  AB_ROUTE=$$v FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 route $$v, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/route-$(CPU_SLUG)-$(BUILD_KIND)-$${t}_$${v}_$$r.csv 	  DOM_SIZES=1000,5000,20000,100000,200000 SORTS=v2,copy ./target/release/examples/ab_u32 > /dev/null || exit 1; done; done; done
+
+gros-intel-route: ## the Core Ultra: abench-route generic (~1 h)
+	@$(MAKE) --no-print-directory abench-route
+	@echo "done: send bench_work/$(ABENCH_HOST)/route-*.csv"
+
 gros-intel-oracle: ## the Core Ultra: abench-oracle generic then native (~1 h 30)
 	@$(MAKE) --no-print-directory abench-oracle
 	@$(MAKE) --no-print-directory abench-oracle NATIVE=1
