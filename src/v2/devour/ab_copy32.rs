@@ -56,6 +56,15 @@ macro_rules! chain32_ab {
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
 
+            /// Trial: composite keys to the LSD from this many keys (env
+            /// `AB_COMP_MIN`, default 65 536 as the library).
+            fn comp_min() -> usize {
+                static M: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+                *M.get_or_init(|| {
+                    std::env::var("AB_COMP_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(65_536)
+                })
+            }
+
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
 
@@ -675,7 +684,7 @@ macro_rules! chain32_ab {
                 {
                     trace!("lsd_trend");
                     $ls::lsd(bits);
-                } else if (65536..DLSD_MAX).contains(&n) && composite_like(bits) {
+                } else if (comp_min()..DLSD_MAX).contains(&n) && composite_like(bits) {
                     trace!("lsd_composite");
                     $ls::lsd(bits);
                 } else if n < DLSD_MAX {
