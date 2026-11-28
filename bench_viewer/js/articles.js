@@ -110,9 +110,12 @@ function renderArticles(main) {
     }
     document.title = articleTitle(cur) + ' · Voracious';
   }
-  main.replaceChildren(html('div', { class: 'articles' }, [nav, body]));
-  // Phones: the list is one scrolling row; the article shown kept in view.
-  if (window.matchMedia('(max-width: 700px)').matches) {
-    nav.querySelector('.art-link.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  // Phones: the list as a select above the article (the side list is hidden).
+  const pick = html('select', { class: 'art-select', 'aria-label': 'Article', onchange: (e) => openArticle(e.target.value) });
+  for (const p of repo.articles) {
+    const o = html('option', { value: p, text: articleTitle(p) });
+    if (p === cur) o.selected = true;
+    pick.append(o);
   }
+  main.replaceChildren(html('div', { class: 'articles' }, [nav, pick, body]));
 }
