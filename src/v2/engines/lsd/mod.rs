@@ -37,6 +37,14 @@ pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic
 /// buffer fit in half the L2 (beyond, their 2048 write streams leave the
 /// cache).
 fn wide_max_32() -> usize {
+    // Dev only (feature `ab`): `AB_WIDE_MAX` replaces the bound.
+    #[cfg(feature = "ab")]
+    {
+        static W: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+        if let Some(w) = *W.get_or_init(|| std::env::var("AB_WIDE_MAX").ok().and_then(|v| v.parse().ok())) {
+            return w;
+        }
+    }
     crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4)
 }
 
