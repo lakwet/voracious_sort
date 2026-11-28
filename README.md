@@ -275,8 +275,10 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
   [The data we sort](articles/generators.md).
-- **The sizes**: 1 000 to 10 000 000 elements (500 to 10 000 000 by type),
-  and from 30 million up to what the memory holds for the large benchmarks
+- **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
+  30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
+  10 000 000 for the records, and from 30 million up to what the memory
+  holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
 - **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
