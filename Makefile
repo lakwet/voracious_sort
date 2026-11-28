@@ -231,6 +231,23 @@ gros-intel-plan: ## the Core Ultra: abench-plan (~40 min)
 	@$(MAKE) --no-print-directory abench-plan
 	@echo "done: send bench_work/$(ABENCH_HOST)/plan-*.csv"
 
+ifeq ($(OS),Windows_NT)
+AB_RADIX = cmd //c "start /wait /b /affinity $(AFFINITY) target\\release\\examples\\ab_radix.exe"
+else
+AB_RADIX = ./target/release/examples/ab_radix
+endif
+abench-grid: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-grid: ## the radix grid: every balanced split of b bits vs the library's LSD and DLSD (pinned on Windows)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_radix --features "bench ab"
+	CHECK=1 FRESH=1 REPS=5 TOTAL=8000000 BITS=8,10,12,14,16,17,18,19,20,21,22,24,26,28,30,32 DOM_SIZES=1000,2000,5000,10000,20000,50000,100000,200000,500000,1000000 CSV=bench_work/$(ABENCH_HOST)/grid-$(CPU_SLUG)-$(BUILD_KIND).csv $(AB_RADIX) > /dev/null
+
+gros-intel-night: ## the Core Ultra, several hours (pinned): oracle, routing trial, radix grid (generic)
+	@$(MAKE) --no-print-directory abench-oracle
+	@$(MAKE) --no-print-directory abench-route
+	@$(MAKE) --no-print-directory abench-grid
+	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv route-*.csv grid-*.csv"
+
 gros-intel-oracle: ## the Core Ultra: abench-oracle generic then native (~1 h 30)
 	@$(MAKE) --no-print-directory abench-oracle
 	@$(MAKE) --no-print-directory abench-oracle NATIVE=1
