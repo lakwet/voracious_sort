@@ -29,6 +29,13 @@ pub(crate) fn merge_u32<const M: u8>(a: &[u32], b: &[u32], dst: &mut [u32]) {
     if a.len() >= 4 && b.len() >= 4 && available() {
         #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         let k = if STREAMS > 1 && a.len() + b.len() >= STREAMS * SPLIT_MIN { STREAMS } else { 1 };
+        // Dev only: the AVX2 trial (`AB_AVXMERGE=1`).
+        #[cfg(all(feature = "ab", target_arch = "x86_64"))]
+        if a.len() >= 8 && b.len() >= 8 && avx_ab::on() {
+            // SAFETY: AVX2 detected in `on`; lengths checked.
+            unsafe { avx_ab::merge_split::<M>(a, b, dst, k) };
+            return;
+        }
         // SAFETY: the vector unit is present (`available`); lengths checked.
         #[cfg(target_arch = "aarch64")]
         unsafe {
@@ -327,6 +334,8 @@ macro_rules! streams {
 #[cfg(target_arch = "aarch64")] mod neon;
 
 #[cfg(target_arch = "x86_64")] mod sse;
+
+#[cfg(all(feature = "ab", target_arch = "x86_64"))] mod avx_ab;
 
 #[cfg(target_arch = "aarch64")] mod neon64;
 
