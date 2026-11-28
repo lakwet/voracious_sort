@@ -458,8 +458,8 @@ function modeFromUrl() {
 
 function render() {
   document.body.classList.toggle('articles-mode', state.mode === 'articles');
-  document.getElementById('mode-name').textContent = state.mode === 'articles' ? 'Articles' : 'Bench viewer';
-  for (const b of document.querySelectorAll('#mode-menu [data-mode]')) b.classList.toggle('on', b.dataset.mode === state.mode);
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === state.mode;
+  applyTheme();
   if (state.mode === 'articles') {
     renderArticles(document.getElementById('main'));
     return;
@@ -1163,7 +1163,23 @@ function machine(main, run) {
 
 // ---------------------------------------------------------------- theme
 
+// The articles have their own theme, dark by default (dark / light).
+function articleTheme() {
+  try {
+    return localStorage.getItem('vbv-art-theme') || 'dark';
+  } catch (e) {
+    return 'dark';
+  }
+}
+
 function applyTheme() {
+  const btn = document.getElementById('theme');
+  if (state.mode === 'articles') {
+    const t = articleTheme();
+    document.body.classList.toggle('art-light', t === 'light');
+    btn.textContent = t === 'light' ? 'Theme: light' : 'Theme: dark';
+    return;
+  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1173,11 +1189,17 @@ function applyTheme() {
   else root.dataset.theme = pref;
   const dark = pref === 'dark' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   root.dataset.resolvedTheme = dark ? 'dark' : 'light';
-  const btn = document.getElementById('theme');
   btn.textContent = { auto: 'Theme: auto', light: 'Theme: light', dark: 'Theme: dark' }[pref];
 }
 
 function cycleTheme() {
+  if (state.mode === 'articles') {
+    try {
+      localStorage.setItem('vbv-art-theme', articleTheme() === 'dark' ? 'light' : 'dark');
+    } catch (e) {}
+    applyTheme();
+    return;
+  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1194,24 +1216,7 @@ function cycleTheme() {
 
 function start() {
   state.mode = modeFromUrl();
-  const modeBtn = document.getElementById('mode');
-  const menu = document.getElementById('mode-menu');
-  modeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    menu.hidden = !menu.hidden;
-    modeBtn.setAttribute('aria-expanded', String(!menu.hidden));
-  });
-  for (const b of menu.querySelectorAll('[data-mode]')) {
-    b.addEventListener('click', () => {
-      menu.hidden = true;
-      modeBtn.setAttribute('aria-expanded', 'false');
-      setMode(b.dataset.mode);
-    });
-  }
-  document.addEventListener('click', () => {
-    menu.hidden = true;
-    modeBtn.setAttribute('aria-expanded', 'false');
-  });
+  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener('change', () => r.checked && setMode(r.value));
   window.addEventListener('popstate', () => {
     state.mode = modeFromUrl();
     render();

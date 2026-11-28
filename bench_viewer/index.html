@@ -10,14 +10,10 @@
 <body>
   <header class="top">
     <div class="brand">
-      <button class="mode-btn" id="mode" aria-haspopup="true" aria-expanded="false">
-        <span class="brand-name">Voracious</span>
-        <span class="mode-name" id="mode-name">Bench viewer</span>
-        <span class="mode-caret" aria-hidden="true">&#9662;</span>
-      </button>
-      <div class="mode-menu" id="mode-menu" hidden>
-        <button data-mode="bench">Bench viewer</button>
-        <button data-mode="articles">Articles</button>
+      <span class="brand-name">Voracious</span>
+      <div class="mode-switch" role="radiogroup" aria-label="View">
+        <label class="mode-opt"><input type="radio" name="mode" value="bench"> Bench viewer</label>
+        <label class="mode-opt"><input type="radio" name="mode" value="articles"> Articles</label>
       </div>
     </div>
     <div class="repo" id="repo"></div>

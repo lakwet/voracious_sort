@@ -118,38 +118,29 @@ code { font-family: var(--mono); font-size: .92em; background: var(--surface-2);
   flex-wrap: wrap;
 }
 
-.brand { position: relative; }
-.mode-btn {
-  display: flex; align-items: baseline; gap: 8px;
-  border: 1px solid var(--border); background: var(--surface-2); color: var(--ink);
-  border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit;
-}
-.mode-btn:hover { border-color: var(--accent); }
+.brand { display: flex; align-items: center; gap: 12px; }
 .brand-name { font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
-.mode-name { color: var(--ink-2); font-size: 13px; }
-.mode-caret { color: var(--ink-3); font-size: 11px; }
-.mode-menu {
-  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 180px;
-  display: flex; flex-direction: column; padding: 4px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+.mode-switch { display: flex; border: 1px solid var(--border); border-radius: 9px; padding: 3px; gap: 3px; background: var(--surface-2); }
+.mode-opt {
+  display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 6px;
+  cursor: pointer; color: var(--ink-2); font-size: 14px; user-select: none;
 }
-.mode-menu[hidden] { display: none; }
-.mode-menu button {
-  text-align: left; border: 0; background: none; color: var(--ink); font: inherit;
-  padding: 7px 10px 7px 28px; border-radius: 6px; cursor: pointer; position: relative;
-}
-.mode-menu button:hover { background: var(--surface-2); }
-.mode-menu button.on::before { content: '\2713'; position: absolute; left: 9px; color: var(--accent); }
+.mode-opt input { accent-color: var(--accent); margin: 0; cursor: pointer; }
+.mode-opt:hover { color: var(--ink); }
+.mode-opt:has(input:checked) { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .15); }
 
-/* ------------------------------------------------ articles (always dark) */
+/* ------------------------------------------------ articles (dark by default, light on demand) */
 
-body.articles-mode #repo, body.articles-mode #runs, body.articles-mode .actions,
+body.articles-mode #repo, body.articles-mode #runs, body.articles-mode #open,
 body.articles-mode #tabs, body.articles-mode #filters { display: none; }
 body.articles-mode, body.articles-mode .top {
   --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --border: #2f2f2c;
   --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86; --accent: #3987e5;
   background: var(--bg); color: var(--ink);
+}
+body.articles-mode.art-light, body.articles-mode.art-light .top {
+  --bg: #f5f4f1; --surface: #fcfcfb; --surface-2: #f0efec; --border: #e2e0da;
+  --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #7a7974; --accent: #2a78d6;
 }
 .articles { display: flex; gap: 32px; max-width: 1240px; margin: 0 auto; padding: 24px; align-items: flex-start; }
 .art-nav {

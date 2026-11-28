@@ -11,7 +11,8 @@ newest first; the newest one opens by default. Your own files can still be
 opened or dropped on the page: they appear as chips next to the select, and
 the Machines view compares every file loaded.
 
-The button at the top left switches to the **articles**: a dark page with
+The radio buttons at the top left switch to the **articles**: a page (dark by
+default, light with the Theme button) with
 every article of `articles/` (branch `master`) on the left and the one chosen
 on the right, rendered by a small Markdown formatter of our own
 (`js/markdown.js`: headings, paragraphs, emphasis, code, links, images, lists,
