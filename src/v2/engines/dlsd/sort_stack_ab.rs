@@ -38,6 +38,38 @@ macro_rules! dlsd_sort_stack_ab {
             }
         }
 
+        /// Trial switch of the copy (env `AB_COMP=1`).
+        fn comp_on() -> bool {
+            static C: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *C.get_or_init(|| std::env::var("AB_COMP").is_ok_and(|v| v == "1"))
+        }
+
+        /// Composite keys on a sorted sample of encoded keys (the chain's
+        /// `composite_like` on any sample length): 8 to 64 distinct high
+        /// halves spanning at least 16 times their count, at least 4 groups
+        /// of two keys or more, uniform low halves in 3 groups of 4.
+        fn composite_sample(k: &[$uint]) -> bool {
+            let half = <$uint>::BITS / 2;
+            let low_mask = ((1 as $uint) << half) - 1;
+            let s = k.len();
+            let (mut distinct, mut groups, mut wide) = (1usize, 0usize, 0usize);
+            let mut start = 0;
+            for i in 1..=s {
+                if i == s || k[i] >> half != k[start] >> half {
+                    if i - start >= 2 {
+                        groups += 1;
+                        wide += ((k[i - 1] & low_mask) - (k[start] & low_mask) >= (1 as $uint) << (half - 2)) as usize;
+                    }
+                    if i < s {
+                        distinct += 1;
+                        start = i;
+                    }
+                }
+            }
+            let span = ((k[s - 1] >> half) - (k[0] >> half)) as usize;
+            (8..=64).contains(&distinct) && span >= 16 * distinct && groups >= 4 && wide * 4 >= groups * 3
+        }
+
         /// Trial switch of the copy (env `AB_PLAN=1`).
         fn plan_on() -> bool {
             static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -114,7 +146,7 @@ macro_rules! dlsd_sort_stack_ab {
             // max pass (Clusters paid that pass and the sample for nothing);
             // the sample is then handed to the DLSD.
             let n = bits.len();
-            if (cfg!(not(target_arch = "aarch64")) || route_on()) && n > small_limit() {
+            if (cfg!(not(target_arch = "aarch64")) || route_on() || comp_on()) && n > small_limit() {
                 let mut sst = [0 as $uint; STACK_SAMPLE];
                 let mut sheap: Vec<$uint> = Vec::new();
                 let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -122,6 +154,15 @@ macro_rules! dlsd_sort_stack_ab {
                     *slot = w::encode_key(bits[spread_position(i, n)]);
                 }
                 sample.sort_unstable();
+                // Trial (AB_COMP=1): composite keys from 16 384 keys, seen on
+                // this sample (free: it is taken anyway), to the LSD (the
+                // chain's own test, on 256 keys, starts at 65 536: below,
+                // its cost outweighed its gain).
+                if comp_on() && n >= 16_384 && composite_sample(sample) {
+                    trace!("lsd_composite_s");
+                    w::lsd(bits);
+                    return;
+                }
                 let (smin, smax) = (sample[0], sample[sample.len() - 1]);
                 if smax > smin {
                     let top = <$uint>::BITS - (smax - smin).leading_zeros();
