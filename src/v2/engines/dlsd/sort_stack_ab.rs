@@ -38,6 +38,12 @@ macro_rules! dlsd_sort_stack_ab {
             }
         }
 
+        /// Trial switch of the copy (env `AB_ROUTE=1`).
+        fn route_on() -> bool {
+            static R: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *R.get_or_init(|| std::env::var("AB_ROUTE").is_ok_and(|v| v == "1"))
+        }
+
         /// Sorts raw bits.
         pub(crate) fn dlsd(bits: &mut [$uint]) {
             if bits.len() > u32::MAX as usize {
@@ -52,7 +58,7 @@ macro_rules! dlsd_sort_stack_ab {
             // max pass (Clusters paid that pass and the sample for nothing);
             // the sample is then handed to the DLSD.
             let n = bits.len();
-            if cfg!(not(target_arch = "aarch64")) && n > small_limit() {
+            if (cfg!(not(target_arch = "aarch64")) || route_on()) && n > small_limit() {
                 let mut sst = [0 as $uint; STACK_SAMPLE];
                 let mut sheap: Vec<$uint> = Vec::new();
                 let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -70,10 +76,31 @@ macro_rules! dlsd_sort_stack_ab {
                         *r = k - smin;
                     }
                     let l = Layout::new(prefix_from_sample(rel, n, top), top, n);
-                    if l.exact && l.digits >= 3 && top + 4 >= <$uint>::BITS {
+                    if cfg!(not(target_arch = "aarch64"))
+                        && l.exact
+                        && l.digits >= 3
+                        && top + 4 >= <$uint>::BITS
+                    {
                         trace!("dlsd_to_lsd");
                         w::lsd(bits);
                         return;
+                    }
+                    // Trial (AB_ROUTE=1): the LSD when its passes, foreseen
+                    // on the sample (digits that vary, bytes or 11 bits as
+                    // it would choose), are no more than the DLSD's digits,
+                    // plus one for its finish when the prefix is inexact.
+                    if route_on() {
+                        let diff = sample.iter().fold(0 as $uint, |a, &k| a | (k ^ sample[0]));
+                        let passes = |step: u32| {
+                            let mask = <$uint>::MAX >> (<$uint>::BITS - step);
+                            (0..<$uint>::BITS).step_by(step as usize).filter(|&s| (diff >> s) & mask != 0).count()
+                        };
+                        let lsd = if diff.count_ones() >= 20 { passes(11).min(passes(8)) } else { passes(8) };
+                        if lsd <= l.digits + (!l.exact) as usize {
+                            trace!("route_lsd");
+                            w::lsd(bits);
+                            return;
+                        }
                     }
                 }
                 dlsd_rec::<true>(bits, &mut scratch, Some(sample), None);
