@@ -123,7 +123,13 @@ macro_rules! chain32_ab {
                     // Trial (AB_LRUNS=1): nearly all spread pairs ascending
                     // from 2000 keys (sorted runs: Runs 8 at 5000 lost
                     // 1.16-1.76 to glidesort on x86): the whole path.
-                    let runs = lruns_on() && n >= 2000 && probes.ascending >= 30;
+                    // Kept on x86 from 4096 keys (Runs 8 5k-8k 0.63-0.78 on the
+                    // Ryzen and the Haswell; 2000 keys 1.19-1.33 on the Ryzen;
+                    // ARM: 2000-3000 keys 1.3-2x).
+                    let runs = lruns_on()
+                        && cfg!(not(target_arch = "aarch64"))
+                        && n >= 4096
+                        && probes.ascending >= 30;
                     if !(n >= 2000 && probes.equal() >= 24) && !runs {
                         light(arr, Unsorted { probes: Some(probes), ..known });
                         return;
