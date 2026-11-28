@@ -27,7 +27,7 @@ async function fetchArticle(path) {
   ART.loading.add(path);
   const { owner, name, branch } = REPO;
   try {
-    const text = await cachedFetch('vbv-art:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
+    const text = await cachedFetch('vbv-art:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false, 5 * 60 * 1000);
     ART.texts[path] = text;
     const h = /^#\s+(.+)$/m.exec(text);
     if (h) ART.titles[path] = h[1].trim();
