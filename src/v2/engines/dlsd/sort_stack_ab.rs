@@ -397,7 +397,10 @@ macro_rules! dlsd_sort_stack_ab {
             // the same exact LSD in two balanced digits, every architecture
             // (the radix grid: 0.80-0.95 of the best engine at 10k-1M on the
             // Ryzen and the Surface).
-            if plan2_on() && n > 8192 && (17..=22).contains(&(top - low_c)) {
+            // Dense keys (at most log2(n) + 1 varying bits: Int 0..n,
+            // EightDup) stay: the DLSD sorts them in one wide pass (two
+            // digits lost 1.75-1.8x at 200k on the Surface).
+            if plan2_on() && n > 8192 && (17..=22).contains(&(top - low_c)) && top - low_c > log_n + 1 {
                 trace!("plan2_big");
                 exact2_big::<RAW>(keys, min, low_c, top - low_c);
                 return;
