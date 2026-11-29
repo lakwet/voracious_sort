@@ -23,7 +23,7 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
+    ab_i32_copy, ab_i32_engine, ab_set_dv, ab_i32_lsd, ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
@@ -189,6 +189,12 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
         d if d.starts_with("dv") => T::engine(name, w),
+        d if d.starts_with("lsdv") => T::engine(name, w),
+        d if d.starts_with("cdv") => {
+            ab_set_dv(d[3..].parse().unwrap_or(0));
+            T::copy(w);
+            ab_set_dv(0);
+        },
         _ => T::v2(w),
     }
 }

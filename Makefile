@@ -288,6 +288,13 @@ gros-intel: ## the Core Ultra's night (~7 h): bench-16 (u16, i16, generic then n
 	@$(MAKE) --no-print-directory abench-32 NATIVE=1
 	@echo "done: send resultsbenchs/$(CPU_SLUG)/bench-*.csv and .txt, bench_work/$(ABENCH_HOST)/abench-*.csv"
 
+bench-night32: ## u32, i32, char, bool: 4 bench-type runs, generic build (one file each; ~4-6 h)
+	@$(MAKE) --no-print-directory bench-type T=u32 NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=i32 NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=char NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=bool NATIVE=0
+	@echo "done: send resultsbenchs/$(CPU_SLUG)/bench-*-u32-*, -i32-*, -char-*, -bool-* (.csv and .txt)"
+
 bench-records: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 bench-records: export BENCH_NAME = bench-records$(if $(T),-$(T))
 bench-records: export BENCH_PARTS = records

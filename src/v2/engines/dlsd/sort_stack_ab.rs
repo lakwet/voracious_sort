@@ -10,29 +10,19 @@
 //! - `DV`: the oracle of DLSD variants (1 blazing's windows, 2 the same on
 //!   packed bits, 6 the packed prefix).
 
-macro_rules! ab_switch {
-    ($name:ident, $env:literal) => {
-        /// Trial switch (env, read once).
-        fn $name() -> bool {
-            static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            *S.get_or_init(|| std::env::var($env).is_ok_and(|v| v == "1"))
-        }
-    };
-}
-
 macro_rules! dlsd_sort_stack_ab {
     ($uint:ty, $alias_min:path) => {
         dlsd_stack_parts!($uint, $alias_min, true);
         dlsd_windows!($uint);
 
-        ab_switch!(comp_on, "AB_COMP");
-        ab_switch!(gap_on, "AB_GAP");
-        ab_switch!(gap2_on, "AB_GAP2");
-        ab_switch!(plan_on, "AB_PLAN");
-        ab_switch!(plan2_switch, "AB_PLAN2");
-        ab_switch!(pack_on, "AB_PACK");
-        ab_switch!(packd_on, "AB_PACKD");
-        ab_switch!(route_switch, "AB_ROUTE");
+        trial!(comp_on, "AB_COMP", true);
+        trial!(gap_on, "AB_GAP", true);
+        trial!(gap2_on, "AB_GAP2", true);
+        trial!(plan_on, "AB_PLAN", cfg!(not(target_arch = "aarch64")));
+        trial!(plan2_switch, "AB_PLAN2", true);
+        trial!(pack_on, "AB_PACK", true);
+        trial!(packd_on, "AB_PACKD", false);
+        trial!(route_switch, "AB_ROUTE", false);
 
         /// `AB_PLAN2`, off in the old-CPU profile (mixed on the Haswell).
         fn plan2_on() -> bool { plan2_switch() && !crate::v2::engines::lsd::ab_old_on() }
@@ -47,7 +37,10 @@ macro_rules! dlsd_sort_stack_ab {
         pub(crate) static DV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
         #[inline(always)]
-        fn dv() -> u8 { DV.load(std::sync::atomic::Ordering::Relaxed) }
+        fn dv() -> u8 {
+            // The packaged library runs the plain DLSD (variant 0).
+            if cfg!(feature = "ab") { DV.load(std::sync::atomic::Ordering::Relaxed) } else { 0 }
+        }
 
         /// Sorts raw bits.
         pub(crate) fn dlsd(bits: &mut [$uint]) {
@@ -56,7 +49,11 @@ macro_rules! dlsd_sort_stack_ab {
                 return;
             }
             let n = bits.len();
-            let sampled = cfg!(not(target_arch = "aarch64")) || route_on(n) || comp_on() || gap_on();
+            // ARM: the sample of AB_GAP / AB_COMP only from 4096 keys (their
+            // gains start at 5k and 16k; below, the sample cost 3-5 % of the
+            // DLSD at 500-1k on the Surface): trial AB_ARMS.
+            let trials = (comp_on() || gap_on()) && !(arms_on() && n < 4096);
+            let sampled = cfg!(not(target_arch = "aarch64")) || route_on(n) || trials;
             if !sampled || n <= small_limit() {
                 with_scratch(bits);
                 return;
@@ -263,7 +260,275 @@ macro_rules! dlsd_sort_stack_ab {
                 w::lsd(keys);
                 return;
             }
-            sort_prefix::<RAW>(keys, scratch, min, &layout);
+            match dv() {
+                7 => sort_prefix_counts::<RAW>(keys, scratch, min, &layout, 1),
+                8 => sort_prefix_counts::<RAW>(keys, scratch, min, &layout, 4),
+                9 => sort_prefix_counts::<RAW>(keys, scratch, min, &layout, 16),
+                d @ 10..=12 => sort_prefix_buckets::<RAW>(keys, scratch, min, &layout, d - 10),
+                d @ 13..=15 => sort_prefix_or_lsd::<RAW>(keys, scratch, min, &layout, d - 12),
+                d @ 16..=19 if RAW => sort_prefix_shapes(keys, scratch, min, &layout, d - 16),
+                _ => sort_prefix::<RAW>(keys, scratch, min, &layout),
+            }
+        }
+
+        /// The user's idea (`DV` 7-9): the steps unchanged up to the
+        /// histograms; then, when the top digit's buckets hold at most `cap`
+        /// keys, its pass alone (exact when at most one key per bucket, else
+        /// the insertion finish) instead of every prefix pass.
+        fn sort_prefix_counts<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            layout: &Layout,
+            cap: u32,
+        ) {
+            let (prep, dig) = (layout.prep(min), layout.dig());
+            let (r, digits) = (layout.buckets, layout.digits);
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let top = digits - 1;
+            let most = tables[top * r..(top + 1) * r].iter().copied().max().unwrap_or(0);
+            if digits == 1 || most > cap {
+                passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
+                return;
+            }
+            trace!("top_only");
+            let (shift, mask) = (layout.base + top as u32 * layout.width, layout.mask);
+            let full = move |_: usize, k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let pass = move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let exact = most <= 1;
+            let top_table = &mut tables[top * r..(top + 1) * r];
+            scatter_passes_by::<RAW, _>(keys, scratch, top_table, full, pass, r, 1, exact);
+            if !exact && !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> shift);
+            }
+        }
+
+        /// The user's idea, bucket by bucket (`DV` 10-12): the steps unchanged
+        /// up to the histograms; then, when the top digit's counts say so, its
+        /// pass alone and each of its buckets finished from its real count
+        /// (one key: done; up to 16: insertion; more: the DLSD again on the
+        /// bucket, with its own min and max). `rule` 0: always; 1: less than a
+        /// quarter of the top buckets occupied; 2: one bucket holds 16 times
+        /// the mean or more (the sample misjudged the spread).
+        fn sort_prefix_buckets<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            layout: &Layout,
+            rule: u8,
+        ) {
+            let n = keys.len();
+            let (prep, dig) = (layout.prep(min), layout.dig());
+            let (r, digits) = (layout.buckets, layout.digits);
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let top = digits - 1;
+            let counts = &tables[top * r..(top + 1) * r];
+            let go = digits > 1
+                && match rule {
+                    0 => true,
+                    1 => counts.iter().filter(|&&c| c != 0).count() * 4 < r,
+                    _ => counts.iter().copied().max().unwrap_or(0) as usize * r >= 16 * n,
+                };
+            if !go {
+                passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
+                return;
+            }
+            trace!("top_buckets");
+            let (shift, mask) = (layout.base + top as u32 * layout.width, layout.mask);
+            let full = move |_: usize, k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let pass = move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let top_table = &mut tables[top * r..(top + 1) * r];
+            scatter_passes_by::<RAW, _>(keys, scratch, top_table, full, pass, r, 1, false);
+            finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> shift);
+        }
+
+        /// The user's idea, early exit (`DV` 13-15): the steps unchanged up to
+        /// the histograms; when the top digit's counts contradict the sample
+        /// (`rule` 1: less than a quarter of its buckets occupied; 2: one
+        /// bucket holds 16 times the mean or more; 3: either), the LSD on the
+        /// whole key instead of the prefix passes.
+        fn sort_prefix_or_lsd<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            layout: &Layout,
+            rule: u8,
+        ) {
+            let n = keys.len();
+            let (prep, dig) = (layout.prep(min), layout.dig());
+            let (r, digits) = (layout.buckets, layout.digits);
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let top = digits - 1;
+            let counts = &tables[top * r..(top + 1) * r];
+            let sparse = || counts.iter().filter(|&&c| c != 0).count() * 4 < r;
+            let heavy = || counts.iter().copied().max().unwrap_or(0) as usize * r >= 16 * n;
+            let off = match rule {
+                1 => sparse(),
+                2 => heavy(),
+                _ => sparse() || heavy(),
+            };
+            if !off {
+                passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
+                return;
+            }
+            trace!("counts_to_lsd");
+            if !RAW {
+                decode_all(keys);
+            }
+            w::lsd(keys);
+        }
+
+        /// The user's idea, the counts as a last detector (`DV` 16-19, raw
+        /// keys): the steps unchanged up to the histograms; then the shape of
+        /// the values they show, before any pass: `shape` 0 few values (the
+        /// product of the occupied buckets of the digits at most 64): the hash
+        /// count of `few`; 1 one dominant value (a top bucket with half the
+        /// keys): its keys taken out in one pass, the others sorted; 2 packs
+        /// (empty top buckets over at least a quarter of the range in one
+        /// run): cut in the middle of that run, each side sorted alone; 3 all
+        /// three, in this order.
+        fn sort_prefix_shapes(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            layout: &Layout,
+            shape: u8,
+        ) {
+            let (prep, dig) = (layout.prep(min), layout.dig());
+            let (r, digits) = (layout.buckets, layout.digits);
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<true>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let top = digits - 1;
+            let shift = layout.base + top as u32 * layout.width;
+            if (shape == 0 || shape == 3) && few_from_counts(keys, tables, r, digits) {
+                trace!("counts_few");
+                return;
+            }
+            let counts = &tables[top * r..(top + 1) * r];
+            if (shape == 1 || shape == 3) && dominant_from_counts(keys, counts, min, shift) {
+                trace!("counts_dominant");
+                return;
+            }
+            if (shape == 2 || shape == 3) && packs_from_counts(keys, scratch, counts, min, shift) {
+                trace!("counts_packs");
+                return;
+            }
+            passes_and_finish::<true>(keys, scratch, tables, min, layout);
+        }
+
+        /// Few values: the product of the occupied buckets of the digits (an
+        /// upper bound of the distinct prefixes) at most 64, then the hash
+        /// count of `few` on the encoded keys (it gives up beyond `FEW_MAX`
+        /// values with nothing written).
+        fn few_from_counts(keys: &mut [$uint], tables: &[u32], r: usize, digits: usize) -> bool {
+            let mut bound = 1usize;
+            for t in 0..digits {
+                bound *= tables[t * r..(t + 1) * r].iter().filter(|&&c| c != 0).count();
+                if bound > 64 {
+                    return false;
+                }
+            }
+            keys.iter_mut().for_each(|k| *k = w::encode_key(*k));
+            let done = crate::v2::devour::chain32::cu32::detectors::few_count::<
+                { crate::v2::special::FEW_TABLE },
+            >(keys);
+            decode_all(keys);
+            done
+        }
+
+        /// One dominant value: a top bucket holds half of the keys; the
+        /// candidate is the majority of the first 16 keys of that bucket; its
+        /// keys are taken out in one pass (`heavy_sorted_by`), the others
+        /// sorted by the DLSD.
+        fn dominant_from_counts(keys: &mut [$uint], counts: &[u32], min: $uint, shift: u32) -> bool {
+            let n = keys.len();
+            let Some(b) = counts.iter().position(|&c| c as usize * 2 >= n) else {
+                return false;
+            };
+            let enc = |k: $uint| w::encode_key(k);
+            let in_b = |k: $uint| (enc(k).wrapping_sub(min) >> shift) as usize == b;
+            let (mut v, mut votes) = (0 as $uint, 0usize);
+            let mut firsts = [0 as $uint; 16];
+            let mut m = 0;
+            for &k in keys.iter().filter(|&&k| in_b(k)).take(16) {
+                let e = enc(k);
+                firsts[m] = e;
+                m += 1;
+                if votes == 0 {
+                    v = e;
+                    votes = 1;
+                } else if e == v {
+                    votes += 1;
+                } else {
+                    votes -= 1;
+                }
+            }
+            // A dominant value, not a bucket of many values: 12 of its first
+            // 16 keys equal to the candidate.
+            if firsts[..m].iter().filter(|&&e| e == v).count() < 12 {
+                return false;
+            }
+            keys.iter_mut().for_each(|k| *k = enc(*k));
+            let sample = [v; crate::v2::special::SAMPLE];
+            // The others by the plain DLSD (no second extraction).
+            let sort = |rest: &mut [$uint]| {
+                decode_all(rest);
+                let dv = DV.swap(0, std::sync::atomic::Ordering::Relaxed);
+                dlsd(rest);
+                DV.store(dv, std::sync::atomic::Ordering::Relaxed);
+                rest.iter_mut().for_each(|k| *k = enc(*k));
+            };
+            let done = crate::v2::special::heavy::heavy_sorted_by(
+                keys,
+                &sample,
+                0,
+                &sort,
+                |a, b| a == b,
+                |a, b| a < b,
+            );
+            decode_all(keys);
+            done
+        }
+
+        /// Packs: the widest run of empty top buckets covers at least a
+        /// quarter of them; cut in its middle (branch-free partition), each
+        /// side sorted alone on its own range.
+        fn packs_from_counts(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            counts: &[u32],
+            min: $uint,
+            shift: u32,
+        ) -> bool {
+            let r = counts.len();
+            let (mut best, mut at, mut run) = (0usize, 0usize, 0usize);
+            for (b, &c) in counts.iter().enumerate() {
+                if c == 0 {
+                    run += 1;
+                    if run > best {
+                        best = run;
+                        at = b + 1 - run;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if best * 4 < r || at == 0 || at + best == r {
+                return false;
+            }
+            let cut = min + (((at + best / 2) as $uint) << shift);
+            let j = partition_at(keys, cut);
+            let (lo, hi) = keys.split_at_mut(j);
+            dlsd_rec::<true>(lo, scratch, None, None);
+            dlsd_rec::<true>(hi, scratch, None, None);
+            true
         }
 
         /// The trials of `dlsd_rec`, in order; `true` when one sorted the keys.
@@ -291,6 +556,14 @@ macro_rules! dlsd_sort_stack_ab {
             if !pack_on() || n > 1 << 20 || var == 0 || dense {
                 return false;
             }
+            // Trial (AB_PACKFAST=1): varying bits in one contiguous run (most
+            // keys) cannot save a digit: out before `saves_vs_span`, which
+            // builds its digits in a `Vec` (a heap allocation per call: 2-4 %
+            // of the DLSD at 1k-2k keys on the Surface).
+            let run = var >> var.trailing_zeros();
+            if packfast_on() && run & run.wrapping_add(1) == 0 {
+                return false;
+            }
             let Some(passes) = crate::v2::engines::lsd::pack_ab::p32::saves_vs_span(var as u32, n) else {
                 return false;
             };
@@ -303,6 +576,9 @@ macro_rules! dlsd_sort_stack_ab {
             packed::<RAW>(keys, var);
             true
         }
+
+        trial!(packfast_on, "AB_PACKFAST", true);
+        trial!(arms_on, "AB_ARMS", true);
 
         /// Trial (AB_PACK=1) where the chain takes the LSD (beyond the DLSD's
         /// sizes): the packed LSD when it makes fewer passes, up to 2^20
@@ -612,6 +888,7 @@ macro_rules! dlsd_windows {
 /// Dev only: the 64-bit DLSD with the user's packed prefix (`DV` 6 of the
 /// u32 copy): when the varying bits form two pieces or more, the prefix and
 /// its digits on them only; else the library's steps.
+#[cfg(feature = "ab")]
 macro_rules! dlsd_sort_packed {
     ($uint:ty, $alias_min:path) => {
         dlsd_stack_parts!($uint, $alias_min, false);

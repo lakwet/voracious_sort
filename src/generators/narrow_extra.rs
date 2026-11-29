@@ -368,6 +368,24 @@ pub mod extra_char {
             .collect()
     }
 
+    // DNA sequence: 4 letters
+    pub fn dna(size: usize) -> Vec<char> {
+        let alphabet: Vec<char> = "ACGT".chars().collect();
+        text_from(&alphabet, size)
+    }
+
+    // Yes / no answers: 2 letters, 70 % of Y
+    pub fn yes_no(size: usize) -> Vec<char> {
+        let alphabet: Vec<char> = "YYYYYYYNNN".chars().collect();
+        text_from(&alphabet, size)
+    }
+
+    // Hexadecimal digests: 16 characters
+    pub fn hex(size: usize) -> Vec<char> {
+        let alphabet: Vec<char> = "0123456789abcdef".chars().collect();
+        text_from(&alphabet, size)
+    }
+
     // Any code point, uniform (surrogates excluded)
     pub fn all_planes(size: usize) -> Vec<char> {
         (0..size)
@@ -396,6 +414,9 @@ pub mod extra_char {
             (&sorted_text, "-- Sorted text:"),
             (&ascii_late_emoji, "-- Late emoji :"),
             (&bmp, "-- BMP        :"),
+            (&dna, "-- DNA ACGT   :"),
+            (&yes_no, "-- Yes / No   :"),
+            (&hex, "-- Hex digest :"),
         ]
     }
 }

@@ -67,3 +67,7 @@ required-features = ["bench", "ab"]
 [[example]]
 name = "ab_u32"
 required-features = ["bench", "ab"]
+
+[[example]]
+name = "ab_radix"
+required-features = ["bench", "ab"]

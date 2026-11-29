@@ -3,4 +3,5 @@
 
 #[macro_use]
 pub(crate) mod trace;
+#[macro_use]
 pub(crate) mod ab;

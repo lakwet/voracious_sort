@@ -84,13 +84,24 @@ macro_rules! dlsd_stack_parts {
             /// paid for (smaller groups left to the finish).
             fn new(prefix: u32, top: u32, n: usize) -> Self {
                 let log_n = usize::BITS - n.leading_zeros();
-                let widest = MAX_DIGIT_BITS.min(log_n.saturating_sub(4).max(8));
+                // Digit width cap: log2(n) - 4 (at least 8). Dev only (feature
+                // `ab`, `AB_W=1`): log2(n) - 3, wider digits below 4096 keys.
+                #[allow(unused_mut)]
+                let mut slack = 4;
+                #[cfg(feature = "ab")]
+                {
+                    static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                    if *W.get_or_init(|| std::env::var("AB_W").is_ok_and(|v| v == "1")) {
+                        slack = 3;
+                    }
+                }
+                let widest = MAX_DIGIT_BITS.min(log_n.saturating_sub(slack).max(8));
                 let mut bits = prefix;
                 if <$uint>::BITS == 128 {
                     bits = (bits.div_ceil(widest) * widest).min(top);
                 }
                 let passes = bits.div_ceil(MAX_DIGIT_BITS);
-                let width = bits.div_ceil(passes).min(log_n.saturating_sub(4).max(8)).max(1);
+                let width = bits.div_ceil(passes).min(log_n.saturating_sub(slack).max(8)).max(1);
                 let digits = bits.div_ceil(width) as usize;
                 let base = top.saturating_sub(digits as u32 * width);
                 let buckets = 1usize << width;
@@ -168,6 +179,20 @@ macro_rules! dlsd_stack_parts {
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
+        }
+
+        /// The scatter passes of the prefix `layout` (its histograms counted in
+        /// `tables`), then the finish when it is inexact.
+        #[inline(always)]
+        fn passes_and_finish<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            tables: &mut [u32],
+            min: $uint,
+            layout: &Layout,
+        ) {
+            let (r, digits) = (layout.buckets, layout.digits);
             let full = layout.full(min);
             let (base, width, mask) = (layout.base, layout.width, layout.mask);
             let pass = move |t: usize| {
@@ -539,6 +564,7 @@ macro_rules! dlsd_stack_parts {
     };
 }
 
+#[cfg(feature = "ab")]
 macro_rules! dlsd_sort_stack {
     ($uint:ty, $alias_min:path) => {
         dlsd_stack_parts!($uint, $alias_min, true);

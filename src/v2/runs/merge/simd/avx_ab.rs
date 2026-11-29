@@ -1,4 +1,4 @@
-//! Dev only (feature `ab`, env `AB_AVXMERGE=1`): the 32-bit block merge
+//! Trial `AB_AVXMERGE` (packaged on x86; env with the feature `ab`): the 32-bit block merge
 //! streams on AVX2, eight keys per step instead of four (half the dependent
 //! steps). A copy of the stream code of `mod.rs` with the block width `W`.
 
@@ -8,13 +8,15 @@ type E = u32;
 type V = __m256i;
 const W: usize = 8;
 
-/// Trial switch (env `AB_AVXMERGE=1`), and AVX2 present.
+#[cfg(feature = "ab")]
+#[allow(dead_code)]
+const PACKAGED: bool = false;
+trial!(switch, "AB_AVXMERGE", true);
+
+/// Trial `AB_AVXMERGE` (packaged on x86), and AVX2 present.
 pub(super) fn on() -> bool {
     static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *P.get_or_init(|| {
-        std::env::var("AB_AVXMERGE").is_ok_and(|v| v == "1")
-            && std::arch::is_x86_feature_detected!("avx2")
-    })
+    *P.get_or_init(|| switch() && std::arch::is_x86_feature_detected!("avx2"))
 }
 
 /// `Lane::key` on eight lanes.

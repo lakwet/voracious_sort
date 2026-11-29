@@ -386,4 +386,5 @@ macro_rules! packed_lsd {
 }
 
 packed_lsd!(p32, u32, wu32);
+#[cfg(feature = "ab")]
 packed_lsd!(p64, u64, wu64);

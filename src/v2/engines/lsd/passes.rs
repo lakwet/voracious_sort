@@ -28,6 +28,20 @@ macro_rules! lsd_passes {
                 }
             }
             let passes = &pass_store[..np];
+            // Dev only (feature `ab`, `LV`): the user's histogram idea.
+            #[cfg(feature = "ab")]
+            if np >= 2 && top_only_ab::<C, R, ENC, D>(bits, passes[np - 1], tables, buffer) {
+                return;
+            }
+            // Dev only (feature `ab`, `BIG_ARM`): give up on packs (see mod.rs).
+            #[cfg(feature = "ab")]
+            if np >= 3 && ENC && super::BIG_ARM.load(std::sync::atomic::Ordering::Relaxed) {
+                let top = &tables[passes[np - 1].1];
+                if top.iter().filter(|c| c.get() != 0).count() <= 4 {
+                    super::BIG_DECLINED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+            }
             if passes.is_empty() {
                 if !ENC {
                     bits.iter_mut().for_each(|b| *b = decode(*b));
@@ -145,6 +159,66 @@ macro_rules! lsd_passes {
                 let sorted = unsafe { std::slice::from_raw_parts(buffer_ptr, size) };
                 bits.copy_from_slice(sorted);
             }
+        }
+
+        /// Dev only (feature `ab`): `LV` 1-3, when the top varying digit
+        /// `top` has at most 1 / 2 / 4 keys per bucket, its pass alone, then
+        /// an insertion sort unless exact; `false`: nothing done.
+        #[cfg(feature = "ab")]
+        fn top_only_ab<C: Counter, const R: usize, const ENC: bool, D: Digit<$uint>>(
+            bits: &mut [$uint],
+            (d, t): (D, usize),
+            tables: &mut [[C; R]],
+            buffer: &mut Vec<MaybeUninit<$uint>>,
+        ) -> bool {
+            let cap = match super::LV.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => return false,
+                1 => 1,
+                2 => 2,
+                _ => 4,
+            };
+            let size = bits.len();
+            let table = &mut tables[t];
+            if table.iter().map(|c| c.get()).max().unwrap_or(0) > cap {
+                return false;
+            }
+            let mut sum = C::ZERO;
+            for count in table.iter_mut() {
+                let mut next = sum;
+                next += *count;
+                *count = sum;
+                sum = next;
+            }
+            if buffer.len() < size {
+                buffer.reserve(size - buffer.len());
+                // SAFETY: `MaybeUninit` needs no initialization.
+                unsafe { buffer.set_len(size) };
+            }
+            let dst = buffer.as_mut_ptr() as *mut $uint;
+            // SAFETY: one scatter writes each of the `size` slots of the
+            // buffer once (heads: prefix sums of this digit over the keys).
+            unsafe {
+                match (ENC, cap == 1) {
+                    (true, true) => scatter::<C, R, true, true, D>(bits, dst, table, d),
+                    (true, false) => scatter::<C, R, true, false, D>(bits, dst, table, d),
+                    (false, true) => scatter::<C, R, false, true, D>(bits, dst, table, d),
+                    (false, false) => scatter::<C, R, false, false, D>(bits, dst, table, d),
+                }
+                bits.copy_from_slice(std::slice::from_raw_parts(dst, size));
+            }
+            if cap > 1 {
+                for i in 1..size {
+                    let v = bits[i];
+                    let mut j = i;
+                    while j > 0 && bits[j - 1] > v {
+                        bits[j] = bits[j - 1];
+                        j -= 1;
+                    }
+                    bits[j] = v;
+                }
+                bits.iter_mut().for_each(|b| *b = decode(*b));
+            }
+            true
         }
 
         /// Bits varying among 16 spread encoded keys (blazing's sample).

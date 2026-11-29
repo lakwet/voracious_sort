@@ -20,7 +20,6 @@ mod passes;
 pub(crate) mod short16;
 #[cfg(feature = "ab")]
 pub(crate) mod plan_ab;
-#[cfg(feature = "ab")]
 pub(crate) mod pack_ab;
 
 pub(crate) use super::counter::Counter;
@@ -38,6 +37,22 @@ const WIDE_MIN: usize = 8192;
 #[cfg(feature = "ab")]
 pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the user's histogram idea in the LSD (`lsdvN`):
+/// when the top varying digit's buckets hold at most 1 / 2 / 4 keys (`LV`
+/// 1 / 2 / 3), its pass alone (exact, or followed by an insertion sort).
+#[cfg(feature = "ab")]
+pub(crate) static LV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`, chain trial `AB_BIG=1`): armed by the chain, the
+/// LSD gives up after its counts (nothing written, `BIG_DECLINED` set) when
+/// its top varying digit holds at most 4 buckets with 3 passes or more left
+/// (packs: the DLSD on `key - min` needs fewer passes).
+#[cfg(feature = "ab")]
+pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "ab")]
+pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Up to this size 11-bit digits may be used on 32-bit keys: while keys and
 /// buffer fit in half the L2 (beyond, their 2048 write streams leave the
 /// cache).
@@ -54,14 +69,16 @@ fn wide_max_32() -> usize {
     // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
     // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
     // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
+    // Trial `AB_WIDE_L3`, packaged on x86 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
+    // the Ryzen, nothing worse); ARM unchanged.
     #[cfg(feature = "ab")]
-    let base = {
-        static L: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *L.get_or_init(|| std::env::var("AB_WIDE_L3").is_ok_and(|v| v == "1")) && !ab_old_on() {
-            base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
-        } else {
-            base
-        }
+    #[allow(dead_code)]
+    const PACKAGED: bool = false;
+    trial!(wide_l3_on, "AB_WIDE_L3", cfg!(not(target_arch = "aarch64")));
+    let base = if wide_l3_on() && !ab_old_on() {
+        base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
+    } else {
+        base
     };
     // Dev only (feature `ab`): `AB_WIDE_MUL` multiplies the bound.
     #[cfg(feature = "ab")]
@@ -80,6 +97,9 @@ fn wide_max_32() -> usize {
 /// older Intel cores only (L2 under 512 KiB, `cache::old_intel`): the
 /// routing trial on, the balanced two-digit plan and the L3 bound of the
 /// 11-bit digits off (what only the Haswell gains or loses).
+#[cfg(not(feature = "ab"))]
+#[inline(always)]
+pub(crate) fn ab_old_on() -> bool { false }
 #[cfg(feature = "ab")]
 pub(crate) fn ab_old_on() -> bool {
     static O: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
