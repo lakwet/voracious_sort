@@ -281,6 +281,13 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
+- **Very small arrays are not my focus**, even though there is code for
+  them: below a hundred elements or so, the sort is no longer a radix sort.
+  It uses sorting networks (up to 32 elements), small blocks merged
+  together (up to 64), a check for sorted or reversed input, and the
+  standard library's `sort_unstable` (up to about a hundred for 32-bit
+  keys). The radix sort has gone: this is another kind of engineering, and
+  the results at these sizes say little about it.
 - **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
