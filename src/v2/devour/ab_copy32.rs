@@ -716,6 +716,8 @@ macro_rules! chain32_ab {
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
+                } else if $st::packed_big(bits) {
+                    trace!("pack_big");
                 } else {
                     trace!("lsd");
                     $ls::lsd(bits);

@@ -85,7 +85,9 @@ macro_rules! dlsd_sort_stack_ab {
         /// Trial switch of the copy (env `AB_PLAN2=1`).
         fn plan2_on() -> bool {
             static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            // Old-CPU profile: off (mixed on the Haswell).
             *P.get_or_init(|| std::env::var("AB_PLAN2").is_ok_and(|v| v == "1"))
+                && !crate::v2::engines::lsd::ab_old_on()
         }
 
         /// Trial switch of the copy (env `AB_PLAN=1`).
@@ -163,10 +165,361 @@ macro_rules! dlsd_sort_stack_ab {
             }
         }
 
+        /// The packed LSD (`AB_PACK`) on the encoded keys, output raw.
+        fn packed<const RAW: bool>(keys: &mut [$uint], var: $uint, width: u32) {
+            for k in keys.iter_mut() {
+                *k = enc::<RAW>(*k);
+            }
+            // SAFETY: `$uint` is u32 here (the copy's two instances).
+            let k32 = unsafe {
+                std::slice::from_raw_parts_mut(keys.as_mut_ptr() as *mut u32, keys.len())
+            };
+            let _ = width;
+            crate::v2::engines::lsd::pack_ab::pu32::lsd(k32, var as u32);
+            for k in keys.iter_mut() {
+                *k = w::decode_key(*k);
+            }
+        }
+
+        /// Trial (AB_PACK=1) where the chain takes the LSD (beyond the DLSD's
+        /// sizes): the packed LSD when it makes fewer passes than the LSD
+        /// (packed pieces, or digits from the lowest varying bit instead of
+        /// bit 0), up to 2^20 keys;
+        /// `false`: nothing done (one read of the keys for the mask).
+        pub(crate) fn packed_big(bits: &mut [$uint]) -> bool {
+            let n = bits.len();
+            if !pack_on() || n > 1 << 20 {
+                return false;
+            }
+            let (_, _, _, var) = min_max_low::<true>(bits);
+            let width = crate::v2::engines::lsd::ab_pack_width(n);
+            if var == 0 || crate::v2::engines::lsd::plan_ab::packed_saves_aligned(var as u32, width).is_none() {
+                return false;
+            }
+            packed::<true>(bits, var, width);
+            true
+        }
+
+        /// Dense keys above 65 536 (at most log2(n) + 1 varying bits:
+        /// EightDup): left to the DLSD's one wide pass (packed 1.16-1.32x
+        /// slower at 200k-1M on the Surface).
+        fn dense(var: $uint, n: usize) -> bool {
+            n > 65_536 && var.count_ones() <= usize::BITS - n.leading_zeros()
+        }
+
+        /// Dev only (oracle of DLSD variants): the variant run by `dlsd_rec`
+        /// (0: the copy as is; see `dv_*`).
+        pub(crate) static DV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+        #[inline(always)]
+        fn dv() -> u8 { DV.load(std::sync::atomic::Ordering::Relaxed) }
+
+        /// Digit of up to three pieces ((k >> s) & m, m in place in the digit).
+        type Spec = [(u32, $uint); 3];
+
+        /// LSD passes over the window digits `specs` (lowest first, each of at
+        /// most 2^`width_max` values) of the encoded keys, then (unless `exact`) the
+        /// groups equal on the windows (`group_of`) finished: `fast` tries the
+        /// insertion over the whole array first; groups by size: 1-2 inline,
+        /// up to `NETWORK_MAX` a sorting network (`net`, else insertion up to
+        /// 16), up to 64 `sort_unstable`, beyond the DLSD again (the same
+        /// variant, on the group's own range). Output raw.
+        fn run_windows<const PIECES: usize>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            specs: &[Spec],
+            width_max: u32,
+            exact: bool,
+            group_of: impl Fn($uint) -> $uint,
+            fast: bool,
+            net: bool,
+        ) {
+            let n = keys.len();
+            let digits = specs.len();
+            let B: usize = 1 << width_max;
+            let dig = |k: $uint, t: usize| -> usize {
+                let sp = &specs[t];
+                let mut d = (k >> sp[0].0) & sp[0].1;
+                for p in 1..PIECES {
+                    d |= (k >> sp[p].0) & sp[p].1;
+                }
+                d as usize
+            };
+            // Both lanes on the stack when they fit (only the part used is
+            // zeroed), else on the heap.
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let both = zeroed_counters(&mut stack, &mut heap, 2 * digits * B);
+            let (t0, t1) = both.split_at_mut(digits * B);
+            let mut pairs = keys.chunks_exact(2);
+            for pr in &mut pairs {
+                for t in 0..digits {
+                    t0[t * B + dig(pr[0], t)] += 1;
+                    t1[t * B + dig(pr[1], t)] += 1;
+                }
+            }
+            for &k in pairs.remainder() {
+                for t in 0..digits {
+                    t0[t * B + dig(k, t)] += 1;
+                }
+            }
+            for i in 0..digits * B {
+                t0[i] += t1[i];
+            }
+            let buf = scratch.slots(n);
+            let mut in_keys = true;
+            for t in 0..digits {
+                let table = &mut t0[t * B..(t + 1) * B];
+                if table[dig(keys[0], t)] as usize == n {
+                    continue;
+                }
+                let mut sum = 0u32;
+                for c in table.iter_mut() {
+                    let v = *c;
+                    *c = sum;
+                    sum += v;
+                }
+                // SAFETY: the source holds n keys (the input, or the buffer
+                // fully written by the previous pass); the heads are the prefix
+                // sums of this digit over them: each destination slot is
+                // written once; source and destination differ.
+                unsafe {
+                    let (src, dst): (*const $uint, *mut $uint) = if in_keys {
+                        (keys.as_ptr(), buf)
+                    } else {
+                        (buf as *const $uint, keys.as_mut_ptr())
+                    };
+                    let mut i = 0;
+                    while i + 4 <= n {
+                        let (a, b, c, d) = (*src.add(i), *src.add(i + 1), *src.add(i + 2), *src.add(i + 3));
+                        let (da, db, dc, dd) = (dig(a, t), dig(b, t), dig(c, t), dig(d, t));
+                        let pa = *table.get_unchecked(da);
+                        *table.get_unchecked_mut(da) += 1;
+                        let pb = *table.get_unchecked(db);
+                        *table.get_unchecked_mut(db) += 1;
+                        let pc = *table.get_unchecked(dc);
+                        *table.get_unchecked_mut(dc) += 1;
+                        let pd = *table.get_unchecked(dd);
+                        *table.get_unchecked_mut(dd) += 1;
+                        *dst.add(pa as usize) = a;
+                        *dst.add(pb as usize) = b;
+                        *dst.add(pc as usize) = c;
+                        *dst.add(pd as usize) = d;
+                        i += 4;
+                    }
+                    while i < n {
+                        let k = *src.add(i);
+                        let h = table.get_unchecked_mut(dig(k, t));
+                        *dst.add(*h as usize) = k;
+                        *h += 1;
+                        i += 1;
+                    }
+                }
+                in_keys = !in_keys;
+            }
+            if !in_keys {
+                // SAFETY: the buffer was fully written by the last pass.
+                keys.copy_from_slice(unsafe { std::slice::from_raw_parts(buf, n) });
+            }
+            if exact {
+                decode_all(keys);
+                return;
+            }
+            if fast && finish_by_insertion(keys) {
+                return;
+            }
+            let mut i = 0;
+            while i < n {
+                let g = group_of(keys[i]);
+                let mut j = i + 1;
+                while j < n && group_of(keys[j]) == g {
+                    j += 1;
+                }
+                let grp = &mut keys[i..j];
+                match grp.len() {
+                    1 => {},
+                    2 => {
+                        if grp[0] > grp[1] {
+                            grp.swap(0, 1);
+                        }
+                    },
+                    l if net && l <= crate::v2::engines::small::NETWORK_MAX => {
+                        crate::v2::engines::small::network_sort(grp, |k| k, |k| k)
+                    },
+                    l if !net && l <= GROUP_INSERTION => insertion(grp),
+                    l if l <= 64 => grp.sort_unstable(),
+                    _ => {
+                        dlsd_rec::<false>(grp, scratch, None, None);
+                        i = j;
+                        continue;
+                    },
+                }
+                decode_all(grp);
+                i = j;
+            }
+        }
+
+        /// Windows chosen as blazing does (the ideas, not its code): from the
+        /// bits that vary, windows of 8 or 9 bits, each placed at the highest
+        /// varying bit not yet covered, until log2(n) + 3 varying bits are
+        /// covered (about one key per 8 buckets). `pack`: each window made of
+        /// varying bits only (the user's packed bits). Returns the digits
+        /// (lowest first), whether every varying bit is covered, and the mask
+        /// of the covered bits (the groups: keys equal on it).
+        fn blazing_windows(var: $uint, n: usize, pack: bool) -> (Vec<Spec>, bool, $uint) {
+            let need = (usize::BITS - n.leading_zeros()) + 3;
+            let mut wins: Vec<Spec> = Vec::new();
+            let mut covered = 0 as $uint;
+            let mut got = 0u32;
+            let mut rest = var;
+            // Narrower windows on small groups (at most log2(n) bits, at
+            // least 4): 512 buckets for 200 keys cost more than the sort.
+            let cap = (usize::BITS - 1 - n.leading_zeros()).clamp(4, 9);
+            while got < need && rest != 0 {
+                let w = (if need - got > 8 { 9 } else { 8 }).min(cap);
+                if pack {
+                    // The next w varying bits from the top, as up to 3 pieces.
+                    let mut spec: Spec = [(0, 0 as $uint); 3];
+                    let mut take = w.min(rest.count_ones());
+                    let width = take;
+                    let mut c = 0;
+                    while take > 0 && c < 3 {
+                        let hb = <$uint>::BITS - 1 - rest.leading_zeros();
+                        let run = (!(rest << (<$uint>::BITS - 1 - hb))).leading_zeros().min(hb + 1);
+                        let l = run.min(take);
+                        let lo = hb + 1 - l;
+                        let out = take - l;
+                        let m = ((((1u64 << l) - 1) as $uint)) << lo;
+                        spec[c] = (lo - out, (((1u64 << l) - 1) as $uint) << out);
+                        covered |= m;
+                        rest &= !m;
+                        take -= l;
+                        c += 1;
+                    }
+                    got += width - take;
+                    wins.push(spec);
+                    if take > 0 {
+                        break;
+                    }
+                } else {
+                    let hb = <$uint>::BITS - 1 - rest.leading_zeros();
+                    let w = w.min(hb + 1);
+                    let lo = hb + 1 - w;
+                    let m = ((((1u64 << w) - 1) as $uint)) << lo;
+                    wins.push([(lo, (((1u64 << w) - 1) as $uint)), (0, 0 as $uint), (0, 0 as $uint)]);
+                    covered |= m;
+                    got += (var & m).count_ones();
+                    rest &= !m;
+                }
+            }
+            wins.reverse();
+            (wins, rest == 0, covered)
+        }
+
+        fn packd_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_PACKD").is_ok_and(|v| v == "1"))
+        }
+
+        /// Runs of the varying bits `var`: (shift in the key, length, position
+        /// in the packed key), lowest first.
+        fn var_runs(var: $uint) -> ([(u32, u32, u32); 32], usize) {
+            let mut out = [(0u32, 0u32, 0u32); 32];
+            let (mut c, mut bit, mut at) = (0usize, 0u32, 0u32);
+            while bit < <$uint>::BITS && (var >> bit) != 0 && c < 32 {
+                let s = bit + (var >> bit).trailing_zeros();
+                let l = (!(var >> s)).trailing_zeros().min(<$uint>::BITS - s);
+                out[c] = (s, l, at);
+                c += 1;
+                at += l;
+                bit = s + l;
+            }
+            (out, c)
+        }
+
+        /// The key packed: its varying bits only, in order (order kept: the
+        /// other bits are equal in every key).
+        #[inline(always)]
+        fn pack_key(k: $uint, runs: &[(u32, u32, u32)]) -> $uint {
+            runs.iter().fold(0 as $uint, |a, &(s, l, at)| {
+                a | (((k >> s) & (((1u64 << l) - 1) as $uint)) << at)
+            })
+        }
+
+        /// Trial (AB_PACKD=1, the user's idea in the DLSD): when the varying
+        /// bits form two pieces or more, the prefix and its digits are taken
+        /// on the varying bits only (each digit up to three pieces, gathered
+        /// when its bucket is computed). `false`: nothing done.
+        fn packed_dlsd<const RAW: bool>(keys: &mut [$uint], scratch: &mut Scratch, var: $uint) -> bool {
+            let n = keys.len();
+            let (rs, rc) = var_runs(var);
+            let runs = &rs[..rc];
+            if rc < 2 || rc > 8 {
+                return false;
+            }
+            let pop = var.count_ones();
+            // Prefix (packed bits from the top) from the spread sample.
+            let mut stack = [0 as $uint; STACK_SAMPLE];
+            let mut heap: Vec<$uint> = Vec::new();
+            let sample = sample_slots(&mut stack, &mut heap, sample_size(n));
+            for (i, slot) in sample.iter_mut().enumerate() {
+                *slot = pack_key(enc::<RAW>(keys[spread_position(i, n)]), runs);
+            }
+            sample.sort_unstable();
+            let prefix = prefix_from_sample(sample, n, pop);
+            let l = Layout::new(prefix, pop, n);
+            if l.digits > 8 {
+                return false;
+            }
+            // Digit t: packed bits base + t * width .. + width, as pieces
+            // ((k >> s) & m), m already at its place in the digit.
+            let mut specs: [Spec; 8] = [[(0u32, 0 as $uint); 3]; 8];
+            for t in 0..l.digits {
+                let (lo, hi) = (l.base + t as u32 * l.width, l.base + (t as u32 + 1) * l.width);
+                let mut c = 0;
+                for &(s, len, at) in runs {
+                    let (a, b) = (at.max(lo), (at + len).min(hi));
+                    if a < b {
+                        if c == 3 {
+                            return false;
+                        }
+                        let orig = s + (a - at);
+                        let out = a - lo;
+                        specs[t][c] = (orig - out, (((1u64 << (b - a)) - 1) as $uint) << out);
+                        c += 1;
+                    }
+                }
+            }
+            trace!("packd");
+            if RAW {
+                keys.iter_mut().for_each(|k| *k = enc::<true>(*k));
+            }
+            let base = l.base;
+            let runs: Vec<(u32, u32, u32)> = runs.to_vec();
+            run_windows::<3>(
+                keys,
+                scratch,
+                &specs[..l.digits],
+                l.width,
+                l.exact,
+                |k| pack_key(k, &runs) >> base,
+                true,
+                false,
+            );
+            true
+        }
+
+        fn pack_on() -> bool {
+            static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *P.get_or_init(|| std::env::var("AB_PACK").is_ok_and(|v| v == "1"))
+        }
+
         /// Trial switch of the copy (env `AB_ROUTE=1`).
         fn route_on() -> bool {
             static R: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            // Old-CPU profile: on (wins only on the Haswell).
             *R.get_or_init(|| std::env::var("AB_ROUTE").is_ok_and(|v| v == "1"))
+                || crate::v2::engines::lsd::ab_old_on()
         }
 
         /// Sorts raw bits.
@@ -363,8 +716,8 @@ macro_rules! dlsd_sort_stack_ab {
                 sort_small::<RAW>(keys);
                 return;
             }
-            let (min, max, low) = match known {
-                Some((a, b)) => (a, b, 0),
+            let (min, max, low, var) = match known {
+                Some((a, b)) => (a, b, 0, 0),
                 None => min_max_low::<RAW>(keys),
             };
             let range = max - min;
@@ -379,6 +732,40 @@ macro_rules! dlsd_sort_stack_ab {
                 return;
             }
             let top = <$uint>::BITS - range.leading_zeros();
+            // Trial (AB_PACK=1, the user's idea): the bits that vary form
+            // pieces (bit fields, gaps) such that packing them in the digits
+            // saves a pass: the packed LSD, up to 2^20 keys (beyond, its
+            // plain passes lack the LSD's large-array care).
+            if pack_on() && n <= 1 << 20 && var != 0 && !dense(var, n) {
+                let width = crate::v2::engines::lsd::ab_pack_width(n);
+                if crate::v2::engines::lsd::plan_ab::packed_saves(var as u32, width).is_some() {
+                    trace!("pack");
+                    packed::<RAW>(keys, var, width);
+                    return;
+                }
+            }
+            // Oracle of DLSD variants (dev): 1 blazing's ideas, 2 the same on
+            // packed bits with the insertion finish first, 6 the packed
+            // prefix from the sample; 3 / 4 / 5 below.
+            match dv() {
+                1 | 2 if var != 0 => {
+                    let (wins, exact, cov) = blazing_windows(var, n, dv() == 2);
+                    if RAW {
+                        keys.iter_mut().for_each(|k| *k = enc::<true>(*k));
+                    }
+                    if dv() == 1 {
+                        run_windows::<1>(keys, scratch, &wins, 9, exact, |k| k & cov, false, true);
+                    } else {
+                        run_windows::<3>(keys, scratch, &wins, 9, exact, |k| k & cov, true, true);
+                    }
+                    return;
+                },
+                6 if var != 0 && packed_dlsd::<RAW>(keys, scratch, var) => return,
+                _ => {},
+            }
+            if packd_on() && var != 0 && packed_dlsd::<RAW>(keys, scratch, var) {
+                return;
+            }
             // Trial (AB_PLAN=1): up to 8192 keys whose varying bits (above
             // the low constant ones) number 17 to 22: an exact LSD in two
             // balanced digits (the radix grid: 0.65-0.80 of the DLSD at
@@ -411,7 +798,14 @@ macro_rules! dlsd_sort_stack_ab {
                 exact2_big::<RAW>(keys, min, low_c, top - low_c);
                 return;
             }
-            let layout = Layout::above(prefix_bits::<RAW>(keys, min, top, pre), top, n, low.min(top - 1));
+            let prefix = prefix_bits::<RAW>(keys, min, top, pre);
+            // Variants 3 / 5 (dev): the prefix at least log2(n) + 3 bits.
+            let prefix = if matches!(dv(), 3 | 5) {
+                prefix.max((usize::BITS - n.leading_zeros() + 3).min(top))
+            } else {
+                prefix
+            };
+            let layout = Layout::above(prefix, top, n, low.min(top - 1));
             // An exact prefix over nearly the whole key (the sample separates
             // keys only on the whole range: Clusters, Exponential, Composite):
             // the DLSD is then an LSD of narrower digits, more passes; the
@@ -549,7 +943,7 @@ macro_rules! dlsd_sort_stack_ab {
         /// Smallest and largest key (encoded when `RAW`), and the number of
         /// low bits equal in every key (an OR of each key XOR the first).
         #[inline(always)]
-        fn min_max_low<const RAW: bool>(keys: &[$uint]) -> ($uint, $uint, u32) {
+        fn min_max_low<const RAW: bool>(keys: &[$uint]) -> ($uint, $uint, u32, $uint) {
             let first = enc::<RAW>(keys[0]);
             let (mut min, mut max, mut var) = (<$uint>::MAX, 0 as $uint, 0 as $uint);
             for &v in keys.iter() {
@@ -558,7 +952,7 @@ macro_rules! dlsd_sort_stack_ab {
                 max = max.max(k);
                 var |= k ^ first;
             }
-            (min, max, if var == 0 { 0 } else { var.trailing_zeros() })
+            (min, max, if var == 0 { 0 } else { var.trailing_zeros() }, var)
         }
 
         #[inline(always)]
@@ -793,6 +1187,11 @@ macro_rules! dlsd_sort_stack_ab {
                 }
                 if j == i + 1 {
                     keys[i] = w::decode_key(keys[i]);
+                } else if matches!(dv(), 4 | 5) && j - i <= crate::v2::engines::small::NETWORK_MAX {
+                    // Variants 4 / 5 (dev): small groups by the sorting network.
+                    let g = &mut keys[i..j];
+                    crate::v2::engines::small::network_sort(g, |k| k, |k| k);
+                    decode_all(g);
                 } else if j - i <= GROUP_INSERTION {
                     let g = &mut keys[i..j];
                     insertion(g);

@@ -35,12 +35,14 @@ trait Key: voracious_radix_sort::DevourSort + Send + Sync + std::fmt::Debug + 's
     fn turbo(w: &mut [Self]);
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
+    fn enc(k: Self) -> u32;
 }
 
 impl Key for u32 {
     fn gens() -> Gens<u32> {
         let mut g = generators::unsigned_u32::generators_u32();
         g.extend(generators::int_extra::extra_u32::generators());
+        g.extend(pack_gens::<u32>(|x| x));
         g
     }
     fn lsd(w: &mut [u32]) { ab_u32_lsd(w) }
@@ -48,12 +50,14 @@ impl Key for u32 {
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
     fn copy(w: &mut [u32]) { ab_u32_copy(w) }
+    fn enc(k: u32) -> u32 { k }
 }
 
 impl Key for i32 {
     fn gens() -> Gens<i32> {
         let mut g = generators::signed_i32::generators_i32();
         g.extend(generators::int_extra::extra_i32::generators());
+        g.extend(pack_gens::<i32>(|x| x as i32));
         g
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
@@ -61,6 +65,31 @@ impl Key for i32 {
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
     fn copy(w: &mut [i32]) { ab_i32_copy(w) }
+    fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
+}
+
+/// Dev distributions with bits equal in every key that do not fill whole
+/// digits (the packed-bits trial): multiples of 8 over 2^25, two bit fields
+/// (6 bits at 20, 12 bits at 0), multiples of 24 over 2^24, two wide fields
+/// (8 bits at 24, 18 bits at 0: 26 varying bits, the DLSD's prefix inexact).
+fn pack_gens<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
+    fn mk<T>(n: usize, f: fn(u32) -> T, g: fn(u32) -> u32) -> Vec<T> {
+        let mut s = 0x2545_F491_4F6C_DD1Du64 ^ n as u64;
+        (0..n).map(|_| f(g(rng(&mut s) as u32))).collect()
+    }
+    let b: [Box<dyn Fn(usize) -> Vec<T>>; 4] = [
+        Box::new(move |n| mk(n, f, |r| (r & 0x3F_FFFF) << 3)),
+        Box::new(move |n| mk(n, f, |r| ((r >> 26) << 20) | (r & 0xFFF))),
+        Box::new(move |n| mk(n, f, |r| (r & 0xA_FFFF) * 24)),
+        Box::new(move |n| mk(n, f, |r| (r & 0xFF00_0000) | ((r >> 6) & 0x3_FFFF))),
+    ];
+    let [a, c, d, e] = b;
+    vec![
+        (Box::leak(a), "-- Mult 8:"),
+        (Box::leak(c), "-- Bitfield:"),
+        (Box::leak(d), "-- Mult 24:"),
+        (Box::leak(e), "-- Bitfield 26:"),
+    ]
 }
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
@@ -71,7 +100,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => glidesort::sort(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" => T::engine(name, w),
+        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" | "hmsd" => T::engine(name, w),
+        d if d.starts_with("dv") => T::engine(name, w),
         _ => devour_sort(w),
     }
 }
@@ -275,6 +305,31 @@ fn prof<T: Key>(which: &str) {
     println!("{} {} n={} : {:.3} ns/key (copy included)", which, want, n, ns);
 }
 
+/// BITS=1: per distribution and size, the bits that vary (OR of key XOR the
+/// first, keys in sort order: i32 sign bit flipped), their contiguous pieces,
+/// and the radix passes over whole 8 / 11-bit digits (constant digits skipped)
+/// against the passes over the varying bits only, packed.
+fn bits<T: Key>(sizes: &[usize]) {
+    for &n in sizes {
+        for (gen, title) in gens_wanted::<T>().iter() {
+            let w = gen(n);
+            let enc: Vec<u32> = w.iter().map(|k| T::enc(*k)).collect();
+            let (lo, hi) = (*enc.iter().min().unwrap(), *enc.iter().max().unwrap());
+            let mask = enc.iter().fold(0u32, |a, &k| a | (k ^ enc[0]));
+            let pieces = (mask & !(mask << 1)).count_ones();
+            let pop = mask.count_ones();
+            let digits = |m: u32, step: u32| (0..32).step_by(step as usize).filter(|&s| (m >> s) & ((1u64 << step) - 1) as u32 != 0).count();
+            let range = 32 - (hi - lo).leading_zeros();
+            let (d8, d11) = (digits(mask, 8), digits(mask, 11));
+            let (p8, p11) = (pop.div_ceil(8) as usize, pop.div_ceil(11) as usize);
+            let (r8, r11) = (range.div_ceil(8) as usize, range.div_ceil(11) as usize);
+            println!("{:>9} {:14} mask {:08x} varying {:2} pieces {:2} range {:2} | 8-bit {} -> packed {} (k-min {}) | 11-bit {} -> packed {} (k-min {}) {}",
+                n, name_of(title), mask, pop, pieces, range, d8, p8, r8, d11, p11, r11,
+                if p8 < d8.min(r8) || p11 < d11.min(r11) { "GAIN" } else { "" });
+        }
+    }
+}
+
 fn go<T: Key>() {
     let sorts: Vec<String> = std::env::var("SORTS")
         .unwrap_or("v2,lsd,std,blz".into())
@@ -287,6 +342,10 @@ fn go<T: Key>() {
         .unwrap_or(vec![300, 500, 1000, 2000, 5000, 10_000, 50_000, 100_000, 1_000_000]);
     if std::env::var("CHECK").is_ok() {
         check::<T>(&sorts, &sizes);
+    }
+    if std::env::var("BITS").is_ok() {
+        bits::<T>(&sizes);
+        return;
     }
     if let Ok(which) = std::env::var("PROF") {
         prof::<T>(&which);

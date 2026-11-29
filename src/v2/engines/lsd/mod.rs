@@ -19,6 +19,8 @@ mod passes;
 pub(crate) mod short16;
 #[cfg(feature = "ab")]
 pub(crate) mod plan_ab;
+#[cfg(feature = "ab")]
+pub(crate) mod pack_ab;
 
 pub(crate) use super::counter::Counter;
 use std::mem::MaybeUninit;
@@ -54,7 +56,7 @@ fn wide_max_32() -> usize {
     #[cfg(feature = "ab")]
     let base = {
         static L: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *L.get_or_init(|| std::env::var("AB_WIDE_L3").is_ok_and(|v| v == "1")) {
+        if *L.get_or_init(|| std::env::var("AB_WIDE_L3").is_ok_and(|v| v == "1")) && !ab_old_on() {
             base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
         } else {
             base
@@ -71,6 +73,43 @@ fn wide_max_32() -> usize {
     }
     #[allow(unreachable_code)]
     base
+}
+
+/// Dev only (feature `ab`, `AB_OLD=1`): the old-CPU profile of the copy, on
+/// older Intel cores only (L2 under 512 KiB, `cache::old_intel`): the
+/// routing trial on, the balanced two-digit plan and the L3 bound of the
+/// 11-bit digits off (what only the Haswell gains or loses).
+#[cfg(feature = "ab")]
+pub(crate) fn ab_old_on() -> bool {
+    static O: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *O.get_or_init(|| {
+        std::env::var("AB_OLD").is_ok_and(|v| v == "1") && crate::v2::cache::old_intel()
+    })
+}
+
+/// Dev only (feature `ab`): the packed-bits LSD trial (`plan_ab::lsd_packed`)
+/// on keys in sort order, digits of 11 bits where the LSD would take them,
+/// else bytes.
+#[cfg(feature = "ab")]
+pub(crate) fn ab_packed(keys: &mut [u32]) {
+    let first = keys.first().copied().unwrap_or(0);
+    let mask = keys.iter().fold(0u32, |a, &k| a | (k ^ first));
+    pack_ab::pu32::lsd(keys, mask)
+}
+
+/// Dev only (feature `ab`): the histogram-first trial (`plan_ab::hist_msd`),
+/// `AB_HOCC` occupied buckets per 1024 keys at most (default 16).
+#[cfg(feature = "ab")]
+pub(crate) fn ab_hist_msd(keys: &mut [u32]) {
+    static O: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let o = *O.get_or_init(|| std::env::var("AB_HOCC").ok().and_then(|v| v.parse().ok()).unwrap_or(16));
+    plan_ab::hist_msd(keys, o)
+}
+
+/// Dev only (feature `ab`): digit width of the packed LSD for `n` keys.
+#[cfg(feature = "ab")]
+pub(crate) fn ab_pack_width(n: usize) -> u32 {
+    if (WIDE_MIN..=wide_max_32()).contains(&n) { 11 } else { 8 }
 }
 
 macro_rules! fused_lsd {
