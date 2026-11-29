@@ -4,8 +4,11 @@
 //! prefix over nearly the whole key goes to the LSD. The DLSD steps: small
 //! arrays, min / max, prefix layout, histograms, scatter passes on the
 //! prefix digits, finish.
+//!
+//! `dlsd_stack_parts!` holds the steps (shared with the A/B copy, whose
+//! entry adds the trials); `dlsd_sort_stack!` adds the library's entry.
 
-macro_rules! dlsd_sort_stack {
+macro_rules! dlsd_stack_parts {
     ($uint:ty, $alias_min:path) => {
         /// Keys of the scratch buffer kept on the stack.
         const STACK_KEYS: usize = 4096;
@@ -33,26 +36,13 @@ macro_rules! dlsd_sort_stack {
             }
         }
 
-        /// Sorts raw bits.
-        pub(crate) fn dlsd(bits: &mut [$uint]) {
-            if bits.len() > u32::MAX as usize {
-                w::lsd(bits);
-                return;
-            }
+        /// Sorts raw bits with a scratch on the stack.
+        #[inline(always)]
+        fn with_scratch(bits: &mut [$uint]) {
             let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
             let n = bits.len().min(STACK_KEYS);
             let mut scratch = Scratch { stack: &mut stack[..n], heap: Vec::new() };
             dlsd_rec::<true>(bits, &mut scratch, None, None);
-        }
-
-        /// Sorts encoded keys and writes them back decoded, `scratch` (at
-        /// least as long as `keys`) as the buffer: the out-of-place
-        /// rollercoaster's leaves, sorted with the space their bucket left.
-        #[allow(dead_code)]
-        pub(crate) fn dlsd_encoded_in(keys: &mut [$uint], scratch: &mut [MaybeUninit<$uint>]) {
-            debug_assert!(scratch.len() >= keys.len());
-            let mut scratch = Scratch { stack: scratch, heap: Vec::new() };
-            dlsd_rec::<false>(keys, &mut scratch, None, None);
         }
 
         /// The key of a stored value: encoded when `RAW`.
@@ -70,7 +60,7 @@ macro_rules! dlsd_sort_stack {
         fn decode_all(keys: &mut [$uint]) { keys.iter_mut().for_each(|k| *k = w::decode_key(*k)); }
 
         /// The digits of the prefix: `digits` digits of `width` bits, the
-        /// prefix being bits `base..top` of `key - min` (exact when `base` is 0).
+        /// prefix being bits `base..top` of `key - min`.
         #[derive(Clone, Copy)]
         struct Layout {
             width: u32,
@@ -78,6 +68,8 @@ macro_rules! dlsd_sort_stack {
             base: u32,
             buckets: usize,
             mask: $uint,
+            /// The prefix holds every varying bit (no finish).
+            exact: bool,
         }
 
         impl Layout {
@@ -97,80 +89,38 @@ macro_rules! dlsd_sort_stack {
                 let digits = bits.div_ceil(width) as usize;
                 let base = top.saturating_sub(digits as u32 * width);
                 let buckets = 1usize << width;
-                Layout { width, digits, base, buckets, mask: (buckets - 1) as $uint }
+                Layout { width, digits, base, buckets, mask: (buckets - 1) as $uint, exact: base == 0 }
             }
-        }
 
-        /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
-        /// `pre`: the sorted spread sample of the encoded keys, when taken.
-        fn dlsd_rec<const RAW: bool>(
-            keys: &mut [$uint],
-            scratch: &mut Scratch,
-            pre: Option<&mut [$uint]>,
-            known: Option<($uint, $uint)>,
-        ) {
-            let n = keys.len();
-            if n <= small_limit() {
-                sort_small::<RAW>(keys);
-                return;
+            /// `new` over the bits above `low` (the bits below are equal in
+            /// every key): the digits start at `low`, exact when they reach it.
+            #[allow(dead_code)]
+            fn above(prefix: u32, top: u32, n: usize, low: u32) -> Self {
+                let useful = top - low;
+                let mut l = Layout::new(prefix.min(useful), useful, n);
+                l.base += low;
+                l
             }
-            let (min, max) = known.unwrap_or_else(|| min_max::<RAW>(keys));
-            let range = max - min;
-            if range == 0 {
-                if !RAW {
-                    decode_all(keys);
-                }
-                return;
+
+            /// Prepared key: the prefix bits of `key - min`.
+            #[inline(always)]
+            fn prep(&self, min: $uint) -> impl Fn($uint) -> $uint + Copy {
+                let base = self.base;
+                move |k: $uint| k.wrapping_sub(min) >> base
             }
-            // 128-bit keys within a 64-bit range: sorted as 64- or 32-bit keys.
-            if <$uint as WideNarrow>::narrow(keys, min, range, RAW, w::encode_key, w::decode_key) {
-                return;
+
+            /// Digit `t` of an encoded key, in one shift (the passes).
+            #[inline(always)]
+            fn full(&self, min: $uint) -> impl Fn(usize, $uint) -> usize + Copy {
+                let (base, width, mask) = (self.base, self.width, self.mask);
+                move |t: usize, k: $uint| ((k.wrapping_sub(min) >> (base + t as u32 * width)) & mask) as usize
             }
-            let top = <$uint>::BITS - range.leading_zeros();
-            let layout = Layout::new(prefix_bits::<RAW>(keys, min, top, pre), top, n);
-            // An exact prefix over nearly the whole key (the sample separates
-            // keys only on the whole range: Clusters, Exponential, Composite):
-            // the DLSD is then an LSD of narrower digits, more passes; the
-            // LSD instead (1.05-1.35x faster at 3000-200k keys on the Ryzen
-            // and the Haswell; narrower exact prefixes, Normale 20-24 at
-            // 3000-5000 keys, stay: 5-8 % slower there). x86 only (Surface:
-            // Clusters 5-10 % slower at 3000-5000 keys, nothing won).
-            if cfg!(not(target_arch = "aarch64"))
-                && RAW
-                && layout.base == 0
-                && layout.digits >= 3
-                && top + 4 >= <$uint>::BITS
-            {
-                trace!("dlsd_to_lsd");
-                w::lsd(keys);
-                return;
-            }
-            // Histograms: on the stack when they fit (only the part used is
-            // zeroed), else on the heap.
-            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
-            let mut heap: Vec<u32> = Vec::new();
-            let size = layout.digits * layout.buckets;
-            let four = (LANES4_MIN..LANES4_END).contains(&n)
-                && layout.digits <= 4
-                && 4 * size <= STACK_COUNTERS;
-            let tables = zeroed_counters(&mut stack, &mut heap, if four { 4 } else { 2 } * size);
-            if four {
-                match layout.digits {
-                    1 => hist4::<1, RAW>(keys, min, &layout, tables),
-                    2 => hist4::<2, RAW>(keys, min, &layout, tables),
-                    3 => hist4::<3, RAW>(keys, min, &layout, tables),
-                    _ => hist4::<4, RAW>(keys, min, &layout, tables),
-                }
-            } else {
-                count_digits::<RAW>(keys, min, &layout, tables);
-            }
-            let tables = &mut tables[..layout.digits * layout.buckets];
-            scatter_passes::<RAW>(keys, scratch, tables, min, &layout);
-            if layout.base == 0 {
-                return;
-            }
-            if !finish_by_insertion(keys) {
-                finish_groups(keys, scratch, min, layout.base);
+
+            /// Digit `t` of a prepared key.
+            #[inline(always)]
+            fn dig(&self) -> impl Fn(usize, $uint) -> usize + Copy {
+                let (width, mask) = (self.width, self.mask);
+                move |t: usize, a: $uint| ((a >> (t as u32 * width)) & mask) as usize
             }
         }
 
@@ -180,46 +130,147 @@ macro_rules! dlsd_sort_stack {
         const LANES4_END: usize = 32_768;
         const ALIAS_KEYS_MIN: usize = 32_768;
 
-        /// Histograms of `K` digits in one read, 4 lanes (`tables`: 4 x
-        /// `K * buckets` counters, summed into the first).
+        /// An exact prefix over nearly the whole key (the sample separates
+        /// keys only on the whole range: Clusters, Exponential, Composite):
+        /// the DLSD is then an LSD of narrower digits, more passes; the LSD
+        /// instead (1.05-1.35x faster at 3000-200k keys on the Ryzen and the
+        /// Haswell; narrower exact prefixes, Normale 20-24 at 3000-5000 keys,
+        /// stay: 5-8 % slower there). x86 only (Surface: Clusters 5-10 %
+        /// slower at 3000-5000 keys, nothing won).
         #[inline(always)]
-        fn hist4<const K: usize, const RAW: bool>(
-            keys: &[$uint],
+        fn whole_key_to_lsd<const RAW: bool>(layout: &Layout, top: u32) -> bool {
+            cfg!(not(target_arch = "aarch64"))
+                && RAW
+                && layout.exact
+                && layout.digits >= 3
+                && top + 4 >= <$uint>::BITS
+        }
+
+        /// Sorts by the prefix `layout` of `key - min`: histograms, scatter
+        /// passes, then the finish when the prefix is inexact.
+        #[inline(always)]
+        fn sort_prefix<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
             min: $uint,
             layout: &Layout,
+        ) {
+            let (prep, dig) = (layout.prep(min), layout.dig());
+            let (r, digits) = (layout.buckets, layout.digits);
+            // Histograms: on the stack when they fit (only the part used is
+            // zeroed), else on the heap.
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let full = layout.full(min);
+            scatter_passes_by::<RAW>(keys, scratch, tables, full, r, digits, layout.exact);
+            if layout.exact {
+                return;
+            }
+            if !finish_by_insertion(keys) {
+                let base = layout.base;
+                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
+            }
+        }
+
+        /// Histograms of `digits` digits of `r` buckets in one read: 4 lanes
+        /// from `LANES4_MIN` to `LANES4_END` keys (when they fit on the
+        /// stack), else 2. Returns the counts (`digits * r`).
+        #[inline(always)]
+        fn count_by<'a, const RAW: bool>(
+            keys: &[$uint],
+            prep: impl Fn($uint) -> $uint + Copy,
+            dig: impl Fn(usize, $uint) -> usize + Copy,
+            r: usize,
+            digits: usize,
+            stack: &'a mut std::mem::MaybeUninit<[u32; STACK_COUNTERS]>,
+            heap: &'a mut Vec<u32>,
+        ) -> &'a mut [u32] {
+            let n = keys.len();
+            let size = digits * r;
+            let four = (LANES4_MIN..LANES4_END).contains(&n) && digits <= 4 && 4 * size <= STACK_COUNTERS;
+            let tables = zeroed_counters(stack, heap, if four { 4 } else { 2 } * size);
+            if four {
+                match digits {
+                    1 => hist4_by::<1, RAW>(keys, prep, dig, r, tables),
+                    2 => hist4_by::<2, RAW>(keys, prep, dig, r, tables),
+                    3 => hist4_by::<3, RAW>(keys, prep, dig, r, tables),
+                    _ => hist4_by::<4, RAW>(keys, prep, dig, r, tables),
+                }
+            } else {
+                count2_by::<RAW>(keys, prep, dig, r, digits, tables);
+            }
+            &mut tables[..size]
+        }
+
+        /// Histograms of `K` digits in one read, 4 lanes (`tables`: 4 x
+        /// `K * r` counters, summed into the first).
+        #[inline(always)]
+        fn hist4_by<const K: usize, const RAW: bool>(
+            keys: &[$uint],
+            prep: impl Fn($uint) -> $uint + Copy,
+            dig: impl Fn(usize, $uint) -> usize + Copy,
+            r: usize,
             tables: &mut [u32],
         ) {
-            let Layout { width, base, buckets, mask, .. } = *layout;
-            let size = K * buckets;
+            let size = K * r;
             let (t0, rest) = tables.split_at_mut(size);
             let (t1, rest) = rest.split_at_mut(size);
             let (t2, t3) = rest.split_at_mut(size);
             let mut quads = keys.chunks_exact(4);
             for q in &mut quads {
-                let a = enc::<RAW>(q[0]).wrapping_sub(min) >> base;
-                let b = enc::<RAW>(q[1]).wrapping_sub(min) >> base;
-                let c = enc::<RAW>(q[2]).wrapping_sub(min) >> base;
-                let d = enc::<RAW>(q[3]).wrapping_sub(min) >> base;
+                let a = prep(enc::<RAW>(q[0]));
+                let b = prep(enc::<RAW>(q[1]));
+                let c = prep(enc::<RAW>(q[2]));
+                let d = prep(enc::<RAW>(q[3]));
                 for t in 0..K {
-                    let s = t as u32 * width;
-                    let o = t * buckets;
-                    // SAFETY: masked digits index a table of `buckets` counters.
+                    let o = t * r;
+                    // SAFETY: digits are below `r` (the caller's digit).
                     unsafe {
-                        *t0.get_unchecked_mut(o + ((a >> s) & mask) as usize) += 1;
-                        *t1.get_unchecked_mut(o + ((b >> s) & mask) as usize) += 1;
-                        *t2.get_unchecked_mut(o + ((c >> s) & mask) as usize) += 1;
-                        *t3.get_unchecked_mut(o + ((d >> s) & mask) as usize) += 1;
+                        *t0.get_unchecked_mut(o + dig(t, a)) += 1;
+                        *t1.get_unchecked_mut(o + dig(t, b)) += 1;
+                        *t2.get_unchecked_mut(o + dig(t, c)) += 1;
+                        *t3.get_unchecked_mut(o + dig(t, d)) += 1;
                     }
                 }
             }
             for &v in quads.remainder() {
-                let a = enc::<RAW>(v).wrapping_sub(min) >> base;
+                let a = prep(enc::<RAW>(v));
                 for t in 0..K {
-                    t0[t * buckets + ((a >> (t as u32 * width)) & mask) as usize] += 1;
+                    t0[t * r + dig(t, a)] += 1;
                 }
             }
             for i in 0..size {
                 t0[i] += t1[i] + t2[i] + t3[i];
+            }
+        }
+
+        /// Histograms of the digits in one read, two lanes (`tables` holds
+        /// both: `digits * r` counters each; summed into the first). Up to 4
+        /// digits the digit loop is unrolled (`hist2_by`).
+        #[inline(always)]
+        fn count2_by<const RAW: bool>(
+            keys: &[$uint],
+            prep: impl Fn($uint) -> $uint + Copy,
+            dig: impl Fn(usize, $uint) -> usize + Copy,
+            r: usize,
+            digits: usize,
+            tables: &mut [u32],
+        ) {
+            let (t0, t1) = tables.split_at_mut(digits * r);
+            match digits {
+                1 => hist2_by::<1, RAW>(keys, prep, dig, r, t0, t1),
+                2 => hist2_by::<2, RAW>(keys, prep, dig, r, t0, t1),
+                3 => hist2_by::<3, RAW>(keys, prep, dig, r, t0, t1),
+                4 => hist2_by::<4, RAW>(keys, prep, dig, r, t0, t1),
+                _ => {
+                    for &v in keys.iter() {
+                        let a = prep(enc::<RAW>(v));
+                        for t in 0..digits {
+                            t0[t * r + dig(t, a)] += 1;
+                        }
+                    }
+                },
             }
         }
 
@@ -295,86 +346,38 @@ macro_rules! dlsd_sort_stack {
             }
         }
 
-        /// Histograms of the prefix digits in one read, two lanes (`tables`
-        /// holds both: `digits * buckets` counters each; summed into the first).
-        /// Up to 4 digits the digit loop is unrolled (`hist_k`).
+        /// The digits that vary (a digit equal in every key has all of them
+        /// in the bucket of the first key): their indices in `out`, count
+        /// returned.
         #[inline(always)]
-        fn count_digits<const RAW: bool>(
-            keys: &[$uint],
-            min: $uint,
-            layout: &Layout,
-            tables: &mut [u32],
-        ) {
-            let Layout { width, digits, base, buckets, mask } = *layout;
-            let (t0, t1) = tables.split_at_mut(digits * buckets);
-            match digits {
-                1 => hist_k::<1, RAW>(keys, min, base, width, mask, buckets, t0, t1),
-                2 => hist_k::<2, RAW>(keys, min, base, width, mask, buckets, t0, t1),
-                3 => hist_k::<3, RAW>(keys, min, base, width, mask, buckets, t0, t1),
-                4 => hist_k::<4, RAW>(keys, min, base, width, mask, buckets, t0, t1),
-                _ => {
-                    let mut pairs = keys.chunks_exact(2);
-                    for pair in &mut pairs {
-                        let a = enc::<RAW>(pair[0]).wrapping_sub(min) >> base;
-                        let b = enc::<RAW>(pair[1]).wrapping_sub(min) >> base;
-                        for t in 0..digits {
-                            let s = t as u32 * width;
-                            // SAFETY: masked digits index a table of `buckets` counters.
-                            unsafe {
-                                *t0.get_unchecked_mut(t * buckets + ((a >> s) & mask) as usize) +=
-                                    1;
-                                *t1.get_unchecked_mut(t * buckets + ((b >> s) & mask) as usize) +=
-                                    1;
-                            }
-                        }
-                    }
-                    for &v in pairs.remainder() {
-                        let a = enc::<RAW>(v).wrapping_sub(min) >> base;
-                        for t in 0..digits {
-                            t0[t * buckets + ((a >> (t as u32 * width)) & mask) as usize] += 1;
-                        }
-                    }
-                    for i in 0..digits * buckets {
-                        t0[i] += t1[i];
-                    }
-                },
-            }
-        }
-
-        /// The scatter passes on the prefix digits that vary (a digit equal in
-        /// every key has all of them in the bucket of the first key), keys and
-        /// buffer alternating; a pass whose bucket starts alias in the cache is
-        /// staged. Decodes in the last pass when the prefix is exact.
-        fn scatter_passes<const RAW: bool>(
-            keys: &mut [$uint],
-            scratch: &mut Scratch,
-            tables: &mut [u32],
-            min: $uint,
-            layout: &Layout,
-        ) {
-            let n = keys.len();
-            let Layout { width, digits, base, buckets, mask } = *layout;
-            let exact = base == 0;
-            let first_prefix = enc::<RAW>(keys[0]).wrapping_sub(min) >> base;
-            let mut varying = [0usize; 64];
+        fn varying_digits(
+            tables: &[u32],
+            first: $uint,
+            dig: impl Fn(usize, $uint) -> usize,
+            r: usize,
+            digits: usize,
+            n: usize,
+            out: &mut [usize; 64],
+        ) -> usize {
             let mut passes = 0;
             for t in 0..digits {
-                if tables[t * buckets + ((first_prefix >> (t as u32 * width)) & mask) as usize]
-                    as usize
-                    != n
-                {
-                    varying[passes] = t;
+                if tables[t * r + dig(t, first)] as usize != n {
+                    out[passes] = t;
                     passes += 1;
                 }
             }
-            let varying = &varying[..passes];
-            let buf = scratch.slots(n);
-            // The tables become their exclusive prefix sums (the bucket heads).
-            let check_alias =
-                n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
+            passes
+        }
+
+        /// The tables of the digits `varying` become their exclusive prefix
+        /// sums (the bucket heads); whether each pass must be staged (its
+        /// bucket starts alias in the cache).
+        #[inline(always)]
+        fn heads_and_staging(tables: &mut [u32], varying: &[usize], r: usize, n: usize) -> [bool; 64] {
+            let check_alias = n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
             let mut staged = [false; 64];
             for (i, &t) in varying.iter().enumerate() {
-                let table = &mut tables[t * buckets..(t + 1) * buckets];
+                let table = &mut tables[t * r..(t + 1) * r];
                 let mut sum = 0u32;
                 for c in table.iter_mut() {
                     let v = *c;
@@ -383,16 +386,40 @@ macro_rules! dlsd_sort_stack {
                 }
                 staged[i] = check_alias && aliased(table, n);
             }
+            staged
+        }
+
+        /// The scatter passes on the digits that vary (`full(t, key)`: digit
+        /// `t` of an encoded key), keys and buffer alternating; a pass whose bucket starts alias in the cache is
+        /// staged. Decodes in the last pass when `exact`.
+        #[inline(always)]
+        #[allow(clippy::too_many_arguments)]
+        fn scatter_passes_by<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            tables: &mut [u32],
+            full: impl Fn(usize, $uint) -> usize + Copy,
+            r: usize,
+            digits: usize,
+            exact: bool,
+        ) {
+            let n = keys.len();
+            let mut store = [0usize; 64];
+            let first = enc::<RAW>(keys[0]);
+            let passes = varying_digits(tables, first, full, r, digits, n, &mut store);
+            let varying = &store[..passes];
+            let buf = scratch.slots(n);
+            let staged = heads_and_staging(tables, varying, r, n);
             let mut staging: Vec<$uint> = Vec::new();
             let mut starts: Vec<u32> = Vec::new();
             let last = passes - 1;
             for (i, &t) in varying.iter().enumerate() {
-                let shift = base + t as u32 * width;
-                let heads = &mut tables[t * buckets..(t + 1) * buckets];
-                if staged[i] && staging.len() < heads.len() * WB {
-                    staging = vec![0; heads.len() * WB];
-                    starts = vec![0; heads.len()];
+                let heads = &mut tables[t * r..(t + 1) * r];
+                if staged[i] && staging.len() < r * WB {
+                    staging = vec![0; r * WB];
+                    starts = vec![0; r];
                 }
+                let d = move |k: $uint| full(t, k);
                 // SAFETY: pass `i` reads `keys` (even) or the buffer (odd, fully
                 // written by pass `i - 1`) and writes each of the `n` slots of the
                 // other once (heads are the prefix sums of this digit over the same
@@ -403,35 +430,69 @@ macro_rules! dlsd_sort_stack {
                     } else {
                         (std::slice::from_raw_parts(buf, n), keys.as_mut_ptr())
                     };
-                    macro_rules! pass {
-                        ($first:expr, $decode:expr) => {
-                            if staged[i] {
-                                scatter_staged::<$first, $decode>(
-                                    src,
-                                    dst,
-                                    heads,
-                                    min,
-                                    shift,
-                                    mask,
-                                    &mut staging,
-                                    &mut starts,
-                                )
-                            } else {
-                                scatter::<$first, $decode>(src, dst, heads, min, shift, mask)
-                            }
-                        };
-                    }
-                    match (RAW && i == 0, exact && i == last) {
-                        (true, true) => pass!(true, true),
-                        (true, false) => pass!(true, false),
-                        (false, true) => pass!(false, true),
-                        (false, false) => pass!(false, false),
+                    let (fst, lst) = (RAW && i == 0, exact && i == last);
+                    if staged[i] {
+                        staged_pass(src, dst, heads, d, r, &mut staging, &mut starts, fst, lst);
+                    } else {
+                        plain_pass(src, dst, heads, d, fst, lst);
                     }
                 }
             }
             if passes % 2 == 1 {
                 // SAFETY: the buffer was fully written by the last pass.
                 keys.copy_from_slice(unsafe { std::slice::from_raw_parts(buf, n) });
+            }
+        }
+
+        /// One scatter pass, encoding on the first and decoding on the last.
+        ///
+        /// # Safety
+        /// As `scatter`.
+        #[inline(always)]
+        unsafe fn plain_pass(
+            src: &[$uint],
+            dst: *mut $uint,
+            heads: &mut [u32],
+            d: impl Fn($uint) -> usize + Copy,
+            first: bool,
+            last: bool,
+        ) {
+            // SAFETY: the caller's contract.
+            unsafe {
+                match (first, last) {
+                    (true, true) => scatter::<true, true>(src, dst, heads, d),
+                    (true, false) => scatter::<true, false>(src, dst, heads, d),
+                    (false, true) => scatter::<false, true>(src, dst, heads, d),
+                    (false, false) => scatter::<false, false>(src, dst, heads, d),
+                }
+            }
+        }
+
+        /// One staged scatter pass (see `plain_pass`).
+        ///
+        /// # Safety
+        /// As `scatter_staged`.
+        #[inline(always)]
+        #[allow(clippy::too_many_arguments)]
+        unsafe fn staged_pass(
+            src: &[$uint],
+            dst: *mut $uint,
+            heads: &mut [u32],
+            d: impl Fn($uint) -> usize + Copy,
+            r: usize,
+            st: &mut [$uint],
+            sb: &mut [u32],
+            first: bool,
+            last: bool,
+        ) {
+            // SAFETY: the caller's contract.
+            unsafe {
+                match (first, last) {
+                    (true, true) => scatter_staged::<true, true>(src, dst, heads, d, r, st, sb),
+                    (true, false) => scatter_staged::<true, false>(src, dst, heads, d, r, st, sb),
+                    (false, true) => scatter_staged::<false, true>(src, dst, heads, d, r, st, sb),
+                    (false, false) => scatter_staged::<false, false>(src, dst, heads, d, r, st, sb),
+                }
             }
         }
 
@@ -481,29 +542,94 @@ macro_rules! dlsd_sort_stack {
             true
         }
 
-        /// Groups of equal prefix finished one by one: insertion sort, or the
-        /// DLSD again at the scale of the group (its own min and max).
-        fn finish_groups(keys: &mut [$uint], scratch: &mut Scratch, min: $uint, low: u32) {
+        /// The groups of keys equal on `group_of` (encoded keys, sorted up to
+        /// them) finished one by one: insertion sort, or the DLSD again at
+        /// the scale of the group (its own min and max).
+        fn finish_groups_by(keys: &mut [$uint], scratch: &mut Scratch, group_of: impl Fn($uint) -> $uint) {
             let n = keys.len();
-            let prefix = |k: $uint| k.wrapping_sub(min) >> low;
             let mut i = 0;
             while i < n {
-                let group = prefix(keys[i]);
+                let group = group_of(keys[i]);
                 let mut j = i + 1;
-                while j < n && prefix(keys[j]) == group {
+                while j < n && group_of(keys[j]) == group {
                     j += 1;
                 }
-                if j == i + 1 {
-                    keys[i] = w::decode_key(keys[i]);
-                } else if j - i <= GROUP_INSERTION {
-                    let g = &mut keys[i..j];
-                    insertion(g);
-                    decode_all(g);
-                } else {
-                    dlsd_rec::<false>(&mut keys[i..j], scratch, None, None);
-                }
+                finish_group(&mut keys[i..j], scratch);
                 i = j;
             }
+        }
+
+        /// One group of keys equal on the prefix (encoded), decoded.
+        #[inline(always)]
+        fn finish_group(g: &mut [$uint], scratch: &mut Scratch) {
+            if g.len() == 1 {
+                g[0] = w::decode_key(g[0]);
+            } else if g.len() <= GROUP_INSERTION {
+                insertion(g);
+                decode_all(g);
+            } else {
+                dlsd_rec::<false>(g, scratch, None, None);
+            }
+        }
+    };
+}
+
+macro_rules! dlsd_sort_stack {
+    ($uint:ty, $alias_min:path) => {
+        dlsd_stack_parts!($uint, $alias_min);
+
+        /// Sorts raw bits.
+        pub(crate) fn dlsd(bits: &mut [$uint]) {
+            if bits.len() > u32::MAX as usize {
+                w::lsd(bits);
+                return;
+            }
+            with_scratch(bits);
+        }
+
+        /// Sorts encoded keys and writes them back decoded, `scratch` (at
+        /// least as long as `keys`) as the buffer: the out-of-place
+        /// rollercoaster's leaves, sorted with the space their bucket left.
+        #[allow(dead_code)]
+        pub(crate) fn dlsd_encoded_in(keys: &mut [$uint], scratch: &mut [MaybeUninit<$uint>]) {
+            debug_assert!(scratch.len() >= keys.len());
+            let mut scratch = Scratch { stack: scratch, heap: Vec::new() };
+            dlsd_rec::<false>(keys, &mut scratch, None, None);
+        }
+
+        /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
+        /// `pre`: the sorted spread sample of the encoded keys, when taken.
+        fn dlsd_rec<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            pre: Option<&mut [$uint]>,
+            known: Option<($uint, $uint)>,
+        ) {
+            let n = keys.len();
+            if n <= small_limit() {
+                sort_small::<RAW>(keys);
+                return;
+            }
+            let (min, max) = known.unwrap_or_else(|| min_max::<RAW>(keys));
+            let range = max - min;
+            if range == 0 {
+                if !RAW {
+                    decode_all(keys);
+                }
+                return;
+            }
+            // 128-bit keys within a 64-bit range: sorted as 64- or 32-bit keys.
+            if <$uint as WideNarrow>::narrow(keys, min, range, RAW, w::encode_key, w::decode_key) {
+                return;
+            }
+            let top = <$uint>::BITS - range.leading_zeros();
+            let layout = Layout::new(prefix_bits::<RAW>(keys, min, top, pre), top, n);
+            if whole_key_to_lsd::<RAW>(&layout, top) {
+                trace!("dlsd_to_lsd");
+                w::lsd(keys);
+                return;
+            }
+            sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };
 }

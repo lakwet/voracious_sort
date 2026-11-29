@@ -10,14 +10,17 @@ macro_rules! lsd_scatters {
         /// # Safety
         /// `dst` must be valid for `src.len()` writes and must not
         /// overlap `src`; `heads` must be the exclusive prefix sums of
-        /// the digit at `shift` of exactly the keys of `src`.
+        /// the digit `dig` of exactly the keys of `src`.
         #[inline(always)]
-        unsafe fn scatter<C: Counter, const R: usize, const FIRST: bool, const LAST: bool>(
+        unsafe fn scatter<C, const R: usize, const FIRST: bool, const LAST: bool, D>(
             src: &[$uint],
             dst: *mut $uint,
             heads: &mut [C; R],
-            shift: u32,
-        ) {
+            dig: D,
+        ) where
+            C: Counter,
+            D: Digit<$uint>,
+        {
             let key = |v: $uint| if FIRST { encode(v) } else { v };
             let out = |k: $uint| if LAST { decode(k) } else { k };
             let mut blocks = src.chunks_exact(4);
@@ -28,11 +31,11 @@ macro_rules! lsd_scatters {
             // Branch-free position resolution on the top digit only
             // (sign + exponent for floats: few, unbalanced buckets, so
             // consecutive keys often share a bucket counter).
-            if shift as usize + R.trailing_zeros() as usize >= BITS as usize {
+            if dig.is_top::<R>(BITS) {
                 for block in &mut blocks {
                     let (a, b, c, d) = (key(block[0]), key(block[1]), key(block[2]), key(block[3]));
-                    let (da, db) = (digit::<R>(a, shift), digit::<R>(b, shift));
-                    let (dc, dd) = (digit::<R>(c, shift), digit::<R>(d, shift));
+                    let (da, db) = (dig.get::<R>(a), dig.get::<R>(b));
+                    let (dc, dd) = (dig.get::<R>(c), dig.get::<R>(d));
                     // Positions resolved inside the block: each key adds
                     // the number of previous keys of the block in the
                     // same bucket, so the 4 counter loads are independent
@@ -60,8 +63,8 @@ macro_rules! lsd_scatters {
             }
             for block in &mut blocks {
                 let (a, b, c, d) = (key(block[0]), key(block[1]), key(block[2]), key(block[3]));
-                let (da, db) = (digit::<R>(a, shift), digit::<R>(b, shift));
-                let (dc, dd) = (digit::<R>(c, shift), digit::<R>(d, shift));
+                let (da, db) = (dig.get::<R>(a), dig.get::<R>(b));
+                let (dc, dd) = (dig.get::<R>(c), dig.get::<R>(d));
                 if da == dd && da == db && dc == dd {
                     let p = heads[da].get();
                     heads[da] += C::FOUR;
@@ -91,7 +94,7 @@ macro_rules! lsd_scatters {
             }
             for &v in blocks.remainder() {
                 let k = key(v);
-                let dk = digit::<R>(k, shift);
+                let dk = dig.get::<R>(k);
                 let p = heads[dk].get();
                 heads[dk] += C::ONE;
                 unsafe { dst.add(p).write(out(k)) };
@@ -143,7 +146,7 @@ macro_rules! lsd_scatters {
             src: &[$uint],
             dst: *mut $uint,
             heads: &mut [C; R],
-            shift: u32,
+            dig: impl Digit<$uint>,
             staging: &mut [$uint],
             starts: &mut [usize],
         ) {
@@ -163,7 +166,7 @@ macro_rules! lsd_scatters {
             // and `dst` is valid for `src.len()` writes (caller).
             for &v in src.iter() {
                 let k = key(v);
-                let b = digit::<R>(k, shift);
+                let b = dig.get::<R>(k);
                 let p = heads[b].get();
                 heads[b] += C::ONE;
                 let slot = p & (WB - 1);
@@ -207,7 +210,7 @@ macro_rules! lsd_scatters {
 
         /// Whether one of the passes of the 11-bit histograms `tables`
         /// (counts) would scatter to aliased bucket starts.
-        fn wide_aliased<C: Counter>(tables: &[[C; 2048]], size: usize) -> bool {
+        pub(crate) fn wide_aliased<C: Counter>(tables: &[[C; 2048]], size: usize) -> bool {
             tables.iter().any(|table| {
                 if size < ALIAS_MIN || table.iter().any(|&c| c.get() == size) {
                     return false;

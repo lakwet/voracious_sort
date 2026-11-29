@@ -100,7 +100,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => glidesort::sort(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" | "hmsd" => T::engine(name, w),
+        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
         d if d.starts_with("dv") => T::engine(name, w),
         _ => devour_sort(w),
     }

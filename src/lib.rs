@@ -166,7 +166,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::dlsd::su32x::dlsd(keys);
             v2::engines::dlsd::su32x::DV.store(0, Relaxed);
         },
-        "hmsd" => v2::engines::lsd::ab_hist_msd(keys),
         "rollo" => v2::engines::roller_ab::ou32::roller(keys),
         _ => ru32::roller(keys),
     }
@@ -198,11 +197,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::dlsd::si32x::DV.store(d[2..].parse().unwrap_or(0), Relaxed);
             v2::engines::dlsd::si32x::dlsd(bits);
             v2::engines::dlsd::si32x::DV.store(0, Relaxed);
-        },
-        "hmsd" => {
-            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
-            v2::engines::lsd::ab_hist_msd(bits);
-            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
         },
         "rollo" => v2::engines::roller_ab::oi32::roller(bits),
         _ => ri32::roller(bits),

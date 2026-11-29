@@ -1,5 +1,7 @@
 //! DLSD kernels: unrolled histograms, insertion sort, scatter passes (plain
-//! and staged when the bucket starts alias in the cache).
+//! and staged when the bucket starts alias in the cache). The digit is a
+//! parameter: `prep(key)` once per key, then `dig(t, prepared)` for digit
+//! `t` (the library: `(key - min) >> base`, then a window of it).
 
 macro_rules! dlsd_kernels {
     ($uint:ty) => {
@@ -7,7 +9,7 @@ macro_rules! dlsd_kernels {
         /// bit `base`), two lanes (`t0`, `t1`, `K * r` counters each);
         /// `K` known at compile time: the digit loop is unrolled.
         #[inline(always)]
-        #[allow(clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments, dead_code)]
         fn hist_k<const K: usize, const RAW: bool>(
             keys: &[$uint],
             min: $uint,
@@ -18,23 +20,38 @@ macro_rules! dlsd_kernels {
             t0: &mut [u32],
             t1: &mut [u32],
         ) {
+            let prep = |k: $uint| k.wrapping_sub(min) >> base;
+            let dig = |t: usize, a: $uint| ((a >> (t as u32 * w)) & mask) as usize;
+            hist2_by::<K, RAW>(keys, prep, dig, r, t0, t1);
+        }
+
+        /// Histograms of `K` digits, two lanes, digit `t` of a key being
+        /// `dig(t, prep(key))` (below `r`).
+        #[inline(always)]
+        fn hist2_by<const K: usize, const RAW: bool>(
+            keys: &[$uint],
+            prep: impl Fn($uint) -> $uint + Copy,
+            dig: impl Fn(usize, $uint) -> usize + Copy,
+            r: usize,
+            t0: &mut [u32],
+            t1: &mut [u32],
+        ) {
             let mut pairs = keys.chunks_exact(2);
             for pr in &mut pairs {
-                let a = enc::<RAW>(pr[0]).wrapping_sub(min) >> base;
-                let b = enc::<RAW>(pr[1]).wrapping_sub(min) >> base;
+                let a = prep(enc::<RAW>(pr[0]));
+                let b = prep(enc::<RAW>(pr[1]));
                 for t in 0..K {
-                    let s = t as u32 * w;
-                    // SAFETY: masked digits index a table of `r` counters.
+                    // SAFETY: digits are below `r` (the caller's digit).
                     unsafe {
-                        *t0.get_unchecked_mut(t * r + ((a >> s) & mask) as usize) += 1;
-                        *t1.get_unchecked_mut(t * r + ((b >> s) & mask) as usize) += 1;
+                        *t0.get_unchecked_mut(t * r + dig(t, a)) += 1;
+                        *t1.get_unchecked_mut(t * r + dig(t, b)) += 1;
                     }
                 }
             }
             for &v in pairs.remainder() {
-                let a = enc::<RAW>(v).wrapping_sub(min) >> base;
+                let a = prep(enc::<RAW>(v));
                 for t in 0..K {
-                    t0[t * r + ((a >> (t as u32 * w)) & mask) as usize] += 1;
+                    t0[t * r + dig(t, a)] += 1;
                 }
             }
             for i in 0..K * r {
@@ -65,32 +82,31 @@ macro_rules! dlsd_kernels {
             }))
         }
 
-        /// One stable scatter pass on the digit `((key - min) >> shift) & mask`.
-        /// `FIRST` encodes the raw bits read, `LAST` decodes the keys written.
+        /// One stable scatter pass on the digit `dig(key)` (of the encoded
+        /// key). `FIRST` encodes the raw bits read, `LAST` decodes the keys
+        /// written.
         ///
         /// # Safety
         /// `dst` valid for `src.len()` writes, not overlapping `src`; `heads` the
-        /// exclusive prefix sums of this digit over the keys of `src`.
+        /// exclusive prefix sums of this digit over the keys of `src`, every
+        /// digit an index of `heads`.
         #[inline(always)]
         unsafe fn scatter<const FIRST: bool, const LAST: bool>(
             src: &[$uint],
             dst: *mut $uint,
             heads: &mut [u32],
-            min: $uint,
-            shift: u32,
-            mask: $uint,
+            dig: impl Fn($uint) -> usize + Copy,
         ) {
             let key = |v: $uint| if FIRST { w::encode_key(v) } else { v };
             let out = |k: $uint| if LAST { w::decode_key(k) } else { k };
-            let digit = |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
             let mut blocks = src.chunks_exact(4);
-            // SAFETY (all accesses): masked digits index `heads` (`mask + 1`
-            // counters); each head plus the keys of its bucket already written is
-            // an unused position below `src.len()`.
+            // SAFETY (all accesses): digits index `heads`; each head plus the
+            // keys of its bucket already written is an unused position below
+            // `src.len()`.
             unsafe {
                 for q in &mut blocks {
                     let (a, b, c, d) = (key(q[0]), key(q[1]), key(q[2]), key(q[3]));
-                    let (da, db, dc, dd) = (digit(a), digit(b), digit(c), digit(d));
+                    let (da, db, dc, dd) = (dig(a), dig(b), dig(c), dig(d));
                     if da == db && da == dc && da == dd {
                         let p = *heads.get_unchecked(da) as usize;
                         *heads.get_unchecked_mut(da) += 4;
@@ -116,7 +132,7 @@ macro_rules! dlsd_kernels {
                 }
                 for &v in blocks.remainder() {
                     let k = key(v);
-                    let dk = digit(k);
+                    let dk = dig(k);
                     let p = *heads.get_unchecked(dk) as usize;
                     *heads.get_unchecked_mut(dk) += 1;
                     dst.add(p).write(out(k));
@@ -125,24 +141,22 @@ macro_rules! dlsd_kernels {
         }
 
         /// Scatter pass through per-bucket staging lines (written to `dst` one
-        /// cache line at a time), used when the bucket starts alias.
+        /// cache line at a time), used when the bucket starts alias; `r`
+        /// buckets.
         ///
         /// # Safety
-        /// Same contract as `scatter`; `staging` holds `(mask + 1) * WB` slots and
-        /// `starts` `mask + 1`.
+        /// Same contract as `scatter`; `staging` holds `r * WB` slots and
+        /// `starts` `r`.
         #[inline(always)]
-        #[allow(clippy::too_many_arguments)]
         unsafe fn scatter_staged<const FIRST: bool, const LAST: bool>(
             src: &[$uint],
             dst: *mut $uint,
             heads: &mut [u32],
-            min: $uint,
-            shift: u32,
-            mask: $uint,
+            dig: impl Fn($uint) -> usize + Copy,
+            r: usize,
             staging: &mut [$uint],
             starts: &mut [u32],
         ) {
-            let r = mask as usize + 1;
             assert!(staging.len() >= r * WB && starts.len() >= r && heads.len() >= r);
             let key = |v: $uint| if FIRST { w::encode_key(v) } else { v };
             let out = |k: $uint| if LAST { w::decode_key(k) } else { k };
@@ -154,7 +168,7 @@ macro_rules! dlsd_kernels {
             unsafe {
                 for &v in src.iter() {
                     let k = key(v);
-                    let b = ((k.wrapping_sub(min) >> shift) & mask) as usize;
+                    let b = dig(k);
                     let p = *heads.get_unchecked(b) as usize;
                     *heads.get_unchecked_mut(b) += 1;
                     let slot = p & (WB - 1);

@@ -327,6 +327,8 @@ macro_rules! dlsd_sort {
                     } else {
                         (std::slice::from_raw_parts(buf, n), keys.as_mut_ptr())
                     };
+                    let d = move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+                    let r = mask as usize + 1;
                     macro_rules! pass {
                         ($first:expr, $decode:expr) => {
                             if staged[i] {
@@ -334,14 +336,13 @@ macro_rules! dlsd_sort {
                                     src,
                                     dst,
                                     heads,
-                                    min,
-                                    shift,
-                                    mask,
+                                    d,
+                                    r,
                                     &mut staging,
                                     &mut starts,
                                 )
                             } else {
-                                scatter::<$first, $decode>(src, dst, heads, min, shift, mask)
+                                scatter::<$first, $decode>(src, dst, heads, d)
                             }
                         };
                     }

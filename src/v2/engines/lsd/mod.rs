@@ -10,6 +10,7 @@
 //! the `fused_lsd!` macro from the parts in `histogram.rs`, `scatter.rs` and
 //! `passes.rs`.
 
+pub(crate) mod digit;
 #[macro_use]
 mod histogram;
 #[macro_use]
@@ -87,34 +88,20 @@ pub(crate) fn ab_old_on() -> bool {
     })
 }
 
-/// Dev only (feature `ab`): the packed-bits LSD trial (`plan_ab::lsd_packed`)
+/// Dev only (feature `ab`): the packed-bits LSD trial (`pack_ab::lsd`)
 /// on keys in sort order, digits of 11 bits where the LSD would take them,
 /// else bytes.
 #[cfg(feature = "ab")]
 pub(crate) fn ab_packed(keys: &mut [u32]) {
     let first = keys.first().copied().unwrap_or(0);
     let mask = keys.iter().fold(0u32, |a, &k| a | (k ^ first));
-    pack_ab::pu32::lsd(keys, mask)
-}
-
-/// Dev only (feature `ab`): the histogram-first trial (`plan_ab::hist_msd`),
-/// `AB_HOCC` occupied buckets per 1024 keys at most (default 16).
-#[cfg(feature = "ab")]
-pub(crate) fn ab_hist_msd(keys: &mut [u32]) {
-    static O: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let o = *O.get_or_init(|| std::env::var("AB_HOCC").ok().and_then(|v| v.parse().ok()).unwrap_or(16));
-    plan_ab::hist_msd(keys, o)
-}
-
-/// Dev only (feature `ab`): digit width of the packed LSD for `n` keys.
-#[cfg(feature = "ab")]
-pub(crate) fn ab_pack_width(n: usize) -> u32 {
-    if (WIDE_MIN..=wide_max_32()).contains(&n) { 11 } else { 8 }
+    pack_ab::lsd(keys, mask)
 }
 
 macro_rules! fused_lsd {
     ($uint:ty, $sint:ty, $name:ident, $wide_bits:expr, $codec:ident) => {
         pub(crate) mod $name {
+            use super::digit::{Digit, Shift};
             use super::{wide_max_32, Counter, MaybeUninit, LSD_MIN, SHORT_MAX, WIDE_MIN};
 
             const BITS: u32 = <$uint>::BITS;
