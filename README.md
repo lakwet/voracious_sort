@@ -284,7 +284,12 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
 - **Very small arrays are not my focus**, even though there is code for
   them: below a few hundred elements, the sort is mostly no longer a radix
   sort but other techniques, another kind of engineering, and the results
-  at these sizes say little about the radix sort. By key type:
+  at these sizes say little about the radix sort. Even a ratio of 2
+  between two sorts is, at these sizes, a gap of a few microseconds, and
+  sometimes only nanoseconds: a single interrupt, a context switch, a page
+  fault or a burst of cache misses elsewhere in the program costs as much or
+  more. In real use, such a gap is lost in the noise, which is of another
+  order of magnitude. By key type:
   - integers up to 64 bits, `char` and floats: sorting networks up to 32
     elements; integers and `char`: then small blocks merged together up to
     64;
