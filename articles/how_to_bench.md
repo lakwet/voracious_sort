@@ -1,6 +1,6 @@
 # How to benchmark a sort without fooling yourself
 
-*November 2026, voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 29 November 2026. voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 This post is not about results. It is about the measuring itself: every
 way our benchmarks lied to us while we rebuilt the sorts of voracious, how
@@ -471,6 +471,12 @@ The full bench now runs once per release.
   published results, small ones included. A loss of 9 ns on an array of 100
   keys is a loss; saying so in absolute terms is more useful than hiding
   it.
+- **The scale of small arrays.** Below a few thousand keys, even a ratio of
+  2 is a gap of a few microseconds, sometimes only nanoseconds. A single
+  interrupt, a context switch, a page fault or a burst of cache misses
+  elsewhere in the program costs as much or more, so in real use the gap is
+  lost in noise of another order of magnitude. Such cells are counted, but
+  read with their absolute time next to the ratio.
 - **Ratios and times.** The bench files give the time per key of each sort,
   not only ratios, so anyone can check the absolute cost.
 

@@ -1,6 +1,6 @@
 # Sorting 16-bit keys: the benchmark results
 
-*Last updated: 28 November 2026. voracious_radix_sort 2.1.2. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 29 November 2026. voracious_radix_sort 2.1.2. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 [Engineering voracious radix sort for 16-bit keys](engineering_16_bits.md)
 explains how the `u16` / `i16` sort of 2.1 was built. This post gives what
@@ -113,6 +113,16 @@ Each machine has its own weak band: the large arrays on the Haswell (its
 6 MiB L3 is small against arrays of tens of MB), the small arrays on the
 Snapdragon (generic build) and on the Ryzen in `i16`, the middle sizes on
 the Core Ultra (native build above all, see section 6).
+
+The small band needs a word of scale. At 500 and 1 000 keys, a sort takes
+a few microseconds; a ratio of 2 between two sorts is a gap of a few
+microseconds, and on the smallest arrays only nanoseconds (the Haswell
+case of section 6, 4.24 against 2.04 ns per key at 500 keys, is about one
+microsecond). A single interrupt, a context switch, a page fault or a burst
+of cache misses elsewhere in the program costs as much or more: in real use,
+such a gap is lost in the noise, which is of another order of magnitude.
+These cells are still counted as lost, but they weigh far less than a loss
+on a large array.
 
 What a plain case looks like, uniform `u16` keys, ns per key:
 
