@@ -25,7 +25,7 @@ macro_rules! chain32_ab {
                 presorted, probe_pairs, repair_nearly_sorted, Unsorted,
             };
             use crate::v2::runs::merge::{self, merge_runs};
-            use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+            use crate::v2::runs::verge::verge_sort_preprocessing_runs;
             use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
             use crate::v2::special::plateaus::plateaus;
             use crate::v2::special::{spread, DENSE_MIN};
@@ -1131,7 +1131,7 @@ macro_rules! chain32_ab {
                 let chunks: std::cell::RefCell<Vec<(usize, usize)>> =
                     std::cell::RefCell::new(Vec::new());
                 let mut separators =
-                    verge_sort_preprocessing_fast::<_, false>(arr, 8, &|chunk: &mut [$t], _| {
+                    verge_sort_preprocessing_runs(arr, 8, &|chunk: &mut [$t], _| {
                         let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<$t>();
                         chunks.borrow_mut().push((start, chunk.len()));
                     });
