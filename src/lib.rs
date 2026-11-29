@@ -203,6 +203,38 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     }
 }
 
+/// Dev only (feature `ab`): u64 engines alone: `lsd` the library's LSD,
+/// `pack` the packed-bits LSD trial, else the library's sort.
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_u64_engine(name: &str, keys: &mut [u64]) {
+    match name {
+        "lsd" => v2::engines::lsd::wu64::lsd(keys),
+        "pack" => v2::engines::lsd::ab_packed64(keys),
+        "dlsd" => v2::engines::dlsd::du64::dlsd(keys),
+        "dv6" => v2::engines::dlsd::du64x::dlsd(keys),
+        _ => devour_sort(keys),
+    }
+}
+
+/// Dev only (feature `ab`): i64 engines alone (see `ab_u64_engine`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
+    match name {
+        "lsd" => v2::engines::lsd::wi64::lsd(v2::devour::keys::bits_of(keys)),
+        "dlsd" => v2::engines::dlsd::di64::dlsd(v2::devour::keys::bits_of(keys)),
+        "dv6" => v2::engines::dlsd::di64x::dlsd(v2::devour::keys::bits_of(keys)),
+        "pack" => {
+            let bits = v2::devour::keys::bits_of(keys);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+            v2::engines::lsd::ab_packed64(bits);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+        },
+        _ => devour_sort(keys),
+    }
+}
+
 /// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).
 #[cfg(feature = "ab")]
 #[doc(hidden)]

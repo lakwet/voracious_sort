@@ -5,19 +5,22 @@
 //! arrays, min / max, prefix layout, histograms, scatter passes on the
 //! prefix digits, finish.
 //!
-//! `dlsd_stack_parts!` holds the steps (shared with the A/B copy, whose
-//! entry adds the trials); `dlsd_sort_stack!` adds the library's entry.
+//! `dlsd_stack_parts!` holds the steps, shared with the A/B copy (whose
+//! entry adds the trials) and with the DLSD of the other key widths
+//! (`sort.rs`: scratch on the heap, two histogram lanes); `dlsd_sort_stack!`
+//! adds the library's entry.
 
 macro_rules! dlsd_stack_parts {
-    ($uint:ty, $alias_min:path) => {
+    ($uint:ty, $alias_min:path, $four_lanes:expr) => {
         /// Keys of the scratch buffer kept on the stack.
+        #[allow(dead_code)]
         const STACK_KEYS: usize = 4096;
 
-        /// The scratch buffer: on the stack up to `STACK_KEYS` keys, else on
-        /// the heap.
+        /// The scratch buffer: `stack` when it holds the keys, else `heap`
+        /// (grown when needed).
         struct Scratch<'a> {
             stack: &'a mut [MaybeUninit<$uint>],
-            heap: Vec<MaybeUninit<$uint>>,
+            heap: &'a mut Vec<MaybeUninit<$uint>>,
         }
 
         impl Scratch<'_> {
@@ -38,10 +41,12 @@ macro_rules! dlsd_stack_parts {
 
         /// Sorts raw bits with a scratch on the stack.
         #[inline(always)]
+        #[allow(dead_code)]
         fn with_scratch(bits: &mut [$uint]) {
             let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
             let n = bits.len().min(STACK_KEYS);
-            let mut scratch = Scratch { stack: &mut stack[..n], heap: Vec::new() };
+            let mut heap = Vec::new();
+            let mut scratch = Scratch { stack: &mut stack[..n], heap: &mut heap };
             dlsd_rec::<true>(bits, &mut scratch, None, None);
         }
 
@@ -138,6 +143,7 @@ macro_rules! dlsd_stack_parts {
         /// stay: 5-8 % slower there). x86 only (Surface: Clusters 5-10 %
         /// slower at 3000-5000 keys, nothing won).
         #[inline(always)]
+        #[allow(dead_code)]
         fn whole_key_to_lsd<const RAW: bool>(layout: &Layout, top: u32) -> bool {
             cfg!(not(target_arch = "aarch64"))
                 && RAW
@@ -163,7 +169,12 @@ macro_rules! dlsd_stack_parts {
             let mut heap: Vec<u32> = Vec::new();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
             let full = layout.full(min);
-            scatter_passes_by::<RAW>(keys, scratch, tables, full, r, digits, layout.exact);
+            let (base, width, mask) = (layout.base, layout.width, layout.mask);
+            let pass = move |t: usize| {
+                let shift = base + t as u32 * width;
+                move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize
+            };
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact);
             if layout.exact {
                 return;
             }
@@ -188,7 +199,10 @@ macro_rules! dlsd_stack_parts {
         ) -> &'a mut [u32] {
             let n = keys.len();
             let size = digits * r;
-            let four = (LANES4_MIN..LANES4_END).contains(&n) && digits <= 4 && 4 * size <= STACK_COUNTERS;
+            let four = $four_lanes
+                && (LANES4_MIN..LANES4_END).contains(&n)
+                && digits <= 4
+                && 4 * size <= STACK_COUNTERS;
             let tables = zeroed_counters(stack, heap, if four { 4 } else { 2 } * size);
             if four {
                 match digits {
@@ -264,11 +278,26 @@ macro_rules! dlsd_stack_parts {
                 3 => hist2_by::<3, RAW>(keys, prep, dig, r, t0, t1),
                 4 => hist2_by::<4, RAW>(keys, prep, dig, r, t0, t1),
                 _ => {
-                    for &v in keys.iter() {
+                    let mut pairs = keys.chunks_exact(2);
+                    for pair in &mut pairs {
+                        let a = prep(enc::<RAW>(pair[0]));
+                        let b = prep(enc::<RAW>(pair[1]));
+                        for t in 0..digits {
+                            // SAFETY: digits are below `r` (the caller's digit).
+                            unsafe {
+                                *t0.get_unchecked_mut(t * r + dig(t, a)) += 1;
+                                *t1.get_unchecked_mut(t * r + dig(t, b)) += 1;
+                            }
+                        }
+                    }
+                    for &v in pairs.remainder() {
                         let a = prep(enc::<RAW>(v));
                         for t in 0..digits {
                             t0[t * r + dig(t, a)] += 1;
                         }
+                    }
+                    for i in 0..digits * r {
+                        t0[i] += t1[i];
                     }
                 },
             }
@@ -346,34 +375,37 @@ macro_rules! dlsd_stack_parts {
             }
         }
 
-        /// The digits that vary (a digit equal in every key has all of them
-        /// in the bucket of the first key): their indices in `out`, count
-        /// returned.
-        #[inline(always)]
-        fn varying_digits(
-            tables: &[u32],
-            first: $uint,
-            dig: impl Fn(usize, $uint) -> usize,
+        /// The scatter passes on the prefix digits that vary (a digit equal in
+        /// every key has all of them in the bucket of the first key), keys and
+        /// buffer alternating; a pass whose bucket starts alias in the cache is
+        /// staged. Decodes in the last pass when `exact`. `full(t, key)`: digit
+        /// `t` of an encoded key; `pass(t)`: the same digit as a function of
+        /// the key, its shift computed once per pass (one body, as the hot loop
+        /// of the original: split, it cost the LSD 5-24 % on the Ryzen).
+        #[allow(clippy::too_many_arguments)]
+        fn scatter_passes_by<const RAW: bool, G: Fn($uint) -> usize + Copy>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            tables: &mut [u32],
+            full: impl Fn(usize, $uint) -> usize,
+            pass: impl Fn(usize) -> G,
             r: usize,
             digits: usize,
-            n: usize,
-            out: &mut [usize; 64],
-        ) -> usize {
+            exact: bool,
+        ) {
+            let n = keys.len();
+            let first = enc::<RAW>(keys[0]);
+            let mut varying = [0usize; 64];
             let mut passes = 0;
             for t in 0..digits {
-                if tables[t * r + dig(t, first)] as usize != n {
-                    out[passes] = t;
+                if tables[t * r + full(t, first)] as usize != n {
+                    varying[passes] = t;
                     passes += 1;
                 }
             }
-            passes
-        }
-
-        /// The tables of the digits `varying` become their exclusive prefix
-        /// sums (the bucket heads); whether each pass must be staged (its
-        /// bucket starts alias in the cache).
-        #[inline(always)]
-        fn heads_and_staging(tables: &mut [u32], varying: &[usize], r: usize, n: usize) -> [bool; 64] {
+            let varying = &varying[..passes];
+            let buf = scratch.slots(n);
+            // The tables become their exclusive prefix sums (the bucket heads).
             let check_alias = n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
             let mut staged = [false; 64];
             for (i, &t) in varying.iter().enumerate() {
@@ -386,30 +418,6 @@ macro_rules! dlsd_stack_parts {
                 }
                 staged[i] = check_alias && aliased(table, n);
             }
-            staged
-        }
-
-        /// The scatter passes on the digits that vary (`full(t, key)`: digit
-        /// `t` of an encoded key), keys and buffer alternating; a pass whose bucket starts alias in the cache is
-        /// staged. Decodes in the last pass when `exact`.
-        #[inline(always)]
-        #[allow(clippy::too_many_arguments)]
-        fn scatter_passes_by<const RAW: bool>(
-            keys: &mut [$uint],
-            scratch: &mut Scratch,
-            tables: &mut [u32],
-            full: impl Fn(usize, $uint) -> usize + Copy,
-            r: usize,
-            digits: usize,
-            exact: bool,
-        ) {
-            let n = keys.len();
-            let mut store = [0usize; 64];
-            let first = enc::<RAW>(keys[0]);
-            let passes = varying_digits(tables, first, full, r, digits, n, &mut store);
-            let varying = &store[..passes];
-            let buf = scratch.slots(n);
-            let staged = heads_and_staging(tables, varying, r, n);
             let mut staging: Vec<$uint> = Vec::new();
             let mut starts: Vec<u32> = Vec::new();
             let last = passes - 1;
@@ -419,7 +427,7 @@ macro_rules! dlsd_stack_parts {
                     staging = vec![0; r * WB];
                     starts = vec![0; r];
                 }
-                let d = move |k: $uint| full(t, k);
+                let d = pass(t);
                 // SAFETY: pass `i` reads `keys` (even) or the buffer (odd, fully
                 // written by pass `i - 1`) and writes each of the `n` slots of the
                 // other once (heads are the prefix sums of this digit over the same
@@ -430,69 +438,26 @@ macro_rules! dlsd_stack_parts {
                     } else {
                         (std::slice::from_raw_parts(buf, n), keys.as_mut_ptr())
                     };
-                    let (fst, lst) = (RAW && i == 0, exact && i == last);
-                    if staged[i] {
-                        staged_pass(src, dst, heads, d, r, &mut staging, &mut starts, fst, lst);
-                    } else {
-                        plain_pass(src, dst, heads, d, fst, lst);
+                    macro_rules! go {
+                        ($first:expr, $decode:expr) => {
+                            if staged[i] {
+                                scatter_staged::<$first, $decode>(src, dst, heads, d, r, &mut staging, &mut starts)
+                            } else {
+                                scatter::<$first, $decode>(src, dst, heads, d)
+                            }
+                        };
+                    }
+                    match (RAW && i == 0, exact && i == last) {
+                        (true, true) => go!(true, true),
+                        (true, false) => go!(true, false),
+                        (false, true) => go!(false, true),
+                        (false, false) => go!(false, false),
                     }
                 }
             }
             if passes % 2 == 1 {
                 // SAFETY: the buffer was fully written by the last pass.
                 keys.copy_from_slice(unsafe { std::slice::from_raw_parts(buf, n) });
-            }
-        }
-
-        /// One scatter pass, encoding on the first and decoding on the last.
-        ///
-        /// # Safety
-        /// As `scatter`.
-        #[inline(always)]
-        unsafe fn plain_pass(
-            src: &[$uint],
-            dst: *mut $uint,
-            heads: &mut [u32],
-            d: impl Fn($uint) -> usize + Copy,
-            first: bool,
-            last: bool,
-        ) {
-            // SAFETY: the caller's contract.
-            unsafe {
-                match (first, last) {
-                    (true, true) => scatter::<true, true>(src, dst, heads, d),
-                    (true, false) => scatter::<true, false>(src, dst, heads, d),
-                    (false, true) => scatter::<false, true>(src, dst, heads, d),
-                    (false, false) => scatter::<false, false>(src, dst, heads, d),
-                }
-            }
-        }
-
-        /// One staged scatter pass (see `plain_pass`).
-        ///
-        /// # Safety
-        /// As `scatter_staged`.
-        #[inline(always)]
-        #[allow(clippy::too_many_arguments)]
-        unsafe fn staged_pass(
-            src: &[$uint],
-            dst: *mut $uint,
-            heads: &mut [u32],
-            d: impl Fn($uint) -> usize + Copy,
-            r: usize,
-            st: &mut [$uint],
-            sb: &mut [u32],
-            first: bool,
-            last: bool,
-        ) {
-            // SAFETY: the caller's contract.
-            unsafe {
-                match (first, last) {
-                    (true, true) => scatter_staged::<true, true>(src, dst, heads, d, r, st, sb),
-                    (true, false) => scatter_staged::<true, false>(src, dst, heads, d, r, st, sb),
-                    (false, true) => scatter_staged::<false, true>(src, dst, heads, d, r, st, sb),
-                    (false, false) => scatter_staged::<false, false>(src, dst, heads, d, r, st, sb),
-                }
             }
         }
 
@@ -576,7 +541,7 @@ macro_rules! dlsd_stack_parts {
 
 macro_rules! dlsd_sort_stack {
     ($uint:ty, $alias_min:path) => {
-        dlsd_stack_parts!($uint, $alias_min);
+        dlsd_stack_parts!($uint, $alias_min, true);
 
         /// Sorts raw bits.
         pub(crate) fn dlsd(bits: &mut [$uint]) {
@@ -593,7 +558,8 @@ macro_rules! dlsd_sort_stack {
         #[allow(dead_code)]
         pub(crate) fn dlsd_encoded_in(keys: &mut [$uint], scratch: &mut [MaybeUninit<$uint>]) {
             debug_assert!(scratch.len() >= keys.len());
-            let mut scratch = Scratch { stack: scratch, heap: Vec::new() };
+            let mut heap = Vec::new();
+            let mut scratch = Scratch { stack: scratch, heap: &mut heap };
             dlsd_rec::<false>(keys, &mut scratch, None, None);
         }
 

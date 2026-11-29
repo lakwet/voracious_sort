@@ -95,7 +95,19 @@ pub(crate) fn ab_old_on() -> bool {
 pub(crate) fn ab_packed(keys: &mut [u32]) {
     let first = keys.first().copied().unwrap_or(0);
     let mask = keys.iter().fold(0u32, |a, &k| a | (k ^ first));
-    pack_ab::lsd(keys, mask)
+    if !pack_ab::p32::lsd(keys, mask) {
+        wu32::lsd(keys);
+    }
+}
+
+/// Dev only (feature `ab`): the packed-bits LSD on u64 keys in sort order.
+#[cfg(feature = "ab")]
+pub(crate) fn ab_packed64(keys: &mut [u64]) {
+    let first = keys.first().copied().unwrap_or(0);
+    let mask = keys.iter().fold(0u64, |a, &k| a | (k ^ first));
+    if !pack_ab::p64::lsd(keys, mask) {
+        wu64::lsd(keys);
+    }
 }
 
 macro_rules! fused_lsd {

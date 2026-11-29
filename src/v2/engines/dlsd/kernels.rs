@@ -5,26 +5,6 @@
 
 macro_rules! dlsd_kernels {
     ($uint:ty) => {
-        /// Histograms of `K` digits of `w` bits (prefix of `key - min` from
-        /// bit `base`), two lanes (`t0`, `t1`, `K * r` counters each);
-        /// `K` known at compile time: the digit loop is unrolled.
-        #[inline(always)]
-        #[allow(clippy::too_many_arguments, dead_code)]
-        fn hist_k<const K: usize, const RAW: bool>(
-            keys: &[$uint],
-            min: $uint,
-            base: u32,
-            w: u32,
-            mask: $uint,
-            r: usize,
-            t0: &mut [u32],
-            t1: &mut [u32],
-        ) {
-            let prep = |k: $uint| k.wrapping_sub(min) >> base;
-            let dig = |t: usize, a: $uint| ((a >> (t as u32 * w)) & mask) as usize;
-            hist2_by::<K, RAW>(keys, prep, dig, r, t0, t1);
-        }
-
         /// Histograms of `K` digits, two lanes, digit `t` of a key being
         /// `dig(t, prep(key))` (below `r`).
         #[inline(always)]

@@ -73,6 +73,77 @@ macro_rules! chain32_ab {
             }
 
             /// Trial switch (env `AB_LRUNS=1`).
+            fn fews_on() -> bool {
+                static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *F.get_or_init(|| std::env::var("AB_FEWS").is_ok_and(|v| v == "1"))
+            }
+
+            /// Trial (AB_FEWS=1): `few` that also gives up on a heavy-hitter
+            /// sample: at most 8 values repeated and the values seen once
+            /// foreseeing more than `FEW_MAX` distinct values (their share of
+            /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
+            /// pass cost ~1.1 ns per key); then the library's counting pass.
+            fn few_ab(values: &mut [$t], sample: &[$t; crate::v2::special::SAMPLE]) -> bool {
+                use crate::v2::special::{FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE};
+                let n = values.len();
+                if n < FEW_MIN || n > u32::MAX as usize {
+                    return false;
+                }
+                let hash = |v: $t| {
+                    ((bits_of_one(v) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS))
+                        as usize
+                };
+                let s = (n / 32).clamp(16, 256);
+                let mut keys = [0 as $t; FEW_TABLE];
+                let mut seen = [0u8; FEW_TABLE];
+                let (mut distinct, mut once) = (0, 0usize);
+                for i in 0..s as u64 {
+                    let v = if (i as usize) < SAMPLE {
+                        sample[i as usize]
+                    } else {
+                        values[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize]
+                    };
+                    let mut h = hash(v);
+                    while seen[h] != 0 && keys[h] != v {
+                        h = (h + 1) & (FEW_TABLE - 1);
+                    }
+                    // Values seen once, kept as the sample goes (no scan).
+                    match seen[h] {
+                        0 => {
+                            keys[h] = v;
+                            distinct += 1;
+                            once += 1;
+                            if distinct > s / 2 {
+                                return false;
+                            }
+                        },
+                        1 => once -= 1,
+                        _ => {},
+                    }
+                    seen[h] = seen[h].saturating_add(1);
+                }
+                // A heavy-hitter shape: few values repeated (at most 8), the
+                // rest seen once (Int 0..100 repeats dozens of values a little:
+                // its singletons do not foresee a tail).
+                if once * n > FEW_MAX * s && distinct - once <= 8 {
+                    return false;
+                }
+                if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
+                    detectors::few_count::<{ 4 * FEW_TABLE }>(values)
+                } else {
+                    detectors::few_count::<FEW_TABLE>(values)
+                }
+            }
+
+            /// The key's bits as an unsigned value (the hash of `few`).
+            #[inline(always)]
+            fn bits_of_one(v: $t) -> u32 { v as u32 }
+
+            fn few6_on() -> bool {
+                static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *F.get_or_init(|| std::env::var("AB_FEW6").is_ok_and(|v| v == "1"))
+            }
+
             fn lruns_on() -> bool {
                 static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
                 *P.get_or_init(|| std::env::var("AB_LRUNS").is_ok_and(|v| v == "1"))
@@ -233,7 +304,11 @@ macro_rules! chain32_ab {
                 for i in 0..16 {
                     distinct += !sample[..i].contains(&sample[i]) as usize;
                 }
-                if (distinct <= 6 || n >= 512) && detectors::few(arr, &sample) {
+                // Trial (AB_FEW6=1): the same filter up to 4096 keys (Heavy 4
+                // at 1k-2k: the failed `few` cost ~1.1 ns per key, Surface).
+                let few_from = if few6_on() { 4096 } else { 512 };
+                let few = |a: &mut [$t]| if fews_on() { few_ab(a, &sample) } else { detectors::few(a, &sample) };
+                if (distinct <= 6 || n >= few_from) && few(arr) {
                     trace!("light_few");
                     return;
                 }
@@ -668,7 +743,14 @@ macro_rules! chain32_ab {
                     "dominant" if arr.len() < DENSE_MIN
                         && dominant(&sample, |x, y| x == y)
                         => do { arr.sort_unstable() };
-                    "few" => try detectors::few(arr, &sample);
+                    // AB_FEWS below 24 576 keys (above, FakeZipf's rare values
+                    // look like a tail: 1.15x slower at 30k on the Ryzen and
+                    // the Surface, 1.45x at 50k-100k).
+                    "few" => try if fews_on() && arr.len() < 24_576 {
+                        few_ab(arr, &sample)
+                    } else {
+                        detectors::few(arr, &sample)
+                    };
                 }
                 // Heavy keys and dense ranges: the sample in order.
                 if arr.len() < HEAVY_MIN

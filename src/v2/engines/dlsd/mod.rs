@@ -197,3 +197,26 @@ macro_rules! dlsd_width_stack_ab {
 dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]
 dlsd_width_stack_ab!(u32, wi32, si32x, alias_min_bytes_int, 16);
+
+/// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
+#[cfg(feature = "ab")]
+macro_rules! dlsd_width_packed {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path) => {
+        pub(crate) mod $m {
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_packed!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+#[cfg(feature = "ab")]
+dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
+#[cfg(feature = "ab")]
+dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);
