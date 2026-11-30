@@ -260,7 +260,8 @@ pub fn ab_set_dv(v: u8) {
 }
 
 /// Dev only (feature `ab`): the counting loops of the next sorts (0 the
-/// library's, 1 eight keys per round on 4 lanes, 2 eight keys on 8 lanes).
+/// library's, 1 eight keys per round on 4 lanes, 2 eight keys on 8 lanes;
+/// 3: the DLSD histograms at 8 keys per round, the counting loops unchanged).
 #[cfg(feature = "ab")]
 #[doc(hidden)]
 pub fn ab_set_unroll(v: u8) {

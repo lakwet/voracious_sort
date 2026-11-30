@@ -237,7 +237,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         d if d.starts_with("dv") => T::engine(name, w),
         d if d.starts_with("lsdv") => T::engine(name, w),
         // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
-        // per round on 4 lanes, on 8 lanes).
+        // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
+        // 8 keys per round.
         d if d.starts_with("v2u") => {
             ab_set_unroll(d[3..].parse().unwrap_or(0));
             T::v2(w);
