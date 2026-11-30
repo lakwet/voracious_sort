@@ -1,11 +1,17 @@
 // A small Markdown renderer for the articles (no dependency): headings,
 // paragraphs, emphasis, inline code, links, images, lists (nested by
 // indentation), ordered lists, block quotes, fenced code, tables, rules.
-// HTML in the text is escaped, except <sup>, <sub> and <br>.
+// HTML in the text is escaped, except <sup>, <sub> and <br>; quotes too, so
+// that a link or image address cannot close its attribute.
 // `link(url)` rewrites each link or image address (relative paths).
 
 function mdEscape(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function mdInline(text, link) {
@@ -34,6 +40,7 @@ function mdSlug(text) {
   return text
     .toLowerCase()
     .replace(/<[^>]+>/g, '')
+    .replace(/&(quot|#39);/g, '')
     .replace(/[^\w\s-]/g, '')
     .trim()
     .replace(/\s+/g, '-');
