@@ -48,6 +48,13 @@ macro_rules! chain_char {
             /// The light chain up to this many keys.
             const LIGHT_MAX: usize = 8192;
 
+            /// x86: from this many keys to `DLSD_MAX` the LSD instead of the DLSD
+            /// (code points have at most 21 bits: two passes of 11-bit digits;
+            /// wide code points 30k-200k 7-12 % faster on the Ryzen, 8-24 % on
+            /// the Haswell; slower below, 1.15-1.21x at 5000 keys on the Ryzen;
+            /// on the Surface no clear gain).
+            const LSD_X86_MIN: usize = 16_384;
+
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
 
@@ -772,9 +779,28 @@ macro_rules! chain_char {
                 // Beyond the cache, the rollercoaster only on ordered keys (the
                 // MSD pass then writes in few sequential streams; random keys go
                 // 15 to 45 % faster through the LSD from 30M to 1G).
+                // Trial (feature `ab`, `ab_set_char_trial`): code points have
+                // at most 21 bits, two passes of 11-bit digits for the LSD.
+                #[cfg(feature = "ab")]
+                {
+                    let lsd_range = match super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) {
+                        1 => 4096..DLSD_MAX,
+                        2 => 16_384..DLSD_MAX,
+                        3 => 4096..1 << 20,
+                        _ => 0..0,
+                    };
+                    if lsd_range.contains(&n) {
+                        trace!("lsd21");
+                        $ls::lsd(bits);
+                        return;
+                    }
+                }
                 if (4096..DLSD_MAX).contains(&n) && globally_ordered(bits) && !locally_ordered(bits)
                 {
                     trace!("lsd_trend");
+                    $ls::lsd(bits);
+                } else if cfg!(not(target_arch = "aarch64")) && (LSD_X86_MIN..DLSD_MAX).contains(&n) {
+                    trace!("lsd21");
                     $ls::lsd(bits);
                 } else if n < DLSD_MAX {
                     trace!("dlsd");
@@ -890,6 +916,11 @@ macro_rules! chain_char {
         }
     };
 }
+
+/// Dev only (feature `ab`): the trial of the engine choice (0 the chain's;
+/// 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144, 4096..2^20 keys).
+#[cfg(feature = "ab")]
+pub(crate) static CHAR_TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 chain_char!(cchar, u32, id32, wu32, s32u, ru32);
 

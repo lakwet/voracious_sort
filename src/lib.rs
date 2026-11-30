@@ -268,6 +268,15 @@ pub fn ab_set_unroll(v: u8) {
     v2::engines::counting::ab::UNROLL.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Dev only (feature `ab`): the engine choice of the char chain for the next
+/// sorts (0 the chain's; 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144,
+/// 4096..2^20 keys).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_set_char_trial(v: u8) {
+    v2::devour::char::CHAR_TRIAL.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).
 #[cfg(feature = "ab")]
 #[doc(hidden)]
