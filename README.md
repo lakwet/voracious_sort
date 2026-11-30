@@ -20,13 +20,14 @@ reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
 down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
-2.1.2 brings a new sort for the 32-bit integers (`u32`, `i32`); the other
-sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
+2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`);
+the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 Benchmark results are published family by family as they are reworked, in
 `resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
-`resultsbenchs/benchmark_2_1_2/` (summary below), those of the 32-bit
-integers come with the next release, those of 1.x are there too. You can run
+`resultsbenchs/benchmark_2_1_2/`, those of the 32-bit integers and `bool`
+for 2.1.3 in `resultsbenchs/benchmark_2_1_3/` (summaries below), those of
+1.x are there too. You can run
 the benchmarks on your own machine (see below): they show how long each sort
 takes there.
 
@@ -206,6 +207,53 @@ make test-fuzzy   # random arrays, for a while
 
 ## Benchmarks
 
+The results can be explored online, with nothing to install, in the bench viewer at
+**[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
+losses, one type across machines.
+
+### Results of 2.1.3: 32-bit keys and `bool`
+
+Cells won / tied / lost by voracious 2.1.3 against the best other sort of each
+cell (whichever is fastest there), out of 735 per type and machine for `u32`
+and `i32` (49 distributions × 15 sizes, 500 to 30 million keys, cold calls),
+195 for `bool` (13 distributions × 15 sizes). A cell is a tie when the gap is
+within 3 % or under 2 ns per sort.
+
+The other sorts, at the versions measured (newer versions may differ):
+
+| Sort | Version | Types |
+|---|---|---|
+| `slice::sort_unstable` (std) | Rust 1.100.0 | `u32`, `i32`, `bool` |
+| `slice::sort` (std) | Rust 1.100.0 | `bool` |
+| voracious_radix_sort | 1.2.2 | `u32`, `i32` |
+| blazing-radix | 0.1.0 | `u32`, `i32` |
+| turbosort | 0.2.2 | `u32`, `i32` |
+| glidesort | 0.1.2 | `u32`, `i32`, `bool` |
+| radsort | 0.1.1 | `bool` |
+
+All machines built with rustc 1.100.0 (0ef1bc386 2026-11-09).
+
+| Machine | `u32` generic | `i32` generic | `u32` native | `i32` native |
+|---|---|---|---|---|
+| AMD Ryzen 9 3950X | 587 / 70 / 78 | 594 / 60 / 81 | 612 / 66 / 57 | 609 / 59 / 67 |
+| Intel Core i5-4690K | 450 / 119 / 166 | 451 / 131 / 153 | 447 / 106 / 182 | 493 / 95 / 147 |
+| Intel Core Ultra 9 185H | 500 / 86 / 149 | 531 / 79 / 125 | - | - |
+| Snapdragon X Elite X1E80100 | 566 / 69 / 100 | 576 / 47 / 112 | 540 / 88 / 107 | 546 / 71 / 118 |
+
+| Machine | `bool` generic | `bool` native |
+|---|---|---|
+| AMD Ryzen 9 3950X | 195 / 0 / 0 | 195 / 0 / 0 |
+| Intel Core i5-4690K | 195 / 0 / 0 | 195 / 0 / 0 |
+| Snapdragon X Elite X1E80100 | 195 / 0 / 0 | 195 / 0 / 0 |
+
+Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
+`-C target-cpu=native`. The Intel Core Ultra 9 185H ran the generic build of
+`u32` and `i32` only. The details (by size, by distribution, where it still
+loses) are in
+[Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md),
+and the files in [`resultsbenchs/benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/)
+(open them in the [bench viewer](https://voracioussort.fr/)).
+
 ### Results of 2.1.2: 16-bit keys
 
 Cells won / tied / lost by voracious 2.1.2 against the best other sort of each
@@ -240,7 +288,7 @@ before the 2.1.2 fixes. The details (by size, by distribution, where it still
 loses) are in
 [Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md),
 and the files in [`resultsbenchs/benchmark_2_1_2/`](resultsbenchs/benchmark_2_1_2/)
-(open them in the [bench viewer](bench_viewer/index.html)).
+(open them in the [bench viewer](https://voracioussort.fr/)).
 
 ### Running them
 
@@ -358,8 +406,9 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ### Tooling
 
-- **The bench viewer** (`bench_viewer/`): open `bench_viewer/index.html` in
-  a browser and drop one or more `.csv` files on it. No server, no build, no
+- **The bench viewer** (online at [voracioussort.fr](https://voracioussort.fr/),
+  or offline: `bench_viewer/`, open `bench_viewer/index.html` in
+  a browser): drop one or more `.csv` files on it. No server, no build, no
   dependency. It draws an overview of every type and size, the curves (time
   per element, duration or ratio per size), a heatmap of the distributions
   and sizes, the detail of one size, the losses, and one type across several
@@ -377,13 +426,18 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ## Articles
 
-How the sort is built, measured and tested, in [`articles/`](articles/):
+How the sort is built, measured and tested, in [`articles/`](articles/)
+(the articles and the benchmark results can also be read and explored online
+at [voracioussort.fr](https://voracioussort.fr/)):
 
 - [Engineering voracious radix sort for 16-bit keys](articles/engineering_16_bits.md):
   how the u16 / i16 sort was rebuilt for 2.1, what paid and what did not;
 - [Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md):
   the official benchmark of 2.1.2 on four machines, won / tied / lost cell
   by cell, and where it still loses;
+- [Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md):
+  the official benchmark of 2.1.3 (`u32`, `i32`, `bool`) on four machines,
+  and where it still loses;
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
 - [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how

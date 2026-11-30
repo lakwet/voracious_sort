@@ -1,0 +1,356 @@
+voracious_radix_sort 2.1.2: bench-type-bool
+
+How to read this report
+-----------------------
+For each key type and array size, one line per distribution of the keys
+and one column per sort. The title of each table gives the array size, how
+many arrays each sort sorts per measurement (several for small arrays, so
+that a measurement lasts long enough) and how many measurements are made
+(the median is kept). Each cell gives three numbers:
+  - duration: the time to sort one array of that size (ns, us, ms or s):
+              in each measurement, the time of all its arrays divided by
+              their number; then the median of the measurements;
+  - ns/key:   that duration divided by the number of keys;
+  - ratio:    the duration of that sort over the duration of voracious v2
+              (> 1: v2 is faster; < 1: the other sort is faster).
+The last lines of each table summarise each column: its geometric mean and
+median over the distributions, and the number of distributions where v2 is
+faster.
+
+The sorts: voracious v2 (this version), voracious v1 (1.2.2), the sort of
+the Rust standard library (stable or unstable, as the case) and the best
+rivals of each type: the two fastest other crates on that type, and a
+third one where it beats v2 on cases the two others do not (chosen on a
+previous full bench over three machines).
+
+How it is measured, to be close to real use:
+  - every sort sorts the same arrays, made new for each measurement;
+  - each sort is called once per array, as a program would (no buffer kept
+    from one call to the next: each sort pays its own memory, page faults
+    included; freed memory is given back to the system between sorts);
+  - the order of the sorts changes at each measurement;
+  - the crate is compiled as a user compiles it (release, no CPU-specific
+    flags; `NATIVE=1` compiles every sort for this CPU, see the target
+    features in the machine section) and pinned to one fast core, single
+    thread;
+  - every result is checked to be sorted.
+
+Machine
+-------
+  cpu              AMD Ryzen 9 3950X 16-Core Processor
+  cpu details      AuthenticAMD, family 23 model 113, stepping 0, 16 physical cores, max 4.76 GHz
+  power            governor performance
+  arch             x86_64
+  os               linux (Ubuntu 26.04.1 LTS, kernel 7.0.0-43-generic)
+  threads          32
+  ram              92.2 GiB
+  l2               512 KiB used (reported: 512 KiB)
+  caches           L1d 32 KiB, L2 512 KiB, L3 16384 KiB
+  page             4096 B
+  target features  baseline
+  rustc            rustc 1.100.0 (0ef1bc386 2026-11-09)
+  sorts            voracious 2.1.2; voracious 1.2.2 (src/v1); std (rustc 1.100.0); blazing-radix 0.1.0; glidesort 0.1.2; radsort 0.1.1; rdst 0.20.14; turbosort 0.2.2
+  commit           unknown
+  settings         sizes 0 to 100000000 reps 11 memory budget 47205 MiB parts int float wide, cold (fresh copies, inputs beyond the caches), fresh pages (every buffer of 128 KiB or more)
+  core             not pinned (only on Windows)
+
+bool, arrays of 500 keys: each sort timed on 24000 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   38.6 ns    0.08   1.00 |   43.9 ns    0.09   1.14 |    798 ns    1.60  20.69 |   1.24 us    2.47  32.08 |   1.54 us    3.08  39.88 |   1.42 us    2.84  36.81
+Alt          |   35.9 ns    0.07   1.00 |   36.6 ns    0.07   1.02 |    650 ns    1.30  18.11 |   1.05 us    2.11  29.33 |   1.35 us    2.70  37.57 |   1.10 us    2.20  30.60
+True only    |   25.9 ns    0.05   1.00 |   29.9 ns    0.06   1.15 |    146 ns    0.29   5.64 |    134 ns    0.27   5.16 |    141 ns    0.28   5.46 |    772 ns    1.54  29.78
+False only   |   27.3 ns    0.05   1.00 |   35.6 ns    0.07   1.30 |    146 ns    0.29   5.34 |    133 ns    0.27   4.85 |    144 ns    0.29   5.25 |    771 ns    1.54  28.19
+Pipe Organ   |   26.2 ns    0.05   1.00 |   34.9 ns    0.07   1.33 |    143 ns    0.29   5.48 |    132 ns    0.26   5.06 |    142 ns    0.28   5.42 |   1.88 us    3.77  71.96
+Pipe Rev     |   31.4 ns    0.06   1.00 |   33.3 ns    0.07   1.06 |    558 ns    1.12  17.75 |   1.55 us    3.10  49.34 |    235 ns    0.47   7.47 |   1.89 us    3.77  60.05
+1 % true     |   41.0 ns    0.08   1.00 |   42.6 ns    0.09   1.04 |   1.50 us    2.99  36.49 |    991 ns    1.98  24.19 |   2.89 us    5.77  70.43 |   1.94 us    3.89  47.42
+99 % true    |   40.1 ns    0.08   1.00 |   43.6 ns    0.09   1.09 |   1.60 us    3.21  39.95 |    829 ns    1.66  20.67 |   1.61 us    3.22  40.09 |   1.92 us    3.85  47.96
+Sparse 16    |   40.7 ns    0.08   1.00 |   40.0 ns    0.08   0.98 |   1.30 us    2.59  31.86 |    937 ns    1.87  23.01 |   3.58 us    7.17  88.00 |   1.89 us    3.79  46.50
+Near sorted  |   35.0 ns    0.07   1.00 |   37.1 ns    0.07   1.06 |   1.51 us    3.02  43.14 |   1.03 us    2.07  29.56 |   2.18 us    4.36  62.33 |   1.89 us    3.78  54.05
+Rnd tail     |   37.7 ns    0.08   1.00 |   43.3 ns    0.09   1.15 |    761 ns    1.52  20.18 |   1.15 us    2.29  30.37 |   1.15 us    2.29  30.35 |   1.86 us    3.71  49.18
+Runs         |   29.4 ns    0.06   1.00 |   32.2 ns    0.06   1.09 |    218 ns    0.44   7.42 |    269 ns    0.54   9.14 |    199 ns    0.40   6.78 |   1.34 us    2.67  45.40
+F T F        |   38.4 ns    0.08   1.00 |   39.7 ns    0.08   1.03 |    744 ns    1.49  19.35 |   1.35 us    2.70  35.13 |    326 ns    0.65   8.47 |   1.86 us    3.71  48.27
+geo. mean    |   34.0 ns    0.07   1.00 |   37.6 ns    0.08   1.11 |    558 ns    1.12  16.43 |    609 ns    1.22  17.91 |    651 ns    1.30  19.16 |   1.50 us    3.01  44.28
+median       |   35.9 ns    0.07   1.00 |   37.1 ns    0.07   1.09 |    744 ns    1.49  19.35 |    991 ns    1.98  24.19 |   1.15 us    2.29  30.35 |   1.86 us    3.71  47.42
+v2 faster    |                           |                   12 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 1 000 keys: each sort timed on 12000 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   55.3 ns    0.06   1.00 |   56.9 ns    0.06   1.03 |   1.58 us    1.58  28.62 |   2.46 us    2.46  44.59 |   2.89 us    2.89  52.24 |   2.75 us    2.75  49.72
+Alt          |   56.7 ns    0.06   1.00 |   58.4 ns    0.06   1.03 |   1.28 us    1.28  22.53 |   2.08 us    2.08  36.72 |   2.91 us    2.91  51.41 |   2.18 us    2.18  38.44
+True only    |   52.1 ns    0.05   1.00 |   52.2 ns    0.05   1.00 |    253 ns    0.25   4.86 |    244 ns    0.24   4.69 |    269 ns    0.27   5.17 |   1.55 us    1.55  29.70
+False only   |   49.6 ns    0.05   1.00 |   51.1 ns    0.05   1.03 |    253 ns    0.25   5.10 |    243 ns    0.24   4.89 |    253 ns    0.25   5.09 |   1.55 us    1.55  31.16
+Pipe Organ   |   51.1 ns    0.05   1.00 |   52.1 ns    0.05   1.02 |    252 ns    0.25   4.92 |    243 ns    0.24   4.75 |    253 ns    0.25   4.94 |   3.75 us    3.75  73.29
+Pipe Rev     |   59.2 ns    0.06   1.00 |   58.2 ns    0.06   0.98 |   1.05 us    1.05  17.70 |   3.09 us    3.09  52.14 |    352 ns    0.35   5.95 |   3.75 us    3.75  63.36
+1 % true     |   58.2 ns    0.06   1.00 |   58.7 ns    0.06   1.01 |   4.01 us    4.01  68.91 |   1.89 us    1.89  32.43 |   7.25 us    7.25 124.58 |   3.79 us    3.79  65.23
+99 % true    |   55.7 ns    0.06   1.00 |   56.2 ns    0.06   1.01 |   4.18 us    4.18  75.10 |   1.66 us    1.66  29.77 |   3.60 us    3.60  64.73 |   3.81 us    3.81  68.44
+Sparse 16    |   52.4 ns    0.05   1.00 |   53.0 ns    0.05   1.01 |   4.61 us    4.61  88.02 |   1.86 us    1.86  35.57 |   8.96 us    8.96 171.09 |   3.79 us    3.79  72.36
+Near sorted  |   56.0 ns    0.06   1.00 |   55.6 ns    0.06   0.99 |   3.89 us    3.89  69.54 |   2.01 us    2.01  35.97 |   5.06 us    5.06  90.34 |   3.75 us    3.75  67.01
+Rnd tail     |   60.1 ns    0.06   1.00 |   59.6 ns    0.06   0.99 |   1.40 us    1.40  23.37 |   2.26 us    2.26  37.61 |   1.31 us    1.31  21.74 |   3.67 us    3.67  61.10
+Runs         |   58.8 ns    0.06   1.00 |   58.6 ns    0.06   1.00 |    822 ns    0.82  13.98 |   1.35 us    1.35  22.93 |    616 ns    0.62  10.49 |   3.74 us    3.74  63.65
+F T F        |   55.7 ns    0.06   1.00 |   56.0 ns    0.06   1.01 |   1.41 us    1.41  25.38 |   2.67 us    2.67  47.97 |    558 ns    0.56  10.01 |   3.72 us    3.72  66.70
+geo. mean    |   55.3 ns    0.06   1.00 |   55.8 ns    0.06   1.01 |   1.24 us    1.24  22.44 |   1.27 us    1.27  22.89 |   1.29 us    1.29  23.29 |   3.07 us    3.07  55.38
+median       |   55.7 ns    0.06   1.00 |   56.2 ns    0.06   1.01 |   1.40 us    1.40  23.37 |   1.89 us    1.89  35.57 |   1.31 us    1.31  21.74 |   3.74 us    3.74  63.65
+v2 faster    |                           |                    9 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 5 000 keys: each sort timed on 2400 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    254 ns    0.05   1.00 |    253 ns    0.05   1.00 |   7.52 us    1.50  29.68 |   12.2 us    2.45  48.31 |   15.5 us    3.11  61.34 |   13.5 us    2.69  53.12
+Alt          |    249 ns    0.05   1.00 |    252 ns    0.05   1.01 |   6.28 us    1.26  25.20 |   10.4 us    2.08  41.65 |   14.6 us    2.92  58.55 |   11.2 us    2.25  45.05
+True only    |    215 ns    0.04   1.00 |    218 ns    0.04   1.01 |   1.20 us    0.24   5.58 |   1.13 us    0.23   5.27 |   1.39 us    0.28   6.45 |   7.77 us    1.55  36.10
+False only   |    216 ns    0.04   1.00 |    218 ns    0.04   1.01 |   1.20 us    0.24   5.56 |   1.13 us    0.23   5.23 |   1.39 us    0.28   6.45 |   7.77 us    1.55  35.98
+Pipe Organ   |    214 ns    0.04   1.00 |    216 ns    0.04   1.01 |   1.20 us    0.24   5.60 |   1.14 us    0.23   5.30 |   1.39 us    0.28   6.48 |   18.8 us    3.76  87.68
+Pipe Rev     |    254 ns    0.05   1.00 |    255 ns    0.05   1.00 |   5.03 us    1.01  19.80 |   15.3 us    3.06  60.25 |   1.42 us    0.28   5.58 |   18.8 us    3.76  73.96
+1 % true     |    244 ns    0.05   1.00 |    248 ns    0.05   1.01 |   32.9 us    6.59 134.85 |   9.87 us    1.97  40.39 |   55.3 us   11.06 226.40 |   18.7 us    3.75  76.75
+99 % true    |    256 ns    0.05   1.00 |    253 ns    0.05   0.99 |   33.9 us    6.78 132.68 |   8.03 us    1.61  31.42 |   21.9 us    4.38  85.64 |   18.7 us    3.75  73.28
+Sparse 16    |    247 ns    0.05   1.00 |    247 ns    0.05   1.00 |   23.0 us    4.60  93.15 |   9.13 us    1.83  37.00 |   37.0 us    7.39 149.82 |   18.9 us    3.77  76.43
+Near sorted  |    252 ns    0.05   1.00 |    251 ns    0.05   1.00 |   31.6 us    6.32 125.52 |   9.75 us    1.95  38.72 |   36.2 us    7.24 143.77 |   18.7 us    3.73  74.17
+Rnd tail     |    253 ns    0.05   1.00 |    253 ns    0.05   1.00 |   6.59 us    1.32  26.05 |   11.0 us    2.21  43.68 |   4.51 us    0.90  17.82 |   18.3 us    3.66  72.41
+Runs         |    261 ns    0.05   1.00 |    258 ns    0.05   0.99 |   15.2 us    3.04  58.29 |   12.7 us    2.55  48.86 |   9.62 us    1.92  36.89 |   18.5 us    3.70  70.99
+F T F        |    253 ns    0.05   1.00 |    252 ns    0.05   1.00 |   6.83 us    1.37  26.98 |   13.2 us    2.64  52.19 |   2.19 us    0.44   8.65 |   18.8 us    3.75  74.13
+geo. mean    |    243 ns    0.05   1.00 |    244 ns    0.05   1.00 |   7.48 us    1.50  30.76 |   6.50 us    1.30  26.75 |   7.17 us    1.43  29.50 |   15.3 us    3.06  62.97
+median       |    252 ns    0.05   1.00 |    252 ns    0.05   1.00 |   6.83 us    1.37  26.98 |   9.87 us    1.97  40.39 |   9.62 us    1.92  36.89 |   18.7 us    3.73  73.28
+v2 faster    |                           |                    6 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 10 000 keys: each sort timed on 1200 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    494 ns    0.05   1.00 |    489 ns    0.05   0.99 |   14.2 us    1.42  28.79 |   24.5 us    2.45  49.57 |   26.7 us    2.67  54.17 |   26.8 us    2.68  54.30
+Alt          |    488 ns    0.05   1.00 |    480 ns    0.05   0.98 |   12.1 us    1.21  24.88 |   20.8 us    2.08  42.56 |   24.0 us    2.40  49.15 |   22.7 us    2.27  46.55
+True only    |    419 ns    0.04   1.00 |    418 ns    0.04   1.00 |   2.29 us    0.23   5.46 |   2.24 us    0.22   5.34 |   2.56 us    0.26   6.12 |   15.5 us    1.55  36.99
+False only   |    416 ns    0.04   1.00 |    408 ns    0.04   0.98 |   2.29 us    0.23   5.51 |   2.23 us    0.22   5.37 |   2.56 us    0.26   6.16 |   15.5 us    1.55  37.24
+Pipe Organ   |    415 ns    0.04   1.00 |    415 ns    0.04   1.00 |   2.29 us    0.23   5.52 |   2.24 us    0.22   5.39 |   2.55 us    0.25   6.14 |   37.5 us    3.75  90.24
+Pipe Rev     |    490 ns    0.05   1.00 |    486 ns    0.05   0.99 |   9.91 us    0.99  20.21 |   30.5 us    3.05  62.14 |   2.74 us    0.27   5.59 |   37.5 us    3.75  76.50
+1 % true     |    490 ns    0.05   1.00 |    477 ns    0.05   0.97 |   72.9 us    7.29 148.86 |   20.1 us    2.01  41.04 |    120 us   11.99 244.81 |   37.1 us    3.71  75.85
+99 % true    |    489 ns    0.05   1.00 |    485 ns    0.05   0.99 |   74.9 us    7.49 153.21 |   15.8 us    1.58  32.29 |   43.1 us    4.31  88.28 |   37.1 us    3.71  75.96
+Sparse 16    |    481 ns    0.05   1.00 |    476 ns    0.05   0.99 |   44.6 us    4.46  92.80 |   17.9 us    1.79  37.28 |   70.7 us    7.07 147.05 |   37.4 us    3.74  77.86
+Near sorted  |    481 ns    0.05   1.00 |    476 ns    0.05   0.99 |   70.5 us    7.05 146.62 |   19.9 us    1.99  41.39 |   81.0 us    8.10 168.51 |   37.1 us    3.71  77.16
+Rnd tail     |    496 ns    0.05   1.00 |    487 ns    0.05   0.98 |   12.8 us    1.28  25.82 |   21.8 us    2.18  44.01 |   8.60 us    0.86  17.33 |   36.3 us    3.63  73.14
+Runs         |    491 ns    0.05   1.00 |    487 ns    0.05   0.99 |   41.0 us    4.10  83.67 |   25.2 us    2.52  51.44 |   25.7 us    2.57  52.46 |   36.7 us    3.67  74.77
+F T F        |    494 ns    0.05   1.00 |    488 ns    0.05   0.99 |   13.5 us    1.35  27.25 |   26.1 us    2.61  52.79 |   4.34 us    0.43   8.78 |   37.3 us    3.73  75.59
+geo. mean    |    471 ns    0.05   1.00 |    466 ns    0.05   0.99 |   15.3 us    1.53  32.43 |   12.9 us    1.29  27.42 |   14.1 us    1.41  29.82 |   30.5 us    3.05  64.64
+median       |    489 ns    0.05   1.00 |    480 ns    0.05   0.99 |   13.5 us    1.35  27.25 |   20.1 us    2.01  41.39 |   24.0 us    2.40  49.15 |   37.1 us    3.71  75.59
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 20 000 keys: each sort timed on 600 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    934 ns    0.05   1.00 |    937 ns    0.05   1.00 |   27.0 us    1.35  28.89 |   48.2 us    2.41  51.63 |   52.9 us    2.64  56.57 |   53.3 us    2.67  57.07
+Alt          |    939 ns    0.05   1.00 |    933 ns    0.05   0.99 |   23.5 us    1.18  25.06 |   40.9 us    2.05  43.62 |   47.2 us    2.36  50.27 |   45.3 us    2.26  48.24
+True only    |    804 ns    0.04   1.00 |    803 ns    0.04   1.00 |   4.47 us    0.22   5.56 |   4.42 us    0.22   5.50 |   6.84 us    0.34   8.51 |   30.9 us    1.54  38.36
+False only   |    801 ns    0.04   1.00 |    800 ns    0.04   1.00 |   4.47 us    0.22   5.58 |   4.41 us    0.22   5.50 |   6.83 us    0.34   8.53 |   30.8 us    1.54  38.46
+Pipe Organ   |    789 ns    0.04   1.00 |    778 ns    0.04   0.99 |   4.46 us    0.22   5.65 |   4.40 us    0.22   5.57 |   6.83 us    0.34   8.66 |   74.8 us    3.74  94.78
+Pipe Rev     |    928 ns    0.05   1.00 |    936 ns    0.05   1.01 |   19.6 us    0.98  21.16 |   60.1 us    3.01  64.78 |   6.74 us    0.34   7.26 |   74.7 us    3.74  80.53
+1 % true     |    921 ns    0.05   1.00 |    922 ns    0.05   1.00 |    157 us    7.83 169.98 |   40.6 us    2.03  44.03 |    261 us   13.07 283.67 |   74.3 us    3.72  80.67
+99 % true    |    935 ns    0.05   1.00 |    938 ns    0.05   1.00 |    161 us    8.04 171.97 |   31.3 us    1.57  33.48 |   90.0 us    4.50  96.24 |   74.3 us    3.71  79.43
+Sparse 16    |    930 ns    0.05   1.00 |    922 ns    0.05   0.99 |   88.5 us    4.42  95.12 |   35.5 us    1.78  38.22 |    140 us    7.02 150.88 |   75.0 us    3.75  80.63
+Near sorted  |    922 ns    0.05   1.00 |    931 ns    0.05   1.01 |    151 us    7.54 163.67 |   40.0 us    2.00  43.39 |    174 us    8.69 188.56 |   74.3 us    3.71  80.60
+Rnd tail     |    942 ns    0.05   1.00 |    930 ns    0.05   0.99 |   25.3 us    1.26  26.81 |   43.7 us    2.19  46.41 |   18.4 us    0.92  19.49 |   72.7 us    3.64  77.17
+Runs         |    943 ns    0.05   1.00 |    943 ns    0.05   1.00 |    105 us    5.23 110.93 |   51.2 us    2.56  54.24 |   66.8 us    3.34  70.82 |   73.5 us    3.67  77.91
+F T F        |    942 ns    0.05   1.00 |    935 ns    0.05   0.99 |   26.8 us    1.34  28.47 |   51.9 us    2.60  55.15 |   10.3 us    0.51  10.89 |   74.9 us    3.74  79.49
+geo. mean    |    900 ns    0.05   1.00 |    899 ns    0.04   1.00 |   31.2 us    1.56  34.65 |   25.7 us    1.29  28.54 |   32.1 us    1.61  35.67 |   60.9 us    3.04  67.61
+median       |    930 ns    0.05   1.00 |    931 ns    0.05   1.00 |   26.8 us    1.34  28.47 |   40.6 us    2.03  43.62 |   47.2 us    2.36  50.27 |   74.3 us    3.71  79.43
+v2 faster    |                           |                    5 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 50 000 keys: each sort timed on 240 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   2.40 us    0.05   1.00 |   2.36 us    0.05   0.98 |   65.7 us    1.31  27.38 |    121 us    2.42  50.37 |    132 us    2.64  55.00 |    133 us    2.66  55.51
+Alt          |   2.40 us    0.05   1.00 |   2.36 us    0.05   0.98 |   58.2 us    1.16  24.26 |    102 us    2.04  42.60 |    118 us    2.35  49.09 |    113 us    2.25  46.97
+True only    |   1.98 us    0.04   1.00 |   1.99 us    0.04   1.01 |   11.1 us    0.22   5.58 |   11.0 us    0.22   5.56 |   17.2 us    0.34   8.68 |   77.1 us    1.54  38.92
+False only   |   1.99 us    0.04   1.00 |   1.99 us    0.04   1.00 |   11.1 us    0.22   5.58 |   11.0 us    0.22   5.55 |   17.2 us    0.34   8.63 |   77.0 us    1.54  38.73
+Pipe Organ   |   1.95 us    0.04   1.00 |   1.96 us    0.04   1.00 |   11.0 us    0.22   5.66 |   11.0 us    0.22   5.66 |   17.1 us    0.34   8.79 |    187 us    3.74  96.00
+Pipe Rev     |   2.37 us    0.05   1.00 |   2.36 us    0.05   0.99 |   49.3 us    0.99  20.78 |    150 us    3.01  63.38 |   18.3 us    0.37   7.73 |    187 us    3.74  78.81
+1 % true     |   2.33 us    0.05   1.00 |   2.33 us    0.05   1.00 |    382 us    7.65 164.24 |    103 us    2.05  44.05 |    707 us   14.15 303.93 |    186 us    3.71  79.75
+99 % true    |   2.34 us    0.05   1.00 |   2.38 us    0.05   1.02 |    399 us    7.98 170.61 |   78.4 us    1.57  33.51 |    235 us    4.70 100.46 |    186 us    3.71  79.31
+Sparse 16    |   2.37 us    0.05   1.00 |   2.33 us    0.05   0.98 |    219 us    4.39  92.53 |   89.0 us    1.78  37.54 |    350 us    7.00 147.54 |    187 us    3.74  78.95
+Near sorted  |   2.33 us    0.05   1.00 |   2.32 us    0.05   1.00 |    372 us    7.43 159.34 |    101 us    2.01  43.15 |    473 us    9.45 202.70 |    185 us    3.71  79.46
+Rnd tail     |   2.34 us    0.05   1.00 |   2.35 us    0.05   1.01 |   63.1 us    1.26  26.98 |    107 us    2.15  45.93 |   45.9 us    0.92  19.62 |    182 us    3.63  77.73
+Runs         |   2.37 us    0.05   1.00 |   2.37 us    0.05   1.00 |    339 us    6.78 143.21 |    127 us    2.53  53.44 |    214 us    4.29  90.56 |    184 us    3.68  77.59
+F T F        |   2.38 us    0.05   1.00 |   2.35 us    0.05   0.99 |   67.1 us    1.34  28.21 |    130 us    2.60  54.60 |   24.7 us    0.49  10.41 |    187 us    3.74  78.70
+geo. mean    |   2.27 us    0.05   1.00 |   2.26 us    0.05   1.00 |   78.8 us    1.58  34.80 |   64.2 us    1.28  28.34 |   83.5 us    1.67  36.86 |    152 us    3.04  67.11
+median       |   2.34 us    0.05   1.00 |   2.35 us    0.05   1.00 |   65.7 us    1.31  27.38 |    102 us    2.04  43.15 |    118 us    2.35  49.09 |    185 us    3.71  78.70
+v2 faster    |                           |                    7 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 80 000 keys: each sort timed on 150 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   3.73 us    0.05   1.00 |   3.73 us    0.05   1.00 |    101 us    1.27  27.17 |    188 us    2.35  50.40 |    210 us    2.63  56.33 |    213 us    2.66  57.09
+Alt          |   3.81 us    0.05   1.00 |   3.79 us    0.05   1.00 |   92.6 us    1.16  24.30 |    163 us    2.04  42.88 |    189 us    2.36  49.63 |    181 us    2.26  47.52
+True only    |   3.16 us    0.04   1.00 |   3.16 us    0.04   1.00 |   17.7 us    0.22   5.60 |   17.6 us    0.22   5.57 |   27.3 us    0.34   8.65 |    123 us    1.54  39.04
+False only   |   3.18 us    0.04   1.00 |   3.20 us    0.04   1.01 |   17.6 us    0.22   5.55 |   17.6 us    0.22   5.55 |   27.4 us    0.34   8.61 |    123 us    1.54  38.71
+Pipe Organ   |   3.12 us    0.04   1.00 |   3.13 us    0.04   1.00 |   17.6 us    0.22   5.64 |   17.7 us    0.22   5.65 |   27.3 us    0.34   8.72 |    299 us    3.74  95.81
+Pipe Rev     |   3.72 us    0.05   1.00 |   3.75 us    0.05   1.01 |   78.7 us    0.98  21.13 |    240 us    3.00  64.56 |   25.9 us    0.32   6.96 |    299 us    3.74  80.37
+1 % true     |   3.74 us    0.05   1.00 |   3.74 us    0.05   1.00 |    566 us    7.08 151.27 |    164 us    2.05  43.85 |   1.16 ms   14.48 309.43 |    297 us    3.71  79.41
+99 % true    |   3.78 us    0.05   1.00 |   3.72 us    0.05   0.98 |    589 us    7.37 155.85 |    125 us    1.56  33.03 |    391 us    4.89 103.38 |    297 us    3.72  78.58
+Sparse 16    |   3.73 us    0.05   1.00 |   3.71 us    0.05   0.99 |    350 us    4.37  93.74 |    142 us    1.78  38.10 |    557 us    6.96 149.28 |    300 us    3.75  80.28
+Near sorted  |   3.72 us    0.05   1.00 |   3.72 us    0.05   1.00 |    557 us    6.96 149.57 |    162 us    2.02  43.43 |    754 us    9.43 202.48 |    298 us    3.72  79.94
+Rnd tail     |   3.72 us    0.05   1.00 |   3.71 us    0.05   1.00 |    100 us    1.25  26.98 |    174 us    2.17  46.68 |   73.9 us    0.92  19.89 |    291 us    3.63  78.17
+Runs         |   3.77 us    0.05   1.00 |   3.73 us    0.05   0.99 |    608 us    7.60 161.31 |    197 us    2.46  52.26 |    389 us    4.86 103.19 |    294 us    3.68  77.99
+F T F        |   3.78 us    0.05   1.00 |   3.79 us    0.05   1.00 |    107 us    1.34  28.37 |    207 us    2.59  54.83 |   39.4 us    0.49  10.41 |    299 us    3.74  79.21
+geo. mean    |   3.60 us    0.05   1.00 |   3.60 us    0.04   1.00 |    125 us    1.56  34.55 |    102 us    1.28  28.39 |    134 us    1.68  37.20 |    243 us    3.04  67.56
+median       |   3.73 us    0.05   1.00 |   3.72 us    0.05   1.00 |    101 us    1.27  27.17 |    163 us    2.04  43.43 |    189 us    2.36  49.63 |    297 us    3.71  78.58
+v2 faster    |                           |                    5 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 100 000 keys: each sort timed on 120 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   4.65 us    0.05   1.00 |   4.62 us    0.05   0.99 |    158 us    1.58  33.91 |    239 us    2.39  51.28 |    286 us    2.86  61.46 |    295 us    2.95  63.37
+Alt          |   4.71 us    0.05   1.00 |   4.63 us    0.05   0.98 |    145 us    1.45  30.72 |    204 us    2.04  43.24 |    265 us    2.65  56.30 |    261 us    2.61  55.35
+True only    |   3.87 us    0.04   1.00 |   3.85 us    0.04   1.00 |   25.0 us    0.25   6.47 |   22.0 us    0.22   5.69 |   35.9 us    0.36   9.28 |    157 us    1.57  40.56
+False only   |   3.90 us    0.04   1.00 |   3.85 us    0.04   0.99 |   24.9 us    0.25   6.40 |   21.9 us    0.22   5.63 |   36.1 us    0.36   9.26 |    157 us    1.57  40.22
+Pipe Organ   |   3.90 us    0.04   1.00 |   3.83 us    0.04   0.98 |   25.0 us    0.25   6.41 |   22.0 us    0.22   5.62 |   36.5 us    0.37   9.35 |    401 us    4.01 102.78
+Pipe Rev     |   4.63 us    0.05   1.00 |   4.60 us    0.05   0.99 |    110 us    1.10  23.74 |    300 us    3.00  64.88 |   46.1 us    0.46   9.95 |    401 us    4.01  86.63
+1 % true     |   4.53 us    0.05   1.00 |   4.48 us    0.04   0.99 |    694 us    6.94 153.11 |    205 us    2.05  45.23 |   1.49 ms   14.89 328.70 |    399 us    3.99  88.03
+99 % true    |   4.61 us    0.05   1.00 |   4.60 us    0.05   1.00 |    702 us    7.02 152.18 |    156 us    1.56  33.83 |    487 us    4.87 105.48 |    399 us    3.99  86.53
+Sparse 16    |   4.56 us    0.05   1.00 |   4.51 us    0.05   0.99 |    450 us    4.50  98.65 |    177 us    1.77  38.73 |    710 us    7.10 155.64 |    402 us    4.02  88.07
+Near sorted  |   4.62 us    0.05   1.00 |   4.56 us    0.05   0.99 |    665 us    6.65 143.89 |    202 us    2.02  43.72 |    951 us    9.51 205.76 |    400 us    4.00  86.41
+Rnd tail     |   4.61 us    0.05   1.00 |   4.60 us    0.05   1.00 |    128 us    1.28  27.81 |    216 us    2.16  46.81 |   94.2 us    0.94  20.41 |    391 us    3.91  84.80
+Runs         |   4.62 us    0.05   1.00 |   4.52 us    0.05   0.98 |    812 us    8.12 175.64 |    254 us    2.54  55.02 |    501 us    5.01 108.36 |    395 us    3.95  85.50
+F T F        |   4.67 us    0.05   1.00 |   4.60 us    0.05   0.98 |    139 us    1.39  29.82 |    259 us    2.59  55.52 |   54.1 us    0.54  11.58 |    401 us    4.01  85.89
+geo. mean    |   4.44 us    0.04   1.00 |   4.39 us    0.04   0.99 |    168 us    1.68  37.75 |    128 us    1.28  28.85 |    180 us    1.80  40.49 |    327 us    3.27  73.54
+median       |   4.61 us    0.05   1.00 |   4.56 us    0.05   0.99 |    145 us    1.45  30.72 |    204 us    2.04  43.72 |    265 us    2.65  56.30 |    399 us    3.99  85.89
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 200 000 keys: each sort timed on 60 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   9.05 us    0.05   1.00 |   8.92 us    0.04   0.99 |    342 us    1.71  37.76 |    495 us    2.48  54.72 |    607 us    3.03  67.04 |    624 us    3.12  68.94
+Alt          |   9.75 us    0.05   1.00 |   9.08 us    0.05   0.93 |    310 us    1.55  31.81 |    407 us    2.03  41.76 |    549 us    2.74  56.30 |    558 us    2.79  57.29
+True only    |   8.16 us    0.04   1.00 |   8.14 us    0.04   1.00 |   48.2 us    0.24   5.91 |   44.4 us    0.22   5.44 |   73.5 us    0.37   9.01 |    313 us    1.57  38.35
+False only   |   8.63 us    0.04   1.00 |   8.32 us    0.04   0.96 |   48.4 us    0.24   5.61 |   45.1 us    0.23   5.23 |   73.7 us    0.37   8.54 |    312 us    1.56  36.18
+Pipe Organ   |   7.77 us    0.04   1.00 |   7.53 us    0.04   0.97 |   47.6 us    0.24   6.12 |   44.3 us    0.22   5.70 |   72.6 us    0.36   9.33 |    826 us    4.13 106.20
+Pipe Rev     |   9.25 us    0.05   1.00 |   9.21 us    0.05   1.00 |    243 us    1.22  26.31 |    603 us    3.01  65.16 |    116 us    0.58  12.56 |    828 us    4.14  89.49
+1 % true     |   9.56 us    0.05   1.00 |   9.35 us    0.05   0.98 |   1.13 ms    5.66 118.39 |    414 us    2.07  43.25 |   3.12 ms   15.59 326.01 |    826 us    4.13  86.42
+99 % true    |   9.30 us    0.05   1.00 |   9.51 us    0.05   1.02 |   1.20 ms    6.02 129.31 |    315 us    1.58  33.87 |   1.04 ms    5.22 112.20 |    828 us    4.14  88.95
+Sparse 16    |   9.85 us    0.05   1.00 |   10.1 us    0.05   1.02 |    906 us    4.53  92.01 |    359 us    1.80  36.46 |   1.43 ms    7.13 144.70 |    833 us    4.16  84.56
+Near sorted  |   9.56 us    0.05   1.00 |   9.58 us    0.05   1.00 |   1.01 ms    5.05 105.55 |    409 us    2.04  42.73 |   2.05 ms   10.24 214.27 |    830 us    4.15  86.76
+Rnd tail     |   9.44 us    0.05   1.00 |   9.36 us    0.05   0.99 |    264 us    1.32  27.99 |    427 us    2.14  45.27 |    214 us    1.07  22.71 |    812 us    4.06  86.08
+Runs         |   9.17 us    0.05   1.00 |   8.84 us    0.04   0.96 |   1.90 ms    9.51 207.41 |    491 us    2.46  53.59 |   1.21 ms    6.03 131.48 |    817 us    4.09  89.09
+F T F        |   8.89 us    0.04   1.00 |   8.92 us    0.04   1.00 |    304 us    1.52  34.16 |    522 us    2.61  58.74 |    135 us    0.67  15.16 |    833 us    4.17  93.74
+geo. mean    |   9.09 us    0.05   1.00 |   8.96 us    0.04   0.99 |    330 us    1.65  36.28 |    258 us    1.29  28.41 |    391 us    1.96  43.06 |    675 us    3.38  74.32
+median       |   9.25 us    0.05   1.00 |   9.08 us    0.05   0.99 |    310 us    1.55  34.16 |    409 us    2.04  42.73 |    549 us    2.74  56.30 |    826 us    4.13  86.42
+v2 faster    |                           |                    4 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 500 000 keys: each sort timed on 24 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   22.1 us    0.04   1.00 |   21.6 us    0.04   0.98 |    834 us    1.67  37.80 |   1.25 ms    2.50  56.67 |   1.52 ms    3.03  68.72 |   1.57 ms    3.13  71.04
+Alt          |   22.8 us    0.05   1.00 |   22.1 us    0.04   0.97 |    780 us    1.56  34.19 |   1.02 ms    2.05  44.88 |   1.38 ms    2.76  60.40 |   1.40 ms    2.80  61.37
+True only    |   20.2 us    0.04   1.00 |   20.4 us    0.04   1.01 |    116 us    0.23   5.74 |    112 us    0.22   5.57 |    162 us    0.32   8.01 |    776 us    1.55  38.49
+False only   |   19.4 us    0.04   1.00 |   19.4 us    0.04   1.00 |    115 us    0.23   5.92 |    112 us    0.22   5.77 |    153 us    0.31   7.85 |    784 us    1.57  40.33
+Pipe Organ   |   19.2 us    0.04   1.00 |   18.9 us    0.04   0.98 |    113 us    0.23   5.89 |    110 us    0.22   5.71 |    149 us    0.30   7.80 |   2.08 ms    4.15 108.24
+Pipe Rev     |   24.9 us    0.05   1.00 |   23.6 us    0.05   0.95 |    599 us    1.20  24.04 |   1.51 ms    3.01  60.52 |    273 us    0.55  10.98 |   2.07 ms    4.15  83.28
+1 % true     |   23.4 us    0.05   1.00 |   23.2 us    0.05   0.99 |    892 us    1.78  38.17 |   1.03 ms    2.06  44.13 |   6.86 ms   13.71 293.31 |   2.06 ms    4.12  88.02
+99 % true    |   24.2 us    0.05   1.00 |   23.2 us    0.05   0.96 |   1.26 ms    2.52  52.02 |    788 us    1.58  32.49 |   2.48 ms    4.97 102.45 |   2.05 ms    4.11  84.70
+Sparse 16    |   24.4 us    0.05   1.00 |   24.7 us    0.05   1.01 |   2.28 ms    4.55  93.29 |    882 us    1.76  36.12 |   3.55 ms    7.10 145.48 |   2.06 ms    4.13  84.58
+Near sorted  |   24.3 us    0.05   1.00 |   23.9 us    0.05   0.98 |   1.03 ms    2.06  42.40 |   1.02 ms    2.03  41.84 |   4.38 ms    8.75 179.93 |   2.05 ms    4.09  84.13
+Rnd tail     |   23.4 us    0.05   1.00 |   22.3 us    0.04   0.95 |    650 us    1.30  27.82 |   1.12 ms    2.23  47.75 |    462 us    0.92  19.76 |   2.02 ms    4.04  86.33
+Runs         |   23.0 us    0.05   1.00 |   22.2 us    0.04   0.96 |   5.56 ms   11.12 241.71 |   1.28 ms    2.56  55.60 |   3.70 ms    7.40 160.79 |   2.03 ms    4.06  88.22
+F T F        |   23.2 us    0.05   1.00 |   22.6 us    0.05   0.97 |    740 us    1.48  31.85 |   1.30 ms    2.60  55.90 |    318 us    0.64  13.70 |   2.07 ms    4.13  88.92
+geo. mean    |   22.6 us    0.05   1.00 |   22.1 us    0.04   0.98 |    656 us    1.31  29.04 |    649 us    1.30  28.73 |    912 us    1.82  40.41 |   1.68 ms    3.37  74.54
+median       |   23.2 us    0.05   1.00 |   22.3 us    0.04   0.98 |    780 us    1.56  34.19 |   1.02 ms    2.05  44.13 |   1.38 ms    2.76  60.40 |   2.05 ms    4.09  84.58
+v2 faster    |                           |                    3 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 1 000 000 keys: each sort timed on 12 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   39.0 us    0.04   1.00 |   35.9 us    0.04   0.92 |   1.67 ms    1.67  42.87 |   2.41 ms    2.41  61.88 |   2.96 ms    2.96  75.81 |   3.07 ms    3.07  78.69
+Alt          |   39.8 us    0.04   1.00 |   36.6 us    0.04   0.92 |   1.53 ms    1.53  38.43 |   2.02 ms    2.02  50.85 |   2.74 ms    2.74  68.75 |   2.74 ms    2.74  68.71
+True only    |   36.9 us    0.04   1.00 |   36.1 us    0.04   0.98 |    223 us    0.22   6.04 |    216 us    0.22   5.86 |    308 us    0.31   8.35 |   1.54 ms    1.54  41.58
+False only   |   38.6 us    0.04   1.00 |   38.6 us    0.04   1.00 |    224 us    0.22   5.79 |    220 us    0.22   5.69 |    318 us    0.32   8.22 |   1.54 ms    1.54  39.97
+Pipe Organ   |   30.6 us    0.03   1.00 |   25.4 us    0.03   0.83 |    213 us    0.21   6.95 |    207 us    0.21   6.74 |    295 us    0.29   9.62 |   4.12 ms    4.12 134.53
+Pipe Rev     |   39.0 us    0.04   1.00 |   34.6 us    0.03   0.89 |   1.18 ms    1.18  30.39 |   2.99 ms    2.99  76.60 |    517 us    0.52  13.26 |   4.12 ms    4.12 105.62
+1 % true     |   39.6 us    0.04   1.00 |   37.2 us    0.04   0.94 |   1.29 ms    1.29  32.72 |   2.06 ms    2.06  52.12 |   13.3 ms   13.34 337.15 |   4.08 ms    4.08 103.03
+99 % true    |   38.6 us    0.04   1.00 |   36.2 us    0.04   0.94 |   1.45 ms    1.45  37.58 |   1.56 ms    1.56  40.33 |   4.24 ms    4.24 109.87 |   4.10 ms    4.10 106.15
+Sparse 16    |   44.2 us    0.04   1.00 |   39.9 us    0.04   0.90 |   4.64 ms    4.64 105.08 |   1.75 ms    1.75  39.53 |   6.87 ms    6.87 155.57 |   4.12 ms    4.12  93.37
+Near sorted  |   40.2 us    0.04   1.00 |   36.4 us    0.04   0.91 |   1.50 ms    1.50  37.45 |   2.01 ms    2.01  50.07 |   7.19 ms    7.19 179.11 |   4.09 ms    4.09 101.87
+Rnd tail     |   38.8 us    0.04   1.00 |   36.1 us    0.04   0.93 |   1.28 ms    1.28  33.05 |   2.15 ms    2.15  55.47 |    884 us    0.88  22.80 |   4.02 ms    4.02 103.82
+Runs         |   38.7 us    0.04   1.00 |   36.5 us    0.04   0.94 |   11.8 ms   11.75 303.42 |   2.51 ms    2.51  64.84 |   8.90 ms    8.90 229.62 |   4.05 ms    4.05 104.63
+F T F        |   38.8 us    0.04   1.00 |   35.8 us    0.04   0.92 |   1.47 ms    1.47  37.78 |   2.58 ms    2.58  66.46 |    622 us    0.62  16.02 |   4.11 ms    4.11 105.98
+geo. mean    |   38.6 us    0.04   1.00 |   35.6 us    0.04   0.92 |   1.19 ms    1.19  30.78 |   1.27 ms    1.27  32.94 |   1.77 ms    1.77  45.84 |   3.34 ms    3.34  86.55
+median       |   38.8 us    0.04   1.00 |   36.2 us    0.04   0.92 |   1.45 ms    1.45  37.45 |   2.02 ms    2.02  50.85 |   2.74 ms    2.74  68.75 |   4.08 ms    4.08 103.03
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 2 000 000 keys: each sort timed on 6 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   76.7 us    0.04   1.00 |   66.4 us    0.03   0.87 |   3.17 ms    1.59  41.38 |   4.54 ms    2.27  59.14 |   6.93 ms    3.47  90.38 |   6.20 ms    3.10  80.90
+Alt          |   76.4 us    0.04   1.00 |   65.1 us    0.03   0.85 |   3.06 ms    1.53  40.04 |   4.05 ms    2.02  52.99 |   5.60 ms    2.80  73.28 |   5.50 ms    2.75  71.96
+True only    |   79.6 us    0.04   1.00 |   75.5 us    0.04   0.95 |    446 us    0.22   5.60 |    436 us    0.22   5.48 |    622 us    0.31   7.82 |   3.07 ms    1.53  38.55
+False only   |   79.4 us    0.04   1.00 |   78.3 us    0.04   0.99 |    445 us    0.22   5.61 |    441 us    0.22   5.56 |    640 us    0.32   8.06 |   3.09 ms    1.54  38.89
+Pipe Organ   |   56.1 us    0.03   1.00 |   44.7 us    0.02   0.80 |    413 us    0.21   7.37 |    401 us    0.20   7.15 |    581 us    0.29  10.36 |   8.25 ms    4.12 147.08
+Pipe Rev     |   76.4 us    0.04   1.00 |   65.2 us    0.03   0.85 |   2.36 ms    1.18  30.92 |   5.98 ms    2.99  78.29 |   1.03 ms    0.51  13.43 |   8.23 ms    4.11 107.75
+1 % true     |   75.3 us    0.04   1.00 |   65.3 us    0.03   0.87 |   2.58 ms    1.29  34.24 |   4.11 ms    2.06  54.60 |   20.1 ms   10.04 266.53 |   8.16 ms    4.08 108.37
+99 % true    |   76.9 us    0.04   1.00 |   64.1 us    0.03   0.83 |   2.55 ms    1.28  33.19 |   3.12 ms    1.56  40.58 |   7.66 ms    3.83  99.59 |   8.18 ms    4.09 106.30
+Sparse 16    |   81.4 us    0.04   1.00 |   66.1 us    0.03   0.81 |   8.96 ms    4.48 110.04 |   3.55 ms    1.77  43.59 |   13.3 ms    6.65 163.30 |   8.24 ms    4.12 101.24
+Near sorted  |   74.6 us    0.04   1.00 |   63.2 us    0.03   0.85 |   2.97 ms    1.49  39.89 |   4.04 ms    2.02  54.13 |   12.3 ms    6.16 165.24 |   8.18 ms    4.09 109.70
+Rnd tail     |   75.1 us    0.04   1.00 |   63.1 us    0.03   0.84 |   2.54 ms    1.27  33.81 |   4.43 ms    2.22  58.97 |   1.80 ms    0.90  23.93 |   8.05 ms    4.03 107.15
+Runs         |   76.3 us    0.04   1.00 |   67.2 us    0.03   0.88 |   17.9 ms    8.96 234.71 |   4.00 ms    2.00  52.41 |   18.5 ms    9.27 242.76 |   8.12 ms    4.06 106.32
+F T F        |   76.2 us    0.04   1.00 |   67.6 us    0.03   0.89 |   2.93 ms    1.46  38.40 |   5.15 ms    2.57  67.53 |   1.22 ms    0.61  16.05 |   8.24 ms    4.12 108.09
+geo. mean    |   75.2 us    0.04   1.00 |   65.1 us    0.03   0.87 |   2.28 ms    1.14  30.29 |   2.49 ms    1.25  33.15 |   3.44 ms    1.72  45.78 |   6.68 ms    3.34  88.94
+median       |   76.4 us    0.04   1.00 |   65.3 us    0.03   0.85 |   2.58 ms    1.29  34.24 |   4.04 ms    2.02  52.99 |   5.60 ms    2.80  73.28 |   8.16 ms    4.08 106.32
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 5 000 000 keys: each sort timed on 2 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    160 us    0.03   1.00 |   44.1 us    0.01   0.28 |   8.36 ms    1.67  52.20 |   11.5 ms    2.31  71.97 |   19.7 ms    3.94 122.86 |   15.7 ms    3.14  98.00
+Alt          |    162 us    0.03   1.00 |   40.3 us    0.01   0.25 |   7.88 ms    1.58  48.81 |   10.1 ms    2.03  62.81 |   14.6 ms    2.93  90.68 |   14.0 ms    2.79  86.45
+True only    |    283 us    0.06   1.00 |    221 us    0.04   0.78 |   1.12 ms    0.22   3.97 |   1.10 ms    0.22   3.87 |   1.68 ms    0.34   5.92 |   7.70 ms    1.54  27.18
+False only   |    206 us    0.04   1.00 |    200 us    0.04   0.97 |   1.11 ms    0.22   5.40 |   1.11 ms    0.22   5.39 |   1.68 ms    0.34   8.18 |   7.71 ms    1.54  37.53
+Pipe Organ   |    107 us    0.02   1.00 |   0.00 ns    0.00   0.00 |    910 us    0.18   8.52 |    875 us    0.18   8.19 |   1.41 ms    0.28  13.19 |   20.8 ms    4.17 194.95
+Pipe Rev     |    159 us    0.03   1.00 |   43.4 us    0.01   0.27 |   5.93 ms    1.19  37.41 |   14.9 ms    2.97  93.69 |   2.78 ms    0.56  17.53 |   20.9 ms    4.18 131.63
+1 % true     |    152 us    0.03   1.00 |   38.3 us    0.01   0.25 |   6.61 ms    1.32  43.56 |   10.3 ms    2.06  67.92 |   31.4 ms    6.27 206.65 |   20.7 ms    4.14 136.54
+99 % true    |    152 us    0.03   1.00 |   40.4 us    0.01   0.27 |   6.61 ms    1.32  43.36 |   7.82 ms    1.56  51.35 |   17.9 ms    3.59 117.66 |   20.7 ms    4.14 136.02
+Sparse 16    |    154 us    0.03   1.00 |    123 us    0.02   0.80 |   21.9 ms    4.38 142.25 |   8.69 ms    1.74  56.52 |   33.3 ms    6.65 216.17 |   20.8 ms    4.16 135.37
+Near sorted  |    158 us    0.03   1.00 |   38.3 us    0.01   0.24 |   7.64 ms    1.53  48.49 |   10.2 ms    2.03  64.52 |   18.9 ms    3.78 119.82 |   20.7 ms    4.14 131.29
+Rnd tail     |    159 us    0.03   1.00 |   39.5 us    0.01   0.25 |   6.20 ms    1.24  39.03 |   9.80 ms    1.96  61.69 |   4.36 ms    0.87  27.47 |   20.4 ms    4.08 128.58
+Runs         |    156 us    0.03   1.00 |   42.2 us    0.01   0.27 |   8.52 ms    1.70  54.70 |   12.3 ms    2.47  79.29 |   54.6 ms   10.93 350.91 |   20.5 ms    4.11 131.97
+F T F        |    155 us    0.03   1.00 |   38.4 us    0.01   0.25 |   7.27 ms    1.45  46.83 |   15.7 ms    3.13 100.94 |   3.18 ms    0.64  20.50 |   20.8 ms    4.17 134.14
+geo. mean    |    162 us    0.03   1.00 |   0.00 ns    0.00   0.00 |   5.01 ms    1.00  30.82 |   6.31 ms    1.26  38.82 |   8.27 ms    1.65  50.93 |   16.9 ms    3.38 104.01
+median       |    158 us    0.03   1.00 |   40.4 us    0.01   0.27 |   6.61 ms    1.32  43.56 |   10.1 ms    2.03  62.81 |   14.6 ms    2.93  90.68 |   20.7 ms    4.14 131.63
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 10 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    387 us    0.04   1.00 |   68.7 us    0.01   0.18 |   25.8 ms    2.58  66.71 |   25.4 ms    2.54  65.62 |   40.2 ms    4.02 103.98 |   31.9 ms    3.19  82.40
+Alt          |    381 us    0.04   1.00 |   73.3 us    0.01   0.19 |   26.2 ms    2.62  68.69 |   20.0 ms    2.00  52.36 |   29.4 ms    2.94  77.08 |   28.6 ms    2.86  74.96
+True only    |    692 us    0.07   1.00 |    502 us    0.05   0.73 |   2.25 ms    0.23   3.26 |   2.23 ms    0.22   3.22 |   3.33 ms    0.33   4.82 |   15.4 ms    1.54  22.23
+False only   |    414 us    0.04   1.00 |    406 us    0.04   0.98 |   2.21 ms    0.22   5.33 |   2.21 ms    0.22   5.34 |   3.38 ms    0.34   8.17 |   15.4 ms    1.54  37.34
+Pipe Organ   |    249 us    0.02   1.00 |   0.00 ns    0.00   0.00 |   1.75 ms    0.18   7.05 |   1.72 ms    0.17   6.91 |   2.83 ms    0.28  11.38 |   42.0 ms    4.20 168.82
+Pipe Rev     |    392 us    0.04   1.00 |   84.3 us    0.01   0.22 |   11.9 ms    1.19  30.37 |   29.7 ms    2.97  75.70 |   5.85 ms    0.58  14.92 |   42.5 ms    4.25 108.47
+1 % true     |    396 us    0.04   1.00 |   77.1 us    0.01   0.19 |   19.4 ms    1.94  49.05 |   20.4 ms    2.04  51.51 |   59.4 ms    5.94 149.95 |   41.8 ms    4.18 105.58
+99 % true    |    386 us    0.04   1.00 |   78.7 us    0.01   0.20 |   27.6 ms    2.76  71.60 |   15.4 ms    1.54  39.88 |   33.5 ms    3.35  86.79 |   41.9 ms    4.19 108.53
+Sparse 16    |    248 us    0.02   1.00 |    231 us    0.02   0.93 |   43.7 ms    4.37 175.85 |   17.6 ms    1.76  70.69 |   60.9 ms    6.09 245.10 |   42.1 ms    4.21 169.67
+Near sorted  |    381 us    0.04   1.00 |   79.7 us    0.01   0.21 |   19.4 ms    1.94  50.82 |   20.0 ms    2.00  52.54 |   36.2 ms    3.62  95.01 |   41.9 ms    4.19 109.95
+Rnd tail     |    381 us    0.04   1.00 |   86.3 us    0.01   0.23 |   12.3 ms    1.23  32.29 |   19.5 ms    1.95  51.37 |   9.40 ms    0.94  24.71 |   41.1 ms    4.11 108.02
+Runs         |    390 us    0.04   1.00 |   84.4 us    0.01   0.22 |   27.3 ms    2.73  69.91 |   19.9 ms    1.99  51.00 |    101 ms   10.11 259.02 |   41.5 ms    4.15 106.38
+F T F        |    383 us    0.04   1.00 |   81.8 us    0.01   0.21 |   14.4 ms    1.44  37.69 |   25.6 ms    2.56  66.81 |   6.40 ms    0.64  16.68 |   42.3 ms    4.23 110.28
+geo. mean    |    380 us    0.04   1.00 |   0.00 ns    0.00   0.00 |   12.3 ms    1.23  32.52 |   12.2 ms    1.22  32.27 |   16.3 ms    1.63  43.03 |   34.2 ms    3.42  90.00
+median       |    386 us    0.04   1.00 |   81.8 us    0.01   0.21 |   19.4 ms    1.94  49.05 |   19.9 ms    1.99  51.51 |   29.4 ms    2.94  77.08 |   41.8 ms    4.18 108.02
+v2 faster    |                           |                    0 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+
+bool, arrays of 30 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution | v2                        | v1                        | std                       | std unstable              | glidesort                 | radsort                  
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   3.67 ms    0.12   1.00 |   3.64 ms    0.12   0.99 |    104 ms    3.47  28.37 |   86.9 ms    2.90  23.70 |   91.3 ms    3.04  24.90 |   96.9 ms    3.23  26.45
+Alt          |   3.67 ms    0.12   1.00 |   3.65 ms    0.12   1.00 |    101 ms    3.37  27.58 |   60.8 ms    2.03  16.58 |   88.9 ms    2.96  24.26 |   88.1 ms    2.94  24.03
+True only    |   2.07 ms    0.07   1.00 |   2.09 ms    0.07   1.01 |   7.01 ms    0.23   3.38 |   7.08 ms    0.24   3.42 |   10.6 ms    0.35   5.14 |   45.9 ms    1.53  22.14
+False only   |   2.10 ms    0.07   1.00 |   2.12 ms    0.07   1.01 |   7.00 ms    0.23   3.34 |   7.07 ms    0.24   3.37 |   10.6 ms    0.35   5.06 |   46.0 ms    1.53  21.90
+Pipe Organ   |   2.10 ms    0.07   1.00 |   2.09 ms    0.07   1.00 |   7.00 ms    0.23   3.34 |   7.10 ms    0.24   3.39 |   10.6 ms    0.35   5.05 |    128 ms    4.26  60.89
+Pipe Rev     |   3.65 ms    0.12   1.00 |   3.63 ms    0.12   0.99 |   39.2 ms    1.31  10.74 |   90.1 ms    3.00  24.66 |   22.0 ms    0.73   6.02 |    127 ms    4.25  34.87
+1 % true     |   3.72 ms    0.12   1.00 |   3.70 ms    0.12   0.99 |   87.4 ms    2.91  23.49 |   61.9 ms    2.06  16.65 |    187 ms    6.25  50.37 |    127 ms    4.24  34.16
+99 % true    |   3.72 ms    0.12   1.00 |   3.69 ms    0.12   0.99 |    101 ms    3.36  27.09 |   47.0 ms    1.57  12.63 |   97.0 ms    3.23  26.10 |    127 ms    4.22  34.05
+Sparse 16    |   3.73 ms    0.12   1.00 |   3.73 ms    0.12   1.00 |    143 ms    4.77  38.33 |   54.1 ms    1.80  14.50 |    193 ms    6.43  51.67 |    128 ms    4.25  34.20
+Near sorted  |   3.71 ms    0.12   1.00 |   3.71 ms    0.12   1.00 |   87.1 ms    2.90  23.45 |   60.9 ms    2.03  16.40 |   96.8 ms    3.23  26.05 |    127 ms    4.22  34.12
+Rnd tail     |   3.69 ms    0.12   1.00 |   3.66 ms    0.12   0.99 |   39.7 ms    1.32  10.76 |   61.2 ms    2.04  16.60 |   31.8 ms    1.06   8.62 |    125 ms    4.18  33.98
+Runs         |   3.66 ms    0.12   1.00 |   3.65 ms    0.12   1.00 |    105 ms    3.50  28.64 |   86.8 ms    2.89  23.71 |    275 ms    9.17  75.17 |    125 ms    4.18  34.26
+F T F        |   3.28 ms    0.11   1.00 |   3.65 ms    0.12   1.11 |   45.9 ms    1.53  14.00 |   78.4 ms    2.61  23.92 |   24.0 ms    0.80   7.33 |    128 ms    4.26  39.02
+geo. mean    |   3.21 ms    0.11   1.00 |   3.23 ms    0.11   1.01 |   44.8 ms    1.49  13.98 |   40.0 ms    1.33  12.48 |   50.9 ms    1.70  15.86 |    103 ms    3.44  32.22
+median       |   3.67 ms    0.12   1.00 |   3.65 ms    0.12   1.00 |   87.1 ms    2.90  23.45 |   60.9 ms    2.03  16.58 |   88.9 ms    2.96  24.26 |    127 ms    4.22  34.12
+v2 faster    |                           |                    4 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13 |                   13 / 13
+

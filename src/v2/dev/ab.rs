@@ -13,3 +13,29 @@ pub(crate) static NEW_RULE: AtomicBool = AtomicBool::new(false);
 #[inline(always)]
 /// Whether the rule under test is on.
 pub(crate) fn new_rule() -> bool { NEW_RULE.load(Relaxed) }
+
+/// A trial switch. Without the feature `ab`: the packaged choice `$kept`, a
+/// constant (the code of a trial left off is compiled out). With it: `$kept`
+/// too where `PACKAGED` is true (the library's chains), else the env var
+/// `$env` (`1` on, `0` off, read once; unset: `$kept`), so a copy runs as
+/// the library unless a switch is named. `PACKAGED` must be in scope.
+macro_rules! trial {
+    ($vis:vis $name:ident, $env:literal, $kept:expr) => {
+        #[inline(always)]
+        #[allow(dead_code)]
+        $vis fn $name() -> bool {
+            #[cfg(feature = "ab")]
+            {
+                if PACKAGED {
+                    return $kept;
+                }
+                static S: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+                S.get_or_init(|| std::env::var($env).ok().map(|v| v == "1")).unwrap_or_else(|| $kept)
+            }
+            #[cfg(not(feature = "ab"))]
+            {
+                $kept
+            }
+        }
+    };
+}

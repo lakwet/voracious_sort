@@ -118,6 +118,14 @@ pub fn ab_i16_copy(keys: &mut [i16]) {
     v2::devour::ab_copy::ci16::sort(v2::devour::keys::bits_of(keys))
 }
 
+/// Dev only (feature `ab`): an LSD with the digits given, `(shift, width)`
+/// lowest first (the radix grid of `examples/ab_radix.rs`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_lsd_plan(keys: &mut [u32], digits: &[(u32, u32)]) {
+    v2::engines::lsd::plan_ab::lsd_plan(keys, digits)
+}
+
 /// Dev only (feature `ab`): the u32 LSD engine alone, no detector (the
 /// floor of the chain's radix path).
 #[cfg(feature = "ab")]
@@ -142,11 +150,30 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        d if d.starts_with("lsdv") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
+            v2::engines::lsd::wu32::lsd(keys);
+            v2::engines::lsd::LV.store(0, Relaxed);
+        },
+        "lsd8" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            v2::engines::lsd::wu32::lsd(keys);
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsd" => du32::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
+        "pack" => v2::engines::lsd::ab_packed(keys),
+        d if d.starts_with("dv") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::dlsd::su32x::DV.store(d[2..].parse().unwrap_or(0), Relaxed);
+            v2::engines::dlsd::su32x::dlsd(keys);
+            v2::engines::dlsd::su32x::DV.store(0, Relaxed);
+        },
         "rollo" => v2::engines::roller_ab::ou32::roller(keys),
         _ => ru32::roller(keys),
     }
@@ -159,12 +186,77 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        d if d.starts_with("lsdv") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
+            v2::engines::lsd::wi32::lsd(bits);
+            v2::engines::lsd::LV.store(0, Relaxed);
+        },
+        "lsd8" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            v2::engines::lsd::wi32::lsd(bits);
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsd" => di32::dlsd(bits),
         "dlsdr" => SCRATCH32.with(|s| di32::dlsd_with(bits, &mut s.borrow_mut())),
         "dlsds" => v2::engines::dlsd::si32::dlsd(bits),
+        "pack" => {
+            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
+            v2::engines::lsd::ab_packed(bits);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
+        },
+        d if d.starts_with("dv") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::dlsd::si32x::DV.store(d[2..].parse().unwrap_or(0), Relaxed);
+            v2::engines::dlsd::si32x::dlsd(bits);
+            v2::engines::dlsd::si32x::DV.store(0, Relaxed);
+        },
         "rollo" => v2::engines::roller_ab::oi32::roller(bits),
         _ => ri32::roller(bits),
     }
+}
+
+/// Dev only (feature `ab`): u64 engines alone: `lsd` the library's LSD,
+/// `pack` the packed-bits LSD trial, else the library's sort.
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_u64_engine(name: &str, keys: &mut [u64]) {
+    match name {
+        "lsd" => v2::engines::lsd::wu64::lsd(keys),
+        "pack" => v2::engines::lsd::ab_packed64(keys),
+        "dlsd" => v2::engines::dlsd::du64::dlsd(keys),
+        "dv6" => v2::engines::dlsd::du64x::dlsd(keys),
+        _ => devour_sort(keys),
+    }
+}
+
+/// Dev only (feature `ab`): i64 engines alone (see `ab_u64_engine`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
+    match name {
+        "lsd" => v2::engines::lsd::wi64::lsd(v2::devour::keys::bits_of(keys)),
+        "dlsd" => v2::engines::dlsd::di64::dlsd(v2::devour::keys::bits_of(keys)),
+        "dv6" => v2::engines::dlsd::di64x::dlsd(v2::devour::keys::bits_of(keys)),
+        "pack" => {
+            let bits = v2::devour::keys::bits_of(keys);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+            v2::engines::lsd::ab_packed64(bits);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+        },
+        _ => devour_sort(keys),
+    }
+}
+
+/// Dev only (feature `ab`): the DLSD variant (`DV`) of the 32-bit A/B copies,
+/// used by the copy chains too (columns `cdvN` of ab_u32).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_set_dv(v: u8) {
+    use std::sync::atomic::Ordering::Relaxed;
+    v2::engines::dlsd::su32x::DV.store(v, Relaxed);
+    v2::engines::dlsd::si32x::DV.store(v, Relaxed);
 }
 
 /// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).

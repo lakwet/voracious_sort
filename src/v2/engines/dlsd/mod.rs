@@ -14,6 +14,11 @@ mod kernels;
 #[macro_use]
 mod sort_stack;
 #[macro_use]
+mod sort_stack32;
+#[cfg(feature = "ab")]
+#[macro_use]
+mod sort_stack_ab;
+#[macro_use]
 mod prefix;
 #[macro_use]
 mod sort;
@@ -147,6 +152,7 @@ dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
 
 /// The DLSD of the u32 / i32 chain, its scratch on the stack
 /// (`sort_stack.rs`): `su32`, `si32`.
+#[cfg(feature = "ab")]
 macro_rules! dlsd_width_stack {
     ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
         pub(crate) mod $m {
@@ -166,5 +172,83 @@ macro_rules! dlsd_width_stack {
     };
 }
 
+// The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `s32u`).
+#[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wu32, su32, alias_min_bytes_int, 16);
+#[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wi32, si32, alias_min_bytes_int, 16);
+
+/// The stack DLSD of the u32 / i32 chain (`sort_stack32.rs`).
+macro_rules! dlsd_width_stack32 {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+        pub(crate) mod $m {
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Smallest sample for the prefix length (shadows the engine's).
+            const SAMPLE_MIN: usize = $smin;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_stack32!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+/// Dev only (feature `ab`): the A/B copy of the stack DLSD of the u32 / i32
+/// chain (`sort_stack_ab.rs`), its trials switched from the env.
+#[cfg(feature = "ab")]
+macro_rules! dlsd_width_stack_ab {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+        pub(crate) mod $m {
+            /// The A/B copy: switches from the env (unset: the library's).
+            #[allow(dead_code)]
+            const PACKAGED: bool = false;
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Smallest sample for the prefix length (shadows the engine's).
+            const SAMPLE_MIN: usize = $smin;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_stack_ab!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16);
+dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16);
+#[cfg(feature = "ab")]
+dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16);
+#[cfg(feature = "ab")]
+dlsd_width_stack_ab!(u32, wi32, si32x, alias_min_bytes_int, 16);
+
+/// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
+#[cfg(feature = "ab")]
+macro_rules! dlsd_width_packed {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path) => {
+        pub(crate) mod $m {
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_packed!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+#[cfg(feature = "ab")]
+dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
+#[cfg(feature = "ab")]
+dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);

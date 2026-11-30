@@ -148,8 +148,36 @@ pub fn verge_sort_preprocessing_fast<T, const STABLE: bool>(
 where
     T: Copy + PartialOrd,
 {
+    preprocessing::<T, STABLE>(arr, radix, fallback_sort, false)
+}
+
+/// `verge_sort_preprocessing_fast` of the u32 / i32 chain: on x86, runs from
+/// n / 128 keys kept from 65 536 keys (`AB_RUNS`: Runs 64 0.57-0.94, with
+/// more SIMD merge levels in the chain).
+pub(crate) fn verge_sort_preprocessing_runs<T>(
+    arr: &mut [T],
+    radix: usize,
+    fallback_sort: &dyn Fn(&mut [T], usize),
+) -> Vec<usize>
+where
+    T: Copy + PartialOrd,
+{
+    preprocessing::<T, false>(arr, radix, fallback_sort, short_runs_on())
+}
+
+fn preprocessing<T, const STABLE: bool>(
+    arr: &mut [T],
+    radix: usize,
+    fallback_sort: &dyn Fn(&mut [T], usize),
+    short_runs: bool,
+) -> Vec<usize>
+where
+    T: Copy + PartialOrd,
+{
     let size = arr.len();
     let big_enough = compute_big_enough_run(size);
+    let big_enough =
+        if short_runs && size >= 1 << 16 { big_enough.min(size / 128) } else { big_enough };
     let mut last_sorted = 0;
     let mut separators: Vec<usize> = vec![0];
     let mut position = jump(size, 0, big_enough);
@@ -184,5 +212,12 @@ where
 
     separators
 }
+
+// Shorter runs kept and more merge levels by SIMD blocks in the 32-bit
+// chain, on x86 (env `AB_RUNS` in the dev builds).
+#[cfg(feature = "ab")]
+#[allow(dead_code)]
+const PACKAGED: bool = false;
+trial!(pub(crate) short_runs_on, "AB_RUNS", cfg!(not(target_arch = "aarch64")));
 
 #[cfg(test)] mod tests;

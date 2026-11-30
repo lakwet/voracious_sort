@@ -195,11 +195,105 @@ abench-32: ## cold A/B (fresh pages for every buffer) of the 32-bit chain and it
 	cargo build -q --release --example ab_u32 --features "bench ab"
 	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  FRESH=1 COLD=1 TOTAL=12000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 example, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/abench-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=$(ABENCH32_SIZES) SORTS=v2,copy,std,blz,turbo,glide 	  ./target/release/examples/ab_u32 > bench_work/$(ABENCH_HOST)/abench-cold-$$t.txt || exit 1; done
 
+# The A/B examples pinned to one core on Windows (AFFINITY, a mask: 1 = the
+# first logical CPU, a P-core on the Core Ultra): the thread moving between
+# P- and E-cores made identical code vary 0.4-2x there.
+AFFINITY ?= 1
+ifeq ($(OS),Windows_NT)
+AB_U32 = cmd //c "start /wait /b /affinity $(AFFINITY) target\\release\\examples\\ab_u32.exe"
+else
+AB_U32 = ./target/release/examples/ab_u32
+endif
+
+abench-oracle: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-oracle: ## cold oracle of the 32-bit engines: the chain, its copy, the LSD, the stack DLSD and the rollercoaster alone, against blazing, turbosort, glidesort (u32, i32; NATIVE=1)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  CHECK=1 FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 oracle, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/oracle-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=1000,5000,20000,100000,200000,1000000 SORTS=v2,copy,lsd,dlsds,roller,blz,turbo,glide 	  $(AB_U32) > bench_work/$(ABENCH_HOST)/oracle-$$t-$(BUILD_KIND).txt || exit 1; done
+
+abench-route: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-route: ## cold A/B of the copy's routing trial (AB_ROUTE 0 then 1, same binary, 3 rounds; u32, i32; NATIVE=1)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for t in u32 i32; do for v in 0 1; do 	  AB_ROUTE=$$v FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 route $$v, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/route-$(CPU_SLUG)-$(BUILD_KIND)-$${t}_$${v}_$$r.csv 	  DOM_SIZES=1000,5000,20000,100000,200000 SORTS=v2,copy $(AB_U32) > /dev/null || exit 1; done; done; done
+
+gros-intel-route: ## the Core Ultra: abench-route generic (~1 h)
+	@$(MAKE) --no-print-directory abench-route
+	@echo "done: send bench_work/$(ABENCH_HOST)/route-*.csv"
+
+abench-plan: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-plan: ## sentinel of the copy's AB_PLAN trial (cells it moves + controls, AB_PLAN 0 / 1, 5 rounds)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3 4 5; do for v in 0 1; do 	  AB_PLAN=$$v T=u32 GENS="Composite,FakeZipf,Normale_16,Normale_20,Prefix_20b,Sparse_90%,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2,copy DOM_SIZES=700,1000,2000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/plan-$(CPU_SLUG)-u32_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; 	  AB_PLAN=$$v T=i32 GENS="FakeZipf,Bimodal,Heavy_4,Small2,Normale_16,Int_late_out,Prefix_20b,Sparse_90%,Unif,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2,copy DOM_SIZES=700,1000,2000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/plan-$(CPU_SLUG)-i32_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done
+
+gros-intel-plan: ## the Core Ultra: abench-plan (~40 min)
+	@$(MAKE) --no-print-directory abench-plan
+	@echo "done: send bench_work/$(ABENCH_HOST)/plan-*.csv"
+
+abench-batch2: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-batch2: ## sentinels of the copy's trials kept on the Ryzen / Haswell (11-bit bound from the L3, AVX2 merge, runs, composite, gap, gap2, plan2), 3 rounds each
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_WIDE_L3=$$v T=$$t GENS="Clusters,Timestamps,Unif,Small3,Normale_20,Prefix_20b,Bimodal,Zipf,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2 DOM_SIZES=20000,50000,100000,200000,300000,500000 CSV=bench_work/$(ABENCH_HOST)/b2wl3-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=v2 DOM_SIZES=5000,20000,100000,1000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2avx-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_RUNS=$$v T=$$t GENS="Runs_8,Runs_64,Asc_Saw,Almost_Asc,Unif,Zipf,Clusters" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=100000,200000,1000000,2000000,10000000 CSV=bench_work/$(ABENCH_HOST)/b2runs-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_AVXMERGE=1 AB_LRUNS=$$v T=$$t GENS="Runs_8,Runs_64,Almost_Asc,Almost_Desc,Asc_Saw,Desc_Saw,RootDup,Unif,Zipf,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=2000,3000,5000,8000 CSV=bench_work/$(ABENCH_HOST)/b2lruns-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_COMP=$$v T=$$t GENS="Composite,Bimodal,Exponential,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=20000,30000,50000 CSV=bench_work/$(ABENCH_HOST)/b2comp-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_COMP=1 AB_GAP=$$v T=$$t GENS="Bimodal,Composite,Almost_Asc,Unif,Zipf,Clusters,Few_4" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=5000,10000,20000,50000,100000,200000 CSV=bench_work/$(ABENCH_HOST)/b2gap-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_GAP=1 AB_COMP=1 AB_GAP2=$$v T=$$t GENS="Bimodal,Composite,Unif,Zipf,Clusters,Few_4,Exponential" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=70000,100000,200000,250000 CSV=bench_work/$(ABENCH_HOST)/b2gap2-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do AB_PLAN2=$$v T=$$t GENS="Prefix_20b,Normale_16,Normale_13,Normale_20,Small2,TwoDup,EightDup,Int_0..n,Asc_rnd_tail,Unif,Heavy_4,Few_4,Clusters,Zipf" FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy DOM_SIZES=10000,20000,50000,100000,200000,1000000 CSV=bench_work/$(ABENCH_HOST)/b2plan2-$(CPU_SLUG)-$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null || exit 1; done; done; done
+
+gros-intel-batch2: ## the Core Ultra (pinned): abench-batch2 (~2 h)
+	@$(MAKE) --no-print-directory abench-batch2
+	@echo "done: send bench_work/$(ABENCH_HOST)/b2*.csv"
+
+ifeq ($(OS),Windows_NT)
+AB_RADIX = cmd //c "start /wait /b /affinity $(AFFINITY) target\\release\\examples\\ab_radix.exe"
+else
+AB_RADIX = ./target/release/examples/ab_radix
+endif
+abench-grid: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-grid: ## the radix grid: every balanced split of b bits vs the library's LSD and DLSD (pinned on Windows)
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_radix --features "bench ab"
+	CHECK=1 FRESH=1 REPS=5 TOTAL=8000000 BITS=8,10,12,14,16,17,18,19,20,21,22,24,26,28,30,32 DOM_SIZES=1000,2000,5000,10000,20000,50000,100000,200000,500000,1000000 CSV=bench_work/$(ABENCH_HOST)/grid-$(CPU_SLUG)-$(BUILD_KIND).csv $(AB_RADIX) > /dev/null
+
+gros-intel-night: ## the Core Ultra, several hours (pinned): oracle, routing trial, radix grid (generic)
+	@$(MAKE) --no-print-directory abench-oracle
+	@$(MAKE) --no-print-directory abench-route
+	@$(MAKE) --no-print-directory abench-grid
+	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv route-*.csv grid-*.csv"
+
+abench-allon: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+abench-allon: ## the copy with every x86 trial kept (off then on, same binary), all distributions, against the rivals, 3 rounds
+	@mkdir -p bench_work/$(ABENCH_HOST)
+	cargo build -q --release --example ab_u32 --features "bench ab"
+	@for r in 1 2 3; do for v in 0 1; do for t in u32 i32; do ( if [ $$v = 1 ]; then export AB_GAP=1 AB_GAP2=1 AB_COMP=1 AB_AVXMERGE=1 AB_RUNS=1 AB_LRUNS=1 AB_PLAN=1 AB_PLAN2=1 AB_WIDE_L3=1; fi; T=$$t FRESH=1 COLD=1 REPS=5 TOTAL=8000000 SORTS=copy,blz,turbo,glide DOM_SIZES=1000,5000,20000,100000,1000000 CSV=bench_work/$(ABENCH_HOST)/allon-$(CPU_SLUG)_$${t}_$${v}_$$r.csv $(AB_U32) > /dev/null ) || exit 1; done; done; done
+
+gros-intel-night2: ## the Core Ultra's night (pinned): batch2, then all trials on / off, then the oracle with all trials on (~6-7 h)
+	@$(MAKE) --no-print-directory abench-batch2
+	@$(MAKE) --no-print-directory abench-allon
+	@AB_GAP=1 AB_GAP2=1 AB_COMP=1 AB_AVXMERGE=1 AB_RUNS=1 AB_LRUNS=1 AB_PLAN=1 AB_PLAN2=1 AB_WIDE_L3=1 $(MAKE) --no-print-directory abench-oracle
+	@echo "done: send bench_work/$(ABENCH_HOST)/b2*.csv allon-*.csv oracle-*.csv"
+
+gros-intel-oracle: ## the Core Ultra: abench-oracle generic then native (~1 h 30)
+	@$(MAKE) --no-print-directory abench-oracle
+	@$(MAKE) --no-print-directory abench-oracle NATIVE=1
+	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv"
+
 gros-intel: ## the Core Ultra's night (~7 h): bench-16 (u16, i16, generic then native), then abench-32 generic and native
 	@$(MAKE) --no-print-directory bench-16
 	@$(MAKE) --no-print-directory abench-32
 	@$(MAKE) --no-print-directory abench-32 NATIVE=1
 	@echo "done: send resultsbenchs/$(CPU_SLUG)/bench-*.csv and .txt, bench_work/$(ABENCH_HOST)/abench-*.csv"
+
+bench-night32: ## u32, i32, char, bool: 4 bench-type runs, generic build (one file each; ~4-6 h)
+	@$(MAKE) --no-print-directory bench-type T=u32 NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=i32 NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=char NATIVE=0
+	@$(MAKE) --no-print-directory bench-type T=bool NATIVE=0
+	@echo "done: send resultsbenchs/$(CPU_SLUG)/bench-*-u32-*, -i32-*, -char-*, -bool-* (.csv and .txt)"
 
 bench-records: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 bench-records: export BENCH_NAME = bench-records$(if $(T),-$(T))

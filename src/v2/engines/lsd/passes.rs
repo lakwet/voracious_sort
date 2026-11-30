@@ -7,9 +7,9 @@ macro_rules! lsd_passes {
         /// `ENC`: the input holds raw bits (encoded by the first pass);
         /// otherwise it holds encoded keys. The output is always raw
         /// bits. `buffer` is the scratch space, grown when needed.
-        fn sort_digits<C: Counter, const R: usize, const ENC: bool>(
+        pub(crate) fn sort_digits<C: Counter, const R: usize, const ENC: bool, D: Digit<$uint>>(
             bits: &mut [$uint],
-            all_shifts: &[u32],
+            all_shifts: &[D],
             tables: &mut [[C; R]],
             buffer: &mut Vec<MaybeUninit<$uint>>,
         ) {
@@ -19,15 +19,29 @@ macro_rules! lsd_passes {
             // scan of the table). No allocation (at most 16 digits:
             // bytes of a 128-bit key).
             let first = if ENC { encode(bits[0]) } else { bits[0] };
-            let mut pass_store = [(0u32, 0usize); 16];
+            let mut pass_store = [(all_shifts[0], 0usize); 16];
             let mut np = 0;
             for (t, &shift) in all_shifts.iter().enumerate() {
-                if tables[t][digit::<R>(first, shift)].get() != size {
+                if tables[t][shift.get::<R>(first)].get() != size {
                     pass_store[np] = (shift, t);
                     np += 1;
                 }
             }
             let passes = &pass_store[..np];
+            // Dev only (feature `ab`, `LV`): the user's histogram idea.
+            #[cfg(feature = "ab")]
+            if np >= 2 && top_only_ab::<C, R, ENC, D>(bits, passes[np - 1], tables, buffer) {
+                return;
+            }
+            // Dev only (feature `ab`, `BIG_ARM`): give up on packs (see mod.rs).
+            #[cfg(feature = "ab")]
+            if np >= 3 && ENC && super::BIG_ARM.load(std::sync::atomic::Ordering::Relaxed) {
+                let top = &tables[passes[np - 1].1];
+                if top.iter().filter(|c| c.get() != 0).count() <= 4 {
+                    super::BIG_DECLINED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return;
+                }
+            }
             if passes.is_empty() {
                 if !ENC {
                     bits.iter_mut().for_each(|b| *b = decode(*b));
@@ -38,8 +52,9 @@ macro_rules! lsd_passes {
             // is the first one with that digit replaced, so the counts
             // alone give the output (no scatter, no copy back): e.g.
             // 16-bit multiples of 256, or keys within one aligned byte.
-            if np == 1 {
-                let (shift, t) = passes[0];
+            if np == 1 && passes[0].0.shift().is_some() {
+                let (d, t) = passes[0];
+                let shift = d.shift().unwrap();
                 let rest = first & !(((R - 1) as $uint) << shift);
                 let mut start = 0;
                 for b in 0..R {
@@ -132,10 +147,10 @@ macro_rules! lsd_passes {
                         (std::slice::from_raw_parts(buffer_ptr, size), bits.as_mut_ptr())
                     };
                     match (ENC && pass == 0, pass == last) {
-                        (true, true) => scatter::<C, R, true, true>(src, dst, heads, shift),
-                        (true, false) => scatter::<C, R, true, false>(src, dst, heads, shift),
-                        (false, true) => scatter::<C, R, false, true>(src, dst, heads, shift),
-                        (false, false) => scatter::<C, R, false, false>(src, dst, heads, shift),
+                        (true, true) => scatter::<C, R, true, true, D>(src, dst, heads, shift),
+                        (true, false) => scatter::<C, R, true, false, D>(src, dst, heads, shift),
+                        (false, true) => scatter::<C, R, false, true, D>(src, dst, heads, shift),
+                        (false, false) => scatter::<C, R, false, false, D>(src, dst, heads, shift),
                     }
                 }
             }
@@ -144,6 +159,66 @@ macro_rules! lsd_passes {
                 let sorted = unsafe { std::slice::from_raw_parts(buffer_ptr, size) };
                 bits.copy_from_slice(sorted);
             }
+        }
+
+        /// Dev only (feature `ab`): `LV` 1-3, when the top varying digit
+        /// `top` has at most 1 / 2 / 4 keys per bucket, its pass alone, then
+        /// an insertion sort unless exact; `false`: nothing done.
+        #[cfg(feature = "ab")]
+        fn top_only_ab<C: Counter, const R: usize, const ENC: bool, D: Digit<$uint>>(
+            bits: &mut [$uint],
+            (d, t): (D, usize),
+            tables: &mut [[C; R]],
+            buffer: &mut Vec<MaybeUninit<$uint>>,
+        ) -> bool {
+            let cap = match super::LV.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => return false,
+                1 => 1,
+                2 => 2,
+                _ => 4,
+            };
+            let size = bits.len();
+            let table = &mut tables[t];
+            if table.iter().map(|c| c.get()).max().unwrap_or(0) > cap {
+                return false;
+            }
+            let mut sum = C::ZERO;
+            for count in table.iter_mut() {
+                let mut next = sum;
+                next += *count;
+                *count = sum;
+                sum = next;
+            }
+            if buffer.len() < size {
+                buffer.reserve(size - buffer.len());
+                // SAFETY: `MaybeUninit` needs no initialization.
+                unsafe { buffer.set_len(size) };
+            }
+            let dst = buffer.as_mut_ptr() as *mut $uint;
+            // SAFETY: one scatter writes each of the `size` slots of the
+            // buffer once (heads: prefix sums of this digit over the keys).
+            unsafe {
+                match (ENC, cap == 1) {
+                    (true, true) => scatter::<C, R, true, true, D>(bits, dst, table, d),
+                    (true, false) => scatter::<C, R, true, false, D>(bits, dst, table, d),
+                    (false, true) => scatter::<C, R, false, true, D>(bits, dst, table, d),
+                    (false, false) => scatter::<C, R, false, false, D>(bits, dst, table, d),
+                }
+                bits.copy_from_slice(std::slice::from_raw_parts(dst, size));
+            }
+            if cap > 1 {
+                for i in 1..size {
+                    let v = bits[i];
+                    let mut j = i;
+                    while j > 0 && bits[j - 1] > v {
+                        bits[j] = bits[j - 1];
+                        j -= 1;
+                    }
+                    bits[j] = v;
+                }
+                bits.iter_mut().for_each(|b| *b = decode(*b));
+            }
+            true
         }
 
         /// Bits varying among 16 spread encoded keys (blazing's sample).
@@ -158,58 +233,84 @@ macro_rules! lsd_passes {
                 .count_ones()
         }
 
+        /// 11-bit digits when they save a pass and stay in the cache.
+        #[inline(always)]
+        fn wide_pays<const ENC: bool>(bits: &[$uint]) -> bool {
+            // Dev only (feature `ab`): byte digits forced (`FORCE_BYTES`).
+            #[cfg(feature = "ab")]
+            if super::FORCE_BYTES.load(std::sync::atomic::Ordering::Relaxed) {
+                return false;
+            }
+            let fits = bits.len() >= WIDE_MIN && (BITS == 64 || bits.len() <= wide_max_32());
+            match () {
+                // Encoded input (leaves of the rollercoaster, whose top bits
+                // are equal): exact count of the passes.
+                () if !ENC => {
+                    fits && {
+                        let first = bits[0];
+                        let diff = bits.iter().fold(0, |acc: $uint, &k| acc | (k ^ first));
+                        passes_of(diff, 11) < passes_of(diff, 8)
+                    }
+                },
+                () => fits && variation(bits) >= WIDE_BITS,
+            }
+        }
+
+        /// Windows of `step` bits from bit 0 holding varying bits of `diff`.
+        #[inline(always)]
+        fn passes_of(diff: $uint, step: u32) -> usize {
+            // Mask of `step` bits within the key (8-bit keys: `1 << 11`
+            // overflowed).
+            let mask = <$uint>::MAX >> (BITS - step.min(BITS));
+            (0..BITS).step_by(step as usize).filter(|s| (diff >> s) & mask != 0).count()
+        }
+
         /// Sorts with 11-bit digits when they save a pass and stay in the
         /// cache (and their passes are not aliased), else bytes.
         fn sort_with<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
             buffer: &mut Vec<MaybeUninit<$uint>>,
         ) {
-            let wide = match () {
-                // Encoded input (leaves of the rollercoaster, whose top
-                // bits are equal): exact count of the passes.
-                () if !ENC => {
-                    bits.len() >= WIDE_MIN && (BITS == 64 || bits.len() <= wide_max_32()) && {
-                        let first = bits[0];
-                        let diff = bits.iter().fold(0, |acc: $uint, &k| acc | (k ^ first));
-                        let passes = |step: u32| {
-                            // Mask of `step` bits within the key (8-bit
-                            // keys: `1 << 11` overflowed).
-                            let mask = <$uint>::MAX >> (BITS - step.min(BITS));
-                            let used = |s: &u32| (diff >> s) & mask != 0;
-                            (0..BITS).step_by(step as usize).filter(used).count()
-                        };
-                        passes(11) < passes(8)
-                    }
-                },
-                () => {
-                    bits.len() >= WIDE_MIN
-                        && (BITS == 64 || bits.len() <= wide_max_32())
-                        && variation(bits) >= WIDE_BITS
-                },
-            };
-            if wide {
-                let shifts: [u32; BITS.div_ceil(11) as usize] =
-                    std::array::from_fn(|t| 11 * t as u32);
-                let mut tables =
-                    hist_const::<C, 2048, { BITS.div_ceil(11) as usize }, 2, ENC>(bits, 11);
-                // The aliasing fix exists for byte digits only: aliased
-                // 11-bit passes fall back to bytes.
-                if !wide_aliased(&tables, bits.len()) {
-                    sort_digits::<C, 2048, ENC>(bits, &shifts, &mut tables, buffer);
-                    return;
-                }
+            if wide_pays::<ENC>(bits) && sort_wide::<C, ENC>(bits, buffer) {
+                return;
             }
-            {
-                let shifts: [u32; (BITS / 8) as usize] = std::array::from_fn(|t| 8 * t as u32);
-                if bits.len() < SHORT_MAX {
-                    // Short arrays: one lane on the stack (4 lanes on the
-                    // heap cost more than the passes there).
-                    let mut tables = hist_stack::<C, { (BITS / 8) as usize }, ENC>(bits);
-                    sort_digits::<C, 256, ENC>(bits, &shifts, &mut tables, buffer);
-                } else {
-                    let mut tables = hist_const::<C, 256, { (BITS / 8) as usize }, 4, ENC>(bits, 8);
-                    sort_digits::<C, 256, ENC>(bits, &shifts, &mut tables, buffer);
-                }
+            sort_bytes::<C, ENC>(bits, buffer);
+        }
+
+        /// 11-bit digits; `false` (nothing done) when a pass would be
+        /// aliased (the aliasing fix exists for byte digits only).
+        #[inline(always)]
+        fn sort_wide<C: Counter, const ENC: bool>(
+            bits: &mut [$uint],
+            buffer: &mut Vec<MaybeUninit<$uint>>,
+        ) -> bool {
+            const P: usize = BITS.div_ceil(11) as usize;
+            let digits: [Shift; P] = std::array::from_fn(|t| Shift(11 * t as u32));
+            let mut tables = hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32));
+            if wide_aliased(&tables, bits.len()) {
+                return false;
+            }
+            sort_digits::<C, 2048, ENC, Shift>(bits, &digits, &mut tables, buffer);
+            true
+        }
+
+        /// Byte digits.
+        #[inline(always)]
+        fn sort_bytes<C: Counter, const ENC: bool>(
+            bits: &mut [$uint],
+            buffer: &mut Vec<MaybeUninit<$uint>>,
+        ) {
+            const P: usize = (BITS / 8) as usize;
+            let digits: [Shift; P] = std::array::from_fn(|t| Shift(8 * t as u32));
+            if bits.len() < SHORT_MAX {
+                // Short arrays: one lane on the stack (4 lanes on the heap
+                // cost more than the passes there).
+                let mut tables = hist_stack::<C, P, ENC, _, _>(bits, |t| Shift(8 * t as u32));
+                sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
+            } else {
+                let mut tables =
+                    hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32));
+                sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
             }
         }
 

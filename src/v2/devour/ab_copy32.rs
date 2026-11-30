@@ -1,6 +1,8 @@
 //! Dev only (feature `ab`): A/B copy of the u32 / i32 chain (`chain32.rs`,
-//! regenerated from it at the 2.1.2 refactor); edit here, measured against
-//! the library by `examples/ab_u32.rs` (`copy`).
+//! regenerated from it on 30/11 for 2.1.3); edit here, measured against the
+//! library by `examples/ab_u32.rs` (`copy`). Its DLSD is the A/B copy of the
+//! stack DLSD (`su32x` / `si32x`, switches from the env, unset: the
+//! library's choice).
 
 macro_rules! chain32_ab {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
@@ -21,7 +23,7 @@ macro_rules! chain32_ab {
                 presorted, probe_pairs, repair_nearly_sorted, Unsorted,
             };
             use crate::v2::runs::merge::{self, merge_runs};
-            use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+            use crate::v2::runs::verge::verge_sort_preprocessing_runs;
             use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
             use crate::v2::special::plateaus::plateaus;
             use crate::v2::special::{spread, DENSE_MIN};
@@ -56,6 +58,178 @@ macro_rules! chain32_ab {
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
 
+
+            /// Beyond `DLSD_MAX` keys, keys whose `key - min` fits this many
+            /// bits on a sample go to the DLSD (two exact digits), except on
+            /// older Intel cores (Ryzen: Normale 16, EightDup, Bimodal
+            /// 0.62-0.70; Haswell: Prefix 20b, Int 0..n 1.12-1.21).
+            const BIG_BITS: u32 = 22;
+
+            /// Tails of at most this many keys after a sorted head are
+            /// inserted key by key (Front / Middle move one key; a tail of 30
+            /// at 300 keys, Asc rnd tail, was 1.43-1.51x slower inserted).
+            const TAIL_INSERT_MAX: usize = 8;
+
+            /// x86: the spread probes of the head only beyond this many keys
+            /// (below, the direct networks win: FakeZipf 129 0.61-0.65, Binary,
+            /// Heavy 4 0.75-0.85 without them; from 300, Few 4 1.44-1.93
+            /// faster with them).
+            const PROBES_X86_MIN: usize = 257;
+
+            /// `few` that also gives up on a heavy-hitter
+            /// sample: at most 8 values repeated and the values seen once
+            /// foreseeing more than `FEW_MAX` distinct values (their share of
+            /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
+            /// pass cost ~1.1 ns per key); then the library's counting pass.
+            fn few_sampled(values: &mut [$t], sample: &[$t; crate::v2::special::SAMPLE]) -> bool {
+                use crate::v2::special::{FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE};
+                let n = values.len();
+                if n < FEW_MIN || n > u32::MAX as usize {
+                    return false;
+                }
+                let hash = |v: $t| {
+                    ((bits_of_one(v) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS))
+                        as usize
+                };
+                let s = (n / 32).clamp(16, 256);
+                let mut keys = [0 as $t; FEW_TABLE];
+                let mut seen = [0u8; FEW_TABLE];
+                let (mut distinct, mut once) = (0, 0usize);
+                for i in 0..s as u64 {
+                    let v = if (i as usize) < SAMPLE {
+                        sample[i as usize]
+                    } else {
+                        values[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize]
+                    };
+                    let mut h = hash(v);
+                    while seen[h] != 0 && keys[h] != v {
+                        h = (h + 1) & (FEW_TABLE - 1);
+                    }
+                    // Values seen once, kept as the sample goes (no scan).
+                    match seen[h] {
+                        0 => {
+                            keys[h] = v;
+                            distinct += 1;
+                            once += 1;
+                            if distinct > s / 2 {
+                                return false;
+                            }
+                        },
+                        1 => once -= 1,
+                        _ => {},
+                    }
+                    seen[h] = seen[h].saturating_add(1);
+                }
+                // A heavy-hitter shape: few values repeated (at most 8), the
+                // rest seen once (Int 0..100 repeats dozens of values a little:
+                // its singletons do not foresee a tail).
+                if once * n > FEW_MAX * s && distinct - once <= 8 {
+                    return false;
+                }
+                if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
+                    detectors::few_count::<{ 4 * FEW_TABLE }>(values)
+                } else {
+                    detectors::few_count::<FEW_TABLE>(values)
+                }
+            }
+
+            /// The key's bits as an unsigned value (the hash of `few`).
+            #[inline(always)]
+            fn bits_of_one(v: $t) -> u32 { v as u32 }
+
+            /// The 8 spread probes hold at most 4 values spanning at least n
+            /// (Few 4, Sparse; not a narrow range like Binary, left to the
+            /// range count): out at the 5th distinct value (random keys:
+            /// after about 5 reads; the full fold cost 2 % at 500 keys on the
+            /// Haswell).
+            #[inline]
+            fn few_probes(b: &[u32]) -> bool {
+                let n = b.len();
+                let mut vals = [0u32; 4];
+                let mut k = 0;
+                for i in 0..8 {
+                    let e = $c(b[i * (n - 1) / 7]);
+                    if !vals[..k].contains(&e) {
+                        if k == 4 {
+                            return false;
+                        }
+                        vals[k] = e;
+                        k += 1;
+                    }
+                }
+                let (lo, hi) = vals[..k].iter().fold((u32::MAX, 0), |(l, h), &e| (l.min(e), h.max(e)));
+                (hi - lo) as usize >= n
+            }
+
+            /// A sorted head `arr[..p]` of at least half the array and a tail
+            /// of at most `TAIL_INSERT_MAX` keys: the tail sorted, then
+            /// inserted key by key; `false`: nothing done.
+            fn order_tail(arr: &mut [$t], known: Unsorted) -> bool {
+                let (n, p) = (arr.len(), known.ascending_prefix);
+                if p < n / 2 || p >= n {
+                    return false;
+                }
+                let tail = &mut arr[p..];
+                if tail.len() <= TAIL_INSERT_MAX {
+                    if presorted(tail).is_err() {
+                        tail.sort_unstable();
+                    }
+                    trace!("order_insert");
+                    insert_tail(arr, p);
+                    return true;
+                }
+                false
+            }
+
+
+            /// Beyond `DLSD_MAX` keys (the LSD's range): `key - min` within
+            /// `BIG_BITS` on 256 spread keys (one bit of margin) → the DLSD;
+            /// `true` when the keys are sorted.
+            fn big_to_dlsd(bits: &mut [u32]) -> bool {
+                if crate::v2::cache::old_intel() {
+                    return false;
+                }
+                let step = bits.len() / 256;
+                let (lo, hi) = (0..256).fold((u32::MAX, 0u32), |(l, h), i| {
+                    let e = $c(bits[i * step]);
+                    (l.min(e), h.max(e))
+                });
+                if 32 - (hi - lo).leading_zeros() + 1 > BIG_BITS {
+                    return false;
+                }
+                $st::dlsd(bits);
+                true
+            }
+
+
+            /// `arr[..p]` and `arr[p..]` sorted: each tail key, from the first,
+            /// moved into place in the sorted part before it.
+            fn insert_tail(arr: &mut [$t], p: usize) {
+                for i in p..arr.len() {
+                    let v = arr[i];
+                    let at = arr[..i].partition_point(|&x| x <= v);
+                    arr.copy_within(at..i, at + 1);
+                    arr[at] = v;
+                }
+            }
+
+            /// Every key equal to the first (ends and middle checked first).
+            #[inline]
+            fn all_equal_xor(b: &[u32]) -> bool {
+                let (n, f) = (b.len(), b[0]);
+                if b[n - 1] != f || b[n / 2] != f {
+                    return false;
+                }
+                let (blocks, rest) = b.as_chunks::<256>();
+                for block in blocks {
+                    if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
+                        return false;
+                    }
+                }
+                rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+            }
+
+
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
 
@@ -79,12 +253,8 @@ macro_rules! chain32_ab {
                 chain! {
                     "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
                 }
-                let known = match presorted(arr) {
-                    Ok(()) => {
-                        trace!("presorted");
-                        return;
-                    },
-                    Err(known) => known,
+                let Some(known) = order_steps(arr) else {
+                    return;
                 };
                 // A sorted head of half the array: its tail first, then one
                 // merge (the whole path).
@@ -101,12 +271,8 @@ macro_rules! chain32_ab {
                         short32(arr);
                         return;
                     }
-                    // Mostly equal spread pairs from 2000 keys (plateaus): the
-                    // whole path. The pairs are compared here when `presorted`
-                    // did not (it does only when the first key is the larger).
-                    let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
-                    if !(n >= 2000 && probes.equal() >= 24) {
-                        light(arr, Unsorted { probes: Some(probes), ..known });
+                    if let Some(known) = light_known(arr, known) {
+                        light(arr, known);
                         return;
                     }
                 }
@@ -114,6 +280,80 @@ macro_rules! chain32_ab {
                 let sort_chunk =
                     |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
                 path(arr, known, &detect, &sort_chunk);
+            }
+
+            /// The order steps of the head, in one place: constant (ARM),
+            /// reversed, sorted, a sorted head with a short tail, few values
+            /// on the spread probes. `None`: the keys are sorted; else what
+            /// `presorted` learnt.
+            #[inline(always)]
+            fn order_steps(arr: &mut [$t]) -> Option<Unsorted> {
+                let n = arr.len();
+                // ARM: a constant array found by the OR of the XORs with the
+                // first key (blocks of 256, an exit between blocks) before the
+                // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
+                // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
+                if cfg!(target_arch = "aarch64") && all_equal_xor(bits_of(arr)) {
+                    trace!("equal_xor");
+                    return None;
+                }
+                // An array ending lower than it starts scanned descending
+                // first, reversed when sorted so (as turbosort), before the
+                // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
+                // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
+                // 0.94; the probes first avoid a long failed scan there).
+                if n < 262_144
+                    && arr[0] > arr[n - 1]
+                    && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
+                {
+                    arr.reverse();
+                    trace!("desc_scan");
+                    return None;
+                }
+                let known = match presorted(arr) {
+                    Ok(()) => {
+                        trace!("presorted");
+                        return None;
+                    },
+                    Err(known) => known,
+                };
+                // A sorted head of at least half the array with a short tail:
+                // the tail inserted at once (Front / Middle 500-2k 0.61-0.92).
+                if order_tail(arr, known) {
+                    return None;
+                }
+                // The values of 8 spread probes before the networks and the
+                // scan of `short32` (Few 4 at 500 0.49-0.52, Sparse 0.79-0.84);
+                // values within a range narrower than n (Binary) left to the
+                // range count (Ryzen: Binary 500 1.23-1.27 through few4).
+                let probes = cfg!(target_arch = "aarch64") || n >= PROBES_X86_MIN;
+                if probes && n > 128 && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
+                    return None;
+                }
+                Some(known)
+            }
+
+            /// The light chain takes the array (the spread pairs compared,
+            /// returned in `known`) unless they show plateaus or, on x86,
+            /// sorted runs; `None`: the whole path.
+            #[inline(always)]
+            fn light_known(arr: &mut [$t], known: Unsorted) -> Option<Unsorted> {
+                let n = arr.len();
+                    // Mostly equal spread pairs from 2000 keys (plateaus): the
+                    // whole path. The pairs are compared here when `presorted`
+                    // did not (it does only when the first key is the larger).
+                    let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
+                    // x86: nearly all spread pairs ascending from 4096 keys
+                    // (sorted runs): the whole path (Runs 8 5k-8k 0.63-0.78 on
+                    // the Ryzen and the Haswell; from 2000 keys 1.19-1.33 on
+                    // the Ryzen; ARM 2000-3000 keys 1.3-2x).
+                    let runs = cfg!(not(target_arch = "aarch64"))
+                        && n >= 4096
+                        && probes.ascending >= 30;
+                    if (n >= 2000 && probes.equal() >= 24) || runs {
+                        return None;
+                    }
+                    Some(Unsorted { probes: Some(probes), ..known })
             }
 
             /// The direct SIMD networks: up to 128 keys the range is checked in
@@ -174,22 +414,8 @@ macro_rules! chain32_ab {
                     trace!("light_range");
                     return;
                 }
-                // One dominant value with a long tail of distinct values
-                // (Sparse), on the first 16 sample keys: the majority vote, its
-                // count at least 8 and no other value 3 times or more (FakeZipf
-                // repeats a second value: left to `few`). Then the std partition
-                // (as `detect`). The full `dominant` on the 64 keys cost up to
-                // 0.8 ns per key at 250 keys.
-                let s16 = &sample[..16];
-                let (mut v, mut votes) = (s16[0], 0usize);
-                for &x in s16 {
-                    if votes == 0 {
-                        v = x;
-                    }
-                    votes = if x == v { votes + 1 } else { votes - 1 };
-                }
-                let count = |u: $t| s16.iter().filter(|&&x| x == u).count();
-                if count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3) {
+                // One dominant value (Sparse): the std partition (as `detect`).
+                if dominant16(&sample[..16]) {
                     trace!("light_dominant");
                     arr.sort_unstable();
                     return;
@@ -197,11 +423,7 @@ macro_rules! chain32_ab {
                 // Below 512 keys `few` only when the first 16 sample keys hold
                 // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
                 // values at 300 keys, 1.5x slower than the DLSD).
-                let mut distinct = 0;
-                for i in 0..16 {
-                    distinct += !sample[..i].contains(&sample[i]) as usize;
-                }
-                if (distinct <= 6 || n >= 512) && detectors::few(arr, &sample) {
+                if (distinct16(&sample) <= 6 || n >= 512) && few_sampled(arr, &sample) {
                     trace!("light_few");
                     return;
                 }
@@ -217,6 +439,34 @@ macro_rules! chain32_ab {
                     }
                 }
                 sort_chunk(bits_of(arr), &mut Vec::new());
+            }
+
+            /// One dominant value with a long tail of distinct values (Sparse)
+            /// on 16 sample keys: the majority vote, its count at least 8 and
+            /// no other value 3 times or more (FakeZipf repeats a second value:
+            /// left to `few`). The full `dominant` on the 64 keys cost up to
+            /// 0.8 ns per key at 250 keys.
+            #[inline(always)]
+            fn dominant16(s16: &[$t]) -> bool {
+                let (mut v, mut votes) = (s16[0], 0usize);
+                for &x in s16 {
+                    if votes == 0 {
+                        v = x;
+                    }
+                    votes = if x == v { votes + 1 } else { votes - 1 };
+                }
+                let count = |u: $t| s16.iter().filter(|&&x| x == u).count();
+                count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
+            }
+
+            /// Distinct values among the first 16 sample keys.
+            #[inline(always)]
+            fn distinct16(sample: &[$t]) -> usize {
+                let mut distinct = 0;
+                for i in 0..16 {
+                    distinct += !sample[..i].contains(&sample[i]) as usize;
+                }
+                distinct
             }
 
             /// At most 4 distinct values on the sample (Binary, Few 4): each key
@@ -272,20 +522,7 @@ macro_rules! chain32_ab {
             /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
-                let (up, down, desc, e0, any_below) = {
-                    let bits: &[u32] = bits_of(arr);
-                    let e0 = $c(bits[0]);
-                    let (up, down, desc, any) = bits.iter().zip(&bits[1..]).fold(
-                        (0u32, 0u32, 0u32, 0u32),
-                        |(u, dn, d, a_), (&a, &b)| {
-                            let (ea, eb) = ($c(a), $c(b));
-                            let x = eb.wrapping_sub(e0);
-                            let below = ((x as i32) >> 31) as u32;
-                            (u | (x & !below), dn | (!x & below), d + (ea > eb) as u32, a_ | below)
-                        },
-                    );
-                    (up, down, desc as usize, e0, any != 0)
-                };
+                let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
                 if desc == 0 {
                     trace!("short32_sorted");
                     return;
@@ -295,20 +532,7 @@ macro_rules! chain32_ab {
                     arr.reverse();
                     return;
                 }
-                let tp = 32 - up.leading_zeros();
-                let tn = 32 - down.leading_zeros();
-                // No key below the first one: the low bound is the first key
-                // (`e0 - 1` underflowed at 0 and dropped the bounds: saws, Int
-                // 0..n starting at their minimum).
-                let below = if !any_below { 0 } else { 1u32 << tn };
-                let bounds = if tp < 31 && tn < 31 {
-                    match (e0.checked_sub(below), e0.checked_add((1u32 << tp) - 1)) {
-                        (Some(l), Some(h)) => Some((l, h)),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
+                let bounds = short_bounds(up, down, e0, any_below);
                 if let Some((lo, hi)) = bounds {
                     // Counted up to n values (as blazing-radix); up to 256 on the
                     // stack.
@@ -344,6 +568,44 @@ macro_rules! chain32_ab {
                 }
                 trace!("short32_dlsd");
                 $st::dlsd(bits_of(arr));
+            }
+
+            /// The one pass of `short32` on raw bits: the ORs of the distances
+            /// to the first key above and below it, the descents, the first
+            /// key (encoded), whether a key lies below it.
+            #[inline(always)]
+            fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool) {
+                let e0 = $c(bits[0]);
+                let (up, down, desc, any) = bits.iter().zip(&bits[1..]).fold(
+                    (0u32, 0u32, 0u32, 0u32),
+                    |(u, dn, d, a_), (&a, &b)| {
+                        let (ea, eb) = ($c(a), $c(b));
+                        let x = eb.wrapping_sub(e0);
+                        let below = ((x as i32) >> 31) as u32;
+                        (u | (x & !below), dn | (!x & below), d + (ea > eb) as u32, a_ | below)
+                    },
+                );
+                (up, down, desc as usize, e0, any != 0)
+            }
+
+            /// Bounds of the encoded keys from the scan of `short32` (powers of
+            /// two around the first key); `None` beyond 30 bits either side.
+            #[inline(always)]
+            fn short_bounds(up: u32, down: u32, e0: u32, any_below: bool) -> Option<(u32, u32)> {
+                let tp = 32 - up.leading_zeros();
+                let tn = 32 - down.leading_zeros();
+                // No key below the first one: the low bound is the first key
+                // (`e0 - 1` underflowed at 0 and dropped the bounds: saws, Int
+                // 0..n starting at their minimum).
+                let below = if !any_below { 0 } else { 1u32 << tn };
+                if tp < 31 && tn < 31 {
+                    match (e0.checked_sub(below), e0.checked_add((1u32 << tp) - 1)) {
+                        (Some(l), Some(h)) => Some((l, h)),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
             }
 
             /// Keys within `lo..lo + width` (`width` at most 256), counted in
@@ -511,35 +773,53 @@ macro_rules! chain32_ab {
                 // a range of 256 values at 150 keys, where writing the values
                 // back from 256 counters costs 2.5x).
                 if p <= 8 {
-                    let key = |b: u32| ($c(b).wrapping_sub(lo) >> base) as usize;
-                    let mut c = [0u32; 256];
-                    let c = &mut c[..1 << p];
-                    for &b in bits.iter() {
-                        // SAFETY: key < 2^p <= 256.
-                        unsafe { *c.get_unchecked_mut(key(b)) += 1 };
-                    }
-                    let mut sum = 0;
-                    for x in c.iter_mut() {
-                        let v = *x;
-                        *x = sum;
-                        sum += v;
-                    }
-                    let mut store = [0u32; SHORT_MAX];
-                    let buf = &mut store[..n];
-                    // SAFETY: as above; each head plus its keys written is below n.
-                    unsafe {
-                        for &b in bits.iter() {
-                            let at = c.get_unchecked_mut(key(b));
-                            *buf.get_unchecked_mut(*at as usize) = b;
-                            *at += 1;
-                        }
-                    }
-                    bits.copy_from_slice(buf);
-                    if base > 0 {
-                        finish_short(bits, n);
-                    }
-                    return;
+                    radix_one_pass(bits, lo, base, p);
+                } else {
+                    radix_two_passes(bits, lo, base, p);
                 }
+            }
+
+            /// `short_radix` in one pass: the top `p` (at most 8) bits of
+            /// `key - lo` counted, the keys moved; the insertion finish
+            /// unless the digit covers the whole key.
+            #[inline(always)]
+            fn radix_one_pass(bits: &mut [u32], lo: u32, base: u32, p: u32) {
+                let n = bits.len();
+                let key = |b: u32| ($c(b).wrapping_sub(lo) >> base) as usize;
+                let mut c = [0u32; 256];
+                let c = &mut c[..1 << p];
+                for &b in bits.iter() {
+                    // SAFETY: key < 2^p <= 256.
+                    unsafe { *c.get_unchecked_mut(key(b)) += 1 };
+                }
+                let mut sum = 0;
+                for x in c.iter_mut() {
+                    let v = *x;
+                    *x = sum;
+                    sum += v;
+                }
+                let mut store = [0u32; SHORT_MAX];
+                let buf = &mut store[..n];
+                // SAFETY: as above; each head plus its keys written is below n.
+                unsafe {
+                    for &b in bits.iter() {
+                        let at = c.get_unchecked_mut(key(b));
+                        *buf.get_unchecked_mut(*at as usize) = b;
+                        *at += 1;
+                    }
+                }
+                bits.copy_from_slice(buf);
+                if base > 0 {
+                    finish_short(bits, n);
+                }
+            }
+
+            /// `short_radix` in two LSD passes on the top `p` (9 to 12) bits of
+            /// `key - lo`, both histograms in one read; the insertion finish
+            /// unless the digits cover the whole key.
+            #[inline(always)]
+            fn radix_two_passes(bits: &mut [u32], lo: u32, base: u32, p: u32) {
+                let n = bits.len();
                 let w0 = p / 2;
                 let m0 = (1u32 << w0) - 1;
                 let key = |b: u32| $c(b).wrapping_sub(lo) >> base;
@@ -636,7 +916,14 @@ macro_rules! chain32_ab {
                     "dominant" if arr.len() < DENSE_MIN
                         && dominant(&sample, |x, y| x == y)
                         => do { arr.sort_unstable() };
-                    "few" => try detectors::few(arr, &sample);
+                    // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
+                    // look like a tail: 1.15x slower at 30k on the Ryzen and
+                    // the Surface, 1.45x at 50k-100k).
+                    "few" => try if arr.len() < 24_576 {
+                        few_sampled(arr, &sample)
+                    } else {
+                        detectors::few(arr, &sample)
+                    };
                 }
                 // Heavy keys and dense ranges: the sample in order.
                 if arr.len() < HEAVY_MIN
@@ -667,7 +954,7 @@ macro_rules! chain32_ab {
                 // Below `DLSD_MAX` keys the DLSD, except: a global trend under
                 // local noise (timestamps with jitter: spread keys in order,
                 // neighbours not), the DLSD 1.3-1.9x slower there (Surface
-                // 20k-200k); composite keys from 65 536 keys. Both to the LSD.
+                // 20k-200k): the LSD (composite keys: the DLSD's sample).
                 // Beyond the cache, the rollercoaster only on ordered keys (the
                 // MSD pass then writes in few sequential streams; random keys go
                 // 15 to 45 % faster through the LSD from 30M to 1G).
@@ -675,53 +962,20 @@ macro_rules! chain32_ab {
                 {
                     trace!("lsd_trend");
                     $ls::lsd(bits);
-                } else if (65536..DLSD_MAX).contains(&n) && composite_like(bits) {
-                    trace!("lsd_composite");
-                    $ls::lsd(bits);
                 } else if n < DLSD_MAX {
                     trace!("dlsd");
                     $st::dlsd(bits);
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
+                } else if big_to_dlsd(bits) {
+                    trace!("big_dlsd");
+                } else if $st::packed_big(bits) {
+                    trace!("pack_big");
                 } else {
                     trace!("lsd");
                     $ls::lsd(bits);
                 }
-            }
-
-            /// Composite keys (few high halves spread over the domain, uniform
-            /// low halves: a tenant and a value), on 256 spread keys: 8 to 64
-            /// distinct high halves spanning at least 16 times their count. The
-            /// DLSD sizes its prefix for the tenants and leaves whole tenants to
-            /// its finish (Surface 5k-200k: LSD 1.1-1.25x faster).
-            fn composite_like(bits: &[u32]) -> bool {
-                let step = bits.len() / 256;
-                let mut k = [0u32; 256];
-                for (i, x) in k.iter_mut().enumerate() {
-                    *x = $c(bits[i * step]);
-                }
-                k.sort_unstable();
-                let (mut distinct, mut groups, mut wide) = (1, 0, 0);
-                let mut start = 0;
-                for i in 1..=256 {
-                    if i == 256 || k[i] >> 16 != k[start] >> 16 {
-                        if i - start >= 2 {
-                            groups += 1;
-                            // Low halves spread over the group (uniform values).
-                            wide += ((k[i - 1] & 0xFFFF) - (k[start] & 0xFFFF) >= 1 << 14) as usize;
-                        }
-                        if i < 256 {
-                            distinct += 1;
-                            start = i;
-                        }
-                    }
-                }
-                let span = ((k[255] >> 16) - (k[0] >> 16)) as usize;
-                (8..=64).contains(&distinct)
-                    && span >= 16 * distinct
-                    && groups >= 4
-                    && wide * 4 >= groups * 3
             }
 
             /// The radix path (as `decide::path`); the first matching rule wins.
@@ -737,15 +991,7 @@ macro_rules! chain32_ab {
                     // A sorted prefix of at least half the array: the tail alone goes
                     // through the path, then one merge. A short tail: sorted (or
                     // reversed) as it is, else the engine.
-                    "tail_first" if tail_first(n, p) => do {
-                        let tail = &mut arr[p..];
-                        if tail.len() >= TAIL_PATH_MIN {
-                            path(tail, Unsorted::default(), detect, sort);
-                        } else if presorted(tail).is_err() {
-                            sort(tail);
-                        }
-                        merge_runs(arr, &mut vec![0, p, n]);
-                    };
+                    "tail_first" if tail_first(n, p) => do { tail_then_merge(arr, p, detect, sort) };
                 }
                 let simd_rule = merge::simd_rule_applies::<$t>(n);
                 let random_runs = !simd_rule && starts_with_random_runs(arr, p);
@@ -762,12 +1008,47 @@ macro_rules! chain32_ab {
                     _ => try detect(arr, equal_pairs);
                     "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
                 }
+                verge(arr, simd_rule, sort);
+            }
+
+            /// A sorted head `arr[..p]` of at least half the array: a short
+            /// tail (Front, Middle) sorted, then each of its keys inserted into
+            /// the sorted head (binary search and one block move, no
+            /// allocation, as blazing's repair); a longer one through the path
+            /// (or the engine), then one merge.
+            fn tail_then_merge(
+                arr: &mut [$t],
+                p: usize,
+                detect: &dyn Fn(&mut [$t], usize) -> bool,
+                sort: &dyn Fn(&mut [$t]),
+            ) {
+                let n = arr.len();
+                let tail = &mut arr[p..];
+                if tail.len() <= TAIL_INSERT_MAX {
+                    if presorted(tail).is_err() {
+                        tail.sort_unstable();
+                    }
+                    insert_tail(arr, p);
+                    return;
+                }
+                if tail.len() >= TAIL_PATH_MIN {
+                    path(tail, Unsorted::default(), detect, sort);
+                } else if presorted(tail).is_err() {
+                    sort(tail);
+                }
+                merge_runs(arr, &mut vec![0, p, n]);
+            }
+
+            /// Verge: long sorted runs kept, the unsorted chunks recorded and
+            /// sorted, then the runs merged (SIMD merges up to a few levels),
+            /// or the whole array sorted when the merges look unpredictable.
+            fn verge(arr: &mut [$t], simd_rule: bool, sort: &dyn Fn(&mut [$t])) {
                 // Verge: the unsorted chunks are recorded, sorted after the merge rule.
                 let base = arr.as_ptr() as usize;
                 let chunks: std::cell::RefCell<Vec<(usize, usize)>> =
                     std::cell::RefCell::new(Vec::new());
                 let mut separators =
-                    verge_sort_preprocessing_fast::<_, false>(arr, 8, &|chunk: &mut [$t], _| {
+                    verge_sort_preprocessing_runs(arr, 8, &|chunk: &mut [$t], _| {
                         let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<$t>();
                         chunks.borrow_mut().push((start, chunk.len()));
                     });
@@ -775,7 +1056,8 @@ macro_rules! chain32_ab {
                 // SIMD merges: merging beats the radix sort up to a few merge levels.
                 let segments = separators.len().saturating_sub(1);
                 let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
-                let simd_merge = simd_rule && levels <= merge::SIMD_LEVELS;
+                let max_levels = if crate::v2::runs::verge::short_runs_on() { 6 } else { merge::SIMD_LEVELS };
+                let simd_merge = simd_rule && levels <= max_levels;
                 let unpredictable = merges_unpredictable(arr, &separators, &chunks, levels);
                 let sort_chunks = |arr: &mut [$t]| {
                     for &(start, len) in chunks.iter() {
@@ -805,5 +1087,5 @@ macro_rules! chain32_ab {
     };
 }
 
-chain32_ab!(cu32, u32, id32, wu32, su32, ru32);
-chain32_ab!(ci32, i32, flip32, wi32, si32, ri32);
+chain32_ab!(cu32, u32, id32, wu32, su32x, ru32);
+chain32_ab!(ci32, i32, flip32, wi32, si32x, ri32);

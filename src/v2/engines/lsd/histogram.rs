@@ -1,35 +1,36 @@
-//! Histograms of all the digits in one read of the keys.
+//! Histograms of all the digits in one read of the keys. `at(t)` gives
+//! digit `t` (a plain window in the library, see `digit.rs`).
 
 macro_rules! lsd_histograms {
     ($uint:ty) => {
-        #[inline(always)]
-        /// Digit of `R` values of the key at `shift`.
-        fn digit<const R: usize>(key: $uint, shift: u32) -> usize {
-            ((key >> shift) as usize) & (R - 1)
-        }
-
-        /// Byte histograms of the `P` bytes of the keys, on the stack, in
+        /// Byte histograms of the `P` digits of the keys, on the stack, in
         /// 2 lanes (consecutive keys alternate, so that the near-constant
         /// top byte of floats does not chain every increment on one
         /// counter), for short arrays.
         #[inline(always)]
-        fn hist_stack<C: Counter, const P: usize, const ENC: bool>(
+        pub(crate) fn hist_stack<C, const P: usize, const ENC: bool, D, F>(
             bits: &[$uint],
-        ) -> [[C; 256]; P] {
+            at: F,
+        ) -> [[C; 256]; P]
+        where
+            C: Counter,
+            D: Digit<$uint>,
+            F: Fn(usize) -> D + Copy,
+        {
             let mut a = [[C::ZERO; 256]; P];
             let mut b = [[C::ZERO; 256]; P];
             let mut pairs = bits.chunks_exact(2);
             for pr in &mut pairs {
                 let (x, y) = if ENC { (encode(pr[0]), encode(pr[1])) } else { (pr[0], pr[1]) };
                 for t in 0..P {
-                    a[t][digit::<256>(x, 8 * t as u32)] += C::ONE;
-                    b[t][digit::<256>(y, 8 * t as u32)] += C::ONE;
+                    a[t][at(t).get::<256>(x)] += C::ONE;
+                    b[t][at(t).get::<256>(y)] += C::ONE;
                 }
             }
             for &v in pairs.remainder() {
                 let x = if ENC { encode(v) } else { v };
                 for t in 0..P {
-                    a[t][digit::<256>(x, 8 * t as u32)] += C::ONE;
+                    a[t][at(t).get::<256>(x)] += C::ONE;
                 }
             }
             for t in 0..P {
@@ -40,19 +41,18 @@ macro_rules! lsd_histograms {
             a
         }
 
-        /// Histograms of the `P` digits of `step` bits (`R = 2^step`
-        /// buckets) of the encoded keys, in `L` lanes (key `i` counted in
-        /// lane `i % L`, so that consecutive keys sharing a digit do not
-        /// wait on the same counter); the digit loop is unrolled.
-        fn hist_const<
+        /// Histograms (the original single-function body, digit as a parameter).
+        pub(crate) fn hist_const<
             C: Counter,
             const R: usize,
             const P: usize,
             const L: usize,
             const ENC: bool,
+            D: Digit<$uint>,
+            F: Fn(usize) -> D + Copy,
         >(
             bits: &[$uint],
-            step: u32,
+            at: F,
         ) -> Vec<[C; R]> {
             let encode = |v: $uint| if ENC { encode(v) } else { v };
             let mut lanes = vec![[[C::ZERO; R]; P]; L];
@@ -65,7 +65,7 @@ macro_rules! lsd_histograms {
                 .step_by((bits.len() / 16).max(1))
                 .take(16)
                 .fold(0, |acc: $uint, &v| acc | (encode(v) ^ first));
-            let flat: [bool; P] = std::array::from_fn(|t| digit::<R>(diff, step * t as u32) == 0);
+            let flat: [bool; P] = std::array::from_fn(|t| at(t).get::<R>(diff) == 0);
             if L <= 8 && 8 % L == 0 && flat.iter().any(|&f| f) {
                 let eight = {
                     let mut e = C::ZERO;
@@ -78,8 +78,7 @@ macro_rules! lsd_histograms {
                 for b in &mut blocks {
                     let keys: [$uint; 8] = std::array::from_fn(|i| encode(b[i]));
                     for t in 0..P {
-                        let d: [usize; 8] =
-                            std::array::from_fn(|i| digit::<R>(keys[i], step * t as u32));
+                        let d: [usize; 8] = std::array::from_fn(|i| at(t).get::<R>(keys[i]));
                         if !flat[t] {
                             for i in 0..8 {
                                 lanes[i % L][t][d[i]] += C::ONE;
@@ -102,7 +101,7 @@ macro_rules! lsd_histograms {
                 for &value in blocks.remainder() {
                     let key = encode(value);
                     for t in 0..P {
-                        lanes[0][t][digit::<R>(key, step * t as u32)] += C::ONE;
+                        lanes[0][t][at(t).get::<R>(key)] += C::ONE;
                     }
                 }
                 let mut total = vec![[C::ZERO; R]; P];
@@ -121,14 +120,14 @@ macro_rules! lsd_histograms {
                     let key = encode(chunk[l]);
                     let table = &mut lanes[l];
                     for t in 0..P {
-                        table[t][digit::<R>(key, step * t as u32)] += C::ONE;
+                        table[t][at(t).get::<R>(key)] += C::ONE;
                     }
                 }
             }
             for &value in chunks.remainder() {
                 let key = encode(value);
                 for t in 0..P {
-                    lanes[0][t][digit::<R>(key, step * t as u32)] += C::ONE;
+                    lanes[0][t][at(t).get::<R>(key)] += C::ONE;
                 }
             }
             let mut total = vec![[C::ZERO; R]; P];

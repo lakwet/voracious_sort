@@ -1,5 +1,5 @@
 """Summary of bench-cpu result files: where the reference sort (the first
-column: the v2; the v1 for bool arrays) loses, by how much, and the
+column: the v2) loses, by how much, and the
 geometric mean and median of the ratios against each other sort.
 
 Usage:

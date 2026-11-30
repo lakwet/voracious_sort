@@ -23,24 +23,36 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
+    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_dv, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
+    devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
-trait Key: voracious_radix_sort::DevourSort + Send + Sync + std::fmt::Debug + 'static {
+trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
+    /// The library's sort for this type.
+    fn v2(w: &mut [Self]);
+    /// The reference sort (std; total order for floats).
+    fn reference(w: &mut [Self]);
+    /// glidesort (32-bit keys; the library's sort for the others).
+    fn glide(w: &mut [Self]);
     fn gens() -> Gens<Self>;
     fn lsd(w: &mut [Self]);
     fn blz(w: &mut [Self]);
     fn turbo(w: &mut [Self]);
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
+    fn enc(k: Self) -> u32;
 }
 
 impl Key for u32 {
+    fn v2(w: &mut [u32]) { devour_sort(w) }
+    fn glide(w: &mut [u32]) { glidesort::sort(w) }
+    fn reference(w: &mut [u32]) { w.sort_unstable() }
     fn gens() -> Gens<u32> {
         let mut g = generators::unsigned_u32::generators_u32();
         g.extend(generators::int_extra::extra_u32::generators());
+        g.extend(pack_gens::<u32>(|x| x));
         g
     }
     fn lsd(w: &mut [u32]) { ab_u32_lsd(w) }
@@ -48,12 +60,17 @@ impl Key for u32 {
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
     fn copy(w: &mut [u32]) { ab_u32_copy(w) }
+    fn enc(k: u32) -> u32 { k }
 }
 
 impl Key for i32 {
+    fn v2(w: &mut [i32]) { devour_sort(w) }
+    fn glide(w: &mut [i32]) { glidesort::sort(w) }
+    fn reference(w: &mut [i32]) { w.sort_unstable() }
     fn gens() -> Gens<i32> {
         let mut g = generators::signed_i32::generators_i32();
         g.extend(generators::int_extra::extra_i32::generators());
+        g.extend(pack_gens::<i32>(|x| x as i32));
         g
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
@@ -61,18 +78,143 @@ impl Key for i32 {
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
     fn copy(w: &mut [i32]) { ab_i32_copy(w) }
+    fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
+
+/// Dev distributions with bits equal in every key that do not fill whole
+/// digits (the packed-bits trial): multiples of 8 over 2^25, two bit fields
+/// (6 bits at 20, 12 bits at 0), multiples of 24 over 2^24, two wide fields
+/// (8 bits at 24, 18 bits at 0: 26 varying bits, the DLSD's prefix inexact).
+fn pack_gens<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
+    fn mk<T>(n: usize, f: fn(u32) -> T, g: fn(u32) -> u32) -> Vec<T> {
+        let mut s = 0x2545_F491_4F6C_DD1Du64 ^ n as u64;
+        (0..n).map(|_| f(g(rng(&mut s) as u32))).collect()
+    }
+    let b: [Box<dyn Fn(usize) -> Vec<T>>; 4] = [
+        Box::new(move |n| mk(n, f, |r| (r & 0x3F_FFFF) << 3)),
+        Box::new(move |n| mk(n, f, |r| ((r >> 26) << 20) | (r & 0xFFF))),
+        Box::new(move |n| mk(n, f, |r| (r & 0xA_FFFF) * 24)),
+        Box::new(move |n| mk(n, f, |r| (r & 0xFF00_0000) | ((r >> 6) & 0x3_FFFF))),
+    ];
+    let [a, c, d, e] = b;
+    vec![
+        (Box::leak(a), "-- Mult 8:"),
+        (Box::leak(c), "-- Bitfield:"),
+        (Box::leak(d), "-- Mult 24:"),
+        (Box::leak(e), "-- Bitfield 26:"),
+    ]
+}
+
+/// Other key types (the refactor's A/B of the shared engines): only `v2`
+/// (the library) and `std` are meaningful; the 32-bit sorts map to `v2`.
+macro_rules! other_key {
+    ($t:ty, $gens:expr, $v2:expr, $reference:expr) => {
+        impl Key for $t {
+            fn v2(w: &mut [$t]) { $v2(w) }
+            fn reference(w: &mut [$t]) { $reference(w) }
+            fn glide(w: &mut [$t]) { $v2(w) }
+            fn gens() -> Gens<$t> { $gens }
+            fn lsd(w: &mut [$t]) { $v2(w) }
+            fn blz(w: &mut [$t]) { $v2(w) }
+            fn turbo(w: &mut [$t]) { $v2(w) }
+            fn engine(_: &str, w: &mut [$t]) { $v2(w) }
+            fn copy(w: &mut [$t]) { $v2(w) }
+            fn enc(_: $t) -> u32 { 0 }
+        }
+    };
+}
+
+other_key!(u8, generators::unsigned_u8::generators_u8(), devour_sort, <[u8]>::sort_unstable);
+other_key!(i8, generators::signed_i8::generators_i8(), devour_sort, <[i8]>::sort_unstable);
+/// 64-bit keys with their engines (`lsd`, `pack`) and the packed-bits dev
+/// distributions.
+macro_rules! key64 {
+    ($t:ty, $gens:expr, $engine:path, $conv:expr) => {
+        impl Key for $t {
+            fn v2(w: &mut [$t]) { devour_sort(w) }
+            fn reference(w: &mut [$t]) { w.sort_unstable() }
+            fn glide(w: &mut [$t]) { devour_sort(w) }
+            fn gens() -> Gens<$t> {
+                let mut g = $gens;
+                g.extend(pack_gens64::<$t>($conv));
+                g
+            }
+            fn lsd(w: &mut [$t]) { $engine("lsd", w) }
+            fn blz(w: &mut [$t]) { devour_sort(w) }
+            fn turbo(w: &mut [$t]) { devour_sort(w) }
+            fn engine(name: &str, w: &mut [$t]) { $engine(name, w) }
+            fn copy(w: &mut [$t]) { devour_sort(w) }
+            fn enc(_: $t) -> u32 { 0 }
+        }
+    };
+}
+
+key64!(u64, generators::unsigned_u64::generators_u64(), voracious_radix_sort::ab_u64_engine, |x| x);
+key64!(i64, generators::signed_i64::generators_i64(), voracious_radix_sort::ab_i64_engine, |x| x
+    as i64);
+
+/// 64-bit dev distributions with bits equal in every key not filling whole
+/// digits: multiples of 8 over 2^43, three fields (12 bits at 52, 20 at 20,
+/// 10 at 0), aligned addresses (16 bytes, 36-bit range above a fixed base),
+/// timestamps in microseconds (36 varying bits).
+fn pack_gens64<T: 'static>(f: fn(u64) -> T) -> Gens<T> {
+    fn mk<T>(n: usize, f: fn(u64) -> T, g: fn(u64) -> u64) -> Vec<T> {
+        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ n as u64;
+        (0..n).map(|_| f(g(rng(&mut s)))).collect()
+    }
+    let b: [Box<dyn Fn(usize) -> Vec<T>>; 4] = [
+        Box::new(move |n| mk(n, f, |r| (r & 0xFF_FFFF_FFFF) << 3)),
+        Box::new(move |n| {
+            mk(n, f, |r| ((r >> 52) << 52) | (r & 0xF_FFFF_0000_0000) >> 12 | (r & 0x3FF))
+        }),
+        Box::new(move |n| mk(n, f, |r| 0x7F00_0000_0000 | ((r & 0xF_FFFF_FFFF) << 4))),
+        Box::new(move |n| mk(n, f, |r| 1_764_000_000_000_000 + (r & 0xF_FFFF_FFFF))),
+    ];
+    let [a, c, d, e] = b;
+    vec![
+        (Box::leak(a), "-- Mult 8:"),
+        (Box::leak(c), "-- Fields 64:"),
+        (Box::leak(d), "-- Pointers:"),
+        (Box::leak(e), "-- Micros:"),
+    ]
+}
+other_key!(
+    u128,
+    generators::unsigned_u128::generators_u128(),
+    devour_sort,
+    <[u128]>::sort_unstable
+);
+other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
+other_key!(
+    f32,
+    generators::float_32::generators_f32(),
+    voracious_radix_sort::ravenous_sort,
+    |w: &mut [f32]| w.sort_by(f32::total_cmp)
+);
+other_key!(
+    f64,
+    generators::float_64::generators_f64(),
+    voracious_radix_sort::ravenous_sort,
+    |w: &mut [f64]| w.sort_by(f64::total_cmp)
+);
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
     match name {
-        "std" => w.sort_unstable(),
+        "std" => T::reference(w),
         "blz" => T::blz(w),
         "turbo" => T::turbo(w),
-        "glide" => glidesort::sort(w),
+        "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" => T::engine(name, w),
-        _ => devour_sort(w),
+        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
+        d if d.starts_with("dv") => T::engine(name, w),
+        d if d.starts_with("lsdv") => T::engine(name, w),
+        d if d.starts_with("cdv") => {
+            ab_set_dv(d[3..].parse().unwrap_or(0));
+            T::copy(w);
+            ab_set_dv(0);
+        },
+        _ => T::v2(w),
     }
 }
 
@@ -117,7 +259,7 @@ fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
         for (gen, title) in gens_wanted::<T>().iter() {
             let a = gen(n);
             let mut r = a.clone();
-            r.sort_unstable();
+            T::reference(&mut r);
             for s in sorts {
                 let mut w = a.clone();
                 run(s, &mut w);
@@ -226,7 +368,7 @@ cols,{},size,gen,{}",
                     times[v].push(t.elapsed().as_nanos() as f64 / (count * n) as f64);
                     if !cold && rep == 0 && v < sorts.len() {
                         let mut r = arrays[0].clone();
-                        r.sort_unstable();
+                        T::reference(&mut r);
                         assert!(work[0] == r, "{} {} {}", sorts[v], n, title);
                     }
                 }
@@ -275,6 +417,50 @@ fn prof<T: Key>(which: &str) {
     println!("{} {} n={} : {:.3} ns/key (copy included)", which, want, n, ns);
 }
 
+/// BITS=1: per distribution and size, the bits that vary (OR of key XOR the
+/// first, keys in sort order: i32 sign bit flipped), their contiguous pieces,
+/// and the radix passes over whole 8 / 11-bit digits (constant digits skipped)
+/// against the passes over the varying bits only, packed.
+fn bits<T: Key>(sizes: &[usize]) {
+    for &n in sizes {
+        for (gen, title) in gens_wanted::<T>().iter() {
+            let w = gen(n);
+            let enc: Vec<u32> = w.iter().map(|k| T::enc(*k)).collect();
+            let (lo, hi) = (*enc.iter().min().unwrap(), *enc.iter().max().unwrap());
+            let mask = enc.iter().fold(0u32, |a, &k| a | (k ^ enc[0]));
+            let pieces = (mask & !(mask << 1)).count_ones();
+            let pop = mask.count_ones();
+            let digits = |m: u32, step: u32| {
+                (0..32)
+                    .step_by(step as usize)
+                    .filter(|&s| (m >> s) & ((1u64 << step) - 1) as u32 != 0)
+                    .count()
+            };
+            let range = 32 - (hi - lo).leading_zeros();
+            let (d8, d11) = (digits(mask, 8), digits(mask, 11));
+            let (p8, p11) = (pop.div_ceil(8) as usize, pop.div_ceil(11) as usize);
+            let (r8, r11) = (range.div_ceil(8) as usize, range.div_ceil(11) as usize);
+            println!(
+                "{:>9} {:14} mask {:08x} varying {:2} pieces {:2} range {:2} | 8-bit {} -> packed \
+                 {} (k-min {}) | 11-bit {} -> packed {} (k-min {}) {}",
+                n,
+                name_of(title),
+                mask,
+                pop,
+                pieces,
+                range,
+                d8,
+                p8,
+                r8,
+                d11,
+                p11,
+                r11,
+                if p8 < d8.min(r8) || p11 < d11.min(r11) { "GAIN" } else { "" }
+            );
+        }
+    }
+}
+
 fn go<T: Key>() {
     let sorts: Vec<String> = std::env::var("SORTS")
         .unwrap_or("v2,lsd,std,blz".into())
@@ -287,6 +473,10 @@ fn go<T: Key>() {
         .unwrap_or(vec![300, 500, 1000, 2000, 5000, 10_000, 50_000, 100_000, 1_000_000]);
     if std::env::var("CHECK").is_ok() {
         check::<T>(&sorts, &sizes);
+    }
+    if std::env::var("BITS").is_ok() {
+        bits::<T>(&sizes);
+        return;
     }
     if let Ok(which) = std::env::var("PROF") {
         prof::<T>(&which);
@@ -315,6 +505,14 @@ fn main2() {
     fresh_pages::init();
     match std::env::var("T").as_deref() {
         Ok("i32") => go::<i32>(),
+        Ok("u8") => go::<u8>(),
+        Ok("i8") => go::<i8>(),
+        Ok("u64") => go::<u64>(),
+        Ok("i64") => go::<i64>(),
+        Ok("u128") => go::<u128>(),
+        Ok("i128") => go::<i128>(),
+        Ok("f32") => go::<f32>(),
+        Ok("f64") => go::<f64>(),
         _ => go::<u32>(),
     }
 }

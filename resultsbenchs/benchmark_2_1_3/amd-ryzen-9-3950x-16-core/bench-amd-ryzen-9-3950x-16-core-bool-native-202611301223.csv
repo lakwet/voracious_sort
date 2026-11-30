@@ -1,0 +1,322 @@
+== machine
+cpu,AMD Ryzen 9 3950X 16-Core Processor
+cpu details,AuthenticAMD, family 23 model 113, stepping 0, 16 physical cores, max 4.76 GHz
+power,governor performance
+arch,x86_64
+os,linux (Ubuntu 26.04.1 LTS, kernel 7.0.0-43-generic)
+threads,32
+ram,92.2 GiB
+l2,512 KiB used (reported: 512 KiB)
+caches,L1d 32 KiB, L2 512 KiB, L3 16384 KiB
+page,4096 B
+target features,sse4.2 avx2 bmi2
+rustc,rustc 1.100.0 (0ef1bc386 2026-11-09)
+sorts,voracious 2.1.2; voracious 1.2.2 (src/v1); std (rustc 1.100.0); blazing-radix 0.1.0; glidesort 0.1.2; radsort 0.1.1; rdst 0.20.14; turbosort 0.2.2
+commit,unknown
+settings,sizes 0 to 100000000 reps 11 memory budget 47205 MiB parts int float wide, cold (fresh copies, inputs beyond the caches), fresh pages (every buffer of 128 KiB or more)
+core,not pinned (only on Windows)
+
+== bool (13 distributions; ns per key; ratios other / v2, > 1: v2 faster)
+cols,bool,size,gen,v2,v1,std,std unstable,glidesort,radsort
+row,bool,500,Unif,0.091,0.101,1.527,2.497,3.049,3.001
+row,bool,500,Alt,0.109,0.097,1.278,2.128,2.594,2.259
+row,bool,500,True only,0.070,0.061,0.306,0.282,0.505,1.598
+row,bool,500,False only,0.068,0.062,0.278,0.284,0.505,1.574
+row,bool,500,Pipe Organ,0.067,0.068,0.307,0.290,0.501,3.902
+row,bool,500,Pipe Rev,0.098,0.097,1.099,3.102,0.679,3.912
+row,bool,500,1 % true,0.100,0.101,3.028,1.996,5.962,4.011
+row,bool,500,99 % true,0.100,0.103,3.225,1.675,3.331,3.989
+row,bool,500,Sparse 16,0.092,0.104,3.203,1.875,7.201,3.936
+row,bool,500,Near sorted,0.087,0.088,3.031,2.085,4.489,3.915
+row,bool,500,Rnd tail,0.094,0.097,1.507,2.323,2.396,3.859
+row,bool,500,Runs,0.070,0.067,0.452,0.557,0.612,2.749
+row,bool,500,F T F,0.091,0.088,1.477,2.725,0.832,3.832
+iter,bool,500,24000,11
+sum,bool,500,v2 geo 0.09 ns (17 s)
+sum,bool,500,v1 geo 0.99 med 1.00 p10 0.89 wins 7/13
+sum,bool,500,std geo 13.16 med 15.97 p10 4.38 wins 13/13
+sum,bool,500,std unstable geo 14.43 med 19.89 p10 4.21 wins 13/13
+sum,bool,500,glidesort geo 18.77 med 23.78 p10 7.25 wins 13/13
+sum,bool,500,radsort geo 36.05 med 39.77 p10 22.91 wins 13/13
+row,bool,1000,Unif,0.058,0.059,1.480,2.490,2.834,3.011
+row,bool,1000,Alt,0.051,0.054,1.214,2.092,2.800,3.040
+row,bool,1000,True only,0.044,0.046,0.253,0.242,0.466,1.546
+row,bool,1000,False only,0.045,0.047,0.253,0.242,0.465,1.544
+row,bool,1000,Pipe Organ,0.046,0.048,0.254,0.243,0.464,3.798
+row,bool,1000,Pipe Rev,0.052,0.053,1.055,3.089,0.555,3.800
+row,bool,1000,1 % true,0.053,0.052,4.036,1.892,7.401,3.848
+row,bool,1000,99 % true,0.058,0.059,4.204,1.661,3.708,3.846
+row,bool,1000,Sparse 16,0.051,0.049,4.601,1.859,9.077,3.828
+row,bool,1000,Near sorted,0.052,0.054,3.893,2.028,5.175,3.803
+row,bool,1000,Rnd tail,0.058,0.058,1.374,2.265,1.462,3.725
+row,bool,1000,Runs,0.054,0.056,0.829,1.362,0.800,3.807
+row,bool,1000,F T F,0.054,0.055,1.424,2.683,0.710,3.771
+iter,bool,1000,12000,11
+sum,bool,1000,v2 geo 0.05 ns (18 s)
+sum,bool,1000,v1 geo 1.02 med 1.02 p10 0.98 wins 11/13
+sum,bool,1000,std geo 23.83 med 23.89 p10 5.61 wins 13/13
+sum,bool,1000,std unstable geo 24.55 med 36.75 p10 5.37 wins 13/13
+sum,bool,1000,glidesort geo 31.04 med 25.42 p10 10.33 wins 13/13
+sum,bool,1000,radsort geo 61.78 med 70.07 p10 35.22 wins 13/13
+row,bool,5000,Unif,0.040,0.041,1.372,2.436,3.001,2.707
+row,bool,5000,Alt,0.040,0.041,1.174,2.080,2.738,2.193
+row,bool,5000,True only,0.032,0.033,0.241,0.228,0.449,1.556
+row,bool,5000,False only,0.033,0.034,0.241,0.228,0.451,1.554
+row,bool,5000,Pipe Organ,0.032,0.034,0.240,0.228,0.451,3.772
+row,bool,5000,Pipe Rev,0.039,0.040,1.003,3.045,0.475,3.742
+row,bool,5000,1 % true,0.039,0.040,6.570,1.970,11.183,3.742
+row,bool,5000,99 % true,0.040,0.041,6.804,1.605,4.474,3.756
+row,bool,5000,Sparse 16,0.038,0.040,4.599,1.827,7.533,3.783
+row,bool,5000,Near sorted,0.039,0.041,6.335,1.953,7.319,3.740
+row,bool,5000,Rnd tail,0.039,0.041,1.308,2.202,1.042,3.681
+row,bool,5000,Runs,0.040,0.042,3.060,2.556,2.181,3.704
+row,bool,5000,F T F,0.040,0.041,1.370,2.645,0.615,3.757
+iter,bool,5000,2400,11
+sum,bool,5000,v2 geo 0.04 ns (20 s)
+sum,bool,5000,v1 geo 1.04 med 1.03 p10 1.03 wins 13/13
+sum,bool,5000,std geo 39.30 med 34.31 p10 7.42 wins 13/13
+sum,bool,5000,std unstable geo 34.60 med 50.58 p10 7.04 wins 13/13
+sum,bool,5000,glidesort geo 46.36 med 54.03 p10 13.86 wins 13/13
+sum,bool,5000,radsort geo 81.36 med 93.89 p10 49.11 wins 13/13
+row,bool,10000,Unif,0.040,0.040,1.296,2.441,2.648,2.687
+row,bool,10000,Alt,0.039,0.040,1.141,2.078,2.317,2.204
+row,bool,10000,True only,0.032,0.032,0.232,0.225,0.450,1.548
+row,bool,10000,False only,0.032,0.033,0.229,0.225,0.451,1.548
+row,bool,10000,Pipe Organ,0.031,0.032,0.229,0.224,0.449,3.751
+row,bool,10000,Pipe Rev,0.039,0.040,0.994,3.047,0.471,3.754
+row,bool,10000,1 % true,0.039,0.039,7.362,2.021,12.292,3.738
+row,bool,10000,99 % true,0.040,0.040,7.565,1.585,4.493,3.718
+row,bool,10000,Sparse 16,0.038,0.039,4.470,1.794,7.216,3.745
+row,bool,10000,Near sorted,0.039,0.039,7.081,1.991,8.240,3.710
+row,bool,10000,Rnd tail,0.039,0.039,1.275,2.184,0.978,3.630
+row,bool,10000,Runs,0.040,0.040,4.130,2.545,2.866,3.666
+row,bool,10000,F T F,0.039,0.039,1.351,2.608,0.603,3.728
+iter,bool,10000,1200,11
+sum,bool,10000,v2 geo 0.04 ns (20 s)
+sum,bool,10000,v1 geo 1.01 med 1.01 p10 1.00 wins 13/13
+sum,bool,10000,std geo 40.61 med 32.69 p10 7.29 wins 13/13
+sum,bool,10000,std unstable geo 34.69 med 51.94 p10 7.08 wins 13/13
+sum,bool,10000,glidesort geo 46.91 med 59.14 p10 14.01 wins 13/13
+sum,bool,10000,radsort geo 81.46 med 93.75 p10 48.72 wins 13/13
+row,bool,20000,Unif,0.036,0.037,1.228,2.386,2.620,2.670
+row,bool,20000,Alt,0.036,0.037,1.104,2.044,2.284,2.201
+row,bool,20000,True only,0.029,0.030,0.223,0.220,0.443,1.537
+row,bool,20000,False only,0.029,0.029,0.224,0.221,0.443,1.535
+row,bool,20000,Pipe Organ,0.029,0.029,0.223,0.220,0.442,3.732
+row,bool,20000,Pipe Rev,0.036,0.036,0.986,3.006,0.462,3.731
+row,bool,20000,1 % true,0.036,0.037,7.834,2.028,13.240,3.715
+row,bool,20000,99 % true,0.036,0.037,8.073,1.563,4.672,3.717
+row,bool,20000,Sparse 16,0.036,0.036,4.427,1.783,7.102,3.742
+row,bool,20000,Near sorted,0.036,0.036,7.594,1.995,8.893,3.715
+row,bool,20000,Rnd tail,0.036,0.037,1.256,2.148,0.946,3.632
+row,bool,20000,Runs,0.037,0.037,5.262,2.541,3.851,3.670
+row,bool,20000,F T F,0.036,0.037,1.344,2.595,0.595,3.733
+iter,bool,20000,600,11
+sum,bool,20000,v2 geo 0.03 ns (21 s)
+sum,bool,20000,v1 geo 1.01 med 1.01 p10 1.00 wins 12/13
+sum,bool,20000,std geo 44.85 med 34.92 p10 7.67 wins 13/13
+sum,bool,20000,std unstable geo 37.23 med 56.22 p10 7.58 wins 13/13
+sum,bool,20000,glidesort geo 52.22 med 62.86 p10 15.19 wins 13/13
+sum,bool,20000,radsort geo 88.18 med 102.33 p10 52.76 wins 13/13
+row,bool,50000,Unif,0.039,0.039,1.192,2.397,2.556,2.670
+row,bool,50000,Alt,0.039,0.039,1.097,2.042,2.282,2.179
+row,bool,50000,True only,0.030,0.030,0.221,0.221,0.440,1.536
+row,bool,50000,False only,0.029,0.030,0.220,0.221,0.442,1.535
+row,bool,50000,Pipe Organ,0.030,0.029,0.221,0.221,0.441,3.724
+row,bool,50000,Pipe Rev,0.038,0.038,0.990,3.005,0.464,3.724
+row,bool,50000,1 % true,0.038,0.038,7.637,2.050,14.343,3.708
+row,bool,50000,99 % true,0.038,0.038,7.924,1.566,4.894,3.706
+row,bool,50000,Sparse 16,0.038,0.037,4.384,1.784,7.075,3.740
+row,bool,50000,Near sorted,0.038,0.038,7.429,2.011,9.480,3.702
+row,bool,50000,Rnd tail,0.038,0.039,1.246,2.161,0.928,3.627
+row,bool,50000,Runs,0.038,0.038,6.838,2.486,4.843,3.663
+row,bool,50000,F T F,0.038,0.038,1.344,2.596,0.594,3.729
+iter,bool,50000,240,11
+sum,bool,50000,v2 geo 0.04 ns (21 s)
+sum,bool,50000,v1 geo 1.00 med 1.00 p10 0.99 wins 9/13
+sum,bool,50000,std geo 43.23 med 32.90 p10 7.41 wins 13/13
+sum,bool,50000,std unstable geo 35.62 med 53.04 p10 7.38 wins 13/13
+sum,bool,50000,glidesort geo 51.30 med 58.72 p10 14.57 wins 13/13
+sum,bool,50000,radsort geo 84.07 med 97.29 p10 52.04 wins 13/13
+row,bool,80000,Unif,0.038,0.038,1.183,2.414,2.632,2.666
+row,bool,80000,Alt,0.038,0.038,1.093,2.043,2.289,2.202
+row,bool,80000,True only,0.031,0.030,0.221,0.221,0.440,1.535
+row,bool,80000,False only,0.030,0.030,0.220,0.220,0.440,1.534
+row,bool,80000,Pipe Organ,0.030,0.029,0.220,0.220,0.439,3.729
+row,bool,80000,Pipe Rev,0.037,0.038,0.990,3.003,0.463,3.732
+row,bool,80000,1 % true,0.038,0.038,7.198,2.051,14.730,3.710
+row,bool,80000,99 % true,0.037,0.037,7.449,1.561,5.111,3.714
+row,bool,80000,Sparse 16,0.037,0.037,4.380,1.774,7.111,3.740
+row,bool,80000,Near sorted,0.037,0.037,6.868,2.021,9.600,3.711
+row,bool,80000,Rnd tail,0.038,0.038,1.241,2.167,0.952,3.628
+row,bool,80000,Runs,0.038,0.037,7.649,2.435,5.518,3.666
+row,bool,80000,F T F,0.037,0.037,1.343,2.589,0.594,3.736
+iter,bool,80000,150,11
+sum,bool,80000,v2 geo 0.04 ns (21 s)
+sum,bool,80000,v1 geo 1.00 med 1.00 p10 0.98 wins 5/13
+sum,bool,80000,std geo 43.28 med 33.08 p10 7.34 wins 13/13
+sum,bool,80000,std unstable geo 35.90 med 54.44 p10 7.34 wins 13/13
+sum,bool,80000,glidesort geo 52.87 med 60.10 p10 14.41 wins 13/13
+sum,bool,80000,radsort geo 85.02 med 98.58 p10 51.15 wins 13/13
+row,bool,100000,Unif,0.037,0.036,1.465,2.403,2.827,2.954
+row,bool,100000,Alt,0.037,0.036,1.381,2.037,2.585,2.593
+row,bool,100000,True only,0.030,0.029,0.249,0.220,0.469,1.562
+row,bool,100000,False only,0.029,0.029,0.249,0.220,0.468,1.562
+row,bool,100000,Pipe Organ,0.029,0.029,0.249,0.219,0.468,4.007
+row,bool,100000,Pipe Rev,0.036,0.036,1.103,3.006,0.576,4.005
+row,bool,100000,1 % true,0.035,0.035,6.932,2.049,15.128,3.988
+row,bool,100000,99 % true,0.037,0.036,6.926,1.560,5.157,3.991
+row,bool,100000,Sparse 16,0.036,0.036,4.492,1.776,7.237,4.020
+row,bool,100000,Near sorted,0.036,0.036,6.592,2.019,9.606,3.988
+row,bool,100000,Rnd tail,0.037,0.036,1.271,2.172,0.954,3.915
+row,bool,100000,Runs,0.036,0.035,8.164,2.534,5.577,3.943
+row,bool,100000,F T F,0.037,0.036,1.398,2.592,0.645,4.012
+iter,bool,100000,120,11
+sum,bool,100000,v2 geo 0.03 ns (22 s)
+sum,bool,100000,v1 geo 0.98 med 0.98 p10 0.96 wins 0/13
+sum,bool,100000,std geo 47.72 med 38.28 p10 8.49 wins 13/13
+sum,bool,100000,std unstable geo 36.96 med 55.92 p10 7.48 wins 13/13
+sum,bool,100000,glidesort geo 57.52 med 69.80 p10 15.92 wins 13/13
+sum,bool,100000,radsort geo 93.95 med 108.11 p10 53.27 wins 13/13
+row,bool,200000,Unif,0.036,0.034,1.566,2.335,2.961,3.092
+row,bool,200000,Alt,0.037,0.035,1.497,2.042,2.706,2.739
+row,bool,200000,True only,0.031,0.030,0.241,0.225,0.463,1.549
+row,bool,200000,False only,0.032,0.031,0.241,0.225,0.461,1.550
+row,bool,200000,Pipe Organ,0.030,0.031,0.238,0.221,0.462,4.122
+row,bool,200000,Pipe Rev,0.039,0.037,1.224,3.012,0.685,4.125
+row,bool,200000,1 % true,0.036,0.036,5.535,2.064,15.910,4.100
+row,bool,200000,99 % true,0.036,0.036,5.587,1.562,5.769,4.109
+row,bool,200000,Sparse 16,0.043,0.040,4.642,1.781,7.258,4.150
+row,bool,200000,Near sorted,0.037,0.036,5.524,2.024,10.558,4.134
+row,bool,200000,Rnd tail,0.036,0.036,1.332,2.173,1.020,4.055
+row,bool,200000,Runs,0.038,0.037,9.531,2.618,6.826,4.062
+row,bool,200000,F T F,0.037,0.038,1.512,2.603,0.753,4.125
+iter,bool,200000,60,11
+sum,bool,200000,v2 geo 0.04 ns (27 s)
+sum,bool,200000,v1 geo 0.98 med 0.97 p10 0.94 wins 3/13
+sum,bool,200000,std geo 45.54 med 40.73 p10 7.74 wins 13/13
+sum,bool,200000,std unstable geo 35.92 med 55.54 p10 7.22 wins 13/13
+sum,bool,200000,glidesort geo 59.59 med 73.61 p10 14.87 wins 13/13
+sum,bool,200000,radsort geo 93.31 med 106.95 p10 49.73 wins 13/13
+row,bool,500000,Unif,0.039,0.035,1.548,2.386,2.939,3.095
+row,bool,500000,Alt,0.039,0.037,1.470,2.036,2.678,2.716
+row,bool,500000,True only,0.032,0.033,0.234,0.226,0.453,1.541
+row,bool,500000,False only,0.031,0.032,0.232,0.224,0.453,1.541
+row,bool,500000,Pipe Organ,0.030,0.028,0.226,0.216,0.448,4.107
+row,bool,500000,Pipe Rev,0.040,0.037,1.194,3.005,0.664,4.108
+row,bool,500000,1 % true,0.038,0.037,2.032,2.063,14.027,4.092
+row,bool,500000,99 % true,0.038,0.039,1.868,1.577,5.314,4.096
+row,bool,500000,Sparse 16,0.040,0.040,4.583,1.793,7.291,4.131
+row,bool,500000,Near sorted,0.037,0.035,2.176,2.031,9.053,4.090
+row,bool,500000,Rnd tail,0.037,0.037,1.301,2.164,1.010,4.033
+row,bool,500000,Runs,0.039,0.037,11.127,2.380,8.298,4.072
+row,bool,500000,F T F,0.038,0.038,1.484,2.598,0.730,4.133
+iter,bool,500000,24,11
+sum,bool,500000,v2 geo 0.04 ns (26 s)
+sum,bool,500000,v1 geo 0.97 med 0.97 p10 0.93 wins 6/13
+sum,bool,500000,std geo 35.26 med 39.41 p10 7.54 wins 13/13
+sum,bool,500000,std unstable geo 35.08 med 54.33 p10 7.22 wins 13/13
+sum,bool,500000,glidesort geo 57.17 med 68.54 p10 14.73 wins 13/13
+sum,bool,500000,radsort geo 91.41 med 103.75 p10 50.06 wins 13/13
+row,bool,1000000,Unif,0.030,0.028,1.564,2.429,2.960,3.124
+row,bool,1000000,Alt,0.030,0.027,1.468,2.025,2.679,2.774
+row,bool,1000000,True only,0.027,0.026,0.222,0.216,0.444,1.543
+row,bool,1000000,False only,0.029,0.029,0.226,0.221,0.446,1.556
+row,bool,1000000,Pipe Organ,0.022,0.017,0.214,0.206,0.432,4.122
+row,bool,1000000,Pipe Rev,0.030,0.025,1.190,2.985,0.661,4.119
+row,bool,1000000,1 % true,0.031,0.027,1.370,2.055,13.546,4.100
+row,bool,1000000,99 % true,0.031,0.026,1.531,1.553,4.948,4.099
+row,bool,1000000,Sparse 16,0.034,0.030,4.523,1.781,7.155,4.119
+row,bool,1000000,Near sorted,0.030,0.028,1.595,2.021,7.706,4.099
+row,bool,1000000,Rnd tail,0.030,0.026,1.284,2.149,0.989,4.019
+row,bool,1000000,Runs,0.030,0.027,11.797,2.594,9.851,4.058
+row,bool,1000000,F T F,0.032,0.027,1.474,2.576,0.731,4.120
+iter,bool,1000000,12,11
+sum,bool,1000000,v2 geo 0.03 ns (22 s)
+sum,bool,1000000,v1 geo 0.88 med 0.88 p10 0.83 wins 0/13
+sum,bool,1000000,std geo 40.24 med 46.18 p10 8.31 wins 13/13
+sum,bool,1000000,std unstable geo 43.03 med 66.50 p10 8.06 wins 13/13
+sum,bool,1000000,glidesort geo 69.38 med 88.31 p10 16.60 wins 13/13
+sum,bool,1000000,radsort geo 113.04 med 131.51 p10 57.72 wins 13/13
+row,bool,2000000,Unif,0.030,0.024,1.568,2.501,3.324,3.127
+row,bool,2000000,Alt,0.028,0.023,1.464,2.023,2.682,2.767
+row,bool,2000000,True only,0.031,0.029,0.229,0.219,0.443,1.534
+row,bool,2000000,False only,0.030,0.029,0.221,0.219,0.442,1.551
+row,bool,2000000,Pipe Organ,0.018,0.014,0.208,0.202,0.424,4.118
+row,bool,2000000,Pipe Rev,0.029,0.023,1.185,2.986,0.659,4.109
+row,bool,2000000,1 % true,0.029,0.024,1.220,2.054,10.400,4.100
+row,bool,2000000,99 % true,0.029,0.024,1.219,1.561,4.433,4.102
+row,bool,2000000,Sparse 16,0.032,0.025,4.612,1.746,7.160,4.126
+row,bool,2000000,Near sorted,0.029,0.023,1.423,2.022,5.681,4.098
+row,bool,2000000,Rnd tail,0.029,0.024,1.272,2.259,0.954,4.040
+row,bool,2000000,Runs,0.029,0.025,9.021,2.332,10.439,4.063
+row,bool,2000000,F T F,0.029,0.024,1.468,2.579,0.721,4.119
+iter,bool,2000000,6,11
+sum,bool,2000000,v2 geo 0.03 ns (21 s)
+sum,bool,2000000,v1 geo 0.84 med 0.82 p10 0.78 wins 0/13
+sum,bool,2000000,std geo 40.00 med 44.18 p10 7.45 wins 13/13
+sum,bool,2000000,std unstable geo 45.11 med 71.83 p10 7.38 wins 13/13
+sum,bool,2000000,glidesort geo 69.82 med 95.26 p10 14.88 wins 13/13
+sum,bool,2000000,radsort geo 118.96 med 141.90 p10 52.19 wins 13/13
+row,bool,5000000,Unif,0.023,0.000,1.481,2.032,3.104,3.180
+row,bool,5000000,Alt,0.023,0.000,1.521,2.028,2.793,2.887
+row,bool,5000000,True only,0.048,0.035,0.225,0.221,0.442,1.547
+row,bool,5000000,False only,0.030,0.030,0.221,0.220,0.441,1.545
+row,bool,5000000,Pipe Organ,0.012,0.000,0.180,0.174,0.395,4.159
+row,bool,5000000,Pipe Rev,0.023,0.000,1.187,2.977,0.664,4.169
+row,bool,5000000,1 % true,0.022,0.000,1.262,2.064,6.866,4.143
+row,bool,5000000,99 % true,0.021,0.000,1.262,1.554,3.916,4.164
+row,bool,5000000,Sparse 16,0.023,0.018,4.160,1.753,7.201,4.155
+row,bool,5000000,Near sorted,0.022,0.000,1.472,2.033,4.638,4.163
+row,bool,5000000,Rnd tail,0.022,0.000,1.248,2.678,0.931,4.071
+row,bool,5000000,Runs,0.021,0.000,1.624,2.475,11.334,4.112
+row,bool,5000000,F T F,0.020,0.000,1.458,2.559,0.709,4.157
+iter,bool,5000000,2,11
+sum,bool,5000000,v2 geo 0.02 ns (17 s)
+sum,bool,5000000,v1 geo 0.00 med 0.00 p10 0.00 wins 1/13
+sum,bool,5000000,std geo 42.24 med 58.79 p10 7.36 wins 13/13
+sum,bool,5000000,std unstable geo 54.75 med 87.44 p10 7.35 wins 13/13
+sum,bool,5000000,glidesort geo 80.42 med 120.40 p10 14.71 wins 13/13
+sum,bool,5000000,radsort geo 147.48 med 184.18 p10 51.57 wins 13/13
+row,bool,10000000,Unif,0.029,0.000,2.627,2.545,3.340,3.233
+row,bool,10000000,Alt,0.029,0.000,2.566,1.991,2.802,2.940
+row,bool,10000000,True only,0.063,0.043,0.227,0.224,0.442,1.550
+row,bool,10000000,False only,0.032,0.031,0.220,0.220,0.440,1.545
+row,bool,10000000,Pipe Organ,0.017,0.000,0.175,0.171,0.389,4.193
+row,bool,10000000,Pipe Rev,0.032,0.000,1.192,2.969,0.689,4.243
+row,bool,10000000,1 % true,0.032,0.000,1.893,2.045,7.160,4.201
+row,bool,10000000,99 % true,0.028,0.000,2.718,1.538,3.653,4.214
+row,bool,10000000,Sparse 16,0.019,0.017,4.798,1.760,7.963,4.209
+row,bool,10000000,Near sorted,0.029,0.000,1.889,2.000,3.947,4.201
+row,bool,10000000,Rnd tail,0.032,0.000,1.228,1.957,0.995,4.123
+row,bool,10000000,Runs,0.032,0.000,2.747,2.867,11.254,4.160
+row,bool,10000000,F T F,0.032,0.000,1.448,2.562,0.715,4.216
+iter,bool,10000000,1,11
+sum,bool,10000000,v2 geo 0.03 ns (19 s)
+sum,bool,10000000,v1 geo 0.00 med 0.00 p10 0.00 wins 0/13
+sum,bool,10000000,std geo 41.74 med 59.99 p10 6.92 wins 13/13
+sum,bool,10000000,std unstable geo 42.47 med 69.68 p10 6.91 wins 13/13
+sum,bool,10000000,glidesort geo 62.74 med 98.05 p10 13.83 wins 13/13
+sum,bool,10000000,radsort geo 115.71 med 131.99 p10 48.62 wins 13/13
+row,bool,30000000,Unif,0.115,0.115,3.365,2.898,3.731,3.278
+row,bool,30000000,Alt,0.116,0.115,3.341,2.026,2.850,2.959
+row,bool,30000000,True only,0.063,0.064,0.237,0.234,0.447,1.541
+row,bool,30000000,False only,0.064,0.064,0.239,0.233,0.448,1.537
+row,bool,30000000,Pipe Organ,0.063,0.063,0.235,0.231,0.445,4.267
+row,bool,30000000,Pipe Rev,0.115,0.114,1.316,3.005,0.825,4.264
+row,bool,30000000,1 % true,0.117,0.117,2.891,2.068,6.610,4.234
+row,bool,30000000,99 % true,0.117,0.116,3.337,1.565,3.616,4.231
+row,bool,30000000,Sparse 16,0.118,0.118,5.371,1.839,6.955,4.266
+row,bool,30000000,Near sorted,0.117,0.116,2.881,2.032,3.885,4.227
+row,bool,30000000,Rnd tail,0.116,0.115,1.289,2.037,1.068,4.186
+row,bool,30000000,Runs,0.116,0.115,3.512,2.026,10.375,4.202
+row,bool,30000000,F T F,0.103,0.116,1.539,2.610,0.862,4.280
+iter,bool,30000000,1,11
+sum,bool,30000000,v2 geo 0.10 ns (58 s)
+sum,bool,30000000,v1 geo 1.01 med 1.00 p10 0.99 wins 4/13
+sum,bool,30000000,std geo 15.03 med 24.70 p10 3.74 wins 13/13
+sum,bool,30000000,std unstable geo 12.92 med 17.42 p10 3.66 wins 13/13
+sum,bool,30000000,glidesort geo 19.16 med 24.57 p10 7.05 wins 13/13
+sum,bool,30000000,radsort geo 34.52 med 36.12 p10 24.28 wins 13/13
+
+== done in 6 min
