@@ -207,6 +207,10 @@ make test-fuzzy   # random arrays, for a while
 
 ## Benchmarks
 
+The results can be explored online, with nothing to install, in the bench viewer at
+**[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
+losses, one type across machines.
+
 ### Results of 2.1.3: 32-bit keys and `bool`
 
 Cells won / tied / lost by voracious 2.1.3 against the best other sort of each
@@ -248,7 +252,7 @@ Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
 loses) are in
 [Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md),
 and the files in [`resultsbenchs/benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/)
-(open them in the [bench viewer](bench_viewer/index.html)).
+(open them in the [bench viewer](https://voracioussort.fr/)).
 
 ### Results of 2.1.2: 16-bit keys
 
@@ -284,7 +288,7 @@ before the 2.1.2 fixes. The details (by size, by distribution, where it still
 loses) are in
 [Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md),
 and the files in [`resultsbenchs/benchmark_2_1_2/`](resultsbenchs/benchmark_2_1_2/)
-(open them in the [bench viewer](bench_viewer/index.html)).
+(open them in the [bench viewer](https://voracioussort.fr/)).
 
 ### Running them
 
@@ -381,8 +385,9 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ### Tooling
 
-- **The bench viewer** (`bench_viewer/`): open `bench_viewer/index.html` in
-  a browser and drop one or more `.csv` files on it. No server, no build, no
+- **The bench viewer** (online at [voracioussort.fr](https://voracioussort.fr/),
+  or offline: `bench_viewer/`, open `bench_viewer/index.html` in
+  a browser): drop one or more `.csv` files on it. No server, no build, no
   dependency. It draws an overview of every type and size, the curves (time
   per element, duration or ratio per size), a heatmap of the distributions
   and sizes, the detail of one size, the losses, and one type across several
@@ -400,7 +405,9 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ## Articles
 
-How the sort is built, measured and tested, in [`articles/`](articles/):
+How the sort is built, measured and tested, in [`articles/`](articles/)
+(the articles and the benchmark results can also be read and explored online
+at [voracioussort.fr](https://voracioussort.fr/)):
 
 - [Engineering voracious radix sort for 16-bit keys](articles/engineering_16_bits.md):
   how the u16 / i16 sort was rebuilt for 2.1, what paid and what did not;

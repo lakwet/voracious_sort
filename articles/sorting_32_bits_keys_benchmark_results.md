@@ -254,7 +254,8 @@ The result files are in
 folder per CPU, one file per type and build:
 `bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>.csv` (and the `.txt`
 report). Open them in the bench viewer
-([`bench_viewer/index.html`](../bench_viewer/index.html), no install: drop
+([voracioussort.fr](https://voracioussort.fr/), or offline
+[`bench_viewer/index.html`](../bench_viewer/index.html); no install: drop
 a `.csv` on the page) to see every cell.
 
 To run the same benchmark on your machine: `make bench-type T=u32` (and

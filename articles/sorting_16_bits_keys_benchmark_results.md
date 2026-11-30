@@ -1,6 +1,6 @@
 # Sorting 16-bit keys: the benchmark results
 
-*Last updated: 28 November 2026. voracious_radix_sort 2.1.2. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 30 November 2026. voracious_radix_sort 2.1.2. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 [Engineering voracious radix sort for 16-bit keys](engineering_16_bits.md)
 explains how the `u16` / `i16` sort of 2.1 was built. This post gives what
@@ -283,8 +283,9 @@ folder per CPU, one file per type and build:
 `bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>.csv` (and the `.txt`
 report), for example
 `bench-amd-ryzen-9-3950x-16-core-u16-generic-202611280426.csv`. Open them in
-the bench viewer ([`bench_viewer/index.html`](../bench_viewer/index.html),
-no install: drop a `.csv` on the page) to see every cell.
+the bench viewer ([voracioussort.fr](https://voracioussort.fr/), or offline
+[`bench_viewer/index.html`](../bench_viewer/index.html); no install: drop a
+`.csv` on the page) to see every cell.
 
 To run the same benchmark on your machine: `make bench-16` (about an hour
 and a half; see the README). Results from other CPUs are welcome: send us
