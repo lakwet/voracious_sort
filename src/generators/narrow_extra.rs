@@ -444,6 +444,18 @@ pub mod extra_char {
         array
     }
 
+    // Any code point, sorted then shuffled within blocks of 32 keys (a global
+    // trend under local noise, as timestamps with jitter)
+    pub fn wide_jitter(size: usize) -> Vec<char> {
+        use rand::seq::SliceRandom;
+        let mut array = wide_sorted(size);
+        let mut rng = crate::generators::rng();
+        for block in array.chunks_mut(32) {
+            block.shuffle(&mut rng);
+        }
+        array
+    }
+
     // Any code point, ascending then descending (pipe organ)
     pub fn wide_pipe_organ(size: usize) -> Vec<char> {
         let mut array = wide_sorted(size);
@@ -521,6 +533,7 @@ pub mod extra_char {
             (&wide_near_sorted, "-- Wide near sorted:"),
             (&wide_sorted_tail, "-- Wide sorted tail:"),
             (&wide_pipe_organ, "-- Wide pipe organ:"),
+            (&wide_jitter, "-- Wide jitter:"),
             (&wide_heavy4, "-- Wide heavy 4:"),
             (&wide_sparse, "-- Wide sparse:"),
             (&plateaus_text, "-- Plateaus   :"),
