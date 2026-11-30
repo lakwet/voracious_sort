@@ -162,6 +162,7 @@ fn main() {
         trace();
         return;
     }
+    #[allow(unreachable_code)]
     let sorts: Vec<String> = std::env::var("SORTS")
         .unwrap_or("v2,wrap,std,turbo".into())
         .split(',')

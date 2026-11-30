@@ -1,6 +1,7 @@
-//! Dev only (feature `ab`): the A/B copy of the stack DLSD. The steps are
-//! the library's (`dlsd_stack_parts!`); this entry adds the trials, each
-//! behind its switch (env, read once):
+//! Dev only (feature `ab`): the A/B copy of the stack DLSD of the u32 / i32
+//! chain (`sort_stack32.rs`). The steps are the library's
+//! (`dlsd_stack_parts!`); this entry adds the trials, each behind its switch
+//! (env, read once; unset: the library's choice):
 //! - on the sorted sample, before min / max: the cut of two far packs
 //!   (`AB_GAP`), composite keys to the LSD (`AB_COMP`, `AB_GAP2`), the
 //!   switch to the LSD, the routing by foreseen passes (`AB_ROUTE`);
@@ -39,7 +40,11 @@ macro_rules! dlsd_sort_stack_ab {
         #[inline(always)]
         fn dv() -> u8 {
             // The packaged library runs the plain DLSD (variant 0).
-            if cfg!(feature = "ab") { DV.load(std::sync::atomic::Ordering::Relaxed) } else { 0 }
+            if cfg!(feature = "ab") {
+                DV.load(std::sync::atomic::Ordering::Relaxed)
+            } else {
+                0
+            }
         }
 
         /// Sorts raw bits.
@@ -192,9 +197,16 @@ macro_rules! dlsd_sort_stack_ab {
             let diff = sample.iter().fold(0 as $uint, |a, &k| a | (k ^ sample[0]));
             let passes = |step: u32| {
                 let mask = <$uint>::MAX >> (<$uint>::BITS - step);
-                (0..<$uint>::BITS).step_by(step as usize).filter(|&s| (diff >> s) & mask != 0).count()
+                (0..<$uint>::BITS)
+                    .step_by(step as usize)
+                    .filter(|&s| (diff >> s) & mask != 0)
+                    .count()
             };
-            if diff.count_ones() >= 20 { passes(11).min(passes(8)) } else { passes(8) }
+            if diff.count_ones() >= 20 {
+                passes(11).min(passes(8))
+            } else {
+                passes(8)
+            }
         }
 
         /// Composite keys on a sorted sample of encoded keys: 8 to 64
@@ -221,7 +233,10 @@ macro_rules! dlsd_sort_stack_ab {
                 }
             }
             let span = ((k[s - 1] >> half) - (k[0] >> half)) as usize;
-            (8..=64).contains(&distinct) && span >= 16 * distinct && groups >= 4 && wide * 4 >= groups * 3
+            (8..=64).contains(&distinct)
+                && span >= 16 * distinct
+                && groups >= 4
+                && wide * 4 >= groups * 3
         }
 
         /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
@@ -296,7 +311,8 @@ macro_rules! dlsd_sort_stack_ab {
             trace!("top_only");
             let (shift, mask) = (layout.base + top as u32 * layout.width, layout.mask);
             let full = move |_: usize, k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
-            let pass = move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let pass =
+                move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
             let exact = most <= 1;
             let top_table = &mut tables[top * r..(top + 1) * r];
             scatter_passes_by::<RAW, _>(keys, scratch, top_table, full, pass, r, 1, exact);
@@ -340,7 +356,8 @@ macro_rules! dlsd_sort_stack_ab {
             trace!("top_buckets");
             let (shift, mask) = (layout.base + top as u32 * layout.width, layout.mask);
             let full = move |_: usize, k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
-            let pass = move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
+            let pass =
+                move |_: usize| move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
             let top_table = &mut tables[top * r..(top + 1) * r];
             scatter_passes_by::<RAW, _>(keys, scratch, top_table, full, pass, r, 1, false);
             finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> shift);
@@ -447,7 +464,12 @@ macro_rules! dlsd_sort_stack_ab {
         /// candidate is the majority of the first 16 keys of that bucket; its
         /// keys are taken out in one pass (`heavy_sorted_by`), the others
         /// sorted by the DLSD.
-        fn dominant_from_counts(keys: &mut [$uint], counts: &[u32], min: $uint, shift: u32) -> bool {
+        fn dominant_from_counts(
+            keys: &mut [$uint],
+            counts: &[u32],
+            min: $uint,
+            shift: u32,
+        ) -> bool {
             let n = keys.len();
             let Some(b) = counts.iter().position(|&c| c as usize * 2 >= n) else {
                 return false;
@@ -564,7 +586,8 @@ macro_rules! dlsd_sort_stack_ab {
             if packfast_on() && run & run.wrapping_add(1) == 0 {
                 return false;
             }
-            let Some(passes) = crate::v2::engines::lsd::pack_ab::p32::saves_vs_span(var as u32, n) else {
+            let Some(passes) = crate::v2::engines::lsd::pack::p32::saves_vs_span(var as u32, n)
+            else {
                 return false;
             };
             // Below 8192 keys the DLSD beats three packed passes (Bitfield
@@ -594,7 +617,7 @@ macro_rules! dlsd_sort_stack_ab {
             let dense = var.count_ones() <= usize::BITS - n.leading_zeros();
             if var == 0
                 || (cfg!(not(target_arch = "aarch64")) && dense)
-                || !crate::v2::engines::lsd::pack_ab::p32::saves_at_lsd(var as u32, n)
+                || !crate::v2::engines::lsd::pack::p32::saves_at_lsd(var as u32, n)
             {
                 return false;
             }
@@ -608,8 +631,10 @@ macro_rules! dlsd_sort_stack_ab {
                 *k = enc::<RAW>(*k);
             }
             // SAFETY: `$uint` is u32 here (the copy's two instances).
-            let k32 = unsafe { std::slice::from_raw_parts_mut(keys.as_mut_ptr() as *mut u32, keys.len()) };
-            if !crate::v2::engines::lsd::pack_ab::p32::lsd(k32, var as u32) {
+            let k32 = unsafe {
+                std::slice::from_raw_parts_mut(keys.as_mut_ptr() as *mut u32, keys.len())
+            };
+            if !crate::v2::engines::lsd::pack::p32::lsd(k32, var as u32) {
                 crate::v2::engines::lsd::wu32::lsd(k32);
             }
             decode_all(keys);
@@ -631,7 +656,10 @@ macro_rules! dlsd_sort_stack_ab {
             let n = keys.len();
             let b = top - low;
             let log_n = usize::BITS - 1 - n.leading_zeros();
-            let small = plan_on() && cfg!(not(target_arch = "aarch64")) && n <= 8192 && b.div_ceil(2) < log_n;
+            let small = plan_on()
+                && cfg!(not(target_arch = "aarch64"))
+                && n <= 8192
+                && b.div_ceil(2) < log_n;
             let big = plan2_on() && n > 8192 && b > log_n + 1;
             if !(17..=22).contains(&b) || !(small || big) {
                 return false;
@@ -643,7 +671,14 @@ macro_rules! dlsd_sort_stack_ab {
             }
             let width = b.div_ceil(2);
             let buckets = 1usize << width;
-            let layout = Layout { width, digits: 2, base: low, buckets, mask: (buckets - 1) as $uint, exact: true };
+            let layout = Layout {
+                width,
+                digits: 2,
+                base: low,
+                buckets,
+                mask: (buckets - 1) as $uint,
+                exact: true,
+            };
             sort_prefix::<RAW>(keys, scratch, min, &layout);
             true
         }
@@ -700,7 +735,12 @@ macro_rules! dlsd_sort_stack_ab {
         }
 
         /// Buckets holding keys among the `width` bits of `key - min` at `base`.
-        fn occupied_top<const RAW: bool>(keys: &[$uint], min: $uint, base: u32, width: u32) -> usize {
+        fn occupied_top<const RAW: bool>(
+            keys: &[$uint],
+            min: $uint,
+            base: u32,
+            width: u32,
+        ) -> usize {
             let mut c = [0u32; 256];
             let mask = ((1usize << width) - 1) as $uint;
             for &v in keys.iter() {
@@ -708,7 +748,6 @@ macro_rules! dlsd_sort_stack_ab {
             }
             c.iter().filter(|&&x| x != 0).count()
         }
-
     };
 }
 
@@ -716,20 +755,7 @@ macro_rules! dlsd_sort_stack_ab {
 /// user's packed bits), sorted with the DLSD's steps (`dlsd_stack_parts!`).
 macro_rules! dlsd_windows {
     ($uint:ty) => {
-        /// Smallest and largest key (encoded when `RAW`) and the bits that
-        /// vary (an OR of each key XOR the first).
-        #[inline(always)]
-        fn min_max_var<const RAW: bool>(keys: &[$uint]) -> ($uint, $uint, $uint) {
-            let first = enc::<RAW>(keys[0]);
-            let (mut min, mut max, mut var) = (<$uint>::MAX, 0 as $uint, 0 as $uint);
-            for &v in keys.iter() {
-                let k = enc::<RAW>(v);
-                min = min.min(k);
-                max = max.max(k);
-                var |= k ^ first;
-            }
-            (min, max, var)
-        }
+        dlsd_min_max_var!($uint);
 
         /// Digit of up to `P` pieces: `OR of (k >> s) & m` (m in place in
         /// the digit).
@@ -748,14 +774,19 @@ macro_rules! dlsd_windows {
         ) {
             let full = |t: usize, k: $uint| {
                 let s = &specs[t];
-                (((k >> s[0].0) & s[0].1) | ((k >> s[1].0) & s[1].1) | ((k >> s[2].0) & s[2].1)) as usize
+                (((k >> s[0].0) & s[0].1) | ((k >> s[1].0) & s[1].1) | ((k >> s[2].0) & s[2].1))
+                    as usize
             };
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
             let tables = count_by::<RAW>(keys, |k| k, full, r, specs.len(), &mut stack, &mut heap);
             let pass = |t: usize| {
                 let sp = specs[t];
-                move |k: $uint| (((k >> sp[0].0) & sp[0].1) | ((k >> sp[1].0) & sp[1].1) | ((k >> sp[2].0) & sp[2].1)) as usize
+                move |k: $uint| {
+                    (((k >> sp[0].0) & sp[0].1)
+                        | ((k >> sp[1].0) & sp[1].1)
+                        | ((k >> sp[2].0) & sp[2].1)) as usize
+                }
             };
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, specs.len(), exact);
             if !exact && !finish_by_insertion(keys) {
@@ -781,7 +812,9 @@ macro_rules! dlsd_windows {
         /// The key packed: its varying bits only, in order.
         #[inline(always)]
         fn pack_key(k: $uint, runs: &[(u32, u32, u32)]) -> $uint {
-            runs.iter().fold(0 as $uint, |a, &(s, l, at)| a | (((k >> s) & (((1u64 << l) - 1) as $uint)) << at))
+            runs.iter().fold(0 as $uint, |a, &(s, l, at)| {
+                a | (((k >> s) & (((1u64 << l) - 1) as $uint)) << at)
+            })
         }
 
         /// The digit of the packed bits `lo..hi` as pieces of the key;
@@ -853,7 +886,11 @@ macro_rules! dlsd_windows {
         /// varying bits form two pieces or more, the prefix and its digits on
         /// the varying bits only (each digit up to three pieces), the prefix
         /// length from the sample of packed keys. `false`: nothing done.
-        fn packed_dlsd<const RAW: bool>(keys: &mut [$uint], scratch: &mut Scratch, var: $uint) -> bool {
+        fn packed_dlsd<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            var: $uint,
+        ) -> bool {
             let n = keys.len();
             let runs = var_runs(var);
             // Worth it only when the gaps remove a digit's worth of bits (8)
@@ -869,7 +906,8 @@ macro_rules! dlsd_windows {
                 *slot = pack_key(enc::<RAW>(keys[spread_position(i, n)]), &runs);
             }
             sample.sort_unstable();
-            let l = Layout::new(prefix_from_sample(sample, n, var.count_ones()), var.count_ones(), n);
+            let l =
+                Layout::new(prefix_from_sample(sample, n, var.count_ones()), var.count_ones(), n);
             let mut specs = Vec::new();
             for t in 0..l.digits as u32 {
                 match packed_spec(&runs, l.base + t * l.width, l.base + (t + 1) * l.width) {
@@ -879,7 +917,9 @@ macro_rules! dlsd_windows {
             }
             trace!("packd");
             let base = l.base;
-            sort_windows::<RAW>(keys, scratch, &specs, l.buckets, l.exact, |k| pack_key(k, &runs) >> base);
+            sort_windows::<RAW>(keys, scratch, &specs, l.buckets, l.exact, |k| {
+                pack_key(k, &runs) >> base
+            });
             true
         }
     };

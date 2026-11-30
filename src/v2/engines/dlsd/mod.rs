@@ -14,6 +14,9 @@ mod kernels;
 #[macro_use]
 mod sort_stack;
 #[macro_use]
+mod sort_stack32;
+#[cfg(feature = "ab")]
+#[macro_use]
 mod sort_stack_ab;
 #[macro_use]
 mod prefix;
@@ -169,20 +172,41 @@ macro_rules! dlsd_width_stack {
     };
 }
 
-// The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `su32p`).
+// The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `s32u`).
 #[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wu32, su32, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wi32, si32, alias_min_bytes_int, 16);
 
-/// The stack DLSD with its trials (`sort_stack_ab.rs`): packaged in the library
-/// (kept trials fixed), switched from the env with the feature `ab`.
-macro_rules! dlsd_width_stack_ab {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr, $pkg:expr) => {
+/// The stack DLSD of the u32 / i32 chain (`sort_stack32.rs`).
+macro_rules! dlsd_width_stack32 {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
         pub(crate) mod $m {
-            /// The library's (switches fixed) or the A/B copy (env).
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Smallest sample for the prefix length (shadows the engine's).
+            const SAMPLE_MIN: usize = $smin;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_stack32!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+/// Dev only (feature `ab`): the A/B copy of the stack DLSD of the u32 / i32
+/// chain (`sort_stack_ab.rs`), its trials switched from the env.
+#[cfg(feature = "ab")]
+macro_rules! dlsd_width_stack_ab {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+        pub(crate) mod $m {
+            /// The A/B copy: switches from the env (unset: the library's).
             #[allow(dead_code)]
-            const PACKAGED: bool = $pkg;
+            const PACKAGED: bool = false;
             use super::super::lsd::$w as w;
             use super::*;
 
@@ -199,12 +223,12 @@ macro_rules! dlsd_width_stack_ab {
     };
 }
 
-dlsd_width_stack_ab!(u32, wu32, su32p, alias_min_bytes_int, 16, true);
-dlsd_width_stack_ab!(u32, wi32, si32p, alias_min_bytes_int, 16, true);
+dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16);
+dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]
-dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16, false);
+dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]
-dlsd_width_stack_ab!(u32, wi32, si32x, alias_min_bytes_int, 16, false);
+dlsd_width_stack_ab!(u32, wi32, si32x, alias_min_bytes_int, 16);
 
 /// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
 #[cfg(feature = "ab")]

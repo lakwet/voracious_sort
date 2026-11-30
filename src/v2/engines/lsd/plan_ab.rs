@@ -30,6 +30,8 @@ pub(crate) fn lsd_plan(keys: &mut [u32], digits: &[(u32, u32)]) {
     }
 }
 
+// Dev trial code: the tables indexed per digit as measured.
+#[allow(clippy::needless_range_loop, clippy::chunks_exact_to_as_chunks)]
 fn sort_k<const K: usize>(keys: &mut [u32], digits: &[(u32, u32)]) {
     let n = keys.len();
     let mut shift = [0u32; K];

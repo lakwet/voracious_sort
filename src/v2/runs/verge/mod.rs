@@ -162,7 +162,7 @@ pub(crate) fn verge_sort_preprocessing_runs<T>(
 where
     T: Copy + PartialOrd,
 {
-    preprocessing::<T, false>(arr, radix, fallback_sort, ab_runs_on())
+    preprocessing::<T, false>(arr, radix, fallback_sort, short_runs_on())
 }
 
 fn preprocessing<T, const STABLE: bool>(
@@ -213,11 +213,11 @@ where
     separators
 }
 
-// Trial `AB_RUNS` (shorter runs kept, more merge levels by SIMD blocks in
-// the 32-bit chain), packaged on x86.
+// Shorter runs kept and more merge levels by SIMD blocks in the 32-bit
+// chain, on x86 (env `AB_RUNS` in the dev builds).
 #[cfg(feature = "ab")]
 #[allow(dead_code)]
 const PACKAGED: bool = false;
-trial!(pub(crate) ab_runs_on, "AB_RUNS", cfg!(not(target_arch = "aarch64")));
+trial!(pub(crate) short_runs_on, "AB_RUNS", cfg!(not(target_arch = "aarch64")));
 
 #[cfg(test)] mod tests;

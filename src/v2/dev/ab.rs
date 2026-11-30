@@ -39,27 +39,3 @@ macro_rules! trial {
         }
     };
 }
-
-/// A numeric trial value, as `trial!`: the env var `$env` parsed (unset:
-/// `$kept`) in the copies with the feature `ab`, else `$kept`.
-macro_rules! trial_value {
-    ($vis:vis $name:ident, $env:literal, $ty:ty, $kept:expr) => {
-        #[inline(always)]
-        #[allow(dead_code)]
-        $vis fn $name() -> $ty {
-            #[cfg(feature = "ab")]
-            {
-                if PACKAGED {
-                    return $kept;
-                }
-                static S: std::sync::OnceLock<Option<$ty>> = std::sync::OnceLock::new();
-                S.get_or_init(|| std::env::var($env).ok().and_then(|v| v.parse().ok()))
-                    .unwrap_or_else(|| $kept)
-            }
-            #[cfg(not(feature = "ab"))]
-            {
-                $kept
-            }
-        }
-    };
-}

@@ -23,7 +23,8 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_set_dv, ab_i32_lsd, ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
+    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_dv, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
+    devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
@@ -149,7 +150,8 @@ macro_rules! key64 {
 }
 
 key64!(u64, generators::unsigned_u64::generators_u64(), voracious_radix_sort::ab_u64_engine, |x| x);
-key64!(i64, generators::signed_i64::generators_i64(), voracious_radix_sort::ab_i64_engine, |x| x as i64);
+key64!(i64, generators::signed_i64::generators_i64(), voracious_radix_sort::ab_i64_engine, |x| x
+    as i64);
 
 /// 64-bit dev distributions with bits equal in every key not filling whole
 /// digits: multiples of 8 over 2^43, three fields (12 bits at 52, 20 at 20,
@@ -162,7 +164,9 @@ fn pack_gens64<T: 'static>(f: fn(u64) -> T) -> Gens<T> {
     }
     let b: [Box<dyn Fn(usize) -> Vec<T>>; 4] = [
         Box::new(move |n| mk(n, f, |r| (r & 0xFF_FFFF_FFFF) << 3)),
-        Box::new(move |n| mk(n, f, |r| ((r >> 52) << 52) | (r & 0xF_FFFF_0000_0000) >> 12 | (r & 0x3FF))),
+        Box::new(move |n| {
+            mk(n, f, |r| ((r >> 52) << 52) | (r & 0xF_FFFF_0000_0000) >> 12 | (r & 0x3FF))
+        }),
         Box::new(move |n| mk(n, f, |r| 0x7F00_0000_0000 | ((r & 0xF_FFFF_FFFF) << 4))),
         Box::new(move |n| mk(n, f, |r| 1_764_000_000_000_000 + (r & 0xF_FFFF_FFFF))),
     ];
@@ -174,10 +178,25 @@ fn pack_gens64<T: 'static>(f: fn(u64) -> T) -> Gens<T> {
         (Box::leak(e), "-- Micros:"),
     ]
 }
-other_key!(u128, generators::unsigned_u128::generators_u128(), devour_sort, <[u128]>::sort_unstable);
+other_key!(
+    u128,
+    generators::unsigned_u128::generators_u128(),
+    devour_sort,
+    <[u128]>::sort_unstable
+);
 other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
-other_key!(f32, generators::float_32::generators_f32(), voracious_radix_sort::ravenous_sort, |w: &mut [f32]| w.sort_by(f32::total_cmp));
-other_key!(f64, generators::float_64::generators_f64(), voracious_radix_sort::ravenous_sort, |w: &mut [f64]| w.sort_by(f64::total_cmp));
+other_key!(
+    f32,
+    generators::float_32::generators_f32(),
+    voracious_radix_sort::ravenous_sort,
+    |w: &mut [f32]| w.sort_by(f32::total_cmp)
+);
+other_key!(
+    f64,
+    generators::float_64::generators_f64(),
+    voracious_radix_sort::ravenous_sort,
+    |w: &mut [f64]| w.sort_by(f64::total_cmp)
+);
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
     match name {
@@ -411,14 +430,33 @@ fn bits<T: Key>(sizes: &[usize]) {
             let mask = enc.iter().fold(0u32, |a, &k| a | (k ^ enc[0]));
             let pieces = (mask & !(mask << 1)).count_ones();
             let pop = mask.count_ones();
-            let digits = |m: u32, step: u32| (0..32).step_by(step as usize).filter(|&s| (m >> s) & ((1u64 << step) - 1) as u32 != 0).count();
+            let digits = |m: u32, step: u32| {
+                (0..32)
+                    .step_by(step as usize)
+                    .filter(|&s| (m >> s) & ((1u64 << step) - 1) as u32 != 0)
+                    .count()
+            };
             let range = 32 - (hi - lo).leading_zeros();
             let (d8, d11) = (digits(mask, 8), digits(mask, 11));
             let (p8, p11) = (pop.div_ceil(8) as usize, pop.div_ceil(11) as usize);
             let (r8, r11) = (range.div_ceil(8) as usize, range.div_ceil(11) as usize);
-            println!("{:>9} {:14} mask {:08x} varying {:2} pieces {:2} range {:2} | 8-bit {} -> packed {} (k-min {}) | 11-bit {} -> packed {} (k-min {}) {}",
-                n, name_of(title), mask, pop, pieces, range, d8, p8, r8, d11, p11, r11,
-                if p8 < d8.min(r8) || p11 < d11.min(r11) { "GAIN" } else { "" });
+            println!(
+                "{:>9} {:14} mask {:08x} varying {:2} pieces {:2} range {:2} | 8-bit {} -> packed \
+                 {} (k-min {}) | 11-bit {} -> packed {} (k-min {}) {}",
+                n,
+                name_of(title),
+                mask,
+                pop,
+                pieces,
+                range,
+                d8,
+                p8,
+                r8,
+                d11,
+                p11,
+                r11,
+                if p8 < d8.min(r8) || p11 < d11.min(r11) { "GAIN" } else { "" }
+            );
         }
     }
 }

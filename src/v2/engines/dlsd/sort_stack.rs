@@ -105,7 +105,14 @@ macro_rules! dlsd_stack_parts {
                 let digits = bits.div_ceil(width) as usize;
                 let base = top.saturating_sub(digits as u32 * width);
                 let buckets = 1usize << width;
-                Layout { width, digits, base, buckets, mask: (buckets - 1) as $uint, exact: base == 0 }
+                Layout {
+                    width,
+                    digits,
+                    base,
+                    buckets,
+                    mask: (buckets - 1) as $uint,
+                    exact: base == 0,
+                }
             }
 
             /// `new` over the bits above `low` (the bits below are equal in
@@ -129,7 +136,9 @@ macro_rules! dlsd_stack_parts {
             #[inline(always)]
             fn full(&self, min: $uint) -> impl Fn(usize, $uint) -> usize + Copy {
                 let (base, width, mask) = (self.base, self.width, self.mask);
-                move |t: usize, k: $uint| ((k.wrapping_sub(min) >> (base + t as u32 * width)) & mask) as usize
+                move |t: usize, k: $uint| {
+                    ((k.wrapping_sub(min) >> (base + t as u32 * width)) & mask) as usize
+                }
             }
 
             /// Digit `t` of a prepared key.
@@ -431,7 +440,8 @@ macro_rules! dlsd_stack_parts {
             let varying = &varying[..passes];
             let buf = scratch.slots(n);
             // The tables become their exclusive prefix sums (the bucket heads).
-            let check_alias = n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
+            let check_alias =
+                n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
             let mut staged = [false; 64];
             for (i, &t) in varying.iter().enumerate() {
                 let table = &mut tables[t * r..(t + 1) * r];
@@ -466,7 +476,15 @@ macro_rules! dlsd_stack_parts {
                     macro_rules! go {
                         ($first:expr, $decode:expr) => {
                             if staged[i] {
-                                scatter_staged::<$first, $decode>(src, dst, heads, d, r, &mut staging, &mut starts)
+                                scatter_staged::<$first, $decode>(
+                                    src,
+                                    dst,
+                                    heads,
+                                    d,
+                                    r,
+                                    &mut staging,
+                                    &mut starts,
+                                )
                             } else {
                                 scatter::<$first, $decode>(src, dst, heads, d)
                             }
@@ -535,7 +553,11 @@ macro_rules! dlsd_stack_parts {
         /// The groups of keys equal on `group_of` (encoded keys, sorted up to
         /// them) finished one by one: insertion sort, or the DLSD again at
         /// the scale of the group (its own min and max).
-        fn finish_groups_by(keys: &mut [$uint], scratch: &mut Scratch, group_of: impl Fn($uint) -> $uint) {
+        fn finish_groups_by(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            group_of: impl Fn($uint) -> $uint,
+        ) {
             let n = keys.len();
             let mut i = 0;
             while i < n {

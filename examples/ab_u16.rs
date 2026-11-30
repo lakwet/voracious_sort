@@ -233,6 +233,7 @@ fn main() {
         trace(&masks);
         return;
     }
+    #[allow(unreachable_code)]
     if std::env::var("STATS").is_ok() {
         stats();
         return;

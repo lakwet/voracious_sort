@@ -1,61 +1,62 @@
-u32        1000 Unif             : no_verge > lsd
-u32        1000 Unif 10^9        : no_verge > lsd
-u32        1000 Small1           : range
-u32        1000 Small2           : no_verge > lsd
-u32        1000 Small3           : no_verge > lsd
+u32        1000 Unif             : dlsd
+u32        1000 Unif 10^9        : dlsd
+u32        1000 Small1           : light_range
+u32        1000 Small2           : dlsd
+u32        1000 Small3           : dlsd
 u32        1000 Asc              : presorted
-u32        1000 Desc             : presorted
-u32        1000 Equal            : presorted
-u32        1000 Alt16            : range
-u32        1000 Zipf             : no_verge > lsd
-u32        1000 FakeZipf         : few
-u32        1000 Almost Asc       : repaired
-u32        1000 Almost Desc      : repaired
-u32        1000 Asc Saw          : range
-u32        1000 Desc Saw         : range
-u32        1000 Sqrt             : verge_merge > lsd
+u32        1000 Desc             : desc_scan
+u32        1000 Equal            : equal_xor
+u32        1000 Alt16            : light_range
+u32        1000 Zipf             : dlsd
+u32        1000 FakeZipf         : light_dominant
+u32        1000 Almost Asc       : dlsd
+u32        1000 Almost Desc      : light_repaired
+u32        1000 Asc Saw          : light_range
+u32        1000 Desc Saw         : light_range
+u32        1000 Sqrt             : dlsd
 u32        1000 Pipe Organ       : tail_first
-u32        1000 Front            : tail_first
-u32        1000 Middle           : tail_first
-u32        1000 Normale 8        : no_verge > lsd
-u32        1000 Normale 10       : no_verge > lsd
-u32        1000 Normale 13       : no_verge > lsd
-u32        1000 Normale 16       : no_verge > lsd
-u32        1000 Normale 20       : no_verge > lsd
-u32        1000 Normale 24       : no_verge > lsd
-u32        1000 Normale 30       : no_verge > lsd
-u32        1000 Int 0..100       : range
-u32        1000 Int 0..n         : no_verge > lsd
-u32        1000 Few 16           : few
-u32        1000 Int late out     : no_verge > lsd
-u32        1000 Few16 late       : no_verge > lsd
-u32        1000 Asc rnd tail     : tail_first > lsd
-u32        1000 Runs 8           : verge_simd_merge
-u32        1000 Runs 64          : verge_merge > lsd
-u32        1000 Clusters         : no_verge > lsd
-u32        1000 Timestamps       : no_verge > lsd
-u32        1000 Aligned 2^16     : no_verge > lsd
-u32        1000 Prefix 20b       : no_verge > lsd
-u32        1000 Bimodal          : no_verge > lsd > range
-u32        1000 Sparse 90%       : dominant
-u32        1000 Heavy 4          : no_verge > lsd
-u32        1000 Composite        : no_verge > lsd
-u32        1000 Straddle         : no_verge > lsd
-u32        1000 Binary           : range
-u32        1000 Exponential      : no_verge > lsd
-u32        1000 RootDup          : range
-u32        1000 TwoDup           : verge_merge > lsd
-u32        1000 EightDup         : no_verge > lsd
-u32       10000 Unif             : no_verge > lsd
-u32       10000 Unif 10^9        : no_verge > lsd
+u32        1000 Front            : order_insert
+u32        1000 Middle           : order_insert
+u32        1000 Normale 8        : dlsd
+u32        1000 Normale 10       : dlsd
+u32        1000 Normale 13       : dlsd
+u32        1000 Normale 16       : dlsd
+u32        1000 Normale 20       : dlsd
+u32        1000 Normale 24       : dlsd
+u32        1000 Normale 30       : dlsd
+u32        1000 Int 0..100       : light_range
+u32        1000 Int 0..n         : dlsd
+u32        1000 Few 4            : light_few4
+u32        1000 Few 16           : light_few
+u32        1000 Int late out     : dlsd
+u32        1000 Few16 late       : dlsd
+u32        1000 Asc rnd tail     : tail_first > dlsd
+u32        1000 Runs 8           : dlsd
+u32        1000 Runs 64          : dlsd
+u32        1000 Clusters         : dlsd
+u32        1000 Timestamps       : dlsd
+u32        1000 Aligned 2^16     : dlsd
+u32        1000 Prefix 20b       : dlsd
+u32        1000 Bimodal          : dlsd > light_range
+u32        1000 Sparse 90%       : light_dominant
+u32        1000 Heavy 4          : dlsd
+u32        1000 Composite        : dlsd
+u32        1000 Straddle         : dlsd
+u32        1000 Binary           : light_few4
+u32        1000 Exponential      : dlsd
+u32        1000 RootDup          : light_range
+u32        1000 TwoDup           : dlsd
+u32        1000 EightDup         : dlsd > pack
+u32       10000 Unif             : no_verge > dlsd
+u32       10000 Unif 10^9        : no_verge > dlsd
 u32       10000 Small1           : range
-u32       10000 Small2           : no_verge > lsd
-u32       10000 Small3           : no_verge > lsd
+u32       10000 Small2           : no_verge > dlsd
+u32       10000 Small3           : no_verge > dlsd
 u32       10000 Asc              : presorted
-u32       10000 Desc             : presorted
-u32       10000 Equal            : presorted
+u32       10000 Desc             : desc_scan
+u32       10000 Equal            : equal_xor
 u32       10000 Alt16            : range
-u32       10000 Zipf             : no_verge > lsd
+u32       10000 Zipf             : no_verge > dlsd
 u32       10000 FakeZipf         : few
 u32       10000 Almost Asc       : repaired
 u32       10000 Almost Desc      : repaired
@@ -63,47 +64,48 @@ u32       10000 Asc Saw          : range
 u32       10000 Desc Saw         : range
 u32       10000 Sqrt             : plateaus
 u32       10000 Pipe Organ       : tail_first > repaired
-u32       10000 Front            : tail_first
-u32       10000 Middle           : tail_first
+u32       10000 Front            : order_insert
+u32       10000 Middle           : order_insert
 u32       10000 Normale 8        : range
 u32       10000 Normale 10       : range
-u32       10000 Normale 13       : no_verge > lsd
-u32       10000 Normale 16       : no_verge > lsd
-u32       10000 Normale 20       : no_verge > lsd
-u32       10000 Normale 24       : no_verge > lsd
-u32       10000 Normale 30       : no_verge > lsd
+u32       10000 Normale 13       : no_verge > dlsd
+u32       10000 Normale 16       : no_verge > dlsd > plan2_big
+u32       10000 Normale 20       : no_verge > dlsd > plan2_big
+u32       10000 Normale 24       : no_verge > dlsd
+u32       10000 Normale 30       : no_verge > dlsd
 u32       10000 Int 0..100       : range
-u32       10000 Int 0..n         : no_verge > lsd
+u32       10000 Int 0..n         : no_verge > dlsd
+u32       10000 Few 4            : few4
 u32       10000 Few 16           : few
 u32       10000 Int late out     : few
 u32       10000 Few16 late       : few
-u32       10000 Asc rnd tail     : tail_first > lsd
+u32       10000 Asc rnd tail     : tail_first > dlsd
 u32       10000 Runs 8           : verge_simd_merge
-u32       10000 Runs 64          : verge_merge > lsd
-u32       10000 Clusters         : no_verge > lsd
-u32       10000 Timestamps       : no_verge > lsd
-u32       10000 Aligned 2^16     : no_verge > lsd
-u32       10000 Prefix 20b       : no_verge > lsd
-u32       10000 Bimodal          : no_verge > lsd > range
-u32       10000 Sparse 90%       : no_verge > lsd > heavy
-u32       10000 Heavy 4          : no_verge > lsd > heavy
-u32       10000 Composite        : no_verge > lsd
+u32       10000 Runs 64          : verge_merge > dlsd
+u32       10000 Clusters         : no_verge > dlsd
+u32       10000 Timestamps       : no_verge > lsd_trend
+u32       10000 Aligned 2^16     : no_verge > dlsd
+u32       10000 Prefix 20b       : no_verge > dlsd > plan2_big
+u32       10000 Bimodal          : no_verge > dlsd > plan2_big > range
+u32       10000 Sparse 90%       : dlsd > heavy
+u32       10000 Heavy 4          : dlsd > heavy
+u32       10000 Composite        : no_verge > dlsd
 u32       10000 Straddle         : range
-u32       10000 Binary           : range
-u32       10000 Exponential      : no_verge > lsd
+u32       10000 Binary           : few4
+u32       10000 Exponential      : no_verge > dlsd
 u32       10000 RootDup          : range
-u32       10000 TwoDup           : verge_merge > lsd
-u32       10000 EightDup         : no_verge > lsd
-u32       30000 Unif             : no_verge > lsd
-u32       30000 Unif 10^9        : no_verge > lsd
+u32       10000 TwoDup           : verge_merge > dlsd
+u32       10000 EightDup         : no_verge > dlsd > pack
+u32       30000 Unif             : no_verge > dlsd
+u32       30000 Unif 10^9        : no_verge > dlsd
 u32       30000 Small1           : range
-u32       30000 Small2           : no_verge > lsd
-u32       30000 Small3           : no_verge > lsd
+u32       30000 Small2           : no_verge > dlsd
+u32       30000 Small3           : no_verge > dlsd
 u32       30000 Asc              : presorted
-u32       30000 Desc             : presorted
-u32       30000 Equal            : presorted
+u32       30000 Desc             : desc_scan
+u32       30000 Equal            : equal_xor
 u32       30000 Alt16            : range
-u32       30000 Zipf             : no_verge > lsd
+u32       30000 Zipf             : no_verge > dlsd
 u32       30000 FakeZipf         : few
 u32       30000 Almost Asc       : repaired
 u32       30000 Almost Desc      : repaired
@@ -111,47 +113,48 @@ u32       30000 Asc Saw          : range
 u32       30000 Desc Saw         : range
 u32       30000 Sqrt             : plateaus
 u32       30000 Pipe Organ       : tail_first > repaired
-u32       30000 Front            : tail_first
-u32       30000 Middle           : tail_first
+u32       30000 Front            : order_insert
+u32       30000 Middle           : order_insert
 u32       30000 Normale 8        : range
 u32       30000 Normale 10       : range
-u32       30000 Normale 13       : no_verge > lsd
-u32       30000 Normale 16       : no_verge > lsd
-u32       30000 Normale 20       : no_verge > lsd
-u32       30000 Normale 24       : no_verge > lsd
-u32       30000 Normale 30       : no_verge > lsd
+u32       30000 Normale 13       : no_verge > dlsd
+u32       30000 Normale 16       : no_verge > dlsd > plan2_big
+u32       30000 Normale 20       : no_verge > dlsd > plan2_big
+u32       30000 Normale 24       : no_verge > dlsd
+u32       30000 Normale 30       : no_verge > dlsd
 u32       30000 Int 0..100       : range
-u32       30000 Int 0..n         : no_verge > lsd
+u32       30000 Int 0..n         : no_verge > dlsd
+u32       30000 Few 4            : few4
 u32       30000 Few 16           : few
 u32       30000 Int late out     : few
 u32       30000 Few16 late       : few
-u32       30000 Asc rnd tail     : tail_first > lsd
+u32       30000 Asc rnd tail     : tail_first > dlsd
 u32       30000 Runs 8           : verge_simd_merge
-u32       30000 Runs 64          : verge_merge > lsd
-u32       30000 Clusters         : no_verge > lsd
-u32       30000 Timestamps       : no_verge > lsd
-u32       30000 Aligned 2^16     : no_verge > lsd
-u32       30000 Prefix 20b       : no_verge > lsd
-u32       30000 Bimodal          : no_verge > lsd > range
-u32       30000 Sparse 90%       : no_verge > lsd > heavy
-u32       30000 Heavy 4          : no_verge > lsd > heavy
-u32       30000 Composite        : no_verge > lsd
+u32       30000 Runs 64          : verge_merge > dlsd
+u32       30000 Clusters         : no_verge > dlsd
+u32       30000 Timestamps       : no_verge > lsd_trend
+u32       30000 Aligned 2^16     : no_verge > dlsd
+u32       30000 Prefix 20b       : no_verge > dlsd > plan2_big
+u32       30000 Bimodal          : no_verge > dlsd > plan2_big > range
+u32       30000 Sparse 90%       : dlsd > heavy
+u32       30000 Heavy 4          : no_verge > dlsd > heavy
+u32       30000 Composite        : no_verge > dlsd > lsd_composite_s
 u32       30000 Straddle         : range
-u32       30000 Binary           : range
-u32       30000 Exponential      : no_verge > lsd
+u32       30000 Binary           : few4
+u32       30000 Exponential      : no_verge > dlsd
 u32       30000 RootDup          : range
-u32       30000 TwoDup           : verge_merge > lsd
-u32       30000 EightDup         : no_verge > lsd
-u32       50000 Unif             : no_verge > lsd
-u32       50000 Unif 10^9        : no_verge > lsd
+u32       30000 TwoDup           : verge_merge > dlsd
+u32       30000 EightDup         : no_verge > dlsd
+u32       50000 Unif             : no_verge > dlsd
+u32       50000 Unif 10^9        : no_verge > dlsd
 u32       50000 Small1           : range
-u32       50000 Small2           : no_verge > lsd
-u32       50000 Small3           : no_verge > lsd
+u32       50000 Small2           : no_verge > dlsd
+u32       50000 Small3           : no_verge > dlsd
 u32       50000 Asc              : presorted
-u32       50000 Desc             : presorted
-u32       50000 Equal            : presorted
+u32       50000 Desc             : desc_scan
+u32       50000 Equal            : equal_xor
 u32       50000 Alt16            : range
-u32       50000 Zipf             : no_verge > lsd
+u32       50000 Zipf             : no_verge > dlsd
 u32       50000 FakeZipf         : few
 u32       50000 Almost Asc       : repaired
 u32       50000 Almost Desc      : repaired
@@ -159,47 +162,48 @@ u32       50000 Asc Saw          : range
 u32       50000 Desc Saw         : range
 u32       50000 Sqrt             : plateaus
 u32       50000 Pipe Organ       : tail_first > repaired
-u32       50000 Front            : tail_first
-u32       50000 Middle           : tail_first
+u32       50000 Front            : order_insert
+u32       50000 Middle           : order_insert
 u32       50000 Normale 8        : range
 u32       50000 Normale 10       : range
-u32       50000 Normale 13       : no_verge > lsd
-u32       50000 Normale 16       : no_verge > lsd
-u32       50000 Normale 20       : no_verge > lsd
-u32       50000 Normale 24       : no_verge > lsd
-u32       50000 Normale 30       : no_verge > lsd
+u32       50000 Normale 13       : no_verge > dlsd
+u32       50000 Normale 16       : no_verge > dlsd > plan2_big
+u32       50000 Normale 20       : no_verge > dlsd
+u32       50000 Normale 24       : no_verge > dlsd
+u32       50000 Normale 30       : no_verge > dlsd
 u32       50000 Int 0..100       : range
-u32       50000 Int 0..n         : no_verge > lsd
+u32       50000 Int 0..n         : no_verge > dlsd
+u32       50000 Few 4            : few4
 u32       50000 Few 16           : few
 u32       50000 Int late out     : few
 u32       50000 Few16 late       : few
-u32       50000 Asc rnd tail     : tail_first > no_verge > lsd
+u32       50000 Asc rnd tail     : tail_first > no_verge > dlsd
 u32       50000 Runs 8           : verge_simd_merge
-u32       50000 Runs 64          : verge_merge > lsd
-u32       50000 Clusters         : no_verge > lsd
-u32       50000 Timestamps       : no_verge > lsd
-u32       50000 Aligned 2^16     : no_verge > lsd
-u32       50000 Prefix 20b       : no_verge > lsd
-u32       50000 Bimodal          : no_verge > lsd > range
-u32       50000 Sparse 90%       : no_verge > lsd > heavy
-u32       50000 Heavy 4          : no_verge > lsd > heavy
-u32       50000 Composite        : no_verge > lsd
+u32       50000 Runs 64          : verge_merge > dlsd
+u32       50000 Clusters         : no_verge > dlsd
+u32       50000 Timestamps       : no_verge > lsd_trend
+u32       50000 Aligned 2^16     : no_verge > dlsd
+u32       50000 Prefix 20b       : no_verge > dlsd > plan2_big
+u32       50000 Bimodal          : no_verge > dlsd > plan2_big > range
+u32       50000 Sparse 90%       : dlsd > heavy
+u32       50000 Heavy 4          : no_verge > dlsd > heavy
+u32       50000 Composite        : no_verge > dlsd > lsd_composite_s
 u32       50000 Straddle         : range
-u32       50000 Binary           : range
-u32       50000 Exponential      : no_verge > lsd
+u32       50000 Binary           : few4
+u32       50000 Exponential      : no_verge > dlsd
 u32       50000 RootDup          : range
-u32       50000 TwoDup           : verge_merge > lsd
-u32       50000 EightDup         : no_verge > lsd
-u32      100000 Unif             : no_verge > lsd
-u32      100000 Unif 10^9        : no_verge > lsd
+u32       50000 TwoDup           : verge_merge > dlsd
+u32       50000 EightDup         : no_verge > dlsd
+u32      100000 Unif             : no_verge > dlsd
+u32      100000 Unif 10^9        : no_verge > dlsd
 u32      100000 Small1           : range
-u32      100000 Small2           : no_verge > lsd
-u32      100000 Small3           : no_verge > lsd
+u32      100000 Small2           : no_verge > dlsd
+u32      100000 Small3           : no_verge > dlsd
 u32      100000 Asc              : presorted
-u32      100000 Desc             : presorted
-u32      100000 Equal            : presorted
+u32      100000 Desc             : desc_scan
+u32      100000 Equal            : equal_xor
 u32      100000 Alt16            : range
-u32      100000 Zipf             : no_verge > lsd
+u32      100000 Zipf             : no_verge > dlsd
 u32      100000 FakeZipf         : few
 u32      100000 Almost Asc       : repaired
 u32      100000 Almost Desc      : repaired
@@ -207,47 +211,48 @@ u32      100000 Asc Saw          : range
 u32      100000 Desc Saw         : range
 u32      100000 Sqrt             : plateaus
 u32      100000 Pipe Organ       : tail_first > repaired
-u32      100000 Front            : tail_first
-u32      100000 Middle           : tail_first
+u32      100000 Front            : order_insert
+u32      100000 Middle           : order_insert
 u32      100000 Normale 8        : range
 u32      100000 Normale 10       : range
 u32      100000 Normale 13       : range
-u32      100000 Normale 16       : no_verge > lsd
-u32      100000 Normale 20       : no_verge > lsd
-u32      100000 Normale 24       : no_verge > lsd
-u32      100000 Normale 30       : no_verge > lsd
+u32      100000 Normale 16       : no_verge > dlsd > plan2_big
+u32      100000 Normale 20       : no_verge > dlsd
+u32      100000 Normale 24       : no_verge > dlsd
+u32      100000 Normale 30       : no_verge > dlsd
 u32      100000 Int 0..100       : range
-u32      100000 Int 0..n         : no_verge > lsd
+u32      100000 Int 0..n         : no_verge > dlsd
+u32      100000 Few 4            : few4
 u32      100000 Few 16           : few
 u32      100000 Int late out     : few
 u32      100000 Few16 late       : few
-u32      100000 Asc rnd tail     : tail_first > no_verge > lsd
+u32      100000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 u32      100000 Runs 8           : verge_simd_merge
-u32      100000 Runs 64          : verge_merge > lsd
-u32      100000 Clusters         : no_verge > lsd
-u32      100000 Timestamps       : no_verge > lsd
-u32      100000 Aligned 2^16     : no_verge > lsd
-u32      100000 Prefix 20b       : no_verge > lsd
-u32      100000 Bimodal          : no_verge > lsd > range
-u32      100000 Sparse 90%       : no_verge > lsd > heavy
-u32      100000 Heavy 4          : no_verge > lsd > heavy
-u32      100000 Composite        : no_verge > lsd
+u32      100000 Runs 64          : verge_merge > dlsd
+u32      100000 Clusters         : no_verge > dlsd
+u32      100000 Timestamps       : no_verge > lsd_trend
+u32      100000 Aligned 2^16     : no_verge > dlsd
+u32      100000 Prefix 20b       : no_verge > dlsd > plan2_big
+u32      100000 Bimodal          : no_verge > dlsd > plan2_big > range
+u32      100000 Sparse 90%       : no_verge > dlsd > heavy
+u32      100000 Heavy 4          : no_verge > dlsd > heavy
+u32      100000 Composite        : no_verge > dlsd > lsd_composite_s
 u32      100000 Straddle         : range
-u32      100000 Binary           : range
-u32      100000 Exponential      : no_verge > lsd
+u32      100000 Binary           : few4
+u32      100000 Exponential      : no_verge > dlsd
 u32      100000 RootDup          : range
-u32      100000 TwoDup           : verge_merge > lsd
-u32      100000 EightDup         : no_verge > lsd
-u32      200000 Unif             : no_verge > lsd
-u32      200000 Unif 10^9        : no_verge > lsd
+u32      100000 TwoDup           : verge_merge > dlsd
+u32      100000 EightDup         : no_verge > dlsd
+u32      200000 Unif             : no_verge > dlsd
+u32      200000 Unif 10^9        : no_verge > dlsd
 u32      200000 Small1           : range
 u32      200000 Small2           : range
-u32      200000 Small3           : no_verge > lsd
+u32      200000 Small3           : no_verge > dlsd
 u32      200000 Asc              : presorted
-u32      200000 Desc             : presorted
-u32      200000 Equal            : presorted
+u32      200000 Desc             : desc_scan
+u32      200000 Equal            : equal_xor
 u32      200000 Alt16            : range
-u32      200000 Zipf             : no_verge > lsd
+u32      200000 Zipf             : no_verge > dlsd
 u32      200000 FakeZipf         : few
 u32      200000 Almost Asc       : repaired
 u32      200000 Almost Desc      : repaired
@@ -255,37 +260,38 @@ u32      200000 Asc Saw          : range
 u32      200000 Desc Saw         : range
 u32      200000 Sqrt             : plateaus
 u32      200000 Pipe Organ       : tail_first > repaired
-u32      200000 Front            : tail_first
-u32      200000 Middle           : tail_first
+u32      200000 Front            : order_insert
+u32      200000 Middle           : order_insert
 u32      200000 Normale 8        : range
 u32      200000 Normale 10       : range
 u32      200000 Normale 13       : range
-u32      200000 Normale 16       : no_verge > lsd
-u32      200000 Normale 20       : no_verge > lsd
-u32      200000 Normale 24       : no_verge > lsd
-u32      200000 Normale 30       : no_verge > lsd
+u32      200000 Normale 16       : no_verge > dlsd > plan2_big
+u32      200000 Normale 20       : no_verge > dlsd
+u32      200000 Normale 24       : no_verge > dlsd
+u32      200000 Normale 30       : no_verge > dlsd
 u32      200000 Int 0..100       : range
-u32      200000 Int 0..n         : no_verge > lsd
+u32      200000 Int 0..n         : no_verge > dlsd
+u32      200000 Few 4            : few4
 u32      200000 Few 16           : few
 u32      200000 Int late out     : few
 u32      200000 Few16 late       : few
-u32      200000 Asc rnd tail     : tail_first > no_verge > lsd
+u32      200000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 u32      200000 Runs 8           : verge_simd_merge
-u32      200000 Runs 64          : verge_merge > lsd
-u32      200000 Clusters         : no_verge > lsd
-u32      200000 Timestamps       : no_verge > lsd
+u32      200000 Runs 64          : verge_merge > dlsd
+u32      200000 Clusters         : no_verge > dlsd
+u32      200000 Timestamps       : no_verge > lsd_trend
 u32      200000 Aligned 2^16     : range
-u32      200000 Prefix 20b       : no_verge > lsd
-u32      200000 Bimodal          : no_verge > lsd > range
-u32      200000 Sparse 90%       : no_verge > lsd > heavy
-u32      200000 Heavy 4          : no_verge > lsd > heavy
-u32      200000 Composite        : no_verge > lsd
+u32      200000 Prefix 20b       : no_verge > dlsd > plan2_big
+u32      200000 Bimodal          : no_verge > dlsd > plan2_big > range
+u32      200000 Sparse 90%       : no_verge > dlsd > heavy
+u32      200000 Heavy 4          : no_verge > dlsd > heavy
+u32      200000 Composite        : no_verge > dlsd > lsd_composite_s
 u32      200000 Straddle         : range
-u32      200000 Binary           : range
-u32      200000 Exponential      : no_verge > lsd
+u32      200000 Binary           : few4
+u32      200000 Exponential      : no_verge > dlsd
 u32      200000 RootDup          : range
-u32      200000 TwoDup           : verge_merge > lsd
-u32      200000 EightDup         : no_verge > lsd
+u32      200000 TwoDup           : verge_merge > dlsd
+u32      200000 EightDup         : no_verge > dlsd
 u32      600000 Unif             : no_verge > lsd
 u32      600000 Unif 10^9        : no_verge > lsd
 u32      600000 Small1           : range
@@ -293,7 +299,7 @@ u32      600000 Small2           : range
 u32      600000 Small3           : no_verge > lsd
 u32      600000 Asc              : presorted
 u32      600000 Desc             : presorted
-u32      600000 Equal            : presorted
+u32      600000 Equal            : equal_xor
 u32      600000 Alt16            : range
 u32      600000 Zipf             : no_verge > lsd
 u32      600000 FakeZipf         : few
@@ -303,37 +309,38 @@ u32      600000 Asc Saw          : range
 u32      600000 Desc Saw         : range
 u32      600000 Sqrt             : plateaus
 u32      600000 Pipe Organ       : tail_first > repaired
-u32      600000 Front            : tail_first
-u32      600000 Middle           : tail_first
+u32      600000 Front            : order_insert
+u32      600000 Middle           : order_insert
 u32      600000 Normale 8        : range
 u32      600000 Normale 10       : range
 u32      600000 Normale 13       : range
-u32      600000 Normale 16       : no_verge > lsd
+u32      600000 Normale 16       : no_verge > big_dlsd
 u32      600000 Normale 20       : no_verge > lsd
 u32      600000 Normale 24       : no_verge > lsd
 u32      600000 Normale 30       : no_verge > lsd
 u32      600000 Int 0..100       : range
-u32      600000 Int 0..n         : no_verge > lsd
+u32      600000 Int 0..n         : no_verge > big_dlsd
+u32      600000 Few 4            : few4
 u32      600000 Few 16           : few
 u32      600000 Int late out     : few
 u32      600000 Few16 late       : few
-u32      600000 Asc rnd tail     : tail_first > no_verge > lsd
+u32      600000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 u32      600000 Runs 8           : verge_simd_merge
 u32      600000 Runs 64          : verge_merge > lsd
 u32      600000 Clusters         : no_verge > lsd
 u32      600000 Timestamps       : no_verge > lsd
 u32      600000 Aligned 2^16     : range
-u32      600000 Prefix 20b       : no_verge > lsd
-u32      600000 Bimodal          : no_verge > lsd > range
-u32      600000 Sparse 90%       : no_verge > lsd > heavy
-u32      600000 Heavy 4          : no_verge > lsd > heavy
+u32      600000 Prefix 20b       : no_verge > big_dlsd
+u32      600000 Bimodal          : no_verge > plan2_big > big_dlsd > range
+u32      600000 Sparse 90%       : no_verge > dlsd > heavy
+u32      600000 Heavy 4          : no_verge > dlsd > heavy
 u32      600000 Composite        : no_verge > lsd
 u32      600000 Straddle         : range
-u32      600000 Binary           : range
+u32      600000 Binary           : few4
 u32      600000 Exponential      : no_verge > lsd
 u32      600000 RootDup          : range
-u32      600000 TwoDup           : verge_merge > lsd
-u32      600000 EightDup         : no_verge > lsd
+u32      600000 TwoDup           : verge_merge > big_dlsd
+u32      600000 EightDup         : no_verge > big_dlsd
 u32     1000000 Unif             : no_verge > lsd
 u32     1000000 Unif 10^9        : no_verge > lsd
 u32     1000000 Small1           : range
@@ -341,7 +348,7 @@ u32     1000000 Small2           : range
 u32     1000000 Small3           : no_verge > lsd
 u32     1000000 Asc              : presorted
 u32     1000000 Desc             : presorted
-u32     1000000 Equal            : presorted
+u32     1000000 Equal            : equal_xor
 u32     1000000 Alt16            : range
 u32     1000000 Zipf             : no_verge > lsd
 u32     1000000 FakeZipf         : few
@@ -351,37 +358,38 @@ u32     1000000 Asc Saw          : range
 u32     1000000 Desc Saw         : range
 u32     1000000 Sqrt             : plateaus
 u32     1000000 Pipe Organ       : tail_first > repaired
-u32     1000000 Front            : tail_first
-u32     1000000 Middle           : tail_first
+u32     1000000 Front            : order_insert
+u32     1000000 Middle           : order_insert
 u32     1000000 Normale 8        : range
 u32     1000000 Normale 10       : range
 u32     1000000 Normale 13       : range
-u32     1000000 Normale 16       : no_verge > lsd
+u32     1000000 Normale 16       : no_verge > big_dlsd
 u32     1000000 Normale 20       : no_verge > lsd
 u32     1000000 Normale 24       : no_verge > lsd
 u32     1000000 Normale 30       : no_verge > lsd
 u32     1000000 Int 0..100       : range
-u32     1000000 Int 0..n         : no_verge > lsd
+u32     1000000 Int 0..n         : no_verge > big_dlsd
+u32     1000000 Few 4            : few4
 u32     1000000 Few 16           : few
 u32     1000000 Int late out     : few
 u32     1000000 Few16 late       : few
-u32     1000000 Asc rnd tail     : tail_first > no_verge > lsd
+u32     1000000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 u32     1000000 Runs 8           : verge_simd_merge
 u32     1000000 Runs 64          : verge_merge > lsd
 u32     1000000 Clusters         : no_verge > lsd
 u32     1000000 Timestamps       : no_verge > lsd
 u32     1000000 Aligned 2^16     : range
-u32     1000000 Prefix 20b       : no_verge > lsd
-u32     1000000 Bimodal          : no_verge > lsd > range
-u32     1000000 Sparse 90%       : no_verge > lsd > heavy
+u32     1000000 Prefix 20b       : no_verge > big_dlsd
+u32     1000000 Bimodal          : no_verge > plan2_big > big_dlsd > range
+u32     1000000 Sparse 90%       : no_verge > dlsd > heavy
 u32     1000000 Heavy 4          : no_verge > lsd > heavy
 u32     1000000 Composite        : no_verge > lsd
 u32     1000000 Straddle         : range
-u32     1000000 Binary           : range
+u32     1000000 Binary           : few4
 u32     1000000 Exponential      : no_verge > lsd
 u32     1000000 RootDup          : range
-u32     1000000 TwoDup           : verge_merge > lsd
-u32     1000000 EightDup         : no_verge > lsd
+u32     1000000 TwoDup           : verge_merge > big_dlsd
+u32     1000000 EightDup         : no_verge > big_dlsd
 u32     3000000 Unif             : no_verge > lsd
 u32     3000000 Unif 10^9        : no_verge > lsd
 u32     3000000 Small1           : range
@@ -389,7 +397,7 @@ u32     3000000 Small2           : range
 u32     3000000 Small3           : no_verge > lsd
 u32     3000000 Asc              : presorted
 u32     3000000 Desc             : presorted
-u32     3000000 Equal            : presorted
+u32     3000000 Equal            : equal_xor
 u32     3000000 Alt16            : range
 u32     3000000 Zipf             : no_verge > lsd
 u32     3000000 FakeZipf         : few
@@ -399,8 +407,8 @@ u32     3000000 Asc Saw          : range
 u32     3000000 Desc Saw         : range
 u32     3000000 Sqrt             : plateaus
 u32     3000000 Pipe Organ       : tail_first > repaired
-u32     3000000 Front            : tail_first
-u32     3000000 Middle           : tail_first
+u32     3000000 Front            : order_insert
+u32     3000000 Middle           : order_insert
 u32     3000000 Normale 8        : range
 u32     3000000 Normale 10       : range
 u32     3000000 Normale 13       : range
@@ -410,6 +418,7 @@ u32     3000000 Normale 24       : no_verge > lsd
 u32     3000000 Normale 30       : no_verge > lsd
 u32     3000000 Int 0..100       : range
 u32     3000000 Int 0..n         : no_verge > lsd
+u32     3000000 Few 4            : few4
 u32     3000000 Few 16           : few
 u32     3000000 Int late out     : few
 u32     3000000 Few16 late       : few
@@ -419,13 +428,13 @@ u32     3000000 Runs 64          : verge_merge > lsd
 u32     3000000 Clusters         : no_verge > lsd
 u32     3000000 Timestamps       : no_verge > lsd
 u32     3000000 Aligned 2^16     : range
-u32     3000000 Prefix 20b       : no_verge > lsd
-u32     3000000 Bimodal          : no_verge > lsd > range
+u32     3000000 Prefix 20b       : no_verge > big_dlsd
+u32     3000000 Bimodal          : no_verge > big_dlsd > range
 u32     3000000 Sparse 90%       : no_verge > lsd > heavy
 u32     3000000 Heavy 4          : no_verge > lsd > heavy
 u32     3000000 Composite        : no_verge > lsd
 u32     3000000 Straddle         : range
-u32     3000000 Binary           : range
+u32     3000000 Binary           : few4
 u32     3000000 Exponential      : no_verge > lsd
 u32     3000000 RootDup          : range
 u32     3000000 TwoDup           : verge_merge > lsd
@@ -437,7 +446,7 @@ u32    10000000 Small2           : range
 u32    10000000 Small3           : no_verge > lsd
 u32    10000000 Asc              : presorted
 u32    10000000 Desc             : presorted
-u32    10000000 Equal            : presorted
+u32    10000000 Equal            : equal_xor
 u32    10000000 Alt16            : range
 u32    10000000 Zipf             : no_verge > lsd
 u32    10000000 FakeZipf         : few
@@ -447,8 +456,8 @@ u32    10000000 Asc Saw          : range
 u32    10000000 Desc Saw         : range
 u32    10000000 Sqrt             : plateaus
 u32    10000000 Pipe Organ       : tail_first > repaired
-u32    10000000 Front            : tail_first
-u32    10000000 Middle           : tail_first
+u32    10000000 Front            : order_insert
+u32    10000000 Middle           : order_insert
 u32    10000000 Normale 8        : range
 u32    10000000 Normale 10       : range
 u32    10000000 Normale 13       : range
@@ -458,6 +467,7 @@ u32    10000000 Normale 24       : no_verge > lsd
 u32    10000000 Normale 30       : no_verge > lsd
 u32    10000000 Int 0..100       : range
 u32    10000000 Int 0..n         : no_verge > lsd
+u32    10000000 Few 4            : few4
 u32    10000000 Few 16           : few
 u32    10000000 Int late out     : few
 u32    10000000 Few16 late       : few
@@ -468,12 +478,12 @@ u32    10000000 Clusters         : no_verge > lsd
 u32    10000000 Timestamps       : no_verge > lsd
 u32    10000000 Aligned 2^16     : range
 u32    10000000 Prefix 20b       : range
-u32    10000000 Bimodal          : no_verge > lsd > range
+u32    10000000 Bimodal          : no_verge > big_dlsd > range
 u32    10000000 Sparse 90%       : no_verge > lsd > heavy
 u32    10000000 Heavy 4          : no_verge > lsd > heavy
 u32    10000000 Composite        : no_verge > lsd
 u32    10000000 Straddle         : range
-u32    10000000 Binary           : range
+u32    10000000 Binary           : few4
 u32    10000000 Exponential      : no_verge > lsd
 u32    10000000 RootDup          : range
 u32    10000000 TwoDup           : verge_merge > lsd
@@ -485,7 +495,7 @@ u32    30000000 Small2           : range
 u32    30000000 Small3           : no_verge > lsd
 u32    30000000 Asc              : presorted
 u32    30000000 Desc             : presorted
-u32    30000000 Equal            : presorted
+u32    30000000 Equal            : equal_xor
 u32    30000000 Alt16            : range
 u32    30000000 Zipf             : no_verge > lsd
 u32    30000000 FakeZipf         : few
@@ -495,8 +505,8 @@ u32    30000000 Asc Saw          : range
 u32    30000000 Desc Saw         : range
 u32    30000000 Sqrt             : plateaus
 u32    30000000 Pipe Organ       : tail_first > repaired
-u32    30000000 Front            : tail_first
-u32    30000000 Middle           : tail_first
+u32    30000000 Front            : order_insert
+u32    30000000 Middle           : order_insert
 u32    30000000 Normale 8        : range
 u32    30000000 Normale 10       : range
 u32    30000000 Normale 13       : range
@@ -506,6 +516,7 @@ u32    30000000 Normale 24       : no_verge > lsd
 u32    30000000 Normale 30       : no_verge > lsd
 u32    30000000 Int 0..100       : range
 u32    30000000 Int 0..n         : no_verge > lsd
+u32    30000000 Few 4            : few4
 u32    30000000 Few 16           : few
 u32    30000000 Int late out     : few
 u32    30000000 Few16 late       : few
@@ -521,7 +532,7 @@ u32    30000000 Sparse 90%       : no_verge > lsd > heavy
 u32    30000000 Heavy 4          : no_verge > lsd > heavy
 u32    30000000 Composite        : no_verge > lsd
 u32    30000000 Straddle         : range
-u32    30000000 Binary           : range
+u32    30000000 Binary           : few4
 u32    30000000 Exponential      : no_verge > lsd
 u32    30000000 RootDup          : range
 u32    30000000 TwoDup           : verge_merge > lsd
@@ -533,7 +544,7 @@ u32   100000000 Small2           : range
 u32   100000000 Small3           : no_verge > lsd
 u32   100000000 Asc              : presorted
 u32   100000000 Desc             : presorted
-u32   100000000 Equal            : presorted
+u32   100000000 Equal            : equal_xor
 u32   100000000 Alt16            : range
 u32   100000000 Zipf             : no_verge > lsd
 u32   100000000 FakeZipf         : few
@@ -543,8 +554,8 @@ u32   100000000 Asc Saw          : verge_whole > roller
 u32   100000000 Desc Saw         : verge_whole > roller
 u32   100000000 Sqrt             : plateaus
 u32   100000000 Pipe Organ       : tail_first > repaired
-u32   100000000 Front            : tail_first
-u32   100000000 Middle           : tail_first
+u32   100000000 Front            : order_insert
+u32   100000000 Middle           : order_insert
 u32   100000000 Normale 8        : range
 u32   100000000 Normale 10       : range
 u32   100000000 Normale 13       : range
@@ -554,6 +565,7 @@ u32   100000000 Normale 24       : no_verge > lsd
 u32   100000000 Normale 30       : no_verge > lsd
 u32   100000000 Int 0..100       : range
 u32   100000000 Int 0..n         : no_verge > lsd
+u32   100000000 Few 4            : few4
 u32   100000000 Few 16           : few
 u32   100000000 Int late out     : few
 u32   100000000 Few16 late       : few
@@ -569,61 +581,70 @@ u32   100000000 Sparse 90%       : no_verge > lsd > heavy
 u32   100000000 Heavy 4          : no_verge > lsd > heavy
 u32   100000000 Composite        : no_verge > lsd
 u32   100000000 Straddle         : range
-u32   100000000 Binary           : range
+u32   100000000 Binary           : few4
 u32   100000000 Exponential      : no_verge > lsd
 u32   100000000 RootDup          : range
 u32   100000000 TwoDup           : verge_merge > lsd
 u32   100000000 EightDup         : verge_merge > lsd
-i32        1000 Unif             : no_verge > lsd
-i32        1000 +-10^9           : no_verge > lsd
-i32        1000 Small            : no_verge > lsd
+i32        1000 Unif             : dlsd
+i32        1000 +-10^9           : dlsd
+i32        1000 Small1           : light_range
+i32        1000 Small2           : dlsd
+i32        1000 Small3           : dlsd
 i32        1000 Asc              : presorted
-i32        1000 Desc             : presorted
-i32        1000 Equal            : presorted
-i32        1000 Alt16            : range
-i32        1000 Zipf             : no_verge > lsd
-i32        1000 FakeZipf         : few
-i32        1000 Almost Asc       : verge_merge > lsd
-i32        1000 Almost Desc      : verge_merge > lsd
-i32        1000 Asc Saw          : range
-i32        1000 Desc Saw         : range
-i32        1000 Sqrt             : verge_merge > lsd
+i32        1000 Desc             : desc_scan
+i32        1000 Equal            : equal_xor
+i32        1000 Alt16            : light_range
+i32        1000 Zipf             : dlsd
+i32        1000 FakeZipf         : light_few
+i32        1000 Almost Asc       : dlsd
+i32        1000 Almost Desc      : dlsd
+i32        1000 Asc Saw          : light_range
+i32        1000 Desc Saw         : light_range
+i32        1000 Sqrt             : dlsd
 i32        1000 Pipe Organ       : tail_first
-i32        1000 Front            : tail_first
-i32        1000 Middle           : tail_first
-i32        1000 Normale 10       : no_verge > lsd
-i32        1000 Normale 20       : no_verge > lsd
-i32        1000 Normale 30       : no_verge > lsd
-i32        1000 Int 0..100       : range
-i32        1000 Int 0..n         : no_verge > lsd
-i32        1000 Few 16           : few
-i32        1000 Int late out     : no_verge > lsd
-i32        1000 Few16 late       : few
-i32        1000 Asc rnd tail     : tail_first > lsd
-i32        1000 Runs 8           : verge_simd_merge
-i32        1000 Runs 64          : verge_merge > lsd
-i32        1000 Clusters         : no_verge > lsd
-i32        1000 Timestamps       : no_verge > lsd
-i32        1000 Aligned 2^16     : no_verge > lsd
-i32        1000 Prefix 20b       : no_verge > lsd
-i32        1000 Bimodal          : no_verge > lsd
-i32        1000 Sparse 90%       : dominant
-i32        1000 Heavy 4          : no_verge > lsd
-i32        1000 Composite        : no_verge > lsd
-i32        1000 Straddle         : no_verge > lsd
-i32        1000 Binary           : range
-i32        1000 Exponential      : no_verge > lsd
-i32        1000 RootDup          : range
-i32        1000 TwoDup           : verge_merge > lsd
-i32        1000 EightDup         : no_verge > lsd
-i32       10000 Unif             : no_verge > lsd
-i32       10000 +-10^9           : no_verge > lsd
-i32       10000 Small            : no_verge > lsd
+i32        1000 Front            : order_insert
+i32        1000 Middle           : order_insert
+i32        1000 Normale 8        : dlsd
+i32        1000 Normale 10       : dlsd
+i32        1000 Normale 13       : dlsd
+i32        1000 Normale 16       : dlsd
+i32        1000 Normale 20       : dlsd
+i32        1000 Normale 24       : dlsd
+i32        1000 Normale 30       : dlsd
+i32        1000 Int 0..100       : light_range
+i32        1000 Int 0..n         : dlsd
+i32        1000 Few 4            : light_few4
+i32        1000 Few 16           : light_few
+i32        1000 Int late out     : dlsd
+i32        1000 Few16 late       : light_few
+i32        1000 Asc rnd tail     : tail_first > dlsd
+i32        1000 Runs 8           : dlsd
+i32        1000 Runs 64          : dlsd
+i32        1000 Clusters         : dlsd
+i32        1000 Timestamps       : dlsd
+i32        1000 Aligned 2^16     : dlsd
+i32        1000 Prefix 20b       : dlsd
+i32        1000 Bimodal          : dlsd
+i32        1000 Sparse 90%       : light_dominant
+i32        1000 Heavy 4          : dlsd
+i32        1000 Composite        : dlsd
+i32        1000 Straddle         : dlsd
+i32        1000 Binary           : light_few4
+i32        1000 Exponential      : dlsd
+i32        1000 RootDup          : light_range
+i32        1000 TwoDup           : dlsd
+i32        1000 EightDup         : dlsd > pack
+i32       10000 Unif             : no_verge > dlsd
+i32       10000 +-10^9           : no_verge > dlsd
+i32       10000 Small1           : range
+i32       10000 Small2           : no_verge > dlsd > plan2_big
+i32       10000 Small3           : no_verge > dlsd
 i32       10000 Asc              : presorted
-i32       10000 Desc             : presorted
-i32       10000 Equal            : presorted
+i32       10000 Desc             : desc_scan
+i32       10000 Equal            : equal_xor
 i32       10000 Alt16            : range
-i32       10000 Zipf             : no_verge > lsd
+i32       10000 Zipf             : no_verge > dlsd
 i32       10000 FakeZipf         : few
 i32       10000 Almost Asc       : repaired
 i32       10000 Almost Desc      : repaired
@@ -631,41 +652,48 @@ i32       10000 Asc Saw          : range
 i32       10000 Desc Saw         : range
 i32       10000 Sqrt             : plateaus
 i32       10000 Pipe Organ       : tail_first > repaired
-i32       10000 Front            : tail_first
-i32       10000 Middle           : tail_first
-i32       10000 Normale 10       : no_verge > lsd
-i32       10000 Normale 20       : no_verge > lsd
-i32       10000 Normale 30       : no_verge > lsd
+i32       10000 Front            : order_insert
+i32       10000 Middle           : order_insert
+i32       10000 Normale 8        : range
+i32       10000 Normale 10       : no_verge > dlsd
+i32       10000 Normale 13       : no_verge > dlsd
+i32       10000 Normale 16       : no_verge > dlsd > plan2_big
+i32       10000 Normale 20       : no_verge > dlsd
+i32       10000 Normale 24       : no_verge > dlsd
+i32       10000 Normale 30       : no_verge > dlsd
 i32       10000 Int 0..100       : range
-i32       10000 Int 0..n         : no_verge > lsd
+i32       10000 Int 0..n         : no_verge > dlsd
+i32       10000 Few 4            : few4
 i32       10000 Few 16           : few
 i32       10000 Int late out     : few
 i32       10000 Few16 late       : few
-i32       10000 Asc rnd tail     : tail_first > lsd
+i32       10000 Asc rnd tail     : tail_first > dlsd
 i32       10000 Runs 8           : verge_simd_merge
-i32       10000 Runs 64          : verge_merge > lsd
-i32       10000 Clusters         : no_verge > lsd
-i32       10000 Timestamps       : no_verge > lsd
-i32       10000 Aligned 2^16     : no_verge > lsd
-i32       10000 Prefix 20b       : no_verge > lsd
-i32       10000 Bimodal          : no_verge > lsd
-i32       10000 Sparse 90%       : no_verge > lsd > heavy
-i32       10000 Heavy 4          : no_verge > lsd > heavy
-i32       10000 Composite        : no_verge > lsd
+i32       10000 Runs 64          : verge_merge > dlsd
+i32       10000 Clusters         : no_verge > dlsd
+i32       10000 Timestamps       : no_verge > lsd_trend
+i32       10000 Aligned 2^16     : no_verge > dlsd
+i32       10000 Prefix 20b       : no_verge > dlsd > plan2_big
+i32       10000 Bimodal          : no_verge > dlsd > gap_split
+i32       10000 Sparse 90%       : dlsd > heavy
+i32       10000 Heavy 4          : dlsd > heavy
+i32       10000 Composite        : no_verge > dlsd
 i32       10000 Straddle         : range
-i32       10000 Binary           : range
-i32       10000 Exponential      : no_verge > lsd
+i32       10000 Binary           : few4
+i32       10000 Exponential      : no_verge > dlsd
 i32       10000 RootDup          : range
-i32       10000 TwoDup           : verge_merge > lsd
-i32       10000 EightDup         : no_verge > lsd
-i32       30000 Unif             : no_verge > lsd
-i32       30000 +-10^9           : no_verge > lsd
-i32       30000 Small            : no_verge > lsd
+i32       10000 TwoDup           : verge_merge > dlsd
+i32       10000 EightDup         : no_verge > dlsd > pack
+i32       30000 Unif             : no_verge > dlsd
+i32       30000 +-10^9           : no_verge > dlsd
+i32       30000 Small1           : range
+i32       30000 Small2           : no_verge > dlsd > plan2_big
+i32       30000 Small3           : no_verge > dlsd
 i32       30000 Asc              : presorted
-i32       30000 Desc             : presorted
-i32       30000 Equal            : presorted
+i32       30000 Desc             : desc_scan
+i32       30000 Equal            : equal_xor
 i32       30000 Alt16            : range
-i32       30000 Zipf             : no_verge > lsd
+i32       30000 Zipf             : no_verge > dlsd
 i32       30000 FakeZipf         : few
 i32       30000 Almost Asc       : repaired
 i32       30000 Almost Desc      : repaired
@@ -673,41 +701,48 @@ i32       30000 Asc Saw          : range
 i32       30000 Desc Saw         : range
 i32       30000 Sqrt             : plateaus
 i32       30000 Pipe Organ       : tail_first > repaired
-i32       30000 Front            : tail_first
-i32       30000 Middle           : tail_first
+i32       30000 Front            : order_insert
+i32       30000 Middle           : order_insert
+i32       30000 Normale 8        : range
 i32       30000 Normale 10       : range
-i32       30000 Normale 20       : no_verge > lsd
-i32       30000 Normale 30       : no_verge > lsd
+i32       30000 Normale 13       : no_verge > dlsd
+i32       30000 Normale 16       : no_verge > dlsd > plan2_big
+i32       30000 Normale 20       : no_verge > dlsd
+i32       30000 Normale 24       : no_verge > dlsd
+i32       30000 Normale 30       : no_verge > dlsd
 i32       30000 Int 0..100       : range
-i32       30000 Int 0..n         : no_verge > lsd
+i32       30000 Int 0..n         : no_verge > dlsd
+i32       30000 Few 4            : few4
 i32       30000 Few 16           : few
 i32       30000 Int late out     : few
 i32       30000 Few16 late       : few
-i32       30000 Asc rnd tail     : tail_first > lsd
+i32       30000 Asc rnd tail     : tail_first > dlsd
 i32       30000 Runs 8           : verge_simd_merge
-i32       30000 Runs 64          : verge_merge > lsd
-i32       30000 Clusters         : no_verge > lsd
-i32       30000 Timestamps       : no_verge > lsd
-i32       30000 Aligned 2^16     : no_verge > lsd
-i32       30000 Prefix 20b       : no_verge > lsd
-i32       30000 Bimodal          : no_verge > lsd
-i32       30000 Sparse 90%       : no_verge > lsd > heavy
-i32       30000 Heavy 4          : no_verge > lsd > heavy
-i32       30000 Composite        : no_verge > lsd
+i32       30000 Runs 64          : verge_merge > dlsd
+i32       30000 Clusters         : no_verge > dlsd
+i32       30000 Timestamps       : no_verge > lsd_trend
+i32       30000 Aligned 2^16     : no_verge > dlsd
+i32       30000 Prefix 20b       : no_verge > dlsd > plan2_big
+i32       30000 Bimodal          : no_verge > dlsd > gap_split > plan2_big
+i32       30000 Sparse 90%       : dlsd > heavy
+i32       30000 Heavy 4          : no_verge > dlsd > heavy
+i32       30000 Composite        : no_verge > dlsd > lsd_composite_s
 i32       30000 Straddle         : range
-i32       30000 Binary           : range
-i32       30000 Exponential      : no_verge > lsd
+i32       30000 Binary           : few4
+i32       30000 Exponential      : no_verge > dlsd
 i32       30000 RootDup          : range
-i32       30000 TwoDup           : verge_merge > lsd
-i32       30000 EightDup         : no_verge > lsd
-i32       50000 Unif             : no_verge > lsd
-i32       50000 +-10^9           : no_verge > lsd
-i32       50000 Small            : no_verge > lsd
+i32       30000 TwoDup           : verge_merge > dlsd
+i32       30000 EightDup         : no_verge > dlsd
+i32       50000 Unif             : no_verge > dlsd
+i32       50000 +-10^9           : no_verge > dlsd
+i32       50000 Small1           : range
+i32       50000 Small2           : no_verge > dlsd > plan2_big
+i32       50000 Small3           : no_verge > dlsd
 i32       50000 Asc              : presorted
-i32       50000 Desc             : presorted
-i32       50000 Equal            : presorted
+i32       50000 Desc             : desc_scan
+i32       50000 Equal            : equal_xor
 i32       50000 Alt16            : range
-i32       50000 Zipf             : no_verge > lsd
+i32       50000 Zipf             : no_verge > dlsd
 i32       50000 FakeZipf         : few
 i32       50000 Almost Asc       : repaired
 i32       50000 Almost Desc      : repaired
@@ -715,41 +750,48 @@ i32       50000 Asc Saw          : range
 i32       50000 Desc Saw         : range
 i32       50000 Sqrt             : plateaus
 i32       50000 Pipe Organ       : tail_first > repaired
-i32       50000 Front            : tail_first
-i32       50000 Middle           : tail_first
+i32       50000 Front            : order_insert
+i32       50000 Middle           : order_insert
+i32       50000 Normale 8        : range
 i32       50000 Normale 10       : range
-i32       50000 Normale 20       : no_verge > lsd
-i32       50000 Normale 30       : no_verge > lsd
+i32       50000 Normale 13       : no_verge > dlsd > plan2_big
+i32       50000 Normale 16       : no_verge > dlsd > plan2_big
+i32       50000 Normale 20       : no_verge > dlsd
+i32       50000 Normale 24       : no_verge > dlsd
+i32       50000 Normale 30       : no_verge > dlsd
 i32       50000 Int 0..100       : range
-i32       50000 Int 0..n         : no_verge > lsd
+i32       50000 Int 0..n         : no_verge > dlsd
+i32       50000 Few 4            : few4
 i32       50000 Few 16           : few
 i32       50000 Int late out     : few
 i32       50000 Few16 late       : few
-i32       50000 Asc rnd tail     : tail_first > no_verge > lsd
+i32       50000 Asc rnd tail     : tail_first > no_verge > dlsd
 i32       50000 Runs 8           : verge_simd_merge
-i32       50000 Runs 64          : verge_merge > lsd
-i32       50000 Clusters         : no_verge > lsd
-i32       50000 Timestamps       : no_verge > lsd
-i32       50000 Aligned 2^16     : no_verge > lsd
-i32       50000 Prefix 20b       : no_verge > lsd
-i32       50000 Bimodal          : no_verge > lsd
-i32       50000 Sparse 90%       : no_verge > lsd > heavy
-i32       50000 Heavy 4          : no_verge > lsd > heavy
-i32       50000 Composite        : no_verge > lsd
+i32       50000 Runs 64          : verge_merge > dlsd
+i32       50000 Clusters         : no_verge > dlsd
+i32       50000 Timestamps       : no_verge > lsd_trend
+i32       50000 Aligned 2^16     : no_verge > dlsd
+i32       50000 Prefix 20b       : no_verge > dlsd > plan2_big
+i32       50000 Bimodal          : no_verge > dlsd > gap_split > plan2_big
+i32       50000 Sparse 90%       : dlsd > heavy
+i32       50000 Heavy 4          : no_verge > dlsd > heavy
+i32       50000 Composite        : no_verge > dlsd > lsd_composite_s
 i32       50000 Straddle         : range
-i32       50000 Binary           : range
-i32       50000 Exponential      : no_verge > lsd
+i32       50000 Binary           : few4
+i32       50000 Exponential      : no_verge > dlsd
 i32       50000 RootDup          : range
-i32       50000 TwoDup           : verge_merge > lsd
-i32       50000 EightDup         : no_verge > lsd
-i32      100000 Unif             : no_verge > lsd
-i32      100000 +-10^9           : no_verge > lsd
-i32      100000 Small            : no_verge > lsd
+i32       50000 TwoDup           : verge_merge > dlsd
+i32       50000 EightDup         : no_verge > dlsd
+i32      100000 Unif             : no_verge > dlsd
+i32      100000 +-10^9           : no_verge > dlsd
+i32      100000 Small1           : range
+i32      100000 Small2           : no_verge > dlsd
+i32      100000 Small3           : no_verge > dlsd
 i32      100000 Asc              : presorted
-i32      100000 Desc             : presorted
-i32      100000 Equal            : presorted
+i32      100000 Desc             : desc_scan
+i32      100000 Equal            : equal_xor
 i32      100000 Alt16            : range
-i32      100000 Zipf             : no_verge > lsd
+i32      100000 Zipf             : no_verge > dlsd
 i32      100000 FakeZipf         : few
 i32      100000 Almost Asc       : repaired
 i32      100000 Almost Desc      : repaired
@@ -757,41 +799,48 @@ i32      100000 Asc Saw          : range
 i32      100000 Desc Saw         : range
 i32      100000 Sqrt             : plateaus
 i32      100000 Pipe Organ       : tail_first > repaired
-i32      100000 Front            : tail_first
-i32      100000 Middle           : tail_first
+i32      100000 Front            : order_insert
+i32      100000 Middle           : order_insert
+i32      100000 Normale 8        : range
 i32      100000 Normale 10       : range
-i32      100000 Normale 20       : no_verge > lsd
-i32      100000 Normale 30       : no_verge > lsd
+i32      100000 Normale 13       : no_verge > dlsd
+i32      100000 Normale 16       : no_verge > dlsd > plan2_big
+i32      100000 Normale 20       : no_verge > dlsd
+i32      100000 Normale 24       : no_verge > dlsd
+i32      100000 Normale 30       : no_verge > dlsd
 i32      100000 Int 0..100       : range
-i32      100000 Int 0..n         : no_verge > lsd
+i32      100000 Int 0..n         : no_verge > dlsd
+i32      100000 Few 4            : few4
 i32      100000 Few 16           : few
 i32      100000 Int late out     : few
 i32      100000 Few16 late       : few
-i32      100000 Asc rnd tail     : tail_first > no_verge > lsd
+i32      100000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 i32      100000 Runs 8           : verge_simd_merge
-i32      100000 Runs 64          : verge_merge > lsd
-i32      100000 Clusters         : no_verge > lsd
-i32      100000 Timestamps       : no_verge > lsd
-i32      100000 Aligned 2^16     : no_verge > lsd
-i32      100000 Prefix 20b       : no_verge > lsd
-i32      100000 Bimodal          : no_verge > lsd
-i32      100000 Sparse 90%       : no_verge > lsd > heavy
-i32      100000 Heavy 4          : no_verge > lsd > heavy
-i32      100000 Composite        : no_verge > lsd
+i32      100000 Runs 64          : verge_merge > dlsd
+i32      100000 Clusters         : no_verge > dlsd
+i32      100000 Timestamps       : no_verge > lsd_trend
+i32      100000 Aligned 2^16     : no_verge > dlsd
+i32      100000 Prefix 20b       : no_verge > dlsd > plan2_big
+i32      100000 Bimodal          : no_verge > dlsd > gap_split > plan2_big
+i32      100000 Sparse 90%       : no_verge > dlsd > heavy
+i32      100000 Heavy 4          : no_verge > dlsd > heavy
+i32      100000 Composite        : no_verge > dlsd > lsd_composite_s
 i32      100000 Straddle         : range
-i32      100000 Binary           : range
-i32      100000 Exponential      : no_verge > lsd
+i32      100000 Binary           : few4
+i32      100000 Exponential      : no_verge > dlsd
 i32      100000 RootDup          : range
-i32      100000 TwoDup           : verge_merge > lsd
-i32      100000 EightDup         : no_verge > lsd
-i32      200000 Unif             : no_verge > lsd
-i32      200000 +-10^9           : no_verge > lsd
-i32      200000 Small            : no_verge > lsd
+i32      100000 TwoDup           : verge_merge > dlsd
+i32      100000 EightDup         : no_verge > dlsd
+i32      200000 Unif             : no_verge > dlsd
+i32      200000 +-10^9           : no_verge > dlsd
+i32      200000 Small1           : range
+i32      200000 Small2           : no_verge > dlsd
+i32      200000 Small3           : no_verge > dlsd
 i32      200000 Asc              : presorted
-i32      200000 Desc             : presorted
-i32      200000 Equal            : presorted
+i32      200000 Desc             : desc_scan
+i32      200000 Equal            : equal_xor
 i32      200000 Alt16            : range
-i32      200000 Zipf             : no_verge > lsd
+i32      200000 Zipf             : no_verge > dlsd
 i32      200000 FakeZipf         : few
 i32      200000 Almost Asc       : repaired
 i32      200000 Almost Desc      : repaired
@@ -799,39 +848,46 @@ i32      200000 Asc Saw          : range
 i32      200000 Desc Saw         : range
 i32      200000 Sqrt             : plateaus
 i32      200000 Pipe Organ       : tail_first > repaired
-i32      200000 Front            : tail_first
-i32      200000 Middle           : tail_first
+i32      200000 Front            : order_insert
+i32      200000 Middle           : order_insert
+i32      200000 Normale 8        : range
 i32      200000 Normale 10       : range
-i32      200000 Normale 20       : no_verge > lsd
-i32      200000 Normale 30       : no_verge > lsd
+i32      200000 Normale 13       : network > simd32_direct > dense
+i32      200000 Normale 16       : no_verge > dlsd > plan2_big
+i32      200000 Normale 20       : no_verge > dlsd
+i32      200000 Normale 24       : no_verge > dlsd
+i32      200000 Normale 30       : no_verge > dlsd
 i32      200000 Int 0..100       : range
-i32      200000 Int 0..n         : no_verge > lsd
+i32      200000 Int 0..n         : no_verge > dlsd
+i32      200000 Few 4            : few4
 i32      200000 Few 16           : few
 i32      200000 Int late out     : few
 i32      200000 Few16 late       : few
-i32      200000 Asc rnd tail     : tail_first > no_verge > lsd
+i32      200000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 i32      200000 Runs 8           : verge_simd_merge
-i32      200000 Runs 64          : verge_merge > lsd
-i32      200000 Clusters         : no_verge > lsd
-i32      200000 Timestamps       : no_verge > lsd
+i32      200000 Runs 64          : verge_merge > dlsd
+i32      200000 Clusters         : no_verge > dlsd
+i32      200000 Timestamps       : no_verge > lsd_trend
 i32      200000 Aligned 2^16     : range
-i32      200000 Prefix 20b       : no_verge > lsd
-i32      200000 Bimodal          : no_verge > lsd
-i32      200000 Sparse 90%       : no_verge > lsd > heavy
-i32      200000 Heavy 4          : no_verge > lsd > heavy
-i32      200000 Composite        : no_verge > lsd
+i32      200000 Prefix 20b       : no_verge > dlsd > plan2_big
+i32      200000 Bimodal          : no_verge > dlsd > gap_split > plan2_big
+i32      200000 Sparse 90%       : no_verge > dlsd > heavy
+i32      200000 Heavy 4          : no_verge > dlsd > heavy
+i32      200000 Composite        : no_verge > dlsd > lsd_composite_s
 i32      200000 Straddle         : range
-i32      200000 Binary           : range
-i32      200000 Exponential      : no_verge > lsd
+i32      200000 Binary           : few4
+i32      200000 Exponential      : no_verge > dlsd
 i32      200000 RootDup          : range
-i32      200000 TwoDup           : verge_merge > lsd
-i32      200000 EightDup         : no_verge > lsd
+i32      200000 TwoDup           : verge_merge > dlsd
+i32      200000 EightDup         : no_verge > dlsd
 i32      600000 Unif             : no_verge > lsd
 i32      600000 +-10^9           : no_verge > lsd
-i32      600000 Small            : range
+i32      600000 Small1           : range
+i32      600000 Small2           : range
+i32      600000 Small3           : no_verge > lsd
 i32      600000 Asc              : presorted
 i32      600000 Desc             : presorted
-i32      600000 Equal            : presorted
+i32      600000 Equal            : equal_xor
 i32      600000 Alt16            : range
 i32      600000 Zipf             : no_verge > lsd
 i32      600000 FakeZipf         : few
@@ -841,39 +897,46 @@ i32      600000 Asc Saw          : range
 i32      600000 Desc Saw         : range
 i32      600000 Sqrt             : plateaus
 i32      600000 Pipe Organ       : tail_first > repaired
-i32      600000 Front            : tail_first
-i32      600000 Middle           : tail_first
+i32      600000 Front            : order_insert
+i32      600000 Middle           : order_insert
+i32      600000 Normale 8        : range
 i32      600000 Normale 10       : range
+i32      600000 Normale 13       : simd32_direct > network > dense
+i32      600000 Normale 16       : no_verge > big_dlsd
 i32      600000 Normale 20       : no_verge > lsd
+i32      600000 Normale 24       : no_verge > lsd
 i32      600000 Normale 30       : no_verge > lsd
 i32      600000 Int 0..100       : range
-i32      600000 Int 0..n         : no_verge > lsd
+i32      600000 Int 0..n         : no_verge > big_dlsd
+i32      600000 Few 4            : few4
 i32      600000 Few 16           : few
 i32      600000 Int late out     : few
 i32      600000 Few16 late       : few
-i32      600000 Asc rnd tail     : tail_first > no_verge > lsd
+i32      600000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 i32      600000 Runs 8           : verge_simd_merge
 i32      600000 Runs 64          : verge_merge > lsd
 i32      600000 Clusters         : no_verge > lsd
 i32      600000 Timestamps       : no_verge > lsd
 i32      600000 Aligned 2^16     : range
-i32      600000 Prefix 20b       : no_verge > lsd
+i32      600000 Prefix 20b       : no_verge > big_dlsd
 i32      600000 Bimodal          : no_verge > lsd
-i32      600000 Sparse 90%       : no_verge > lsd > heavy
+i32      600000 Sparse 90%       : no_verge > dlsd > heavy
 i32      600000 Heavy 4          : no_verge > lsd > heavy
 i32      600000 Composite        : no_verge > lsd
 i32      600000 Straddle         : range
-i32      600000 Binary           : range
+i32      600000 Binary           : few4
 i32      600000 Exponential      : no_verge > lsd
 i32      600000 RootDup          : range
-i32      600000 TwoDup           : verge_merge > lsd
-i32      600000 EightDup         : no_verge > lsd
+i32      600000 TwoDup           : verge_merge > big_dlsd
+i32      600000 EightDup         : no_verge > big_dlsd
 i32     1000000 Unif             : no_verge > lsd
 i32     1000000 +-10^9           : no_verge > lsd
-i32     1000000 Small            : range
+i32     1000000 Small1           : range
+i32     1000000 Small2           : range
+i32     1000000 Small3           : no_verge > lsd
 i32     1000000 Asc              : presorted
 i32     1000000 Desc             : presorted
-i32     1000000 Equal            : presorted
+i32     1000000 Equal            : equal_xor
 i32     1000000 Alt16            : range
 i32     1000000 Zipf             : no_verge > lsd
 i32     1000000 FakeZipf         : few
@@ -883,39 +946,46 @@ i32     1000000 Asc Saw          : range
 i32     1000000 Desc Saw         : range
 i32     1000000 Sqrt             : plateaus
 i32     1000000 Pipe Organ       : tail_first > repaired
-i32     1000000 Front            : tail_first
-i32     1000000 Middle           : tail_first
+i32     1000000 Front            : order_insert
+i32     1000000 Middle           : order_insert
+i32     1000000 Normale 8        : range
 i32     1000000 Normale 10       : range
+i32     1000000 Normale 13       : simd32_direct > network > dense
+i32     1000000 Normale 16       : no_verge > big_dlsd
 i32     1000000 Normale 20       : no_verge > lsd
+i32     1000000 Normale 24       : no_verge > lsd
 i32     1000000 Normale 30       : no_verge > lsd
 i32     1000000 Int 0..100       : range
-i32     1000000 Int 0..n         : no_verge > lsd
+i32     1000000 Int 0..n         : no_verge > big_dlsd
+i32     1000000 Few 4            : few4
 i32     1000000 Few 16           : few
 i32     1000000 Int late out     : few
 i32     1000000 Few16 late       : few
-i32     1000000 Asc rnd tail     : tail_first > no_verge > lsd
+i32     1000000 Asc rnd tail     : tail_first > no_verge > dlsd > plan2_big
 i32     1000000 Runs 8           : verge_simd_merge
 i32     1000000 Runs 64          : verge_merge > lsd
 i32     1000000 Clusters         : no_verge > lsd
 i32     1000000 Timestamps       : no_verge > lsd
 i32     1000000 Aligned 2^16     : range
-i32     1000000 Prefix 20b       : no_verge > lsd
-i32     1000000 Bimodal          : no_verge > lsd
-i32     1000000 Sparse 90%       : no_verge > lsd > heavy
+i32     1000000 Prefix 20b       : no_verge > big_dlsd
+i32     1000000 Bimodal          : no_verge > gap_split > plan2_big > big_dlsd
+i32     1000000 Sparse 90%       : no_verge > dlsd > heavy
 i32     1000000 Heavy 4          : no_verge > lsd > heavy
 i32     1000000 Composite        : no_verge > lsd
 i32     1000000 Straddle         : range
-i32     1000000 Binary           : range
+i32     1000000 Binary           : few4
 i32     1000000 Exponential      : no_verge > lsd
 i32     1000000 RootDup          : range
-i32     1000000 TwoDup           : verge_merge > lsd
-i32     1000000 EightDup         : no_verge > lsd
+i32     1000000 TwoDup           : verge_merge > big_dlsd
+i32     1000000 EightDup         : no_verge > big_dlsd
 i32     3000000 Unif             : no_verge > lsd
 i32     3000000 +-10^9           : no_verge > lsd
-i32     3000000 Small            : range
+i32     3000000 Small1           : range
+i32     3000000 Small2           : range
+i32     3000000 Small3           : no_verge > lsd
 i32     3000000 Asc              : presorted
 i32     3000000 Desc             : presorted
-i32     3000000 Equal            : presorted
+i32     3000000 Equal            : equal_xor
 i32     3000000 Alt16            : range
 i32     3000000 Zipf             : no_verge > lsd
 i32     3000000 FakeZipf         : few
@@ -925,13 +995,18 @@ i32     3000000 Asc Saw          : range
 i32     3000000 Desc Saw         : range
 i32     3000000 Sqrt             : plateaus
 i32     3000000 Pipe Organ       : tail_first > repaired
-i32     3000000 Front            : tail_first
-i32     3000000 Middle           : tail_first
+i32     3000000 Front            : order_insert
+i32     3000000 Middle           : order_insert
+i32     3000000 Normale 8        : range
 i32     3000000 Normale 10       : range
+i32     3000000 Normale 13       : dlsd > simd32_direct > dense
+i32     3000000 Normale 16       : range
 i32     3000000 Normale 20       : no_verge > lsd
+i32     3000000 Normale 24       : no_verge > lsd
 i32     3000000 Normale 30       : no_verge > lsd
 i32     3000000 Int 0..100       : range
 i32     3000000 Int 0..n         : no_verge > lsd
+i32     3000000 Few 4            : few4
 i32     3000000 Few 16           : few
 i32     3000000 Int late out     : few
 i32     3000000 Few16 late       : few
@@ -941,23 +1016,25 @@ i32     3000000 Runs 64          : verge_merge > lsd
 i32     3000000 Clusters         : no_verge > lsd
 i32     3000000 Timestamps       : no_verge > lsd
 i32     3000000 Aligned 2^16     : range
-i32     3000000 Prefix 20b       : no_verge > lsd
-i32     3000000 Bimodal          : no_verge > lsd
+i32     3000000 Prefix 20b       : no_verge > big_dlsd
+i32     3000000 Bimodal          : no_verge > gap_split > big_dlsd
 i32     3000000 Sparse 90%       : no_verge > lsd > heavy
 i32     3000000 Heavy 4          : no_verge > lsd > heavy
 i32     3000000 Composite        : no_verge > lsd
 i32     3000000 Straddle         : range
-i32     3000000 Binary           : range
+i32     3000000 Binary           : few4
 i32     3000000 Exponential      : no_verge > lsd
 i32     3000000 RootDup          : range
 i32     3000000 TwoDup           : verge_merge > lsd
 i32     3000000 EightDup         : no_verge > lsd
 i32    10000000 Unif             : no_verge > lsd
 i32    10000000 +-10^9           : no_verge > lsd
-i32    10000000 Small            : range
+i32    10000000 Small1           : range
+i32    10000000 Small2           : range
+i32    10000000 Small3           : no_verge > lsd
 i32    10000000 Asc              : presorted
 i32    10000000 Desc             : presorted
-i32    10000000 Equal            : presorted
+i32    10000000 Equal            : equal_xor
 i32    10000000 Alt16            : range
 i32    10000000 Zipf             : no_verge > lsd
 i32    10000000 FakeZipf         : few
@@ -967,13 +1044,18 @@ i32    10000000 Asc Saw          : range
 i32    10000000 Desc Saw         : range
 i32    10000000 Sqrt             : plateaus
 i32    10000000 Pipe Organ       : tail_first > repaired
-i32    10000000 Front            : tail_first
-i32    10000000 Middle           : tail_first
+i32    10000000 Front            : order_insert
+i32    10000000 Middle           : order_insert
+i32    10000000 Normale 8        : range
 i32    10000000 Normale 10       : range
+i32    10000000 Normale 13       : dlsd > dense
+i32    10000000 Normale 16       : range
 i32    10000000 Normale 20       : no_verge > lsd
+i32    10000000 Normale 24       : no_verge > lsd
 i32    10000000 Normale 30       : no_verge > lsd
 i32    10000000 Int 0..100       : range
 i32    10000000 Int 0..n         : no_verge > lsd
+i32    10000000 Few 4            : few4
 i32    10000000 Few 16           : few
 i32    10000000 Int late out     : few
 i32    10000000 Few16 late       : few
@@ -984,22 +1066,24 @@ i32    10000000 Clusters         : no_verge > lsd
 i32    10000000 Timestamps       : no_verge > lsd
 i32    10000000 Aligned 2^16     : range
 i32    10000000 Prefix 20b       : range
-i32    10000000 Bimodal          : no_verge > lsd
+i32    10000000 Bimodal          : no_verge > gap_split > big_dlsd
 i32    10000000 Sparse 90%       : no_verge > lsd > heavy
 i32    10000000 Heavy 4          : no_verge > lsd > heavy
 i32    10000000 Composite        : no_verge > lsd
 i32    10000000 Straddle         : range
-i32    10000000 Binary           : range
+i32    10000000 Binary           : few4
 i32    10000000 Exponential      : no_verge > lsd
 i32    10000000 RootDup          : range
 i32    10000000 TwoDup           : verge_merge > lsd
 i32    10000000 EightDup         : no_verge > lsd
 i32    30000000 Unif             : no_verge > lsd
 i32    30000000 +-10^9           : no_verge > lsd
-i32    30000000 Small            : range
+i32    30000000 Small1           : range
+i32    30000000 Small2           : range
+i32    30000000 Small3           : no_verge > lsd
 i32    30000000 Asc              : presorted
 i32    30000000 Desc             : presorted
-i32    30000000 Equal            : presorted
+i32    30000000 Equal            : equal_xor
 i32    30000000 Alt16            : range
 i32    30000000 Zipf             : no_verge > lsd
 i32    30000000 FakeZipf         : few
@@ -1009,13 +1093,18 @@ i32    30000000 Asc Saw          : range
 i32    30000000 Desc Saw         : range
 i32    30000000 Sqrt             : plateaus
 i32    30000000 Pipe Organ       : tail_first > repaired
-i32    30000000 Front            : tail_first
-i32    30000000 Middle           : tail_first
+i32    30000000 Front            : order_insert
+i32    30000000 Middle           : order_insert
+i32    30000000 Normale 8        : range
 i32    30000000 Normale 10       : range
+i32    30000000 Normale 13       : dlsd > short32_dlsd > dense
+i32    30000000 Normale 16       : range
 i32    30000000 Normale 20       : no_verge > lsd
+i32    30000000 Normale 24       : no_verge > lsd
 i32    30000000 Normale 30       : no_verge > lsd
 i32    30000000 Int 0..100       : range
 i32    30000000 Int 0..n         : no_verge > lsd
+i32    30000000 Few 4            : few4
 i32    30000000 Few 16           : few
 i32    30000000 Int late out     : few
 i32    30000000 Few16 late       : few
@@ -1031,17 +1120,19 @@ i32    30000000 Sparse 90%       : no_verge > lsd > heavy
 i32    30000000 Heavy 4          : no_verge > lsd > heavy
 i32    30000000 Composite        : no_verge > lsd
 i32    30000000 Straddle         : range
-i32    30000000 Binary           : range
+i32    30000000 Binary           : few4
 i32    30000000 Exponential      : no_verge > lsd
 i32    30000000 RootDup          : range
 i32    30000000 TwoDup           : verge_merge > lsd
 i32    30000000 EightDup         : no_verge > lsd
 i32   100000000 Unif             : no_verge > lsd
 i32   100000000 +-10^9           : no_verge > lsd
-i32   100000000 Small            : range
+i32   100000000 Small1           : range
+i32   100000000 Small2           : range
+i32   100000000 Small3           : no_verge > lsd
 i32   100000000 Asc              : presorted
 i32   100000000 Desc             : presorted
-i32   100000000 Equal            : presorted
+i32   100000000 Equal            : equal_xor
 i32   100000000 Alt16            : range
 i32   100000000 Zipf             : no_verge > lsd
 i32   100000000 FakeZipf         : few
@@ -1051,13 +1142,18 @@ i32   100000000 Asc Saw          : verge_whole > roller
 i32   100000000 Desc Saw         : verge_whole > roller
 i32   100000000 Sqrt             : plateaus
 i32   100000000 Pipe Organ       : tail_first > repaired
-i32   100000000 Front            : tail_first
-i32   100000000 Middle           : tail_first
+i32   100000000 Front            : order_insert
+i32   100000000 Middle           : order_insert
+i32   100000000 Normale 8        : range
 i32   100000000 Normale 10       : range
+i32   100000000 Normale 13       : dlsd > no_verge > dense
+i32   100000000 Normale 16       : range
 i32   100000000 Normale 20       : no_verge > lsd
+i32   100000000 Normale 24       : no_verge > lsd
 i32   100000000 Normale 30       : no_verge > lsd
 i32   100000000 Int 0..100       : range
 i32   100000000 Int 0..n         : no_verge > lsd
+i32   100000000 Few 4            : few4
 i32   100000000 Few 16           : few
 i32   100000000 Int late out     : few
 i32   100000000 Few16 late       : few
@@ -1073,7 +1169,7 @@ i32   100000000 Sparse 90%       : no_verge > lsd > heavy
 i32   100000000 Heavy 4          : no_verge > lsd > heavy
 i32   100000000 Composite        : no_verge > lsd
 i32   100000000 Straddle         : range
-i32   100000000 Binary           : range
+i32   100000000 Binary           : few4
 i32   100000000 Exponential      : no_verge > lsd
 i32   100000000 RootDup          : range
 i32   100000000 TwoDup           : verge_merge > lsd
@@ -1109,6 +1205,7 @@ u64        1000 Normale 30       : no_verge > dlsd
 u64        1000 Normale 51       : no_verge > dlsd
 u64        1000 Int 0..100       : range
 u64        1000 Int 0..n         : no_verge > dlsd
+u64        1000 Few 4            : few
 u64        1000 Few 16           : few
 u64        1000 Int late out     : no_verge > dlsd
 u64        1000 Few16 late       : few
@@ -1160,6 +1257,7 @@ u64       10000 Normale 30       : no_verge > dlsd
 u64       10000 Normale 51       : no_verge > dlsd
 u64       10000 Int 0..100       : range
 u64       10000 Int 0..n         : no_verge > dlsd
+u64       10000 Few 4            : few
 u64       10000 Few 16           : few
 u64       10000 Int late out     : few
 u64       10000 Few16 late       : few
@@ -1211,6 +1309,7 @@ u64       30000 Normale 30       : no_verge > dlsd
 u64       30000 Normale 51       : no_verge > dlsd
 u64       30000 Int 0..100       : range
 u64       30000 Int 0..n         : no_verge > dlsd
+u64       30000 Few 4            : few
 u64       30000 Few 16           : few
 u64       30000 Int late out     : few
 u64       30000 Few16 late       : few
@@ -1262,6 +1361,7 @@ u64       50000 Normale 30       : no_verge > dlsd
 u64       50000 Normale 51       : no_verge > dlsd
 u64       50000 Int 0..100       : range
 u64       50000 Int 0..n         : no_verge > dlsd
+u64       50000 Few 4            : few
 u64       50000 Few 16           : few
 u64       50000 Int late out     : few
 u64       50000 Few16 late       : few
@@ -1313,6 +1413,7 @@ u64      100000 Normale 30       : no_verge > dlsd
 u64      100000 Normale 51       : no_verge > dlsd
 u64      100000 Int 0..100       : range
 u64      100000 Int 0..n         : no_verge > dlsd
+u64      100000 Few 4            : few
 u64      100000 Few 16           : few
 u64      100000 Int late out     : few
 u64      100000 Few16 late       : few
@@ -1364,6 +1465,7 @@ u64      200000 Normale 30       : no_verge > dlsd
 u64      200000 Normale 51       : no_verge > dlsd
 u64      200000 Int 0..100       : range
 u64      200000 Int 0..n         : no_verge > dlsd
+u64      200000 Few 4            : few
 u64      200000 Few 16           : few
 u64      200000 Int late out     : few
 u64      200000 Few16 late       : few
@@ -1415,6 +1517,7 @@ u64      600000 Normale 30       : no_verge > dlsd
 u64      600000 Normale 51       : no_verge > dlsd
 u64      600000 Int 0..100       : range
 u64      600000 Int 0..n         : no_verge > dlsd
+u64      600000 Few 4            : few
 u64      600000 Few 16           : few
 u64      600000 Int late out     : few
 u64      600000 Few16 late       : few
@@ -1466,6 +1569,7 @@ u64     1000000 Normale 30       : no_verge > dlsd
 u64     1000000 Normale 51       : no_verge > dlsd
 u64     1000000 Int 0..100       : range
 u64     1000000 Int 0..n         : no_verge > dlsd
+u64     1000000 Few 4            : few
 u64     1000000 Few 16           : few
 u64     1000000 Int late out     : few
 u64     1000000 Few16 late       : few
@@ -1517,6 +1621,7 @@ u64     3000000 Normale 30       : no_verge > roller
 u64     3000000 Normale 51       : no_verge > roller
 u64     3000000 Int 0..100       : range
 u64     3000000 Int 0..n         : no_verge > roller
+u64     3000000 Few 4            : few
 u64     3000000 Few 16           : few
 u64     3000000 Int late out     : few
 u64     3000000 Few16 late       : few
@@ -1568,6 +1673,7 @@ u64    10000000 Normale 30       : no_verge > roller
 u64    10000000 Normale 51       : no_verge > roller
 u64    10000000 Int 0..100       : range
 u64    10000000 Int 0..n         : no_verge > roller
+u64    10000000 Few 4            : few
 u64    10000000 Few 16           : few
 u64    10000000 Int late out     : few
 u64    10000000 Few16 late       : few
@@ -1619,6 +1725,7 @@ u64    30000000 Normale 30       : no_verge > roller
 u64    30000000 Normale 51       : no_verge > roller
 u64    30000000 Int 0..100       : range
 u64    30000000 Int 0..n         : no_verge > roller
+u64    30000000 Few 4            : few
 u64    30000000 Few 16           : few
 u64    30000000 Int late out     : few
 u64    30000000 Few16 late       : few
@@ -1670,6 +1777,7 @@ u64   100000000 Normale 30       : no_verge > roller
 u64   100000000 Normale 51       : no_verge > roller
 u64   100000000 Int 0..100       : range
 u64   100000000 Int 0..n         : no_verge > roller
+u64   100000000 Few 4            : few
 u64   100000000 Few 16           : few
 u64   100000000 Int late out     : few
 u64   100000000 Few16 late       : few
@@ -1720,6 +1828,7 @@ i64        1000 Normale 51       : no_verge > dlsd
 i64        1000 Normale 63       : no_verge > dlsd
 i64        1000 Int 0..100       : range
 i64        1000 Int 0..n         : no_verge > dlsd
+i64        1000 Few 4            : few
 i64        1000 Few 16           : few
 i64        1000 Int late out     : no_verge > dlsd
 i64        1000 Few16 late       : few
@@ -1770,6 +1879,7 @@ i64       10000 Normale 51       : no_verge > dlsd
 i64       10000 Normale 63       : no_verge > dlsd
 i64       10000 Int 0..100       : range
 i64       10000 Int 0..n         : no_verge > dlsd
+i64       10000 Few 4            : few
 i64       10000 Few 16           : few
 i64       10000 Int late out     : few
 i64       10000 Few16 late       : few
@@ -1820,6 +1930,7 @@ i64       30000 Normale 51       : no_verge > dlsd
 i64       30000 Normale 63       : no_verge > dlsd
 i64       30000 Int 0..100       : range
 i64       30000 Int 0..n         : no_verge > dlsd
+i64       30000 Few 4            : few
 i64       30000 Few 16           : few
 i64       30000 Int late out     : few
 i64       30000 Few16 late       : few
@@ -1870,6 +1981,7 @@ i64       50000 Normale 51       : no_verge > dlsd
 i64       50000 Normale 63       : no_verge > dlsd
 i64       50000 Int 0..100       : range
 i64       50000 Int 0..n         : no_verge > dlsd
+i64       50000 Few 4            : few
 i64       50000 Few 16           : few
 i64       50000 Int late out     : few
 i64       50000 Few16 late       : few
@@ -1920,6 +2032,7 @@ i64      100000 Normale 51       : no_verge > dlsd
 i64      100000 Normale 63       : no_verge > dlsd
 i64      100000 Int 0..100       : range
 i64      100000 Int 0..n         : no_verge > dlsd
+i64      100000 Few 4            : few
 i64      100000 Few 16           : few
 i64      100000 Int late out     : few
 i64      100000 Few16 late       : few
@@ -1970,6 +2083,7 @@ i64      200000 Normale 51       : no_verge > dlsd
 i64      200000 Normale 63       : no_verge > dlsd
 i64      200000 Int 0..100       : range
 i64      200000 Int 0..n         : no_verge > dlsd
+i64      200000 Few 4            : few
 i64      200000 Few 16           : few
 i64      200000 Int late out     : few
 i64      200000 Few16 late       : few
@@ -2020,6 +2134,7 @@ i64      600000 Normale 51       : no_verge > dlsd
 i64      600000 Normale 63       : no_verge > dlsd
 i64      600000 Int 0..100       : range
 i64      600000 Int 0..n         : no_verge > dlsd
+i64      600000 Few 4            : few
 i64      600000 Few 16           : few
 i64      600000 Int late out     : few
 i64      600000 Few16 late       : few
@@ -2070,6 +2185,7 @@ i64     1000000 Normale 51       : no_verge > dlsd
 i64     1000000 Normale 63       : no_verge > dlsd
 i64     1000000 Int 0..100       : range
 i64     1000000 Int 0..n         : no_verge > dlsd
+i64     1000000 Few 4            : few
 i64     1000000 Few 16           : few
 i64     1000000 Int late out     : few
 i64     1000000 Few16 late       : few
@@ -2120,6 +2236,7 @@ i64     3000000 Normale 51       : no_verge > roller
 i64     3000000 Normale 63       : no_verge > roller
 i64     3000000 Int 0..100       : range
 i64     3000000 Int 0..n         : no_verge > roller
+i64     3000000 Few 4            : few
 i64     3000000 Few 16           : few
 i64     3000000 Int late out     : few
 i64     3000000 Few16 late       : few
@@ -2170,6 +2287,7 @@ i64    10000000 Normale 51       : no_verge > roller
 i64    10000000 Normale 63       : no_verge > roller
 i64    10000000 Int 0..100       : range
 i64    10000000 Int 0..n         : no_verge > roller
+i64    10000000 Few 4            : few
 i64    10000000 Few 16           : few
 i64    10000000 Int late out     : few
 i64    10000000 Few16 late       : few
@@ -2220,6 +2338,7 @@ i64    30000000 Normale 51       : no_verge > roller
 i64    30000000 Normale 63       : no_verge > roller
 i64    30000000 Int 0..100       : range
 i64    30000000 Int 0..n         : no_verge > roller
+i64    30000000 Few 4            : few
 i64    30000000 Few 16           : few
 i64    30000000 Int late out     : few
 i64    30000000 Few16 late       : few
@@ -2270,6 +2389,7 @@ i64   100000000 Normale 51       : no_verge > roller
 i64   100000000 Normale 63       : no_verge > roller
 i64   100000000 Int 0..100       : range
 i64   100000000 Int 0..n         : no_verge > roller
+i64   100000000 Few 4            : few
 i64   100000000 Few 16           : few
 i64   100000000 Int late out     : few
 i64   100000000 Few16 late       : few
@@ -4626,6 +4746,9 @@ char       1000 Digits CSV       : range
 char       1000 Sorted text      : presorted
 char       1000 Late emoji       : no_verge > lsd
 char       1000 BMP              : no_verge > lsd
+char       1000 DNA ACGT         : range
+char       1000 Yes / No         : range
+char       1000 Hex digest       : range
 char      10000 Unif             : no_verge > lsd
 char      10000 Equal            : presorted
 char      10000 Charset          : range
@@ -4641,11 +4764,14 @@ char      10000 Latin text       : range
 char      10000 Cyrillic         : range
 char      10000 CJK text         : no_verge > lsd
 char      10000 Emoji            : range
-char      10000 Mixed web        : network > no_verge > lsd > dense
+char      10000 Mixed web        : network > short32_dlsd > dense
 char      10000 Digits CSV       : range
 char      10000 Sorted text      : presorted
 char      10000 Late emoji       : few
 char      10000 BMP              : no_verge > lsd
+char      10000 DNA ACGT         : range
+char      10000 Yes / No         : range
+char      10000 Hex digest       : range
 char      30000 Unif             : no_verge > lsd
 char      30000 Equal            : presorted
 char      30000 Charset          : range
@@ -4661,11 +4787,14 @@ char      30000 Latin text       : range
 char      30000 Cyrillic         : range
 char      30000 CJK text         : no_verge > lsd
 char      30000 Emoji            : range
-char      30000 Mixed web        : network > no_verge > lsd > dense
+char      30000 Mixed web        : network > dlsd > dense
 char      30000 Digits CSV       : range
 char      30000 Sorted text      : presorted
 char      30000 Late emoji       : few
 char      30000 BMP              : no_verge > lsd
+char      30000 DNA ACGT         : range
+char      30000 Yes / No         : range
+char      30000 Hex digest       : range
 char      50000 Unif             : no_verge > lsd
 char      50000 Equal            : presorted
 char      50000 Charset          : range
@@ -4681,11 +4810,14 @@ char      50000 Latin text       : range
 char      50000 Cyrillic         : range
 char      50000 CJK text         : range
 char      50000 Emoji            : range
-char      50000 Mixed web        : network > no_verge > lsd > dense
+char      50000 Mixed web        : network > dlsd > dense
 char      50000 Digits CSV       : range
 char      50000 Sorted text      : presorted
 char      50000 Late emoji       : few
 char      50000 BMP              : no_verge > lsd
+char      50000 DNA ACGT         : range
+char      50000 Yes / No         : range
+char      50000 Hex digest       : range
 char     100000 Unif             : no_verge > lsd
 char     100000 Equal            : presorted
 char     100000 Charset          : range
@@ -4701,11 +4833,14 @@ char     100000 Latin text       : range
 char     100000 Cyrillic         : range
 char     100000 CJK text         : range
 char     100000 Emoji            : range
-char     100000 Mixed web        : network > no_verge > lsd > dense
+char     100000 Mixed web        : network > dlsd > dense
 char     100000 Digits CSV       : range
 char     100000 Sorted text      : presorted
 char     100000 Late emoji       : few
 char     100000 BMP              : no_verge > lsd
+char     100000 DNA ACGT         : range
+char     100000 Yes / No         : range
+char     100000 Hex digest       : range
 char     200000 Unif             : no_verge > lsd
 char     200000 Equal            : presorted
 char     200000 Charset          : range
@@ -4721,11 +4856,14 @@ char     200000 Latin text       : range
 char     200000 Cyrillic         : range
 char     200000 CJK text         : range
 char     200000 Emoji            : range
-char     200000 Mixed web        : network > no_verge > lsd > dense
+char     200000 Mixed web        : network > no_verge > dlsd > plan2_big > dense
 char     200000 Digits CSV       : range
 char     200000 Sorted text      : presorted
 char     200000 Late emoji       : few
 char     200000 BMP              : range
+char     200000 DNA ACGT         : range
+char     200000 Yes / No         : range
+char     200000 Hex digest       : range
 char     600000 Unif             : no_verge > lsd
 char     600000 Equal            : presorted
 char     600000 Charset          : range
@@ -4746,6 +4884,9 @@ char     600000 Digits CSV       : range
 char     600000 Sorted text      : presorted
 char     600000 Late emoji       : few
 char     600000 BMP              : range
+char     600000 DNA ACGT         : range
+char     600000 Yes / No         : range
+char     600000 Hex digest       : range
 char    1000000 Unif             : no_verge > lsd
 char    1000000 Equal            : presorted
 char    1000000 Charset          : range
@@ -4766,6 +4907,9 @@ char    1000000 Digits CSV       : range
 char    1000000 Sorted text      : presorted
 char    1000000 Late emoji       : few
 char    1000000 BMP              : range
+char    1000000 DNA ACGT         : range
+char    1000000 Yes / No         : range
+char    1000000 Hex digest       : range
 char    3000000 Unif             : no_verge > lsd
 char    3000000 Equal            : presorted
 char    3000000 Charset          : range
@@ -4786,6 +4930,9 @@ char    3000000 Digits CSV       : range
 char    3000000 Sorted text      : presorted
 char    3000000 Late emoji       : few
 char    3000000 BMP              : range
+char    3000000 DNA ACGT         : range
+char    3000000 Yes / No         : range
+char    3000000 Hex digest       : range
 char   10000000 Unif             : range
 char   10000000 Equal            : presorted
 char   10000000 Charset          : range
@@ -4806,18 +4953,21 @@ char   10000000 Digits CSV       : range
 char   10000000 Sorted text      : presorted
 char   10000000 Late emoji       : few
 char   10000000 BMP              : range
+char   10000000 DNA ACGT         : range
+char   10000000 Yes / No         : range
+char   10000000 Hex digest       : range
 u128       1000 Unif             : no_verge > dlsd
-u128       1000 Unif 10^9        : no_verge > lsd > narrow128
+u128       1000 Unif 10^9        : dlsd > narrow128
 u128       1000 UUID v4          : no_verge > dlsd
 u128       1000 UUID v7          : no_verge > dlsd
 u128       1000 UUID v7 asc      : no_verge > dlsd
-u128       1000 Stamps ns        : no_verge > lsd > narrow128
-u128       1000 Small 32         : no_verge > lsd > narrow128
+u128       1000 Stamps ns        : dlsd > narrow128
+u128       1000 Small 32         : dlsd > narrow128
 u128       1000 Small 64         : no_verge > dlsd > narrow128
 u128       1000 Fixed point      : no_verge > dlsd
 u128       1000 Composite        : no_verge > dlsd > network
 u128       1000 IPv6             : no_verge > dlsd
-u128       1000 Clusters         : no_verge > dlsd > std_small
+u128       1000 Clusters         : no_verge > dlsd > simd32_direct
 u128       1000 Bimodal          : no_verge > dlsd > verge_merge
 u128       1000 Asc              : presorted
 u128       1000 Desc             : presorted
@@ -4831,17 +4981,17 @@ u128       1000 Heavy 4          : no_verge > dlsd > heavy
 u128       1000 Sparse 90%       : verge_merge > dlsd > heavy
 u128       1000 Zipf             : no_verge > dlsd
 u128      10000 Unif             : no_verge > dlsd
-u128      10000 Unif 10^9        : no_verge > lsd > narrow128
+u128      10000 Unif 10^9        : no_verge > dlsd > narrow128
 u128      10000 UUID v4          : no_verge > dlsd
 u128      10000 UUID v7          : no_verge > dlsd
 u128      10000 UUID v7 asc      : no_verge > dlsd
-u128      10000 Stamps ns        : no_verge > lsd > narrow128
-u128      10000 Small 32         : no_verge > lsd > narrow128
+u128      10000 Stamps ns        : no_verge > lsd_trend > narrow128
+u128      10000 Small 32         : no_verge > dlsd > narrow128
 u128      10000 Small 64         : no_verge > dlsd > narrow128
 u128      10000 Fixed point      : no_verge > dlsd
 u128      10000 Composite        : no_verge > dlsd > presorted > tail_first > std_small
 u128      10000 IPv6             : no_verge > dlsd
-u128      10000 Clusters         : no_verge > dlsd > presorted > std_small
+u128      10000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 u128      10000 Bimodal          : no_verge > dlsd > verge_merge
 u128      10000 Asc              : presorted
 u128      10000 Desc             : presorted
@@ -4855,17 +5005,17 @@ u128      10000 Heavy 4          : no_verge > dlsd > heavy
 u128      10000 Sparse 90%       : no_verge > dlsd > heavy
 u128      10000 Zipf             : no_verge > dlsd
 u128      30000 Unif             : no_verge > dlsd
-u128      30000 Unif 10^9        : no_verge > lsd > narrow128
+u128      30000 Unif 10^9        : no_verge > dlsd > narrow128
 u128      30000 UUID v4          : no_verge > dlsd
 u128      30000 UUID v7          : no_verge > dlsd
 u128      30000 UUID v7 asc      : no_verge > dlsd
-u128      30000 Stamps ns        : verge_merge > lsd > narrow128
-u128      30000 Small 32         : no_verge > lsd > narrow128
+u128      30000 Stamps ns        : verge_merge > lsd_trend > narrow128
+u128      30000 Small 32         : no_verge > dlsd > narrow128
 u128      30000 Small 64         : no_verge > dlsd > narrow128
 u128      30000 Fixed point      : no_verge > dlsd
 u128      30000 Composite        : no_verge > dlsd > tail_first
 u128      30000 IPv6             : no_verge > dlsd
-u128      30000 Clusters         : no_verge > dlsd > presorted > std_small
+u128      30000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 u128      30000 Bimodal          : no_verge > dlsd > verge_merge
 u128      30000 Asc              : presorted
 u128      30000 Desc             : presorted
@@ -4879,17 +5029,17 @@ u128      30000 Heavy 4          : no_verge > dlsd > heavy
 u128      30000 Sparse 90%       : no_verge > dlsd > heavy
 u128      30000 Zipf             : no_verge > dlsd
 u128      50000 Unif             : no_verge > dlsd
-u128      50000 Unif 10^9        : no_verge > lsd > narrow128
+u128      50000 Unif 10^9        : no_verge > dlsd > narrow128
 u128      50000 UUID v4          : no_verge > dlsd
 u128      50000 UUID v7          : no_verge > dlsd
 u128      50000 UUID v7 asc      : no_verge > dlsd
-u128      50000 Stamps ns        : no_verge > lsd > narrow128
-u128      50000 Small 32         : no_verge > lsd > narrow128
+u128      50000 Stamps ns        : no_verge > lsd_trend > narrow128
+u128      50000 Small 32         : no_verge > dlsd > narrow128
 u128      50000 Small 64         : no_verge > dlsd > narrow128
 u128      50000 Fixed point      : no_verge > dlsd
 u128      50000 Composite        : no_verge > dlsd > tail_first
 u128      50000 IPv6             : no_verge > dlsd
-u128      50000 Clusters         : no_verge > dlsd > presorted > std_small
+u128      50000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 u128      50000 Bimodal          : no_verge > dlsd > verge_merge
 u128      50000 Asc              : presorted
 u128      50000 Desc             : presorted
@@ -4903,17 +5053,17 @@ u128      50000 Heavy 4          : no_verge > dlsd > heavy
 u128      50000 Sparse 90%       : no_verge > dlsd > heavy
 u128      50000 Zipf             : no_verge > dlsd
 u128     100000 Unif             : no_verge > dlsd
-u128     100000 Unif 10^9        : no_verge > lsd > narrow128
+u128     100000 Unif 10^9        : no_verge > dlsd > narrow128
 u128     100000 UUID v4          : no_verge > dlsd
 u128     100000 UUID v7          : no_verge > dlsd
 u128     100000 UUID v7 asc      : no_verge > dlsd
-u128     100000 Stamps ns        : no_verge > lsd > narrow128
-u128     100000 Small 32         : no_verge > lsd > narrow128
+u128     100000 Stamps ns        : no_verge > lsd_trend > narrow128
+u128     100000 Small 32         : no_verge > dlsd > narrow128
 u128     100000 Small 64         : no_verge > dlsd > narrow128
 u128     100000 Fixed point      : no_verge > dlsd
 u128     100000 Composite        : no_verge > dlsd > tail_first
 u128     100000 IPv6             : no_verge > dlsd
-u128     100000 Clusters         : no_verge > dlsd > presorted > std_small
+u128     100000 Clusters         : no_verge > dlsd > presorted > tail_first > simd32_direct
 u128     100000 Bimodal          : no_verge > dlsd > verge_merge
 u128     100000 Asc              : presorted
 u128     100000 Desc             : presorted
@@ -4927,17 +5077,17 @@ u128     100000 Heavy 4          : no_verge > dlsd > heavy
 u128     100000 Sparse 90%       : no_verge > dlsd > heavy
 u128     100000 Zipf             : no_verge > dlsd
 u128     200000 Unif             : no_verge > dlsd
-u128     200000 Unif 10^9        : no_verge > lsd > narrow128
+u128     200000 Unif 10^9        : no_verge > dlsd > narrow128
 u128     200000 UUID v4          : no_verge > dlsd
 u128     200000 UUID v7          : no_verge > dlsd
 u128     200000 UUID v7 asc      : no_verge > dlsd
-u128     200000 Stamps ns        : no_verge > lsd > narrow128
-u128     200000 Small 32         : no_verge > lsd > narrow128
+u128     200000 Stamps ns        : no_verge > lsd_trend > narrow128
+u128     200000 Small 32         : no_verge > dlsd > narrow128
 u128     200000 Small 64         : no_verge > dlsd > narrow128
 u128     200000 Fixed point      : no_verge > dlsd
 u128     200000 Composite        : no_verge > dlsd > verge_merge
 u128     200000 IPv6             : no_verge > dlsd
-u128     200000 Clusters         : no_verge > dlsd > presorted > std_small
+u128     200000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 u128     200000 Bimodal          : no_verge > dlsd > verge_merge
 u128     200000 Asc              : presorted
 u128     200000 Desc             : presorted
@@ -4961,7 +5111,7 @@ u128     600000 Small 64         : no_verge > dlsd > narrow128
 u128     600000 Fixed point      : no_verge > roller
 u128     600000 Composite        : no_verge > roller > verge_merge > dlsd
 u128     600000 IPv6             : no_verge > roller
-u128     600000 Clusters         : no_verge > roller > presorted > std_small
+u128     600000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 u128     600000 Bimodal          : no_verge > roller > dlsd
 u128     600000 Asc              : presorted
 u128     600000 Desc             : presorted
@@ -4985,7 +5135,7 @@ u128    1000000 Small 64         : no_verge > dlsd > narrow128
 u128    1000000 Fixed point      : no_verge > roller
 u128    1000000 Composite        : no_verge > roller > verge_merge > dlsd
 u128    1000000 IPv6             : no_verge > roller
-u128    1000000 Clusters         : no_verge > roller > presorted > std_small
+u128    1000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 u128    1000000 Bimodal          : no_verge > roller > dlsd
 u128    1000000 Asc              : presorted
 u128    1000000 Desc             : presorted
@@ -5009,7 +5159,7 @@ u128    3000000 Small 64         : no_verge > roller > narrow128
 u128    3000000 Fixed point      : no_verge > roller
 u128    3000000 Composite        : no_verge > roller > dlsd
 u128    3000000 IPv6             : no_verge > roller
-u128    3000000 Clusters         : no_verge > roller > presorted > std_small
+u128    3000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct > order_insert
 u128    3000000 Bimodal          : no_verge > roller > dlsd
 u128    3000000 Asc              : presorted
 u128    3000000 Desc             : presorted
@@ -5033,7 +5183,7 @@ u128   10000000 Small 64         : no_verge > roller > narrow128
 u128   10000000 Fixed point      : no_verge > roller
 u128   10000000 Composite        : no_verge > roller > dlsd
 u128   10000000 IPv6             : no_verge > roller
-u128   10000000 Clusters         : no_verge > roller > presorted > std_small
+u128   10000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 u128   10000000 Bimodal          : no_verge > roller > dlsd
 u128   10000000 Asc              : presorted
 u128   10000000 Desc             : presorted
@@ -5047,17 +5197,17 @@ u128   10000000 Heavy 4          : no_verge > roller > heavy
 u128   10000000 Sparse 90%       : no_verge > roller > heavy
 u128   10000000 Zipf             : no_verge > roller
 i128       1000 Unif             : no_verge > dlsd
-i128       1000 +-10^9           : no_verge > lsd > narrow128
+i128       1000 +-10^9           : dlsd > narrow128
 i128       1000 UUID v4          : no_verge > dlsd
 i128       1000 UUID v7          : no_verge > dlsd
 i128       1000 UUID v7 asc      : no_verge > dlsd
-i128       1000 Stamps ns        : verge_merge > lsd > narrow128
-i128       1000 Small 32         : no_verge > lsd > narrow128
+i128       1000 Stamps ns        : dlsd > narrow128
+i128       1000 Small 32         : dlsd > narrow128
 i128       1000 Small 64         : no_verge > dlsd > narrow128
 i128       1000 Fixed point      : no_verge > dlsd
 i128       1000 Composite        : no_verge > dlsd > network
 i128       1000 IPv6             : no_verge > dlsd
-i128       1000 Clusters         : no_verge > dlsd > std_small
+i128       1000 Clusters         : no_verge > dlsd > simd32_direct
 i128       1000 Bimodal          : no_verge > dlsd > verge_merge
 i128       1000 Asc              : presorted
 i128       1000 Desc             : presorted
@@ -5071,17 +5221,17 @@ i128       1000 Heavy 4          : no_verge > dlsd > heavy
 i128       1000 Sparse 90%       : verge_merge > dlsd > heavy
 i128       1000 Zipf             : no_verge > dlsd
 i128      10000 Unif             : no_verge > dlsd
-i128      10000 +-10^9           : no_verge > lsd > narrow128
+i128      10000 +-10^9           : no_verge > dlsd > narrow128
 i128      10000 UUID v4          : no_verge > dlsd
 i128      10000 UUID v7          : no_verge > dlsd
 i128      10000 UUID v7 asc      : no_verge > dlsd
-i128      10000 Stamps ns        : no_verge > lsd > narrow128
-i128      10000 Small 32         : no_verge > lsd > narrow128
+i128      10000 Stamps ns        : no_verge > lsd_trend > narrow128
+i128      10000 Small 32         : no_verge > dlsd > narrow128
 i128      10000 Small 64         : no_verge > dlsd > narrow128
 i128      10000 Fixed point      : no_verge > dlsd
 i128      10000 Composite        : no_verge > dlsd > presorted > tail_first > std_small
 i128      10000 IPv6             : no_verge > dlsd
-i128      10000 Clusters         : no_verge > dlsd > presorted > std_small
+i128      10000 Clusters         : no_verge > dlsd > presorted > order_insert > simd32_direct
 i128      10000 Bimodal          : no_verge > dlsd > verge_merge
 i128      10000 Asc              : presorted
 i128      10000 Desc             : presorted
@@ -5095,17 +5245,17 @@ i128      10000 Heavy 4          : no_verge > dlsd > heavy
 i128      10000 Sparse 90%       : no_verge > dlsd > heavy
 i128      10000 Zipf             : no_verge > dlsd
 i128      30000 Unif             : no_verge > dlsd
-i128      30000 +-10^9           : no_verge > lsd > narrow128
+i128      30000 +-10^9           : no_verge > dlsd > narrow128
 i128      30000 UUID v4          : no_verge > dlsd
 i128      30000 UUID v7          : no_verge > dlsd
 i128      30000 UUID v7 asc      : no_verge > dlsd
-i128      30000 Stamps ns        : no_verge > lsd > narrow128
-i128      30000 Small 32         : no_verge > lsd > narrow128
+i128      30000 Stamps ns        : no_verge > lsd_trend > narrow128
+i128      30000 Small 32         : no_verge > dlsd > narrow128
 i128      30000 Small 64         : no_verge > dlsd > narrow128
 i128      30000 Fixed point      : no_verge > dlsd
 i128      30000 Composite        : no_verge > dlsd > presorted > verge_merge
 i128      30000 IPv6             : no_verge > dlsd
-i128      30000 Clusters         : no_verge > dlsd > presorted > std_small
+i128      30000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 i128      30000 Bimodal          : no_verge > dlsd > verge_merge
 i128      30000 Asc              : presorted
 i128      30000 Desc             : presorted
@@ -5119,17 +5269,17 @@ i128      30000 Heavy 4          : no_verge > dlsd > heavy
 i128      30000 Sparse 90%       : no_verge > dlsd > heavy
 i128      30000 Zipf             : no_verge > dlsd
 i128      50000 Unif             : no_verge > dlsd
-i128      50000 +-10^9           : no_verge > lsd > narrow128
+i128      50000 +-10^9           : no_verge > dlsd > narrow128
 i128      50000 UUID v4          : no_verge > dlsd
 i128      50000 UUID v7          : no_verge > dlsd
 i128      50000 UUID v7 asc      : no_verge > dlsd
-i128      50000 Stamps ns        : no_verge > lsd > narrow128
-i128      50000 Small 32         : no_verge > lsd > narrow128
+i128      50000 Stamps ns        : no_verge > lsd_trend > narrow128
+i128      50000 Small 32         : no_verge > dlsd > narrow128
 i128      50000 Small 64         : no_verge > dlsd > narrow128
 i128      50000 Fixed point      : no_verge > dlsd
 i128      50000 Composite        : no_verge > dlsd > tail_first
 i128      50000 IPv6             : no_verge > dlsd
-i128      50000 Clusters         : no_verge > dlsd > presorted > std_small
+i128      50000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 i128      50000 Bimodal          : no_verge > dlsd > verge_merge
 i128      50000 Asc              : presorted
 i128      50000 Desc             : presorted
@@ -5143,17 +5293,17 @@ i128      50000 Heavy 4          : no_verge > dlsd > heavy
 i128      50000 Sparse 90%       : no_verge > dlsd > heavy
 i128      50000 Zipf             : no_verge > dlsd
 i128     100000 Unif             : no_verge > dlsd
-i128     100000 +-10^9           : no_verge > lsd > narrow128
+i128     100000 +-10^9           : no_verge > dlsd > narrow128
 i128     100000 UUID v4          : no_verge > dlsd
 i128     100000 UUID v7          : no_verge > dlsd
 i128     100000 UUID v7 asc      : no_verge > dlsd
-i128     100000 Stamps ns        : verge_merge > lsd > narrow128
-i128     100000 Small 32         : no_verge > lsd > narrow128
+i128     100000 Stamps ns        : verge_merge > lsd_trend > narrow128
+i128     100000 Small 32         : no_verge > dlsd > narrow128
 i128     100000 Small 64         : no_verge > dlsd > narrow128
 i128     100000 Fixed point      : no_verge > dlsd
 i128     100000 Composite        : no_verge > dlsd > tail_first
 i128     100000 IPv6             : no_verge > dlsd
-i128     100000 Clusters         : no_verge > dlsd > presorted > std_small
+i128     100000 Clusters         : no_verge > dlsd > presorted > simd32_direct
 i128     100000 Bimodal          : no_verge > dlsd > verge_merge
 i128     100000 Asc              : presorted
 i128     100000 Desc             : presorted
@@ -5167,17 +5317,17 @@ i128     100000 Heavy 4          : verge_merge > dlsd > heavy
 i128     100000 Sparse 90%       : no_verge > dlsd > heavy
 i128     100000 Zipf             : no_verge > dlsd
 i128     200000 Unif             : no_verge > dlsd
-i128     200000 +-10^9           : no_verge > lsd > narrow128
+i128     200000 +-10^9           : no_verge > dlsd > narrow128
 i128     200000 UUID v4          : no_verge > dlsd
 i128     200000 UUID v7          : no_verge > dlsd
 i128     200000 UUID v7 asc      : no_verge > dlsd
-i128     200000 Stamps ns        : no_verge > lsd > narrow128
-i128     200000 Small 32         : no_verge > lsd > narrow128
+i128     200000 Stamps ns        : no_verge > lsd_trend > narrow128
+i128     200000 Small 32         : no_verge > dlsd > narrow128
 i128     200000 Small 64         : no_verge > dlsd > narrow128
 i128     200000 Fixed point      : no_verge > dlsd
 i128     200000 Composite        : no_verge > dlsd > verge_merge
 i128     200000 IPv6             : no_verge > dlsd
-i128     200000 Clusters         : no_verge > dlsd > presorted > std_small
+i128     200000 Clusters         : no_verge > dlsd > presorted > tail_first > simd32_direct
 i128     200000 Bimodal          : no_verge > dlsd > verge_merge
 i128     200000 Asc              : presorted
 i128     200000 Desc             : presorted
@@ -5201,7 +5351,7 @@ i128     600000 Small 64         : no_verge > dlsd > narrow128
 i128     600000 Fixed point      : no_verge > roller
 i128     600000 Composite        : no_verge > roller > verge_merge > dlsd
 i128     600000 IPv6             : no_verge > roller
-i128     600000 Clusters         : no_verge > roller > presorted > std_small
+i128     600000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 i128     600000 Bimodal          : no_verge > roller > dlsd
 i128     600000 Asc              : presorted
 i128     600000 Desc             : presorted
@@ -5225,7 +5375,7 @@ i128    1000000 Small 64         : no_verge > dlsd > narrow128
 i128    1000000 Fixed point      : no_verge > roller
 i128    1000000 Composite        : no_verge > roller > verge_merge > dlsd
 i128    1000000 IPv6             : no_verge > roller
-i128    1000000 Clusters         : no_verge > roller > presorted > std_small
+i128    1000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 i128    1000000 Bimodal          : no_verge > roller > dlsd
 i128    1000000 Asc              : presorted
 i128    1000000 Desc             : presorted
@@ -5249,7 +5399,7 @@ i128    3000000 Small 64         : no_verge > roller > narrow128
 i128    3000000 Fixed point      : no_verge > roller
 i128    3000000 Composite        : no_verge > roller > dlsd
 i128    3000000 IPv6             : no_verge > roller
-i128    3000000 Clusters         : no_verge > roller > presorted > std_small
+i128    3000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 i128    3000000 Bimodal          : no_verge > roller > dlsd
 i128    3000000 Asc              : presorted
 i128    3000000 Desc             : presorted
@@ -5261,7 +5411,7 @@ i128    3000000 Pipe Organ       : verge_merge
 i128    3000000 Few 16           : few
 i128    3000000 Heavy 4          : no_verge > roller > heavy
 i128    3000000 Sparse 90%       : no_verge > dlsd > heavy
-i128    3000000 Zipf             : no_verge > roller > presorted > merge_small > network
+i128    3000000 Zipf             : no_verge > roller > equal_xor > merge_small > network
 i128   10000000 Unif             : no_verge > roller
 i128   10000000 +-10^9           : no_verge > lsd > narrow128
 i128   10000000 UUID v4          : no_verge > roller
@@ -5273,7 +5423,7 @@ i128   10000000 Small 64         : no_verge > roller > narrow128
 i128   10000000 Fixed point      : no_verge > roller
 i128   10000000 Composite        : no_verge > roller > dlsd
 i128   10000000 IPv6             : no_verge > roller
-i128   10000000 Clusters         : no_verge > roller > presorted > std_small
+i128   10000000 Clusters         : no_verge > roller > presorted > tail_first > dlsd > simd32_direct
 i128   10000000 Bimodal          : no_verge > roller > dlsd
 i128   10000000 Asc              : presorted
 i128   10000000 Desc             : presorted
@@ -5314,6 +5464,7 @@ r8u32      1000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32      1000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32      1000 Int 0..100       : small_path > packed > no_verge > dlsd
 r8u32      1000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32      1000 Few 4            : small_path > few
 r8u32      1000 Few 16           : small_path > few
 r8u32      1000 Int late out     : small_path > packed > no_verge > dlsd
 r8u32      1000 Few16 late       : small_path > few
@@ -5362,6 +5513,7 @@ r8u32     10000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32     10000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32     10000 Int 0..100       : small_path > few
 r8u32     10000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32     10000 Few 4            : heavy
 r8u32     10000 Few 16           : small_path > few
 r8u32     10000 Int late out     : small_path > few
 r8u32     10000 Few16 late       : small_path > few
@@ -5410,6 +5562,7 @@ r8u32     30000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32     30000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32     30000 Int 0..100       : small_path > few
 r8u32     30000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32     30000 Few 4            : heavy
 r8u32     30000 Few 16           : small_path > few
 r8u32     30000 Int late out     : small_path > few
 r8u32     30000 Few16 late       : small_path > few
@@ -5458,6 +5611,7 @@ r8u32     50000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32     50000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32     50000 Int 0..100       : small_path > few
 r8u32     50000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32     50000 Few 4            : heavy
 r8u32     50000 Few 16           : small_path > few
 r8u32     50000 Int late out     : small_path > few
 r8u32     50000 Few16 late       : small_path > few
@@ -5506,6 +5660,7 @@ r8u32    100000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32    100000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32    100000 Int 0..100       : small_path > few
 r8u32    100000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32    100000 Few 4            : heavy
 r8u32    100000 Few 16           : small_path > few
 r8u32    100000 Int late out     : small_path > few
 r8u32    100000 Few16 late       : small_path > few
@@ -5554,6 +5709,7 @@ r8u32    200000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32    200000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32    200000 Int 0..100       : small_path > few
 r8u32    200000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32    200000 Few 4            : heavy
 r8u32    200000 Few 16           : small_path > few
 r8u32    200000 Int late out     : small_path > few
 r8u32    200000 Few16 late       : small_path > few
@@ -5602,6 +5758,7 @@ r8u32    600000 Normale 24       : small_path > packed > no_verge > dlsd
 r8u32    600000 Normale 30       : small_path > packed > no_verge > dlsd
 r8u32    600000 Int 0..100       : small_path > few
 r8u32    600000 Int 0..n         : small_path > packed > no_verge > dlsd
+r8u32    600000 Few 4            : heavy
 r8u32    600000 Few 16           : small_path > few
 r8u32    600000 Int late out     : small_path > few
 r8u32    600000 Few16 late       : small_path > few
@@ -5650,6 +5807,7 @@ r8u32   1000000 Normale 24       : small_path > lsd
 r8u32   1000000 Normale 30       : small_path > lsd
 r8u32   1000000 Int 0..100       : small_path > few
 r8u32   1000000 Int 0..n         : small_path > lsd
+r8u32   1000000 Few 4            : heavy
 r8u32   1000000 Few 16           : small_path > few
 r8u32   1000000 Int late out     : small_path > few
 r8u32   1000000 Few16 late       : small_path > few
@@ -5698,6 +5856,7 @@ r8u32   3000000 Normale 24       : small_path > lsd
 r8u32   3000000 Normale 30       : small_path > lsd
 r8u32   3000000 Int 0..100       : small_path > few
 r8u32   3000000 Int 0..n         : small_path > lsd
+r8u32   3000000 Few 4            : heavy
 r8u32   3000000 Few 16           : small_path > few
 r8u32   3000000 Int late out     : small_path > few
 r8u32   3000000 Few16 late       : small_path > few
@@ -5746,6 +5905,7 @@ r8u32  10000000 Normale 24       : small_path > lsd
 r8u32  10000000 Normale 30       : small_path > lsd
 r8u32  10000000 Int 0..100       : small_path > few
 r8u32  10000000 Int 0..n         : small_path > lsd
+r8u32  10000000 Few 4            : heavy
 r8u32  10000000 Few 16           : small_path > few
 r8u32  10000000 Int late out     : small_path > few
 r8u32  10000000 Few16 late       : small_path > few
@@ -5797,8 +5957,9 @@ r16u64      1000 Normale 30       : packed > no_verge > dlsd
 r16u64      1000 Normale 51       : packed > no_verge > dlsd
 r16u64      1000 Int 0..100       : packed > no_verge > dlsd
 r16u64      1000 Int 0..n         : packed > no_verge > dlsd
+r16u64      1000 Few 4            : few
 r16u64      1000 Few 16           : few
-r16u64      1000 Int late out     : packed > no_verge > dlsd > verge_merge > lsd
+r16u64      1000 Int late out     : packed > no_verge > dlsd
 r16u64      1000 Few16 late       : few
 r16u64      1000 Asc rnd tail     : packed > std_small > ends
 r16u64      1000 Runs 8           : packed > random_runs > no_verge > dlsd
@@ -5848,6 +6009,7 @@ r16u64     10000 Normale 30       : packed > no_verge > dlsd
 r16u64     10000 Normale 51       : packed > no_verge > dlsd
 r16u64     10000 Int 0..100       : few
 r16u64     10000 Int 0..n         : packed > no_verge > dlsd
+r16u64     10000 Few 4            : few
 r16u64     10000 Few 16           : few
 r16u64     10000 Int late out     : few
 r16u64     10000 Few16 late       : few
@@ -5899,6 +6061,7 @@ r16u64     30000 Normale 30       : packed > no_verge > dlsd
 r16u64     30000 Normale 51       : packed > no_verge > dlsd
 r16u64     30000 Int 0..100       : few
 r16u64     30000 Int 0..n         : packed > no_verge > dlsd
+r16u64     30000 Few 4            : few
 r16u64     30000 Few 16           : few
 r16u64     30000 Int late out     : few
 r16u64     30000 Few16 late       : few
@@ -5950,6 +6113,7 @@ r16u64     50000 Normale 30       : packed > no_verge > dlsd
 r16u64     50000 Normale 51       : lsd11_cache
 r16u64     50000 Int 0..100       : few
 r16u64     50000 Int 0..n         : packed > no_verge > dlsd
+r16u64     50000 Few 4            : few
 r16u64     50000 Few 16           : few
 r16u64     50000 Int late out     : few
 r16u64     50000 Few16 late       : few
@@ -6001,6 +6165,7 @@ r16u64    100000 Normale 30       : packed > no_verge > dlsd
 r16u64    100000 Normale 51       : lsd11_cache
 r16u64    100000 Int 0..100       : few
 r16u64    100000 Int 0..n         : packed > no_verge > dlsd
+r16u64    100000 Few 4            : few
 r16u64    100000 Few 16           : few
 r16u64    100000 Int late out     : few
 r16u64    100000 Few16 late       : few
@@ -6052,6 +6217,7 @@ r16u64    200000 Normale 30       : packed > no_verge > dlsd
 r16u64    200000 Normale 51       : lsd11_cache
 r16u64    200000 Int 0..100       : few
 r16u64    200000 Int 0..n         : packed > no_verge > dlsd
+r16u64    200000 Few 4            : few
 r16u64    200000 Few 16           : few
 r16u64    200000 Int late out     : few
 r16u64    200000 Few16 late       : few
@@ -6103,6 +6269,7 @@ r16u64    600000 Normale 30       : lsd
 r16u64    600000 Normale 51       : lsd
 r16u64    600000 Int 0..100       : few
 r16u64    600000 Int 0..n         : lsd
+r16u64    600000 Few 4            : few
 r16u64    600000 Few 16           : few
 r16u64    600000 Int late out     : few
 r16u64    600000 Few16 late       : few
@@ -6154,6 +6321,7 @@ r16u64   1000000 Normale 30       : lsd
 r16u64   1000000 Normale 51       : lsd
 r16u64   1000000 Int 0..100       : few
 r16u64   1000000 Int 0..n         : lsd
+r16u64   1000000 Few 4            : few
 r16u64   1000000 Few 16           : few
 r16u64   1000000 Int late out     : few
 r16u64   1000000 Few16 late       : few
@@ -6205,6 +6373,7 @@ r16u64   3000000 Normale 30       : lsd
 r16u64   3000000 Normale 51       : lsd
 r16u64   3000000 Int 0..100       : few
 r16u64   3000000 Int 0..n         : lsd
+r16u64   3000000 Few 4            : few
 r16u64   3000000 Few 16           : few
 r16u64   3000000 Int late out     : few
 r16u64   3000000 Few16 late       : few
@@ -6256,6 +6425,7 @@ r16u64  10000000 Normale 30       : lsd
 r16u64  10000000 Normale 51       : lsd
 r16u64  10000000 Int 0..100       : few
 r16u64  10000000 Int 0..n         : lsd
+r16u64  10000000 Few 4            : few
 r16u64  10000000 Few 16           : few
 r16u64  10000000 Int late out     : few
 r16u64  10000000 Few16 late       : few
@@ -6307,8 +6477,9 @@ r32u64      1000 Normale 30       : packed > no_verge > dlsd
 r32u64      1000 Normale 51       : packed > no_verge > dlsd
 r32u64      1000 Int 0..100       : packed > no_verge > dlsd
 r32u64      1000 Int 0..n         : packed > no_verge > dlsd
+r32u64      1000 Few 4            : few
 r32u64      1000 Few 16           : few
-r32u64      1000 Int late out     : packed > no_verge > dlsd > verge_merge > lsd
+r32u64      1000 Int late out     : packed > no_verge > dlsd
 r32u64      1000 Few16 late       : few
 r32u64      1000 Asc rnd tail     : packed > std_small > ends
 r32u64      1000 Runs 8           : packed > random_runs > no_verge > dlsd
@@ -6323,7 +6494,7 @@ r32u64      1000 Heavy 4          : packed > no_verge > dlsd
 r32u64      1000 Composite        : packed > no_verge > dlsd
 r32u64      1000 Straddle         : packed > no_verge > dlsd
 r32u64      1000 Binary           : few
-r32u64      1000 Exponential      : packed > no_verge > dlsd > std_small
+r32u64      1000 Exponential      : packed > no_verge > dlsd > tail_first
 r32u64      1000 RootDup          : packed > verge_merge > dlsd
 r32u64      1000 TwoDup           : packed > verge_merge > dlsd
 r32u64      1000 EightDup         : packed > no_verge > dlsd
@@ -6358,6 +6529,7 @@ r32u64     10000 Normale 30       : packed > no_verge > dlsd
 r32u64     10000 Normale 51       : packed > no_verge > dlsd
 r32u64     10000 Int 0..100       : few
 r32u64     10000 Int 0..n         : packed > no_verge > dlsd
+r32u64     10000 Few 4            : few
 r32u64     10000 Few 16           : few
 r32u64     10000 Int late out     : few
 r32u64     10000 Few16 late       : few
@@ -6409,13 +6581,14 @@ r32u64     30000 Normale 30       : packed > no_verge > dlsd
 r32u64     30000 Normale 51       : packed > no_verge > dlsd
 r32u64     30000 Int 0..100       : few
 r32u64     30000 Int 0..n         : packed > no_verge > dlsd
+r32u64     30000 Few 4            : few
 r32u64     30000 Few 16           : few
 r32u64     30000 Int late out     : few
 r32u64     30000 Few16 late       : few
 r32u64     30000 Asc rnd tail     : packed > no_verge > dlsd > ends
 r32u64     30000 Runs 8           : verge_few
 r32u64     30000 Runs 64          : verge_few
-r32u64     30000 Clusters         : packed > no_verge > dlsd > presorted > std_small
+r32u64     30000 Clusters         : packed > no_verge > dlsd > presorted > tail_first > simd32_direct
 r32u64     30000 Timestamps       : packed > no_verge > dlsd
 r32u64     30000 Aligned 2^16     : packed > no_verge > dlsd
 r32u64     30000 Prefix 20b       : packed > no_verge > dlsd
@@ -6460,6 +6633,7 @@ r32u64     50000 Normale 30       : packed > no_verge > dlsd
 r32u64     50000 Normale 51       : packed > no_verge > dlsd
 r32u64     50000 Int 0..100       : few
 r32u64     50000 Int 0..n         : packed > no_verge > dlsd
+r32u64     50000 Few 4            : few
 r32u64     50000 Few 16           : few
 r32u64     50000 Int late out     : few
 r32u64     50000 Few16 late       : few
@@ -6511,6 +6685,7 @@ r32u64    100000 Normale 30       : packed > no_verge > dlsd
 r32u64    100000 Normale 51       : packed > no_verge > dlsd
 r32u64    100000 Int 0..100       : few
 r32u64    100000 Int 0..n         : packed > no_verge > dlsd
+r32u64    100000 Few 4            : few
 r32u64    100000 Few 16           : few
 r32u64    100000 Int late out     : few
 r32u64    100000 Few16 late       : few
@@ -6562,13 +6737,14 @@ r32u64    200000 Normale 30       : packed_in_place > no_verge > dlsd
 r32u64    200000 Normale 51       : packed_in_place > no_verge > dlsd
 r32u64    200000 Int 0..100       : few
 r32u64    200000 Int 0..n         : packed_in_place > no_verge > dlsd
+r32u64    200000 Few 4            : few
 r32u64    200000 Few 16           : few
 r32u64    200000 Int late out     : few
 r32u64    200000 Few16 late       : few
 r32u64    200000 Asc rnd tail     : packed > no_verge > dlsd > ends
 r32u64    200000 Runs 8           : verge
 r32u64    200000 Runs 64          : verge
-r32u64    200000 Clusters         : packed_in_place > no_verge > dlsd > presorted > std_small
+r32u64    200000 Clusters         : packed_in_place > no_verge > dlsd > presorted > simd32_direct
 r32u64    200000 Timestamps       : packed_in_place > no_verge > dlsd
 r32u64    200000 Aligned 2^16     : packed_in_place > no_verge > dlsd
 r32u64    200000 Prefix 20b       : packed_in_place > no_verge > dlsd
@@ -6596,7 +6772,7 @@ r32u64    600000 Desc10pctst      : packed > no_verge > dlsd > ends
 r32u64    600000 Desc10pct        : packed > no_verge > dlsd > ends
 r32u64    600000 Equal            : ends
 r32u64    600000 Alt16            : few
-r32u64    600000 Zipf             : packed_in_place > no_verge > roller > merge_small > network > presorted > tail_first > lsd > std_small > verge_merge > dlsd
+r32u64    600000 Zipf             : packed_in_place > no_verge > roller > merge_small > network > presorted > tail_first > dlsd > simd32_direct > std_small > short32_dlsd > verge_merge > plan2_big
 r32u64    600000 FakeZipf         : few
 r32u64    600000 Almost Asc       : packed_in_place > repaired
 r32u64    600000 Almost Desc      : packed_in_place > repaired
@@ -6613,6 +6789,7 @@ r32u64    600000 Normale 30       : packed_in_place > no_verge > dlsd
 r32u64    600000 Normale 51       : packed_in_place > no_verge > roller
 r32u64    600000 Int 0..100       : few
 r32u64    600000 Int 0..n         : packed_in_place > no_verge > dlsd
+r32u64    600000 Few 4            : few
 r32u64    600000 Few 16           : few
 r32u64    600000 Int late out     : few
 r32u64    600000 Few16 late       : few
@@ -6629,7 +6806,7 @@ r32u64    600000 Heavy 4          : packed_in_place > no_verge > dlsd > heavy
 r32u64    600000 Composite        : packed_in_place > no_verge > roller > dlsd
 r32u64    600000 Straddle         : packed_in_place > no_verge > dlsd
 r32u64    600000 Binary           : few
-r32u64    600000 Exponential      : packed_in_place > no_verge > roller > lsd > dlsd
+r32u64    600000 Exponential      : packed_in_place > no_verge > roller > dlsd
 r32u64    600000 RootDup          : few_wide
 r32u64    600000 TwoDup           : packed_in_place > verge_merge > dlsd
 r32u64    600000 EightDup         : few_wide
@@ -6647,7 +6824,7 @@ r32u64   1000000 Desc10pctst      : packed > no_verge > dlsd > ends
 r32u64   1000000 Desc10pct        : packed > no_verge > dlsd > ends
 r32u64   1000000 Equal            : ends
 r32u64   1000000 Alt16            : few
-r32u64   1000000 Zipf             : packed_in_place > no_verge > roller > network > presorted > merge_small > tail_first > lsd > std_small > verge_merge > dlsd
+r32u64   1000000 Zipf             : packed_in_place > no_verge > roller > network > presorted > merge_small > tail_first > dlsd > simd32_direct > std_small > short32_dlsd > verge_merge > plan2_big > order_insert
 r32u64   1000000 FakeZipf         : few
 r32u64   1000000 Almost Asc       : packed_in_place > repaired
 r32u64   1000000 Almost Desc      : packed_in_place > repaired
@@ -6664,6 +6841,7 @@ r32u64   1000000 Normale 30       : packed_in_place > no_verge > dlsd
 r32u64   1000000 Normale 51       : packed_in_place > no_verge > roller
 r32u64   1000000 Int 0..100       : few
 r32u64   1000000 Int 0..n         : packed_in_place > no_verge > dlsd
+r32u64   1000000 Few 4            : few
 r32u64   1000000 Few 16           : few
 r32u64   1000000 Int late out     : few
 r32u64   1000000 Few16 late       : few
@@ -6680,7 +6858,7 @@ r32u64   1000000 Heavy 4          : packed_in_place > no_verge > dlsd > heavy
 r32u64   1000000 Composite        : packed_in_place > no_verge > roller
 r32u64   1000000 Straddle         : packed_in_place > no_verge > dlsd
 r32u64   1000000 Binary           : few
-r32u64   1000000 Exponential      : packed_in_place > no_verge > roller > lsd > dlsd
+r32u64   1000000 Exponential      : packed_in_place > no_verge > roller > dlsd > plan2_big
 r32u64   1000000 RootDup          : few_wide
 r32u64   1000000 TwoDup           : packed_in_place > verge_merge > dlsd
 r32u64   1000000 EightDup         : packed_in_place > no_verge > dlsd
@@ -6698,7 +6876,7 @@ r32u64   3000000 Desc10pctst      : packed_in_place > no_verge > dlsd > ends
 r32u64   3000000 Desc10pct        : packed_in_place > no_verge > dlsd > ends
 r32u64   3000000 Equal            : ends
 r32u64   3000000 Alt16            : few
-r32u64   3000000 Zipf             : packed_in_place > no_verge > roller > tail_first > lsd > network > merge_small > std_small > presorted > verge_merge > dlsd
+r32u64   3000000 Zipf             : packed_in_place > no_verge > roller > tail_first > dlsd > network > merge_small > std_small > presorted > simd32_direct > plan2_big > verge_merge > order_insert
 r32u64   3000000 FakeZipf         : few
 r32u64   3000000 Almost Asc       : packed_in_place > repaired
 r32u64   3000000 Almost Desc      : packed_in_place > repaired
@@ -6715,6 +6893,7 @@ r32u64   3000000 Normale 30       : packed_in_place > no_verge > roller
 r32u64   3000000 Normale 51       : packed_in_place > no_verge > roller
 r32u64   3000000 Int 0..100       : few
 r32u64   3000000 Int 0..n         : packed_in_place > no_verge > roller
+r32u64   3000000 Few 4            : few
 r32u64   3000000 Few 16           : few
 r32u64   3000000 Int late out     : few
 r32u64   3000000 Few16 late       : few
@@ -6731,7 +6910,7 @@ r32u64   3000000 Heavy 4          : packed_in_place > no_verge > roller > heavy
 r32u64   3000000 Composite        : packed_in_place > no_verge > roller > dlsd
 r32u64   3000000 Straddle         : packed_in_place > no_verge > roller
 r32u64   3000000 Binary           : few
-r32u64   3000000 Exponential      : packed_in_place > no_verge > roller > lsd > dlsd
+r32u64   3000000 Exponential      : packed_in_place > no_verge > roller > dlsd > plan2_big
 r32u64   3000000 RootDup          : few_wide
 r32u64   3000000 TwoDup           : packed_in_place > verge_merge > roller
 r32u64   3000000 EightDup         : packed_in_place > no_verge > roller
@@ -6749,7 +6928,7 @@ r32u64  10000000 Desc10pctst      : packed_in_place > no_verge > roller > ends
 r32u64  10000000 Desc10pct        : packed_in_place > no_verge > roller > ends
 r32u64  10000000 Equal            : ends
 r32u64  10000000 Alt16            : few
-r32u64  10000000 Zipf             : packed_in_place > no_verge > roller > merge_small > network > presorted > tail_first > lsd > std_small > verge_merge > dlsd
+r32u64  10000000 Zipf             : packed_in_place > no_verge > roller > merge_small > network > presorted > tail_first > dlsd > verge_merge > short32_dlsd > simd32_direct > std_small > order_insert > plan2_big
 r32u64  10000000 FakeZipf         : few
 r32u64  10000000 Almost Asc       : packed_in_place > repaired
 r32u64  10000000 Almost Desc      : packed_in_place > repaired
@@ -6766,6 +6945,7 @@ r32u64  10000000 Normale 30       : packed_in_place > no_verge > roller
 r32u64  10000000 Normale 51       : packed_in_place > no_verge > roller
 r32u64  10000000 Int 0..100       : few
 r32u64  10000000 Int 0..n         : packed_in_place > no_verge > roller
+r32u64  10000000 Few 4            : few
 r32u64  10000000 Few 16           : few
 r32u64  10000000 Int late out     : few
 r32u64  10000000 Few16 late       : few
@@ -6782,7 +6962,7 @@ r32u64  10000000 Heavy 4          : packed_in_place > no_verge > roller > heavy
 r32u64  10000000 Composite        : packed_in_place > no_verge > roller > dlsd
 r32u64  10000000 Straddle         : packed_in_place > no_verge > roller
 r32u64  10000000 Binary           : few
-r32u64  10000000 Exponential      : packed_in_place > no_verge > roller > verge_merge > lsd > dlsd
+r32u64  10000000 Exponential      : packed_in_place > no_verge > roller > verge_merge > dlsd > plan2_big
 r32u64  10000000 RootDup          : few_wide
 r32u64  10000000 TwoDup           : packed_in_place > verge_merge > roller
 r32u64  10000000 EightDup         : packed_in_place > no_verge > roller
@@ -6814,6 +6994,7 @@ r128u32      1000 Normale 24       : packed > no_verge > dlsd
 r128u32      1000 Normale 30       : packed > no_verge > dlsd
 r128u32      1000 Int 0..100       : packed > no_verge > dlsd
 r128u32      1000 Int 0..n         : packed > no_verge > dlsd
+r128u32      1000 Few 4            : few
 r128u32      1000 Few 16           : few
 r128u32      1000 Int late out     : packed > no_verge > dlsd
 r128u32      1000 Few16 late       : few
@@ -6862,6 +7043,7 @@ r128u32     10000 Normale 24       : packed > no_verge > dlsd
 r128u32     10000 Normale 30       : packed > no_verge > dlsd
 r128u32     10000 Int 0..100       : few
 r128u32     10000 Int 0..n         : packed > no_verge > dlsd
+r128u32     10000 Few 4            : few
 r128u32     10000 Few 16           : few
 r128u32     10000 Int late out     : few
 r128u32     10000 Few16 late       : few
@@ -6910,6 +7092,7 @@ r128u32     30000 Normale 24       : packed > no_verge > dlsd
 r128u32     30000 Normale 30       : packed > no_verge > dlsd
 r128u32     30000 Int 0..100       : few
 r128u32     30000 Int 0..n         : packed > no_verge > dlsd
+r128u32     30000 Few 4            : few
 r128u32     30000 Few 16           : few
 r128u32     30000 Int late out     : few
 r128u32     30000 Few16 late       : few
@@ -6958,6 +7141,7 @@ r128u32     50000 Normale 24       : packed_in_place > no_verge > dlsd
 r128u32     50000 Normale 30       : packed_in_place > no_verge > dlsd
 r128u32     50000 Int 0..100       : few
 r128u32     50000 Int 0..n         : packed_in_place > no_verge > dlsd
+r128u32     50000 Few 4            : few
 r128u32     50000 Few 16           : few
 r128u32     50000 Int late out     : few
 r128u32     50000 Few16 late       : few
@@ -7006,6 +7190,7 @@ r128u32    100000 Normale 24       : packed_in_place > no_verge > dlsd
 r128u32    100000 Normale 30       : packed_in_place > no_verge > dlsd
 r128u32    100000 Int 0..100       : few
 r128u32    100000 Int 0..n         : packed_in_place > no_verge > dlsd
+r128u32    100000 Few 4            : few
 r128u32    100000 Few 16           : few
 r128u32    100000 Int late out     : few
 r128u32    100000 Few16 late       : few
@@ -7054,6 +7239,7 @@ r128u32    200000 Normale 24       : packed_in_place > no_verge > dlsd
 r128u32    200000 Normale 30       : packed_in_place > no_verge > dlsd
 r128u32    200000 Int 0..100       : few
 r128u32    200000 Int 0..n         : packed_in_place > no_verge > dlsd
+r128u32    200000 Few 4            : few
 r128u32    200000 Few 16           : few
 r128u32    200000 Int late out     : few
 r128u32    200000 Few16 late       : few
@@ -7102,6 +7288,7 @@ r128u32    600000 Normale 24       : packed_in_place > no_verge > dlsd
 r128u32    600000 Normale 30       : packed_in_place > no_verge > dlsd
 r128u32    600000 Int 0..100       : few
 r128u32    600000 Int 0..n         : packed_in_place > no_verge > dlsd
+r128u32    600000 Few 4            : few
 r128u32    600000 Few 16           : few
 r128u32    600000 Int late out     : few
 r128u32    600000 Few16 late       : few
@@ -7150,6 +7337,7 @@ r128u32   1000000 Normale 24       : packed_in_place > no_verge > dlsd
 r128u32   1000000 Normale 30       : packed_in_place > no_verge > dlsd
 r128u32   1000000 Int 0..100       : few
 r128u32   1000000 Int 0..n         : packed_in_place > no_verge > dlsd
+r128u32   1000000 Few 4            : few
 r128u32   1000000 Few 16           : few
 r128u32   1000000 Int late out     : few
 r128u32   1000000 Few16 late       : few
@@ -7198,6 +7386,7 @@ ru8u32      1000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32      1000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32      1000 Int 0..100       : small_path > packed > no_verge > dlsd
 ru8u32      1000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32      1000 Few 4            : small_path > few
 ru8u32      1000 Few 16           : small_path > few
 ru8u32      1000 Int late out     : small_path > packed > no_verge > dlsd
 ru8u32      1000 Few16 late       : small_path > few
@@ -7246,6 +7435,7 @@ ru8u32     10000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32     10000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32     10000 Int 0..100       : small_path > few
 ru8u32     10000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32     10000 Few 4            : heavy
 ru8u32     10000 Few 16           : small_path > few
 ru8u32     10000 Int late out     : small_path > few
 ru8u32     10000 Few16 late       : small_path > few
@@ -7294,6 +7484,7 @@ ru8u32     30000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32     30000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32     30000 Int 0..100       : small_path > few
 ru8u32     30000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32     30000 Few 4            : heavy
 ru8u32     30000 Few 16           : small_path > few
 ru8u32     30000 Int late out     : small_path > few
 ru8u32     30000 Few16 late       : small_path > few
@@ -7342,6 +7533,7 @@ ru8u32     50000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32     50000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32     50000 Int 0..100       : small_path > few
 ru8u32     50000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32     50000 Few 4            : heavy
 ru8u32     50000 Few 16           : small_path > few
 ru8u32     50000 Int late out     : small_path > few
 ru8u32     50000 Few16 late       : small_path > few
@@ -7390,6 +7582,7 @@ ru8u32    100000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32    100000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32    100000 Int 0..100       : std_unstable_dups
 ru8u32    100000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32    100000 Few 4            : std_unstable_dups
 ru8u32    100000 Few 16           : std_unstable_dups
 ru8u32    100000 Int late out     : std_unstable_dups
 ru8u32    100000 Few16 late       : std_unstable_dups
@@ -7438,6 +7631,7 @@ ru8u32    200000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32    200000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32    200000 Int 0..100       : std_unstable_dups
 ru8u32    200000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32    200000 Few 4            : std_unstable_dups
 ru8u32    200000 Few 16           : std_unstable_dups
 ru8u32    200000 Int late out     : std_unstable_dups
 ru8u32    200000 Few16 late       : std_unstable_dups
@@ -7486,6 +7680,7 @@ ru8u32    600000 Normale 24       : small_path > packed > no_verge > dlsd
 ru8u32    600000 Normale 30       : small_path > packed > no_verge > dlsd
 ru8u32    600000 Int 0..100       : std_unstable_dups
 ru8u32    600000 Int 0..n         : small_path > packed > no_verge > dlsd
+ru8u32    600000 Few 4            : std_unstable_dups
 ru8u32    600000 Few 16           : std_unstable_dups
 ru8u32    600000 Int late out     : std_unstable_dups
 ru8u32    600000 Few16 late       : std_unstable_dups
@@ -7534,6 +7729,7 @@ ru8u32   1000000 Normale 24       : small_path > lsd
 ru8u32   1000000 Normale 30       : small_path > lsd
 ru8u32   1000000 Int 0..100       : std_unstable_dups
 ru8u32   1000000 Int 0..n         : small_path > lsd
+ru8u32   1000000 Few 4            : std_unstable_dups
 ru8u32   1000000 Few 16           : std_unstable_dups
 ru8u32   1000000 Int late out     : std_unstable_dups
 ru8u32   1000000 Few16 late       : std_unstable_dups
@@ -7582,6 +7778,7 @@ ru8u32   3000000 Normale 24       : small_path > lsd
 ru8u32   3000000 Normale 30       : small_path > lsd
 ru8u32   3000000 Int 0..100       : std_unstable_dups
 ru8u32   3000000 Int 0..n         : small_path > lsd
+ru8u32   3000000 Few 4            : std_unstable_dups
 ru8u32   3000000 Few 16           : std_unstable_dups
 ru8u32   3000000 Int late out     : std_unstable_dups
 ru8u32   3000000 Few16 late       : std_unstable_dups
@@ -7630,6 +7827,7 @@ ru8u32  10000000 Normale 24       : small_path > lsd
 ru8u32  10000000 Normale 30       : small_path > lsd
 ru8u32  10000000 Int 0..100       : std_unstable_dups
 ru8u32  10000000 Int 0..n         : small_path > lsd
+ru8u32  10000000 Few 4            : std_unstable_dups
 ru8u32  10000000 Few 16           : std_unstable_dups
 ru8u32  10000000 Int late out     : std_unstable_dups
 ru8u32  10000000 Few16 late       : std_unstable_dups
@@ -7681,8 +7879,9 @@ ru16u64      1000 Normale 30       : packed > no_verge > dlsd
 ru16u64      1000 Normale 51       : packed > no_verge > dlsd
 ru16u64      1000 Int 0..100       : packed > no_verge > dlsd
 ru16u64      1000 Int 0..n         : packed > no_verge > dlsd
+ru16u64      1000 Few 4            : few
 ru16u64      1000 Few 16           : few
-ru16u64      1000 Int late out     : packed > no_verge > dlsd > verge_merge > lsd
+ru16u64      1000 Int late out     : packed > no_verge > dlsd
 ru16u64      1000 Few16 late       : few
 ru16u64      1000 Asc rnd tail     : packed > std_small > ends
 ru16u64      1000 Runs 8           : packed > random_runs > no_verge > dlsd
@@ -7732,6 +7931,7 @@ ru16u64     10000 Normale 30       : packed > no_verge > dlsd
 ru16u64     10000 Normale 51       : packed > no_verge > dlsd
 ru16u64     10000 Int 0..100       : few
 ru16u64     10000 Int 0..n         : packed > no_verge > dlsd
+ru16u64     10000 Few 4            : few
 ru16u64     10000 Few 16           : few
 ru16u64     10000 Int late out     : few
 ru16u64     10000 Few16 late       : few
@@ -7783,6 +7983,7 @@ ru16u64     30000 Normale 30       : packed > no_verge > dlsd
 ru16u64     30000 Normale 51       : packed > no_verge > dlsd
 ru16u64     30000 Int 0..100       : few
 ru16u64     30000 Int 0..n         : packed > no_verge > dlsd
+ru16u64     30000 Few 4            : few
 ru16u64     30000 Few 16           : few
 ru16u64     30000 Int late out     : few
 ru16u64     30000 Few16 late       : few
@@ -7834,6 +8035,7 @@ ru16u64     50000 Normale 30       : packed > no_verge > dlsd
 ru16u64     50000 Normale 51       : lsd11_cache
 ru16u64     50000 Int 0..100       : few
 ru16u64     50000 Int 0..n         : packed > no_verge > dlsd
+ru16u64     50000 Few 4            : few
 ru16u64     50000 Few 16           : few
 ru16u64     50000 Int late out     : few
 ru16u64     50000 Few16 late       : few
@@ -7885,6 +8087,7 @@ ru16u64    100000 Normale 30       : packed > no_verge > dlsd
 ru16u64    100000 Normale 51       : std_unstable_wide
 ru16u64    100000 Int 0..100       : unstable_dups
 ru16u64    100000 Int 0..n         : packed > no_verge > dlsd
+ru16u64    100000 Few 4            : unstable_dups
 ru16u64    100000 Few 16           : unstable_dups
 ru16u64    100000 Int late out     : unstable_dups
 ru16u64    100000 Few16 late       : unstable_dups
@@ -7936,6 +8139,7 @@ ru16u64    200000 Normale 30       : packed > no_verge > dlsd
 ru16u64    200000 Normale 51       : std_unstable_wide
 ru16u64    200000 Int 0..100       : unstable_dups
 ru16u64    200000 Int 0..n         : packed > no_verge > dlsd
+ru16u64    200000 Few 4            : unstable_dups
 ru16u64    200000 Few 16           : unstable_dups
 ru16u64    200000 Int late out     : unstable_dups
 ru16u64    200000 Few16 late       : unstable_dups
@@ -7987,6 +8191,7 @@ ru16u64    600000 Normale 30       : lsd
 ru16u64    600000 Normale 51       : std_unstable_wide
 ru16u64    600000 Int 0..100       : unstable_dups
 ru16u64    600000 Int 0..n         : lsd
+ru16u64    600000 Few 4            : unstable_dups
 ru16u64    600000 Few 16           : unstable_dups
 ru16u64    600000 Int late out     : unstable_dups
 ru16u64    600000 Few16 late       : unstable_dups
@@ -8038,6 +8243,7 @@ ru16u64   1000000 Normale 30       : lsd
 ru16u64   1000000 Normale 51       : std_unstable_wide
 ru16u64   1000000 Int 0..100       : unstable_dups
 ru16u64   1000000 Int 0..n         : lsd
+ru16u64   1000000 Few 4            : unstable_dups
 ru16u64   1000000 Few 16           : unstable_dups
 ru16u64   1000000 Int late out     : unstable_dups
 ru16u64   1000000 Few16 late       : unstable_dups
@@ -8089,6 +8295,7 @@ ru16u64   3000000 Normale 30       : lsd
 ru16u64   3000000 Normale 51       : std_unstable_wide
 ru16u64   3000000 Int 0..100       : unstable_dups
 ru16u64   3000000 Int 0..n         : lsd
+ru16u64   3000000 Few 4            : unstable_dups
 ru16u64   3000000 Few 16           : unstable_dups
 ru16u64   3000000 Int late out     : unstable_dups
 ru16u64   3000000 Few16 late       : unstable_dups
@@ -8140,6 +8347,7 @@ ru16u64  10000000 Normale 30       : lsd
 ru16u64  10000000 Normale 51       : std_unstable_wide
 ru16u64  10000000 Int 0..100       : unstable_dups
 ru16u64  10000000 Int 0..n         : lsd
+ru16u64  10000000 Few 4            : unstable_dups
 ru16u64  10000000 Few 16           : unstable_dups
 ru16u64  10000000 Int late out     : unstable_dups
 ru16u64  10000000 Few16 late       : unstable_dups
@@ -8188,6 +8396,7 @@ ru128u32      1000 Normale 24       : std_unstable_large
 ru128u32      1000 Normale 30       : std_unstable_large
 ru128u32      1000 Int 0..100       : std_unstable_large
 ru128u32      1000 Int 0..n         : std_unstable_large
+ru128u32      1000 Few 4            : std_unstable_large
 ru128u32      1000 Few 16           : std_unstable_large
 ru128u32      1000 Int late out     : std_unstable_large
 ru128u32      1000 Few16 late       : std_unstable_large
@@ -8236,6 +8445,7 @@ ru128u32     10000 Normale 24       : std_unstable_large
 ru128u32     10000 Normale 30       : std_unstable_large
 ru128u32     10000 Int 0..100       : std_unstable_large
 ru128u32     10000 Int 0..n         : std_unstable_large
+ru128u32     10000 Few 4            : std_unstable_large
 ru128u32     10000 Few 16           : std_unstable_large
 ru128u32     10000 Int late out     : std_unstable_large
 ru128u32     10000 Few16 late       : std_unstable_large
@@ -8284,6 +8494,7 @@ ru128u32     30000 Normale 24       : std_unstable_large
 ru128u32     30000 Normale 30       : std_unstable_large
 ru128u32     30000 Int 0..100       : std_unstable_large
 ru128u32     30000 Int 0..n         : std_unstable_large
+ru128u32     30000 Few 4            : std_unstable_large
 ru128u32     30000 Few 16           : std_unstable_large
 ru128u32     30000 Int late out     : std_unstable_large
 ru128u32     30000 Few16 late       : std_unstable_large
@@ -8332,6 +8543,7 @@ ru128u32     50000 Normale 24       : msd_unstable
 ru128u32     50000 Normale 30       : msd_unstable
 ru128u32     50000 Int 0..100       : msd_unstable
 ru128u32     50000 Int 0..n         : msd_unstable
+ru128u32     50000 Few 4            : msd_unstable
 ru128u32     50000 Few 16           : msd_unstable
 ru128u32     50000 Int late out     : msd_unstable
 ru128u32     50000 Few16 late       : msd_unstable
@@ -8380,6 +8592,7 @@ ru128u32    100000 Normale 24       : msd_unstable
 ru128u32    100000 Normale 30       : msd_unstable
 ru128u32    100000 Int 0..100       : msd_unstable
 ru128u32    100000 Int 0..n         : msd_unstable
+ru128u32    100000 Few 4            : msd_unstable
 ru128u32    100000 Few 16           : msd_unstable
 ru128u32    100000 Int late out     : msd_unstable
 ru128u32    100000 Few16 late       : msd_unstable
@@ -8428,6 +8641,7 @@ ru128u32    200000 Normale 24       : packed_in_place > no_verge > dlsd
 ru128u32    200000 Normale 30       : packed_in_place > no_verge > dlsd
 ru128u32    200000 Int 0..100       : few
 ru128u32    200000 Int 0..n         : packed_in_place > no_verge > dlsd
+ru128u32    200000 Few 4            : few
 ru128u32    200000 Few 16           : few
 ru128u32    200000 Int late out     : few
 ru128u32    200000 Few16 late       : few
@@ -8476,6 +8690,7 @@ ru128u32    600000 Normale 24       : packed_in_place > no_verge > dlsd
 ru128u32    600000 Normale 30       : packed_in_place > no_verge > dlsd
 ru128u32    600000 Int 0..100       : few
 ru128u32    600000 Int 0..n         : packed_in_place > no_verge > dlsd
+ru128u32    600000 Few 4            : few
 ru128u32    600000 Few 16           : few
 ru128u32    600000 Int late out     : few
 ru128u32    600000 Few16 late       : few
@@ -8524,6 +8739,7 @@ ru128u32   1000000 Normale 24       : packed_in_place > no_verge > dlsd
 ru128u32   1000000 Normale 30       : packed_in_place > no_verge > dlsd
 ru128u32   1000000 Int 0..100       : few
 ru128u32   1000000 Int 0..n         : packed_in_place > no_verge > dlsd
+ru128u32   1000000 Few 4            : few
 ru128u32   1000000 Few 16           : few
 ru128u32   1000000 Int late out     : few
 ru128u32   1000000 Few16 late       : few

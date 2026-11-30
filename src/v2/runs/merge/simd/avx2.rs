@@ -1,4 +1,4 @@
-//! Trial `AB_AVXMERGE` (packaged on x86; env with the feature `ab`): the 32-bit block merge
+//! x86 (env `AB_AVXMERGE` in the dev builds): the 32-bit block merge
 //! streams on AVX2, eight keys per step instead of four (half the dependent
 //! steps). A copy of the stream code of `mod.rs` with the block width `W`.
 
@@ -13,7 +13,7 @@ const W: usize = 8;
 const PACKAGED: bool = false;
 trial!(switch, "AB_AVXMERGE", true);
 
-/// Trial `AB_AVXMERGE` (packaged on x86), and AVX2 present.
+/// The AVX2 merge on (always, but the env in dev builds) and AVX2 present.
 pub(super) fn on() -> bool {
     static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *P.get_or_init(|| switch() && std::arch::is_x86_feature_detected!("avx2"))
@@ -48,14 +48,10 @@ unsafe fn from_key<const M: u8>(v: V) -> V {
 }
 
 #[inline(always)]
-unsafe fn ld<const M: u8>(p: *const u32) -> V {
-    to_key::<M>(_mm256_loadu_si256(p as *const V))
-}
+unsafe fn ld<const M: u8>(p: *const u32) -> V { to_key::<M>(_mm256_loadu_si256(p as *const V)) }
 
 #[inline(always)]
-unsafe fn st<const M: u8>(p: *mut u32, v: V) {
-    _mm256_storeu_si256(p as *mut V, from_key::<M>(v))
-}
+unsafe fn st<const M: u8>(p: *mut u32, v: V) { _mm256_storeu_si256(p as *mut V, from_key::<M>(v)) }
 
 #[inline(always)]
 fn pick(c: bool, a: *const u32, b: *const u32) -> *const u32 {
@@ -142,7 +138,14 @@ unsafe fn start<const M: u8>(a: &[E], b: &[E], d: *mut E) -> Stream {
     let (lo, hi) = net(ld::<M>(a.as_ptr()), ld::<M>(b.as_ptr()));
     st::<M>(d, lo);
     let (pa, pb) = (a.as_ptr(), b.as_ptr());
-    Stream { pa: pa.add(W), ea: pa.add(a.len()), pb: pb.add(W), eb: pb.add(b.len()), pd: d.add(W), hi }
+    Stream {
+        pa: pa.add(W),
+        ea: pa.add(a.len()),
+        pb: pb.add(W),
+        eb: pb.add(b.len()),
+        pd: d.add(W),
+        hi,
+    }
 }
 
 #[inline(always)]

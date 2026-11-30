@@ -17,10 +17,9 @@ mod histogram;
 mod scatter;
 #[macro_use]
 mod passes;
+pub(crate) mod pack;
+#[cfg(feature = "ab")] pub(crate) mod plan_ab;
 pub(crate) mod short16;
-#[cfg(feature = "ab")]
-pub(crate) mod plan_ab;
-pub(crate) mod pack_ab;
 
 pub(crate) use super::counter::Counter;
 use std::mem::MaybeUninit;
@@ -35,7 +34,8 @@ const WIDE_MIN: usize = 8192;
 /// Dev only (feature `ab`): the LSD with byte digits only (no 11-bit digits),
 /// for the A/B examples (`lsd8`).
 #[cfg(feature = "ab")]
-pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): the user's histogram idea in the LSD (`lsdvN`):
 /// when the top varying digit's buckets hold at most 1 / 2 / 4 keys (`LV`
@@ -48,7 +48,8 @@ pub(crate) static LV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8:
 /// its top varying digit holds at most 4 buckets with 3 passes or more left
 /// (packs: the DLSD on `key - min` needs fewer passes).
 #[cfg(feature = "ab")]
-pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "ab")]
 pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -56,12 +57,15 @@ pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
 /// Up to this size 11-bit digits may be used on 32-bit keys: while keys and
 /// buffer fit in half the L2 (beyond, their 2048 write streams leave the
 /// cache).
+#[allow(clippy::let_and_return)] // the dev builds read more bounds before returning
 fn wide_max_32() -> usize {
     // Dev only (feature `ab`): `AB_WIDE_MAX` replaces the bound.
     #[cfg(feature = "ab")]
     {
         static W: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-        if let Some(w) = *W.get_or_init(|| std::env::var("AB_WIDE_MAX").ok().and_then(|v| v.parse().ok())) {
+        if let Some(w) =
+            *W.get_or_init(|| std::env::var("AB_WIDE_MAX").ok().and_then(|v| v.parse().ok()))
+        {
             return w;
         }
     }
@@ -69,7 +73,7 @@ fn wide_max_32() -> usize {
     // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
     // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
     // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
-    // Trial `AB_WIDE_L3`, packaged on x86 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
+    // x86 (env `AB_WIDE_L3` in the dev builds): an eighth of the L3 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
     // the Ryzen, nothing worse); ARM unchanged.
     #[cfg(feature = "ab")]
     #[allow(dead_code)]
@@ -108,14 +112,14 @@ pub(crate) fn ab_old_on() -> bool {
     })
 }
 
-/// Dev only (feature `ab`): the packed-bits LSD trial (`pack_ab::lsd`)
+/// Dev only (feature `ab`): the packed-bits LSD trial (`pack::lsd`)
 /// on keys in sort order, digits of 11 bits where the LSD would take them,
 /// else bytes.
 #[cfg(feature = "ab")]
 pub(crate) fn ab_packed(keys: &mut [u32]) {
     let first = keys.first().copied().unwrap_or(0);
     let mask = keys.iter().fold(0u32, |a, &k| a | (k ^ first));
-    if !pack_ab::p32::lsd(keys, mask) {
+    if !pack::p32::lsd(keys, mask) {
         wu32::lsd(keys);
     }
 }
@@ -125,7 +129,7 @@ pub(crate) fn ab_packed(keys: &mut [u32]) {
 pub(crate) fn ab_packed64(keys: &mut [u64]) {
     let first = keys.first().copied().unwrap_or(0);
     let mask = keys.iter().fold(0u64, |a, &k| a | (k ^ first));
-    if !pack_ab::p64::lsd(keys, mask) {
+    if !pack::p64::lsd(keys, mask) {
         wu64::lsd(keys);
     }
 }

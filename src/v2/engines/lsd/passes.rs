@@ -245,10 +245,12 @@ macro_rules! lsd_passes {
             match () {
                 // Encoded input (leaves of the rollercoaster, whose top bits
                 // are equal): exact count of the passes.
-                () if !ENC => fits && {
-                    let first = bits[0];
-                    let diff = bits.iter().fold(0, |acc: $uint, &k| acc | (k ^ first));
-                    passes_of(diff, 11) < passes_of(diff, 8)
+                () if !ENC => {
+                    fits && {
+                        let first = bits[0];
+                        let diff = bits.iter().fold(0, |acc: $uint, &k| acc | (k ^ first));
+                        passes_of(diff, 11) < passes_of(diff, 8)
+                    }
                 },
                 () => fits && variation(bits) >= WIDE_BITS,
             }
@@ -306,7 +308,8 @@ macro_rules! lsd_passes {
                 let mut tables = hist_stack::<C, P, ENC, _, _>(bits, |t| Shift(8 * t as u32));
                 sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
             } else {
-                let mut tables = hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32));
+                let mut tables =
+                    hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32));
                 sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
             }
         }

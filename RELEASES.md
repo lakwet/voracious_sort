@@ -1,3 +1,39 @@
+# Version **2.1.3** (November 30<sup>th</sup> 2026)
+
+`u32` and `i32` tuned on four machines, and their first benchmark, with the
+one of `bool`. No API change.
+
+- The beginning of the `u32` / `i32` chain answers the order questions at
+  once: a sorted array with a few keys appended (8 at most) gets them
+  inserted in place; an array sorted in reverse is found by one scan (below
+  262 144 keys); on ARM a constant array is found by one vectorised scan;
+  from 129 keys (257 on x86) 8 probes catch arrays of at most 4 values or
+  one dominant value before the comparison networks.
+- The diverting LSD of `u32` / `i32`, on its sorted sample (always on x86,
+  from 4096 keys on ARM, where it pays):
+  - two narrow packs far apart (bimodal data) are cut at the widest gap and
+    sorted apart, each on its own narrow range;
+  - composite keys (a few groups of uniform values) go to the plain LSD from
+    16 384 keys;
+  - keys whose varying bits form a few pieces get digits made of those bits
+    only, when that saves a pass;
+  - 17 to 22 varying bits are sorted in two balanced exact digits.
+- Beyond 262 144 keys, keys within a range of 22 bits go to the diverting
+  LSD (two exact digits) instead of the plain LSD, except on older Intel
+  cores, where it does not pay.
+- x86 only: the 11-bit digits of the plain LSD are used while keys and
+  buffer fit an eighth of the last cache level (they stopped at half the L2);
+  the merges of sorted runs use AVX2, eight keys per step, when the CPU has
+  it; long sorted runs are kept from n / 128 keys, and sorted runs are
+  looked for from 4096 keys.
+- `bool` keeps its sort (one vectorised pass counts the `true` values and
+  whether the array is already sorted, then two fills); it is now
+  benchmarked as the v2 sort.
+- The benchmark of `u32`, `i32` and `bool` on four machines (generic and
+  native builds) is in `resultsbenchs/benchmark_2_1_3/` and the article
+  [Sorting 32 bits keys: benchmark
+  results](articles/sorting_32_bits_keys_benchmark_results.md).
+
 # Version **2.1.2** (November 28<sup>th</sup> 2026)
 
 A new sort for `u32` and `i32`, and two fixes for `u16` and `i16`.

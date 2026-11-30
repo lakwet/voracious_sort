@@ -46,7 +46,12 @@ macro_rules! dlsd_sort {
             if reject(sample) {
                 return false;
             }
-            dlsd_rec::<true>(bits, &mut Scratch { stack: &mut [], heap: scratch }, Some(sample), None);
+            dlsd_rec::<true>(
+                bits,
+                &mut Scratch { stack: &mut [], heap: scratch },
+                Some(sample),
+                None,
+            );
             true
         }
 

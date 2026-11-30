@@ -9,8 +9,7 @@
 //! FRESH=1 (new pages for every allocation of 128 KiB or more);
 //! CHECK=1 (every plan against `sort_unstable` first); CSV=path.
 
-#[path = "common/fresh_pages.rs"]
-mod fresh_pages;
+#[path = "common/fresh_pages.rs"] mod fresh_pages;
 #[global_allocator]
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
@@ -123,7 +122,8 @@ fn main() {
         let mask = if b >= 32 { u32::MAX } else { (1u32 << b) - 1 };
         for &n in &sizes {
             let m = (total / n).max(1);
-            let data: Vec<Vec<u32>> = (0..m).map(|_| (0..n).map(|_| rng() as u32 & mask).collect()).collect();
+            let data: Vec<Vec<u32>> =
+                (0..m).map(|_| (0..n).map(|_| rng() as u32 & mask).collect()).collect();
             if check {
                 let mut want = data[0].clone();
                 want.sort_unstable();

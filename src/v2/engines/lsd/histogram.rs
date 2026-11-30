@@ -78,8 +78,7 @@ macro_rules! lsd_histograms {
                 for b in &mut blocks {
                     let keys: [$uint; 8] = std::array::from_fn(|i| encode(b[i]));
                     for t in 0..P {
-                        let d: [usize; 8] =
-                            std::array::from_fn(|i| at(t).get::<R>(keys[i]));
+                        let d: [usize; 8] = std::array::from_fn(|i| at(t).get::<R>(keys[i]));
                         if !flat[t] {
                             for i in 0..8 {
                                 lanes[i % L][t][d[i]] += C::ONE;
@@ -143,4 +142,3 @@ macro_rules! lsd_histograms {
         }
     };
 }
-
