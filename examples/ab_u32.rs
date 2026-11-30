@@ -299,9 +299,22 @@ fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
 
 #[cfg(feature = "v2_trace")]
 fn trace<T: Key>(sizes: &[usize]) {
+    // The same keys at every run (traces diffed cell by cell): one seed per
+    // cell, generated on a pool of one thread (as the reference traces).
+    struct Shared<G>(G);
+    unsafe impl<G> Send for Shared<G> {}
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     for &n in sizes {
         for (gen, title) in gens_wanted::<T>().iter() {
-            let mut w = gen(n);
+            let seed = format!("{} {}", n, title)
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+            let g = Shared(*gen);
+            let mut w = pool.install(move || {
+                let g = g;
+                generators::seed(seed);
+                (g.0)(n)
+            });
             let _ = voracious_radix_sort::ab_trace_take();
             // TRACE_SORT: the sort traced (default v2).
             run::<T>(&std::env::var("TRACE_SORT").unwrap_or("v2".into()), &mut w);

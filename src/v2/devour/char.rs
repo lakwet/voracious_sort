@@ -8,7 +8,7 @@ macro_rules! chain_char {
         pub(crate) mod $name {
             use crate::v2::cache::{budget, Budget};
             use crate::v2::decide::path::{
-                can_skip_verge, merges_unpredictable, starts_with_random_runs,
+                can_skip_verge, merges_unpredictable,
             };
             use crate::v2::decide::shape::{globally_ordered, locally_ordered};
             use crate::v2::devour::keys::*;
@@ -24,7 +24,6 @@ macro_rules! chain_char {
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
             use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
-            use crate::v2::special::plateaus::plateaus;
             use crate::v2::special::{spread, DENSE_MIN};
 
             /// Up to this size, when the direct networks do not apply:
@@ -48,11 +47,6 @@ macro_rules! chain_char {
 
             /// The light chain up to this many keys.
             const LIGHT_MAX: usize = 8192;
-
-            /// Up to this many keys `short32` ends with the short radix sort on
-            /// x86 (it beats the DLSD on 22-28 cells at 170-300 keys, loses
-            /// 26-30 from 500).
-            const SHORT_MAX: usize = 400;
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
@@ -514,25 +508,15 @@ macro_rules! chain_char {
             }
 
             /// The short sort (up to `SHORT32_MAX` keys), few questions. One
-            /// pass: the descents and the bounds (ORs of the distances to the
-            /// first key); sorted or reversed (no descent, or all); a range of
-            /// at most n values counted; 8 spread probes (at most 4 values, a
-            /// dominant one, many duplicates); x86: the SIMD networks, then the
-            /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
+            /// pass: the bounds (ORs of the distances to the first key); a
+            /// range of at most n values counted; 8 spread probes (at most 4
+            /// values, a dominant one, many duplicates); else the DLSD. Sorted
+            /// and reversed arrays never get here (`order_steps`), nor, on x86
+            /// with AVX2, arrays of at most `DIRECT_MAX` keys (`direct`).
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
-                let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
-                if desc == 0 {
-                    trace!("short32_sorted");
-                    return;
-                }
-                if desc == n - 1 {
-                    trace!("short32_reversed");
-                    arr.reverse();
-                    return;
-                }
-                let bounds = short_bounds(up, down, e0, any_below);
-                if let Some((lo, hi)) = bounds {
+                let (up, down, e0, any_below) = short_scan(bits_of(arr));
+                if let Some((lo, hi)) = short_bounds(up, down, e0, any_below) {
                     // Counted up to n values (as blazing-radix); up to 256 on the
                     // stack.
                     if ((hi - lo) as usize) < n {
@@ -551,40 +535,23 @@ macro_rules! chain_char {
                 if probe8(arr) {
                     return;
                 }
-                // ARM: no networks here (the NEON merges of blocks lose to the
-                // DLSD from 200 keys on the Surface).
-                if cfg!(not(target_arch = "aarch64")) && n <= simd::SIMD_MAX && simd::available() {
-                    trace!("short32_simd");
-                    simd::sort(bits_of(arr), $c(0));
-                    return;
-                }
-                if let Some((lo, hi)) = bounds {
-                    if cfg!(not(target_arch = "aarch64")) && n <= SHORT_MAX {
-                        trace!("short32_short");
-                        short_radix(bits_of(arr), lo, hi);
-                        return;
-                    }
-                }
                 trace!("short32_dlsd");
                 $st::dlsd(bits_of(arr));
             }
 
             /// The one pass of `short32` on raw bits: the ORs of the distances
-            /// to the first key above and below it, the descents, the first
-            /// key (encoded), whether a key lies below it.
+            /// to the first key above and below it, the first key (encoded),
+            /// whether a key lies below it.
             #[inline(always)]
-            fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool) {
+            fn short_scan(bits: &[u32]) -> (u32, u32, u32, bool) {
                 let e0 = $c(bits[0]);
-                let (up, down, desc, any) = bits.iter().zip(&bits[1..]).fold(
-                    (0u32, 0u32, 0u32, 0u32),
-                    |(u, dn, d, a_), (&a, &b)| {
-                        let (ea, eb) = ($c(a), $c(b));
-                        let x = eb.wrapping_sub(e0);
+                let (up, down, any) =
+                    bits[1..].iter().fold((0u32, 0u32, 0u32), |(u, dn, a_), &b| {
+                        let x = $c(b).wrapping_sub(e0);
                         let below = ((x as i32) >> 31) as u32;
-                        (u | (x & !below), dn | (!x & below), d + (ea > eb) as u32, a_ | below)
-                    },
-                );
-                (up, down, desc as usize, e0, any != 0)
+                        (u | (x & !below), dn | (!x & below), a_ | below)
+                    });
+                (up, down, e0, any != 0)
             }
 
             /// Bounds of the encoded keys from the scan of `short32` (powers of
@@ -750,166 +717,14 @@ macro_rules! chain_char {
                 true
             }
 
-            /// The short radix sort of `short32` (x86, up to `SHORT_MAX` keys),
-            /// on raw bits whose encoded keys lie in `lo..=hi`: the top
-            /// log2(n) + 3 bits of `key - lo` (at most 12), one pass up to 8
-            /// bits, else 2 LSD passes, both histograms in one read, buffer and
-            /// counters on the stack; then an insertion sort finishes the keys
-            /// sharing a prefix (`sort_unstable` beyond 2n moves: clustered
-            /// keys). No sample, no allocation (the 16-bit short LSD's approach).
-            fn short_radix(bits: &mut [u32], lo: u32, hi: u32) {
-                let n = bits.len();
-                debug_assert!(n <= SHORT_MAX);
-                let range = hi - lo;
-                if range == 0 {
-                    return;
-                }
-                let top = 32 - range.leading_zeros();
-                let log_n = usize::BITS - n.leading_zeros();
-                let p = (log_n + 3).min(top);
-                let base = top - p;
-                // At most 8 bits: one pass (a counting sort that moves the keys:
-                // a range of 256 values at 150 keys, where writing the values
-                // back from 256 counters costs 2.5x).
-                if p <= 8 {
-                    radix_one_pass(bits, lo, base, p);
-                } else {
-                    radix_two_passes(bits, lo, base, p);
-                }
-            }
-
-            /// `short_radix` in one pass: the top `p` (at most 8) bits of
-            /// `key - lo` counted, the keys moved; the insertion finish
-            /// unless the digit covers the whole key.
-            #[inline(always)]
-            fn radix_one_pass(bits: &mut [u32], lo: u32, base: u32, p: u32) {
-                let n = bits.len();
-                let key = |b: u32| ($c(b).wrapping_sub(lo) >> base) as usize;
-                let mut c = [0u32; 256];
-                let c = &mut c[..1 << p];
-                for &b in bits.iter() {
-                    // SAFETY: key < 2^p <= 256.
-                    unsafe { *c.get_unchecked_mut(key(b)) += 1 };
-                }
-                let mut sum = 0;
-                for x in c.iter_mut() {
-                    let v = *x;
-                    *x = sum;
-                    sum += v;
-                }
-                let mut store = [0u32; SHORT_MAX];
-                let buf = &mut store[..n];
-                // SAFETY: as above; each head plus its keys written is below n.
-                unsafe {
-                    for &b in bits.iter() {
-                        let at = c.get_unchecked_mut(key(b));
-                        *buf.get_unchecked_mut(*at as usize) = b;
-                        *at += 1;
-                    }
-                }
-                bits.copy_from_slice(buf);
-                if base > 0 {
-                    finish_short(bits, n);
-                }
-            }
-
-            /// `short_radix` in two LSD passes on the top `p` (9 to 12) bits of
-            /// `key - lo`, both histograms in one read; the insertion finish
-            /// unless the digits cover the whole key.
-            #[inline(always)]
-            fn radix_two_passes(bits: &mut [u32], lo: u32, base: u32, p: u32) {
-                let n = bits.len();
-                let w0 = p / 2;
-                let m0 = (1u32 << w0) - 1;
-                let key = |b: u32| $c(b).wrapping_sub(lo) >> base;
-                let (mut c0, mut c1) = ([0u32; 128], [0u32; 128]);
-                for &b in bits.iter() {
-                    let k = key(b);
-                    // SAFETY: k < 2^p, p <= 12, so both digits are below 128.
-                    unsafe {
-                        *c0.get_unchecked_mut((k & m0) as usize) += 1;
-                        *c1.get_unchecked_mut((k >> w0) as usize) += 1;
-                    }
-                }
-                let (mut s0, mut s1) = (0u32, 0u32);
-                for d in 0..128 {
-                    let (a, b) = (c0[d], c1[d]);
-                    c0[d] = s0;
-                    c1[d] = s1;
-                    s0 += a;
-                    s1 += b;
-                }
-                let mut store = [0u32; SHORT_MAX];
-                let buf = &mut store[..n];
-                // SAFETY (both passes): the digits are below 128 (above); each
-                // head plus the keys of its bucket already written is below n.
-                unsafe {
-                    for &b in bits.iter() {
-                        let d = (key(b) & m0) as usize;
-                        let at = c0.get_unchecked_mut(d);
-                        *buf.get_unchecked_mut(*at as usize) = b;
-                        *at += 1;
-                    }
-                    for &b in buf.iter() {
-                        let d = (key(b) >> w0) as usize;
-                        let at = c1.get_unchecked_mut(d);
-                        *bits.get_unchecked_mut(*at as usize) = b;
-                        *at += 1;
-                    }
-                }
-                if base == 0 {
-                    return;
-                }
-                finish_short(bits, n);
-            }
-
-            /// The insertion finish of the short radix sort: a block of 16
-            /// keys in order passed in one test; `sort_unstable` beyond 2n moves.
-            fn finish_short(bits: &mut [u32], n: usize) {
-                let mut moves = 0;
-                let (mut i, mut test_at) = (1, 1);
-                while i < n {
-                    if i >= test_at && i + 16 <= n {
-                        let block = &bits[i - 1..i + 16];
-                        let mut in_order = true;
-                        for p in 0..16 {
-                            in_order &= $c(block[p]) <= $c(block[p + 1]);
-                        }
-                        if in_order {
-                            i += 16;
-                            continue;
-                        }
-                        test_at = i + 16;
-                    }
-                    let v = bits[i];
-                    let kv = $c(v);
-                    if $c(bits[i - 1]) > kv {
-                        let mut j = i;
-                        while j > 0 && $c(bits[j - 1]) > kv {
-                            bits[j] = bits[j - 1];
-                            j -= 1;
-                        }
-                        bits[j] = v;
-                        moves += i - j;
-                        if moves > 2 * n {
-                            bits.sort_unstable_by_key(|&b| $c(b));
-                            return;
-                        }
-                    }
-                    i += 1;
-                }
-            }
-
             /// The detectors, on one spread sample (sorted once, only when the detectors
-            /// that need it in order are reached). `equal_pairs`: equal pairs among the
-            /// probes of the near-sorted repair.
-            fn detect(arr: &mut [$t], equal_pairs: usize) -> bool {
+            /// that need it in order are reached).
+            fn detect(arr: &mut [$t]) -> bool {
                 let mut sample = spread(arr);
                 chain! {
                     return true;
                     "few4" => try few4(arr, &sample);
                     "range" => try detectors::range(arr, &sample);
-                    "plateaus" => try plateaus(arr, equal_pairs);
                     // One dominant value among spread ones, short array: the std
                     // partition settles the keys equal to its pivot in one pass.
                     "dominant" if arr.len() < DENSE_MIN
@@ -969,8 +784,6 @@ macro_rules! chain_char {
                     $ro::roller(bits);
                 } else if big_to_dlsd(bits) {
                     trace!("big_dlsd");
-                } else if $st::packed_big(bits) {
-                    trace!("pack_big");
                 } else {
                     trace!("lsd");
                     $ls::lsd(bits);
@@ -981,7 +794,7 @@ macro_rules! chain_char {
             fn path(
                 arr: &mut [$t],
                 known: Unsorted,
-                detect: &dyn Fn(&mut [$t], usize) -> bool,
+                detect: &dyn Fn(&mut [$t]) -> bool,
                 sort: &dyn Fn(&mut [$t]),
             ) {
                 let n = arr.len();
@@ -993,19 +806,11 @@ macro_rules! chain_char {
                     "tail_first" if tail_first(n, p) => do { tail_then_merge(arr, p, detect, sort) };
                 }
                 let simd_rule = merge::simd_rule_applies::<$t>(n);
-                let random_runs = !simd_rule && starts_with_random_runs(arr, p);
-                let (sorted, equal_pairs) = if random_runs {
-                    (false, known.probes.map_or(0, |p| p.equal()))
-                } else {
-                    repair_nearly_sorted(arr, known)
-                };
-                if random_runs {
-                    trace!("random_runs");
-                }
+                let (sorted, _) = repair_nearly_sorted(arr, known);
                 chain! {
                     "repaired" if sorted => do {};
-                    _ => try detect(arr, equal_pairs);
-                    "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
+                    _ => try detect(arr);
+                    "no_verge" if can_skip_verge(arr) => do { sort(arr) };
                 }
                 verge(arr, simd_rule, sort);
             }
@@ -1018,7 +823,7 @@ macro_rules! chain_char {
             fn tail_then_merge(
                 arr: &mut [$t],
                 p: usize,
-                detect: &dyn Fn(&mut [$t], usize) -> bool,
+                detect: &dyn Fn(&mut [$t]) -> bool,
                 sort: &dyn Fn(&mut [$t]),
             ) {
                 let n = arr.len();
@@ -1039,8 +844,8 @@ macro_rules! chain_char {
             }
 
             /// Verge: long sorted runs kept, the unsorted chunks recorded and
-            /// sorted, then the runs merged (SIMD merges up to a few levels),
-            /// or the whole array sorted when the merges look unpredictable.
+            /// sorted, then the runs merged (SIMD merges up to a few levels
+            /// when the merges look unpredictable).
             fn verge(arr: &mut [$t], simd_rule: bool, sort: &dyn Fn(&mut [$t])) {
                 // Verge: the unsorted chunks are recorded, sorted after the merge rule.
                 let base = arr.as_ptr() as usize;
@@ -1057,14 +862,14 @@ macro_rules! chain_char {
                 let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
                 let max_levels = if crate::v2::runs::verge::short_runs_on() { 6 } else { merge::SIMD_LEVELS };
                 let simd_merge = simd_rule && levels <= max_levels;
-                let unpredictable = merges_unpredictable(arr, &separators, &chunks, levels);
+                let unpredictable =
+                    simd_merge && merges_unpredictable(arr, &separators, &chunks, levels);
                 let sort_chunks = |arr: &mut [$t]| {
                     for &(start, len) in chunks.iter() {
                         sort(&mut arr[start..start + len]);
                     }
                 };
                 chain! {
-                    "verge_whole" if unpredictable && !simd_merge => do { sort(arr) };
                     "verge_simd_merge" if unpredictable => do {
                         sort_chunks(arr);
                         merge::merge_runs_simd(arr, &mut separators);
