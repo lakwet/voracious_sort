@@ -259,7 +259,8 @@ struct Variant<'a, T> {
 /// Ultra 185H and Core i5-4690K), and a third
 /// one where it beats the v2 on cases the two do not
 /// (in brackets its strongest case, time over
-/// v2's). char: the only two rivals that sort it. Records without measures:
+/// v2's). char: blazing on the code points, then the two rivals that sort
+/// it. Records without measures:
 /// as the measured record of their size class.
 fn best_rivals(label: &str) -> &'static [&'static str] {
     match label {
@@ -278,8 +279,9 @@ fn best_rivals(label: &str) -> &'static [&'static str] {
         // radsort: Timestamps 50k 0.71.
         "f64" => &["turbosort", "glidesort", "radsort"],
         "u128" | "i128" => &["radsort", "rdst"],
-        "char" => &["radsort", "glidesort"],
-        // The only rivals taking bool (not measured yet).
+        // blazing on the code points (u32).
+        "char" => &["blazing", "radsort", "glidesort"],
+        // The only rivals taking bool.
         "bool" => &["glidesort", "radsort"],
         l if l.starts_with("records bool") => &["glidesort", "radsort"],
         // glidesort: Asc / Desc Saw 5M 0.35-0.38 (139 cases).
@@ -1241,6 +1243,15 @@ fn bench_cpu() {
             variant("radsort", |a: &mut [i8]| radsort::sort(a))
         ]);
         int!(char, all(g::char::generators_char(), g::narrow_extra::extra_char::generators()), [
+            // blazing takes no char: it sorts the code points (u32, same
+            // order), as a user wanting speed would.
+            variant("blazing", |a: &mut [char]| {
+                // SAFETY: a `char` is a `u32` code point; the sorted slice
+                // holds the same values.
+                let codes =
+                    unsafe { std::slice::from_raw_parts_mut(a.as_mut_ptr() as *mut u32, a.len()) };
+                blazing_radix::radix_sort::<u32>(codes)
+            }),
             variant("radsort", |a: &mut [char]| radsort::sort(a))
         ]);
     }
@@ -1322,9 +1333,10 @@ fn bench_cpu() {
     }
 
     // bool arrays: the v2 has no bool sort (bool is a record key only); the
-    // v1 boolean sort is the reference.
+    // The v2 boolean sort (`devour::bool`, a copy of the v1's) is the reference.
     if cfg.wants("int", "bool") {
         let variants: Vec<Variant<bool>> = vec![
+            variant("v2", |a: &mut [bool]| devour_sort(a)),
             variant("v1", |a: &mut [bool]| a.voracious_sort()),
             variant("std", |a: &mut [bool]| a.sort()),
             variant("std unstable", |a: &mut [bool]| a.sort_unstable()),
