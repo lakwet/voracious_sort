@@ -397,6 +397,105 @@ pub mod extra_char {
             .collect()
     }
 
+    // Any code point, sorted
+    fn wide_sorted(size: usize) -> Vec<char> {
+        let mut array = all_planes(size);
+        array.sort_unstable();
+        array
+    }
+
+    // Any code point, 8 sorted chunks (sorted runs over the whole range)
+    pub fn wide_runs8(size: usize) -> Vec<char> {
+        let mut array = all_planes(size);
+        for r in 0..8 {
+            array[r * size / 8..(r + 1) * size / 8].sort_unstable();
+        }
+        array
+    }
+
+    // Any code point, short sorted runs of random length (2 to 64)
+    pub fn wide_random_runs(size: usize) -> Vec<char> {
+        let mut array = all_planes(size);
+        let mut rng = crate::generators::rng();
+        let mut i = 0;
+        while i < size {
+            let end = (i + rng.random_range(2..65)).min(size);
+            array[i..end].sort_unstable();
+            i = end;
+        }
+        array
+    }
+
+    // Any code point, sorted with 1 % of the keys swapped at random
+    pub fn wide_near_sorted(size: usize) -> Vec<char> {
+        let mut array = wide_sorted(size);
+        let mut rng = crate::generators::rng();
+        for _ in 0..size / 100 {
+            let (i, j) = (rng.random_range(0..size), rng.random_range(0..size));
+            array.swap(i, j);
+        }
+        array
+    }
+
+    // Any code point, a sorted head of 90 % then a random tail
+    pub fn wide_sorted_tail(size: usize) -> Vec<char> {
+        let mut array = all_planes(size);
+        array[..size * 9 / 10].sort_unstable();
+        array
+    }
+
+    // Any code point, ascending then descending (pipe organ)
+    pub fn wide_pipe_organ(size: usize) -> Vec<char> {
+        let mut array = wide_sorted(size);
+        array[size / 2..].reverse();
+        array
+    }
+
+    // One code point, uniform (surrogates excluded)
+    fn any_code_point(rng: &mut crate::generators::GenRng) -> char {
+        let c = rng.random_range(0..0x10F800u32);
+        chr(if c < 0xD800 { c } else { c + 0x800 })
+    }
+
+    // 4 heavy characters (20 % each), the rest any code point
+    pub fn wide_heavy4(size: usize) -> Vec<char> {
+        let heavy = ['e', ' ', '\u{4E00}', '\u{1F600}'];
+        (0..size)
+            .into_par_iter()
+            .map(|_| {
+                let mut rng = crate::generators::rng();
+                match rng.random_range(0..5) {
+                    4 => any_code_point(&mut rng),
+                    k => heavy[k],
+                }
+            })
+            .collect()
+    }
+
+    // One dominant character (90 %), the rest any code point (sparse)
+    pub fn wide_sparse(size: usize) -> Vec<char> {
+        (0..size)
+            .into_par_iter()
+            .map(|_| {
+                let mut rng = crate::generators::rng();
+                if rng.random_range(0..10) == 0 { any_code_point(&mut rng) } else { ' ' }
+            })
+            .collect()
+    }
+
+    // Plateaus: text whose characters come in runs of 16 to 256 equal ones
+    pub fn plateaus_text(size: usize) -> Vec<char> {
+        let alphabet: Vec<char> = TEXT.chars().collect();
+        let mut rng = crate::generators::rng();
+        let mut array = Vec::with_capacity(size);
+        while array.len() < size {
+            let c = alphabet[rng.random_range(0..alphabet.len())];
+            let len = rng.random_range(16..257).min(size - array.len());
+            array.extend(std::iter::repeat_n(c, len));
+        }
+        array
+    }
+
     pub fn generators() -> Vec<(&'static dyn Fn(usize) -> Vec<char>, &'static str)> {
         vec![
             (&sorted_text_desc, "-- Sorted desc:"),
@@ -417,6 +516,14 @@ pub mod extra_char {
             (&dna, "-- DNA ACGT   :"),
             (&yes_no, "-- Yes / No   :"),
             (&hex, "-- Hex digest :"),
+            (&wide_runs8, "-- Wide runs 8:"),
+            (&wide_random_runs, "-- Wide rnd runs:"),
+            (&wide_near_sorted, "-- Wide near sorted:"),
+            (&wide_sorted_tail, "-- Wide sorted tail:"),
+            (&wide_pipe_organ, "-- Wide pipe organ:"),
+            (&wide_heavy4, "-- Wide heavy 4:"),
+            (&wide_sparse, "-- Wide sparse:"),
+            (&plateaus_text, "-- Plateaus   :"),
         ]
     }
 }

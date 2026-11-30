@@ -2,7 +2,7 @@
 //! in a binary that builds in seconds (the test crate takes minutes).
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
-//! Env: T=u32|i32 (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
+//! Env: T=u32|i32|char (default u32; char: `copy` is the u32 chain on the code points); SORTS="v2,lsd,std,blz" (`v2` the library,
 //! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
 //! ends in the LSD is what the chain's failed questions cost);
 //! `copy` the A/B copy of the chain (`ab_copy32.rs`);
@@ -79,6 +79,33 @@ impl Key for i32 {
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
     fn copy(w: &mut [i32]) { ab_i32_copy(w) }
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
+}
+
+/// The `char` as its code points (`u32`, same order).
+fn codes(w: &mut [char]) -> &mut [u32] {
+    // SAFETY: `char` has the size and alignment of `u32`, every `char` is a valid `u32`.
+    unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u32, w.len()) }
+}
+
+/// The `char` distributions of the official bench (the 5 basic ones, then the text ones).
+fn char_gens() -> Gens<char> {
+    let mut g = generators::char::generators_char();
+    g.extend(generators::narrow_extra::extra_char::generators());
+    g
+}
+
+impl Key for char {
+    fn v2(w: &mut [char]) { devour_sort(w) }
+    fn glide(w: &mut [char]) { glidesort::sort(w) }
+    fn reference(w: &mut [char]) { w.sort_unstable() }
+    fn gens() -> Gens<char> { char_gens() }
+    fn lsd(w: &mut [char]) { ab_u32_lsd(codes(w)) }
+    fn blz(w: &mut [char]) { blazing_radix::radix_sort::<u32>(codes(w)) }
+    fn turbo(w: &mut [char]) { turbosort::sort(codes(w)) }
+    fn engine(name: &str, w: &mut [char]) { ab_u32_engine(name, codes(w)) }
+    /// The u32 chain on the code points (the trial: `char` through `chain32`).
+    fn copy(w: &mut [char]) { ab_u32_copy(codes(w)) }
+    fn enc(k: char) -> u32 { k as u32 }
 }
 
 /// Dev distributions with bits equal in every key that do not fill whole
@@ -505,6 +532,7 @@ fn main2() {
     fresh_pages::init();
     match std::env::var("T").as_deref() {
         Ok("i32") => go::<i32>(),
+        Ok("char") => go::<char>(),
         Ok("u8") => go::<u8>(),
         Ok("i8") => go::<i8>(),
         Ok("u64") => go::<u64>(),
