@@ -41,6 +41,12 @@ pub(crate) fn window_count_split<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + C
     decode: D,
     split: u64,
 ) -> bool {
+    #[cfg(feature = "ab")]
+    match ab::unroll() {
+        1 => return ab::window_count_split::<U, E, D, 4>(keys, lo, hi, limit, encode, decode, split),
+        2 => return ab::window_count_split::<U, E, D, 8>(keys, lo, hi, limit, encode, decode, split),
+        _ => {},
+    }
     let n = keys.len();
     let (lo, hi) = (encode(lo).to_u64(), encode(hi).to_u64());
     let mut width = ((hi - lo + 1) as usize * 2).max(256).min(limit);
@@ -318,6 +324,12 @@ pub(crate) fn exact_count<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
     encode: E,
     decode: D,
 ) {
+    #[cfg(feature = "ab")]
+    match ab::unroll() {
+        1 => return ab::exact_count::<U, E, D, 4>(keys, base, width, encode, decode),
+        2 => return ab::exact_count::<U, E, D, 8>(keys, base, width, encode, decode),
+        _ => {},
+    }
     let n = keys.len();
     let base = base.to_u64();
     let lanes = lanes_for(width, n);
@@ -447,3 +459,248 @@ fn count_window<U: Key, E: Fn(U) -> U + Copy>(
 }
 
 #[cfg(test)] mod tests;
+
+/// Dev only (feature `ab`): the counting loops at 8 keys per round, on the
+/// 4 lanes or on 8 (trial; `UNROLL` set by the A/B example before a sort:
+/// 0 the loops above, 1 eight keys on 4 lanes, 2 eight keys on 8 lanes).
+#[cfg(feature = "ab")]
+pub(crate) mod ab {
+    use super::*;
+    use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+    pub(crate) static UNROLL: AtomicU8 = AtomicU8::new(0);
+
+    pub(super) fn unroll() -> u8 { UNROLL.load(Relaxed) }
+
+    /// `lanes_for` with `L` lanes where it gives 4.
+    fn lanes_of<const L: usize>(width: usize, n: usize) -> usize {
+        if lanes_for(width, n) == 4 {
+            L
+        } else {
+            1
+        }
+    }
+
+    /// Adds lanes 1.. of `counts` (`lanes` tables of `width`) into lane 0.
+    fn sum_lanes(counts: &mut [u32], width: usize, lanes: usize) {
+        let (c0, rest) = counts.split_at_mut(width);
+        for l in 0..lanes - 1 {
+            for (a, b) in c0.iter_mut().zip(&rest[l * width..(l + 1) * width]) {
+                *a += *b;
+            }
+        }
+    }
+
+    /// `window_count_split` with the 8-key loop on `L` lanes.
+    pub(super) fn window_count_split<
+        U: Key,
+        E: Fn(U) -> U + Copy,
+        D: Fn(U) -> U + Copy,
+        const L: usize,
+    >(
+        keys: &mut [U],
+        lo: U,
+        hi: U,
+        limit: usize,
+        encode: E,
+        decode: D,
+        split: u64,
+    ) -> bool {
+        let n = keys.len();
+        let (lo, hi) = (encode(lo).to_u64(), encode(hi).to_u64());
+        let mut width = ((hi - lo + 1) as usize * 2).max(256).min(limit);
+        let pad = (width as u64 - (hi - lo + 1)) / 2;
+        let mut base = lo.saturating_sub(pad).min(U::MAX_U64 - (width as u64 - 1));
+        let mut lanes = lanes_of::<L>(width, n);
+        let mut counts = vec![0u32; width * lanes];
+        let mut pos = 0;
+        loop {
+            let missed = if lanes > 1 {
+                count_window8::<U, E, L>(&keys[pos..], encode, base, width, &mut counts)
+            } else {
+                count_window(&keys[pos..], encode, base, width, 1, &mut counts)
+            };
+            if lanes > 1 {
+                sum_lanes(&mut counts, width, lanes);
+            }
+            let at = match missed {
+                Some(at) => at,
+                None => break,
+            };
+            pos += at;
+            let (mut new_lo, mut new_hi) = (u64::MAX, 0u64);
+            if let Some(first) = counts[..width].iter().position(|&c| c != 0) {
+                let last = counts[..width].iter().rposition(|&c| c != 0).unwrap();
+                new_lo = base + first as u64;
+                new_hi = base + last as u64;
+            }
+            for &k in keys[pos..].iter() {
+                let k = encode(k).to_u64();
+                new_lo = new_lo.min(k);
+                new_hi = new_hi.max(k);
+            }
+            if new_hi - new_lo >= limit as u64 {
+                return false;
+            }
+            let new_width = (new_hi - new_lo + 1) as usize;
+            let new_lanes = lanes_of::<L>(new_width, n - pos);
+            let mut new_counts = vec![0u32; new_width * new_lanes];
+            for (d, &c) in counts[..width].iter().enumerate() {
+                if c != 0 {
+                    new_counts[(base + d as u64 - new_lo) as usize] = c;
+                }
+            }
+            counts = new_counts;
+            base = new_lo;
+            width = new_width;
+            lanes = new_lanes;
+        }
+        let cut = (split.saturating_sub(base) as usize).min(width);
+        let mut start = 0;
+        for d in (cut..width).chain(0..cut) {
+            let c = counts[d];
+            if c != 0 {
+                let c = c as usize;
+                fill_run(keys, start, c, decode(U::from_u64(base + d as u64)));
+                start += c;
+            }
+        }
+        debug_assert_eq!(start, n);
+        true
+    }
+
+    /// `count_window` at 8 keys per round, key `j` of a round on lane
+    /// `j % L` (`L` tables of `width` counters in `counts`).
+    #[inline(always)]
+    fn count_window8<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
+        keys: &[U],
+        encode: E,
+        base: u64,
+        width: usize,
+        counts: &mut [u32],
+    ) -> Option<usize> {
+        let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize;
+        let (blocks, tail) = keys.as_chunks::<8>();
+        let mut i = 0;
+        {
+            // One slice per lane (as `count_window`): the 8 keys of a round
+            // on lanes 0..L, then again from lane 0 when L is 4.
+            let mut it = counts.chunks_exact_mut(width);
+            let t: [&mut [u32]; L] = std::array::from_fn(|_| it.next().unwrap());
+            let [t0, t1, t2, t3, t4, t5, t6, t7] = lanes8(t);
+            for b in blocks {
+                let (d0, d1, d2, d3) = (off(b[0]), off(b[1]), off(b[2]), off(b[3]));
+                let (d4, d5, d6, d7) = (off(b[4]), off(b[5]), off(b[6]), off(b[7]));
+                if d0.max(d1).max(d2.max(d3)).max(d4.max(d5).max(d6.max(d7))) >= width {
+                    return Some(i);
+                }
+                // SAFETY: each offset is below width, the length of each lane.
+                unsafe {
+                    *t0.add(d0) += 1;
+                    *t1.add(d1) += 1;
+                    *t2.add(d2) += 1;
+                    *t3.add(d3) += 1;
+                    *t4.add(d4) += 1;
+                    *t5.add(d5) += 1;
+                    *t6.add(d6) += 1;
+                    *t7.add(d7) += 1;
+                }
+                i += 8;
+            }
+        }
+        for &k in tail {
+            let d = off(k);
+            if d >= width {
+                return Some(i);
+            }
+            counts[d] += 1;
+            i += 1;
+        }
+        None
+    }
+
+    /// The lane of each key of a round of 8: lane `j % L`, as raw pointers
+    /// to the first counter (with 4 lanes two keys of a round share a lane,
+    /// so plain `&mut` borrows could not be held together).
+    #[inline(always)]
+    fn lanes8<const L: usize>(t: [&mut [u32]; L]) -> [*mut u32; 8] {
+        let p: [*mut u32; L] = t.map(|x| x.as_mut_ptr());
+        std::array::from_fn(|j| p[j % L])
+    }
+
+    /// `exact_count` with the 8-key loop on `L` lanes.
+    pub(super) fn exact_count<
+        U: Key,
+        E: Fn(U) -> U + Copy,
+        D: Fn(U) -> U + Copy,
+        const L: usize,
+    >(
+        keys: &mut [U],
+        base: U,
+        width: usize,
+        encode: E,
+        decode: D,
+    ) {
+        let n = keys.len();
+        let base = base.to_u64();
+        let lanes = lanes_of::<L>(width, n);
+        let size = width.next_power_of_two();
+        let mut counts = vec![0u32; size * lanes];
+        if lanes > 1 {
+            count_masked8::<U, E, L>(keys, encode, base, size, &mut counts);
+            let (c0, rest) = counts.split_at_mut(size);
+            for l in 0..lanes - 1 {
+                for (a, b) in c0[..width].iter_mut().zip(&rest[l * size..l * size + width]) {
+                    *a += *b;
+                }
+            }
+        } else {
+            count_masked(keys, encode, base, size, 1, &mut counts);
+        }
+        let mut start = 0;
+        for (d, &c) in counts[..width].iter().enumerate() {
+            if c != 0 {
+                let c = c as usize;
+                fill_run(keys, start, c, decode(U::from_u64(base + d as u64)));
+                start += c;
+            }
+        }
+        debug_assert_eq!(start, n);
+    }
+
+    /// `count_masked` at 8 keys per round, key `j` on lane `j % L`.
+    #[inline(always)]
+    fn count_masked8<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
+        keys: &[U],
+        encode: E,
+        base: u64,
+        size: usize,
+        counts: &mut [u32],
+    ) {
+        let mask = size - 1;
+        let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize & mask;
+        let (blocks, tail) = keys.as_chunks::<8>();
+        {
+            let mut it = counts.chunks_exact_mut(size);
+            let t: [&mut [u32]; L] = std::array::from_fn(|_| it.next().unwrap());
+            let [t0, t1, t2, t3, t4, t5, t6, t7] = lanes8(t);
+            for b in blocks {
+                // SAFETY: a masked offset is below `size`, the length of each lane.
+                unsafe {
+                    *t0.add(off(b[0])) += 1;
+                    *t1.add(off(b[1])) += 1;
+                    *t2.add(off(b[2])) += 1;
+                    *t3.add(off(b[3])) += 1;
+                    *t4.add(off(b[4])) += 1;
+                    *t5.add(off(b[5])) += 1;
+                    *t6.add(off(b[6])) += 1;
+                    *t7.add(off(b[7])) += 1;
+                }
+            }
+        }
+        for &k in tail {
+            counts[off(k)] += 1;
+        }
+    }
+}
+

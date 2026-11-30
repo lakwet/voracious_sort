@@ -23,7 +23,7 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_dv, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
+    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_dv, ab_set_unroll, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
     devour_sort,
 };
 
@@ -236,6 +236,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
         d if d.starts_with("dv") => T::engine(name, w),
         d if d.starts_with("lsdv") => T::engine(name, w),
+        // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
+        // per round on 4 lanes, on 8 lanes).
+        d if d.starts_with("v2u") => {
+            ab_set_unroll(d[3..].parse().unwrap_or(0));
+            T::v2(w);
+            ab_set_unroll(0);
+        },
         d if d.starts_with("cdv") => {
             ab_set_dv(d[3..].parse().unwrap_or(0));
             T::copy(w);

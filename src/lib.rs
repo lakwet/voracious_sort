@@ -259,6 +259,14 @@ pub fn ab_set_dv(v: u8) {
     v2::engines::dlsd::si32x::DV.store(v, Relaxed);
 }
 
+/// Dev only (feature `ab`): the counting loops of the next sorts (0 the
+/// library's, 1 eight keys per round on 4 lanes, 2 eight keys on 8 lanes).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_set_unroll(v: u8) {
+    v2::engines::counting::ab::UNROLL.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).
 #[cfg(feature = "ab")]
 #[doc(hidden)]
