@@ -114,6 +114,16 @@ Each machine has its own weak band: the large arrays on the Haswell (its
 Snapdragon (generic build) and on the Ryzen in `i16`, the middle sizes on
 the Core Ultra (native build above all, see section 6).
 
+The small band needs a word of scale. At 500 and 1 000 keys, a sort takes
+a few microseconds; a ratio of 2 between two sorts is a gap of a few
+microseconds, and on the smallest arrays only nanoseconds (the Haswell
+case of section 6, 4.24 against 2.04 ns per key at 500 keys, is about one
+microsecond). A single interrupt, a context switch, a page fault or a burst
+of cache misses elsewhere in the program costs as much or more: in real use,
+such a gap is lost in the noise, which is of another order of magnitude.
+These cells are still counted as lost, but they weigh far less than a loss
+on a large array.
+
 What a plain case looks like, uniform `u16` keys, ns per key:
 
 | Size | Machine | voracious 2.1.2 generic | blazing-radix generic | voracious 2.1.2 native | blazing-radix native | voracious 1.2.2 | `sort_unstable` |

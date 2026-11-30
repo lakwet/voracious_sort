@@ -329,6 +329,27 @@ bench_cpu -- --ignored --nocapture --test-threads=1`.
   holds for the large benchmarks
   (the array, its copy and a buffer within half the RAM; a size that does
   not fit is written as skipped).
+- **Very small arrays are not my focus**, even though there is code for
+  them: below a few hundred elements, the sort is mostly no longer a radix
+  sort but other techniques, another kind of engineering, and the results
+  at these sizes say little about the radix sort. Even a ratio of 2
+  between two sorts is, at these sizes, a gap of a few microseconds, and
+  sometimes only nanoseconds: a single interrupt, a context switch, a page
+  fault or a burst of cache misses elsewhere in the program costs as much or
+  more. In real use, such a gap is lost in the noise, which is of another
+  order of magnitude. By key type:
+  - integers up to 64 bits, `char` and floats: sorting networks up to 32
+    elements; integers and `char`: then small blocks merged together up to
+    64;
+  - 32-, 64- and 128-bit integers, `char` and floats: then a check for
+    sorted or reversed input and the standard library's `sort_unstable`, up
+    to 96 elements for 32-bit keys, 150 for 64-bit keys, 64 for 128-bit
+    keys, 200 for `char`, 350 for `f32` and 700 for `f64`;
+  - `u8` / `i8`: one counting pass (256 counters) right after the merge;
+    `u16` / `i16`: a short byte LSD with its buffer on the stack; `bool`: one
+    counting pass and two fills;
+  - records: their own path at every size, except large records sorted
+    unstably, which take the standard library's quicksort below 32 768.
 - **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
