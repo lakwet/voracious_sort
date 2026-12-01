@@ -298,6 +298,12 @@ macro_rules! chain_char {
                         short32(arr);
                         return;
                     }
+                    // Narrow keys counted at once up to `QUICK_MAX` (text: the
+                    // light chain's steps cost more than the count there).
+                    if n <= QUICK_MAX && quick_on() && quick_count(arr) {
+                        trace!("quick_count");
+                        return;
+                    }
                     if let Some(known) = light_known(arr, known) {
                         light(arr, known);
                         return;
@@ -358,6 +364,53 @@ macro_rules! chain_char {
                     return None;
                 }
                 Some(known)
+            }
+
+            /// From `SHORT32_MAX` to this many keys, `quick_count` before the light
+            /// chain. Cold, text (Charset, ASCII, Latin, Digits, Hex, DNA):
+            /// 601-1000 keys 0.59-0.88 on the Ryzen, Haswell and Surface, 2000
+            /// 0.80-1.04; 5000-8192 1.16-1.24 on the Ryzen (the light chain's
+            /// count on 4 lanes wins there).
+            const QUICK_MAX: usize = 2048;
+
+            /// Whether `quick_count` is on (always; feature `ab`: off when the
+            /// trial switch is 95, the chain as before it).
+            #[inline(always)]
+            fn quick_on() -> bool {
+                #[cfg(feature = "ab")]
+                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 95 {
+                    return false;
+                }
+                true
+            }
+
+            /// Counts the keys when 8 spread keys hold more than two values
+            /// (two: `few4` of the light chain, 1.1-3.4x faster on Yes / No)
+            /// within n integers, and the exact bounds too (a stack table up
+            /// to 256 values).
+            fn quick_count(arr: &mut [$t]) -> bool {
+                let n = arr.len();
+                let bits = bits_of(arr);
+                let probe: [u32; 8] = std::array::from_fn(|i| $c(bits[i * (n / 8)]));
+                let other = probe.iter().copied().find(|&v| v != probe[0]).unwrap_or(probe[0]);
+                if probe.iter().all(|&v| v == probe[0] || v == other) {
+                    return false;
+                }
+                let (sl, sh) = probe.iter().fold((u32::MAX, 0u32), |(l, h), &e| (l.min(e), h.max(e)));
+                if (sh - sl) as usize >= n {
+                    return false;
+                }
+                let (lo, hi) =
+                    bits.iter().fold((u32::MAX, 0u32), |(l, h), &b| (l.min($c(b)), h.max($c(b))));
+                if (hi - lo) as usize >= n {
+                    return false;
+                }
+                if hi - lo < 256 {
+                    count_stack(bits, lo, (hi - lo) as usize + 1);
+                } else {
+                    exact_count(bits, lo, (hi - lo) as usize + 1, $c, $c);
+                }
+                true
             }
 
             /// The light chain takes the array (the spread pairs compared,
