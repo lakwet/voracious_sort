@@ -421,6 +421,17 @@ macro_rules! chain_char {
                 bits[..m].windows(2).filter(|w| w[0] == w[1]).count() >= 8
             }
 
+            /// Whether the global-trend LSD goes through the half buffer on x86
+            /// (always; feature `ab`: not when the trial switch is 93).
+            #[inline(always)]
+            fn trend_half_on() -> bool {
+                #[cfg(feature = "ab")]
+                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 93 {
+                    return false;
+                }
+                true
+            }
+
             /// Whether `count_stack4` may be used (always; feature `ab`: not when
             /// the trial switch is 94, the chain as before it).
             #[inline(always)]
@@ -1039,6 +1050,14 @@ macro_rules! chain_char {
                 }
                 if (4096..DLSD_MAX).contains(&n) && globally_ordered(bits) && !locally_ordered(bits)
                 {
+                    // x86: through the half buffer too (Ryzen cold, Wide jitter
+                    // 16k-50k 0.61-0.78, 100k-200k 0.93-0.95; Surface 1.11-1.20
+                    // at 100k-200k: ARM keeps the LSD).
+                    if cfg!(not(target_arch = "aarch64")) && n >= HALF_MIN && trend_half_on() {
+                        trace!("lsd_trend_half");
+                        super::half_buffer_lsd(bits);
+                        return;
+                    }
                     trace!("lsd_trend");
                     $ls::lsd(bits);
                 } else if half_on() && (HALF_MIN..DLSD_MAX).contains(&n) {
