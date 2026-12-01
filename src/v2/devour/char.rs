@@ -248,6 +248,23 @@ macro_rules! chain_char {
                     return false;
                 }
                 let (blocks, rest) = b.as_chunks::<256>();
+                if super::char_trial(125) {
+                    // Trial 125: 16 independent accumulators per block (4 NEON
+                    // registers, no chain of ORs waiting on each other).
+                    for block in blocks {
+                        let (rows, _) = block.as_chunks::<16>();
+                        let mut acc = [0u32; 16];
+                        for r in rows {
+                            for j in 0..16 {
+                                acc[j] |= r[j] ^ f;
+                            }
+                        }
+                        if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                            return false;
+                        }
+                    }
+                    return rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0;
+                }
                 for block in blocks {
                     if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
                         return false;
@@ -326,7 +343,8 @@ macro_rules! chain_char {
                 // first key (blocks of 256, an exit between blocks) before the
                 // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
                 // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
-                if cfg!(target_arch = "aarch64") && all_equal_xor(bits_of(arr)) {
+                let xor = cfg!(target_arch = "aarch64") || (super::char_trial(123) && n >= 100_000);
+                if xor && all_equal_xor(bits_of(arr)) {
                     trace!("equal_xor");
                     return None;
                 }
@@ -335,7 +353,7 @@ macro_rules! chain_char {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
-                if n < 262_144
+                if (n < 262_144 || super::char_trial(124))
                     && arr[0] > arr[n - 1]
                     && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
                 {
@@ -659,9 +677,18 @@ macro_rules! chain_char {
 
             fn few4_k<const KN: usize>(arr: &mut [$t], reps: &[$t; 4]) -> bool {
                 let mut c = [0usize; KN];
-                for &x in arr.iter() {
+                // u32 counters per block of 2^16 keys: twice the vector lanes
+                // of usize ones (cold, Yes / No 10k-10M: Ryzen 0.50-0.88,
+                // Surface 0.51-0.71, Haswell 0.53-0.95).
+                for block in arr.chunks(1 << 16) {
+                    let mut b = [0u32; KN];
+                    for &x in block {
+                        for j in 0..KN {
+                            b[j] += (x == reps[j]) as u32;
+                        }
+                    }
                     for j in 0..KN {
-                        c[j] += (x == reps[j]) as usize;
+                        c[j] += b[j] as usize;
                     }
                 }
                 if c.iter().sum::<usize>() != arr.len() {
@@ -1107,6 +1134,11 @@ macro_rules! chain_char {
                 if (hi - lo) as usize >= arr.len() {
                     return false;
                 }
+                // Trial 121: no count whose table leaves the L2 (Wide keys at
+                // 10M: 1.1M counters).
+                if super::char_trial(121) && (hi - lo) as usize * 4 > crate::v2::cache::l2_bytes() {
+                    return false;
+                }
                 detectors::range(arr, &sample)
             }
 
@@ -1481,6 +1513,18 @@ fn lsd21_full_buffer(keys: &mut [u32]) {
 /// digit of 5 to 11 bits on 16 384..262 144).
 #[cfg(feature = "ab")]
 pub(crate) static CHAR_TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the char trial `v` is on (feature `ab`; never otherwise).
+#[inline(always)]
+fn char_trial(v: u8) -> bool {
+    #[cfg(feature = "ab")]
+    return CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == v;
+    #[cfg(not(feature = "ab"))]
+    {
+        let _ = v;
+        false
+    }
+}
 
 chain_char!(cchar, u32, id32, wu32, s32u, ru32);
 
