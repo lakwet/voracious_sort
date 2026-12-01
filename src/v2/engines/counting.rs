@@ -61,6 +61,11 @@ pub(crate) fn window_count_runs<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Co
     if cfg!(target_arch = "aarch64") && runs_pay(keys) {
         return window_count_with::<U, E, D, true>(keys, lo, hi, limit, encode, decode, 0);
     }
+    // Trial (feature `ab`, loops 10): x86, runs on 8 lanes.
+    #[cfg(feature = "ab")]
+    if ab::unroll() == 10 && runs_pay_at(keys, 56) {
+        return ab::window_count_split::<U, E, D, 8>(keys, lo, hi, limit, encode, decode, 0);
+    }
     window_count(keys, lo, hi, limit, encode, decode)
 }
 
@@ -391,6 +396,10 @@ pub(crate) fn exact_count_runs<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Cop
 ) {
     if cfg!(target_arch = "aarch64") && runs_pay(keys) {
         return exact_count_with::<U, E, D, true>(keys, base, width, encode, decode);
+    }
+    #[cfg(feature = "ab")]
+    if ab::unroll() == 10 && runs_pay_at(keys, 56) {
+        return ab::exact_count::<U, E, D, 8>(keys, base, width, encode, decode);
     }
     exact_count(keys, base, width, encode, decode)
 }

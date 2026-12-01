@@ -242,6 +242,43 @@ macro_rules! chain_char {
                 }
             }
 
+            /// Whether the array is constant, on the targets where this step
+            /// beats `presorted`'s equality test: ARM (Surface: Equal 500
+            /// 0.79-0.81, 1k-200k 0.57-0.76 with 16 accumulators); x86 from
+            /// `EQUAL_LONG_MIN` keys, a first block of 128 keys then blocks
+            /// of 4096 (idea of blazing-radix: long loops without an exit;
+            /// Ryzen / Haswell Equal 10M 0.92-0.94). Below it on x86, the XOR
+            /// scans lost to `presorted` (2k-20k 1.14-1.21, 100-100k 1.1-2x).
+            #[inline(always)]
+            fn constant(arr: &mut [$t]) -> bool {
+                let n = arr.len();
+                if arr[0] != arr[n - 1] || arr[n / 2] != arr[0] {
+                    return false;
+                }
+                if cfg!(target_arch = "aarch64") {
+                    return all_equal_xor(bits_of(arr));
+                }
+                n >= EQUAL_LONG_MIN && equal_long_blocks(bits_of(arr))
+            }
+
+            /// Every key equal to the first, at most 1024 keys: fixed blocks of
+            /// 64 (unrolled XOR reductions), an exit per block (trial 138).
+            #[inline(always)]
+            fn small_constant(b: &[u32]) -> bool {
+                let f = b[0];
+                let (blocks, rest) = b.as_chunks::<64>();
+                for blk in blocks {
+                    if blk.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
+                        return false;
+                    }
+                }
+                rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+            }
+
+            /// x86: the long-block constant scan from this many keys (3M: a
+            /// tie; 10M: 0.92-0.94).
+            const EQUAL_LONG_MIN: usize = 4_000_000;
+
             /// Every key equal to the first (ends and middle checked first).
             #[inline]
             fn all_equal_xor(b: &[u32]) -> bool {
@@ -308,6 +345,15 @@ macro_rules! chain_char {
                     }
                 }
                 n
+            }
+
+            /// Every key equal to the first: a first block of 128 keys (an early
+            /// exit for varying keys), then blocks of 4096 on one accumulator.
+            fn equal_long_blocks(b: &[u32]) -> bool {
+                let f = b[0];
+                let block = |blk: &[u32]| blk.iter().fold(0, |a, &v| a | (v ^ f)) == 0;
+                let (head, tail) = b.split_at(128);
+                block(head) && tail.chunks(4096).all(block)
             }
 
             /// Whether the spread sample holds more than two values within
@@ -387,6 +433,12 @@ macro_rules! chain_char {
             #[inline(never)]
             fn sort_large(arr: &mut [$t]) {
                 let n = arr.len();
+                // Trial 138: up to 1024 keys, a constant array settled at the
+                // entry (blazing-radix tests it first), fixed blocks of 64.
+                if super::char_trial(138) && n <= 1024 && arr[0] == arr[n - 1] && small_constant(bits_of(arr)) {
+                    trace!("equal_entry");
+                    return;
+                }
                 chain! {
                     "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
                 }
@@ -432,14 +484,11 @@ macro_rules! chain_char {
             #[inline(always)]
             fn order_steps(arr: &mut [$t]) -> Option<Unsorted> {
                 let n = arr.len();
-                // ARM: a constant array found by the OR of the XORs with the
-                // first key (blocks of 256, an exit between blocks) before the
-                // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
-                // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
-                let xor = cfg!(target_arch = "aarch64")
-                    || (super::char_trial(123) && n >= 100_000)
-                    || super::char_trial(127);
-                if xor && all_equal_xor(bits_of(arr)) {
+                // A constant array, in one place for every target (`constant`):
+                // ARM, the XOR scan on 16 accumulators; x86 from 4M keys, long
+                // blocks; x86 below, `presorted`'s equality test (faster
+                // there: the long blocks 1.1-2x slower at 100-100k keys).
+                if constant(arr) {
                     trace!("equal_xor");
                     return None;
                 }
