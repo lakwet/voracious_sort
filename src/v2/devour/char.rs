@@ -247,10 +247,23 @@ macro_rules! chain_char {
                 if b[n - 1] != f || b[n / 2] != f {
                     return false;
                 }
+                if super::char_trial(127) || (super::char_trial(131) && n >= 1_000_000) {
+                    return equal_rows(b, f);
+                }
                 // 16 independent accumulators per block of 256 (4 NEON
                 // registers, no chain of ORs waiting on each other): cold,
-                // Surface Equal 1k-200k 0.57-0.76 of one accumulator.
-                let (blocks, rest) = b.as_chunks::<256>();
+                // Surface Equal 1k-200k 0.57-0.76 of one accumulator. From
+                // 1M keys, blocks of 1024 (1M-10M 0.96-0.97).
+                if n >= 1_000_000 {
+                    return equal_blocks::<1024>(b, f);
+                }
+                equal_blocks::<256>(b, f)
+            }
+
+            /// `all_equal_xor` by blocks of `B` keys on 16 accumulators.
+            #[inline(always)]
+            fn equal_blocks<const B: usize>(b: &[u32], f: u32) -> bool {
+                let (blocks, rest) = b.as_chunks::<B>();
                 for block in blocks {
                     let (rows, _) = block.as_chunks::<16>();
                     let mut acc = [0u32; 16];
@@ -266,6 +279,73 @@ macro_rules! chain_char {
                 rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
             }
 
+
+            /// Length of the ascending prefix of `b` (code points, below 2^31:
+            /// compared as i32), blocks of 64 pairs without branch, the
+            /// failing block searched for the exact end.
+            #[inline]
+            fn asc_len_i32(b: &[u32]) -> usize {
+                let n = b.len();
+                let mut i = 0;
+                while i + 64 < n {
+                    let mut good = true;
+                    let w = &b[i..i + 65];
+                    for k in 0..64 {
+                        good &= (w[k] as i32) <= (w[k + 1] as i32);
+                    }
+                    if !good {
+                        break;
+                    }
+                    i += 64;
+                }
+                while i + 1 < n {
+                    if b[i] <= b[i + 1] {
+                        i += 1;
+                    } else {
+                        return i + 1;
+                    }
+                }
+                n
+            }
+
+            /// `asc_len_i32` kept out of line (trial 132).
+            #[inline(never)]
+            fn asc_len_i32_apart(b: &[u32]) -> usize { asc_len_i32(b) }
+
+            /// Trial 127: blocks of 64 keys on 16 accumulators (an exit per
+            /// block), the tail by a last row of 16 overlapping the blocks.
+            #[inline]
+            fn equal_rows(b: &[u32], f: u32) -> bool {
+                let (blocks, _) = b.as_chunks::<64>();
+                for block in blocks {
+                    let (rows, _) = block.as_chunks::<16>();
+                    let mut acc = [0u32; 16];
+                    for r in rows {
+                        for j in 0..16 {
+                            acc[j] |= r[j] ^ f;
+                        }
+                    }
+                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                        return false;
+                    }
+                }
+                let n = b.len();
+                if n % 64 == 0 {
+                    return true;
+                }
+                if n < 16 {
+                    return b.iter().all(|&v| v == f);
+                }
+                let mut acc = [0u32; 16];
+                let (rows, _) = b[n - n % 64..].as_chunks::<16>();
+                let (last, _) = b[n - 16..].as_chunks::<16>();
+                for r in rows.iter().chain(last) {
+                    for j in 0..16 {
+                        acc[j] |= r[j] ^ f;
+                    }
+                }
+                acc.iter().fold(0, |a, &v| a | v) == 0
+            }
 
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
@@ -336,7 +416,9 @@ macro_rules! chain_char {
                 // first key (blocks of 256, an exit between blocks) before the
                 // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
                 // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
-                let xor = cfg!(target_arch = "aarch64") || (super::char_trial(123) && n >= 100_000);
+                let xor = cfg!(target_arch = "aarch64")
+                    || (super::char_trial(123) && n >= 100_000)
+                    || super::char_trial(127);
                 if xor && all_equal_xor(bits_of(arr)) {
                     trace!("equal_xor");
                     return None;
@@ -353,6 +435,29 @@ macro_rules! chain_char {
                     arr.reverse();
                     trace!("desc_scan");
                     return None;
+                }
+                // Trial 128: ends in order: one ascending scan comparing the
+                // code points as i32 (below 2^31: SSE2's signed compare,
+                // no unsigned one), blocks of 64 pairs; constant arrays too.
+                let t129 = super::char_trial(129)
+                    && cfg!(not(target_arch = "aarch64"))
+                    && n >= 1000
+                    && arr[0] < arr[n - 1];
+                let t132 = super::char_trial(132)
+                    && cfg!(not(target_arch = "aarch64"))
+                    && n >= 1000
+                    && arr[0] < arr[n - 1];
+                if (super::char_trial(128) && arr[0] <= arr[n - 1]) || t129 || t132 {
+                    let prefix = if t132 {
+                        asc_len_i32_apart(bits_of(arr))
+                    } else {
+                        asc_len_i32(bits_of(arr))
+                    };
+                    if prefix == n {
+                        trace!("presorted");
+                        return None;
+                    }
+                    return Some(Unsorted { ascending_prefix: prefix, probes: None });
                 }
                 let known = match presorted(arr) {
                     Ok(()) => {
