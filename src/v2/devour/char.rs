@@ -248,7 +248,7 @@ macro_rules! chain_char {
                     return false;
                 }
                 let (blocks, rest) = b.as_chunks::<256>();
-                if super::char_trial(125) {
+                if super::char_trial(125) || super::char_trial(126) {
                     // Trial 125: 16 independent accumulators per block (4 NEON
                     // registers, no chain of ORs waiting on each other).
                     for block in blocks {
@@ -278,7 +278,7 @@ macro_rules! chain_char {
             fn roller_min() -> usize { budget(Budget::Roller32) }
 
             // The range, dense and few detectors of this type, in module `detectors`.
-            int_detectors!(detectors, $t, u32, $c, $c, super::roller_min);
+            int_detectors!(detectors, $t, u32, $c, $c, super::roller_min, runs);
 
             /// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
             pub(crate) fn sort(arr: &mut [$t]) {
@@ -343,7 +343,9 @@ macro_rules! chain_char {
                 // first key (blocks of 256, an exit between blocks) before the
                 // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
                 // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
-                let xor = cfg!(target_arch = "aarch64") || (super::char_trial(123) && n >= 100_000);
+                let xor = cfg!(target_arch = "aarch64")
+                    || (super::char_trial(123) && n >= 100_000)
+                    || super::char_trial(126);
                 if xor && all_equal_xor(bits_of(arr)) {
                     trace!("equal_xor");
                     return None;

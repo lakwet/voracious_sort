@@ -41,17 +41,51 @@ pub(crate) fn window_count_split<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + C
     decode: D,
     split: u64,
 ) -> bool {
+    window_count_with::<U, E, D, false>(keys, lo, hi, limit, encode, decode, split)
+}
+
+/// `window_count` for keys that may come in long runs of one value (text):
+/// on ARM, when most spread quadruples are one value (`runs_pay`), blocks of
+/// 8 equal keys are counted at once (cold, char Plateaus 10k-10M 0.68-0.75,
+/// Runs 8 0.61-0.72, Near sorted 0.79-0.90 on the Surface; x86 1.1-2.4x
+/// slower: its 4 lanes keep up there).
+#[inline]
+pub(crate) fn window_count_runs<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
+    keys: &mut [U],
+    lo: U,
+    hi: U,
+    limit: usize,
+    encode: E,
+    decode: D,
+) -> bool {
+    if cfg!(target_arch = "aarch64") && runs_pay(keys) {
+        return window_count_with::<U, E, D, true>(keys, lo, hi, limit, encode, decode, 0);
+    }
+    window_count(keys, lo, hi, limit, encode, decode)
+}
+
+/// `window_count_split`, blocks of equal keys counted at once when `RUNS`.
+#[inline(always)]
+fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RUNS: bool>(
+    keys: &mut [U],
+    lo: U,
+    hi: U,
+    limit: usize,
+    encode: E,
+    decode: D,
+    split: u64,
+) -> bool {
     #[cfg(feature = "ab")]
     match ab::unroll() {
         1 => return ab::window_count_split::<U, E, D, 4>(keys, lo, hi, limit, encode, decode, split),
         2 => return ab::window_count_split::<U, E, D, 8>(keys, lo, hi, limit, encode, decode, split),
-        5 if ab::runs_pay(keys) => {
+        5 if runs_pay_at(keys, 32) => {
             return ab::window_count_split::<U, E, D, 4004>(keys, lo, hi, limit, encode, decode, split)
         },
-        6 if ab::runs_pay(keys) => {
+        6 if runs_pay_at(keys, 32) => {
             return ab::window_count_split::<U, E, D, 8004>(keys, lo, hi, limit, encode, decode, split)
         },
-        7 if ab::runs_pay_at(keys, 56) => {
+        7 if runs_pay_at(keys, 56) => {
             return ab::window_count_split::<U, E, D, 8004>(keys, lo, hi, limit, encode, decode, split)
         },
         _ => {},
@@ -66,7 +100,11 @@ pub(crate) fn window_count_split<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + C
     let mut counts = vec![0u32; width * lanes];
     let mut pos = 0;
     loop {
-        let missed = count_window(&keys[pos..], encode, base, width, lanes, &mut counts);
+        let missed = if RUNS && lanes == 4 {
+            count_window_runs::<U, E, 8>(&keys[pos..], encode, base, width, &mut counts)
+        } else {
+            count_window(&keys[pos..], encode, base, width, lanes, &mut counts)
+        };
         // Lane 0 receives the sums of the lanes.
         if lanes == 4 {
             let (c0, rest) = counts.split_at_mut(width);
@@ -109,6 +147,11 @@ pub(crate) fn window_count_split<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + C
         lanes = new_lanes;
     }
     let cut = (split.saturating_sub(base) as usize).min(width);
+    #[cfg(feature = "ab")]
+    if ab::unroll() == 8 && cut == 0 {
+        ab::write_flat(keys, &counts[..width], |d| decode(U::from_u64(base + d as u64)));
+        return true;
+    }
     let mut start = 0;
     for d in (cut..width).chain(0..cut) {
         let c = counts[d];
@@ -333,13 +376,41 @@ pub(crate) fn exact_count<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
     encode: E,
     decode: D,
 ) {
+    exact_count_with::<U, E, D, false>(keys, base, width, encode, decode)
+}
+
+/// `exact_count` for keys that may come in long runs of one value (see
+/// `window_count_runs`).
+#[inline]
+pub(crate) fn exact_count_runs<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
+    keys: &mut [U],
+    base: U,
+    width: usize,
+    encode: E,
+    decode: D,
+) {
+    if cfg!(target_arch = "aarch64") && runs_pay(keys) {
+        return exact_count_with::<U, E, D, true>(keys, base, width, encode, decode);
+    }
+    exact_count(keys, base, width, encode, decode)
+}
+
+/// `exact_count`, blocks of equal keys counted at once when `RUNS`.
+#[inline(always)]
+fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RUNS: bool>(
+    keys: &mut [U],
+    base: U,
+    width: usize,
+    encode: E,
+    decode: D,
+) {
     #[cfg(feature = "ab")]
     match ab::unroll() {
         1 => return ab::exact_count::<U, E, D, 4>(keys, base, width, encode, decode),
         2 => return ab::exact_count::<U, E, D, 8>(keys, base, width, encode, decode),
-        5 if ab::runs_pay(keys) => return ab::exact_count::<U, E, D, 4004>(keys, base, width, encode, decode),
-        6 if ab::runs_pay(keys) => return ab::exact_count::<U, E, D, 8004>(keys, base, width, encode, decode),
-        7 if ab::runs_pay_at(keys, 56) => {
+        5 if runs_pay_at(keys, 32) => return ab::exact_count::<U, E, D, 4004>(keys, base, width, encode, decode),
+        6 if runs_pay_at(keys, 32) => return ab::exact_count::<U, E, D, 8004>(keys, base, width, encode, decode),
+        7 if runs_pay_at(keys, 56) => {
             return ab::exact_count::<U, E, D, 8004>(keys, base, width, encode, decode)
         },
         _ => {},
@@ -350,7 +421,11 @@ pub(crate) fn exact_count<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
     // Tables of a power of two: offsets masked, no bound check.
     let size = width.next_power_of_two();
     let mut counts = vec![0u32; size * lanes];
-    count_masked(keys, encode, base, size, lanes, &mut counts);
+    if RUNS && lanes == 4 {
+        count_masked_runs::<U, E, 8>(keys, encode, base, size, &mut counts);
+    } else {
+        count_masked(keys, encode, base, size, lanes, &mut counts);
+    }
     if lanes == 4 {
         let (c0, rest) = counts.split_at_mut(size);
         for l in 0..3 {
@@ -358,6 +433,11 @@ pub(crate) fn exact_count<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
                 *a += *b;
             }
         }
+    }
+    #[cfg(feature = "ab")]
+    if ab::unroll() == 8 {
+        ab::write_flat(keys, &counts[..width], |d| decode(U::from_u64(base + d as u64)));
+        return;
     }
     let mut start = 0;
     for (d, &c) in counts[..width].iter().enumerate() {
@@ -472,6 +552,154 @@ fn count_window<U: Key, E: Fn(U) -> U + Copy>(
     None
 }
 
+/// Whether counting runs of equal keys pays (copy of the 16-bit
+/// `runs_pay`): at least half of 64 spread aligned quadruples are one
+/// value.
+fn runs_pay<U: Key>(keys: &[U]) -> bool {
+    // Feature `ab`: off when the trial loops are 9 (the count as before).
+    #[cfg(feature = "ab")]
+    if ab::unroll() == 9 {
+        return false;
+    }
+    runs_pay_at(keys, 56)
+}
+
+/// `runs_pay` with at least `min` of the 64 quadruples one value.
+fn runs_pay_at<U: Key>(keys: &[U], min: usize) -> bool {
+    let (quads, _) = keys.as_chunks::<4>();
+    if quads.len() < 64 {
+        return false;
+    }
+    let step = quads.len() / 64;
+    let same = (0..64)
+        .filter(|&i| {
+            let q = quads[i * step];
+            let v = q[0].to_u64();
+            q[1].to_u64() == v && q[2].to_u64() == v && q[3].to_u64() == v
+        })
+        .count();
+    same >= min
+}
+
+/// Adds the block `d` (offsets of `R` keys) to the 4 lanes `p`: a block
+/// of one value adds `R` to one counter of lane `*rot` (rotating, so a
+/// lane waits on its own increment once per 4 blocks), else key `j` on
+/// lane `j % 4`.
+#[inline(always)]
+unsafe fn add_block<U: Key, const R: usize>(
+    _b: &[U; R],
+    d: &[usize; R],
+    p: &[*mut u32; 4],
+    rot: &mut usize,
+) {
+    if d.iter().all(|&x| x == d[0]) {
+        *p[*rot & 3].add(d[0]) += R as u32;
+        *rot += 1;
+    } else {
+        for j in 0..R {
+            *p[j & 3].add(d[j]) += 1;
+        }
+    }
+}
+
+#[cfg(feature = "ab")]
+/// `count_window` by blocks of `R = L / 1000` keys on 4 lanes, a block of
+/// one value counted at once (`add_block`).
+#[inline(always)]
+fn count_window_runs_l<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
+    keys: &[U],
+    encode: E,
+    base: u64,
+    width: usize,
+    counts: &mut [u32],
+) -> Option<usize> {
+    if L / 1000 == 4 {
+        count_window_runs::<U, E, 4>(keys, encode, base, width, counts)
+    } else {
+        count_window_runs::<U, E, 8>(keys, encode, base, width, counts)
+    }
+}
+
+#[inline(always)]
+fn count_window_runs<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
+    keys: &[U],
+    encode: E,
+    base: u64,
+    width: usize,
+    counts: &mut [u32],
+) -> Option<usize> {
+    let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize;
+    let (blocks, tail) = keys.as_chunks::<R>();
+    let mut i = 0;
+    let mut rot = 0;
+    {
+        let mut it = counts.chunks_exact_mut(width);
+        let p: [*mut u32; 4] = std::array::from_fn(|_| it.next().unwrap().as_mut_ptr());
+        for b in blocks {
+            let d: [usize; R] = std::array::from_fn(|j| off(b[j]));
+            if d.iter().fold(0, |a, &x| a.max(x)) >= width {
+                return Some(i);
+            }
+            // SAFETY: each offset is below width, the length of each lane.
+            unsafe { add_block(b, &d, &p, &mut rot) };
+            i += R;
+        }
+    }
+    for &k in tail {
+        let d = off(k);
+        if d >= width {
+            return Some(i);
+        }
+        counts[d] += 1;
+        i += 1;
+    }
+    None
+}
+
+#[cfg(feature = "ab")]
+/// `count_masked` by blocks of `R = L / 1000` keys on 4 lanes
+/// (`add_block`).
+#[inline(always)]
+fn count_masked_runs_l<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
+    keys: &[U],
+    encode: E,
+    base: u64,
+    size: usize,
+    counts: &mut [u32],
+) {
+    if L / 1000 == 4 {
+        count_masked_runs::<U, E, 4>(keys, encode, base, size, counts)
+    } else {
+        count_masked_runs::<U, E, 8>(keys, encode, base, size, counts)
+    }
+}
+
+#[inline(always)]
+fn count_masked_runs<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
+    keys: &[U],
+    encode: E,
+    base: u64,
+    size: usize,
+    counts: &mut [u32],
+) {
+    let mask = size - 1;
+    let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize & mask;
+    let (blocks, tail) = keys.as_chunks::<R>();
+    let mut rot = 0;
+    {
+        let mut it = counts.chunks_exact_mut(size);
+        let p: [*mut u32; 4] = std::array::from_fn(|_| it.next().unwrap().as_mut_ptr());
+        for b in blocks {
+            let d: [usize; R] = std::array::from_fn(|j| off(b[j]));
+            // SAFETY: a masked offset is below `size`, the length of each lane.
+            unsafe { add_block(b, &d, &p, &mut rot) };
+        }
+    }
+    for &k in tail {
+        counts[off(k)] += 1;
+    }
+}
+
 #[cfg(test)] mod tests;
 
 /// Dev only (feature `ab`): the counting loops at 8 keys per round, on the
@@ -531,7 +759,7 @@ pub(crate) mod ab {
         loop {
             let missed = if lanes > 1 {
                 if L > 1000 {
-                    count_window_runs::<U, E, L>(&keys[pos..], encode, base, width, &mut counts)
+                    count_window_runs_l::<U, E, L>(&keys[pos..], encode, base, width, &mut counts)
                 } else {
                     count_window8::<U, E, L>(&keys[pos..], encode, base, width, &mut counts)
                 }
@@ -587,143 +815,27 @@ pub(crate) mod ab {
         true
     }
 
-    /// Whether counting runs of equal keys pays (copy of the 16-bit
-    /// `runs_pay`): at least half of 64 spread aligned quadruples are one
-    /// value.
-    pub(super) fn runs_pay<U: Key>(keys: &[U]) -> bool { runs_pay_at(keys, 32) }
-
-    /// `runs_pay` with at least `min` of the 64 quadruples one value.
-    pub(super) fn runs_pay_at<U: Key>(keys: &[U], min: usize) -> bool {
-        let (quads, _) = keys.as_chunks::<4>();
-        if quads.len() < 64 {
-            return false;
-        }
-        let step = quads.len() / 64;
-        let same = (0..64)
-            .filter(|&i| {
-                let q = quads[i * step];
-                let v = q[0].to_u64();
-                q[1].to_u64() == v && q[2].to_u64() == v && q[3].to_u64() == v
-            })
-            .count();
-        same >= min
-    }
-
-    /// Adds the block `d` (offsets of `R` keys) to the 4 lanes `p`: a block
-    /// of one value adds `R` to one counter of lane `*rot` (rotating, so a
-    /// lane waits on its own increment once per 4 blocks), else key `j` on
-    /// lane `j % 4`.
-    #[inline(always)]
-    unsafe fn add_block<U: Key, const R: usize>(
-        _b: &[U; R],
-        d: &[usize; R],
-        p: &[*mut u32; 4],
-        rot: &mut usize,
-    ) {
-        if d.iter().all(|&x| x == d[0]) {
-            *p[*rot & 3].add(d[0]) += R as u32;
-            *rot += 1;
-        } else {
-            for j in 0..R {
-                *p[j & 3].add(d[j]) += 1;
-            }
-        }
-    }
-
-    /// `count_window` by blocks of `R = L / 1000` keys on 4 lanes, a block of
-    /// one value counted at once (`add_block`).
-    #[inline(always)]
-    fn count_window_runs<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
-        keys: &[U],
-        encode: E,
-        base: u64,
-        width: usize,
-        counts: &mut [u32],
-    ) -> Option<usize> {
-        if L / 1000 == 4 {
-            count_window_runs_r::<U, E, 4>(keys, encode, base, width, counts)
-        } else {
-            count_window_runs_r::<U, E, 8>(keys, encode, base, width, counts)
-        }
-    }
-
-    #[inline(always)]
-    fn count_window_runs_r<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
-        keys: &[U],
-        encode: E,
-        base: u64,
-        width: usize,
-        counts: &mut [u32],
-    ) -> Option<usize> {
-        let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize;
-        let (blocks, tail) = keys.as_chunks::<R>();
-        let mut i = 0;
-        let mut rot = 0;
-        {
-            let mut it = counts.chunks_exact_mut(width);
-            let p: [*mut u32; 4] = std::array::from_fn(|_| it.next().unwrap().as_mut_ptr());
-            for b in blocks {
-                let d: [usize; R] = std::array::from_fn(|j| off(b[j]));
-                if d.iter().fold(0, |a, &x| a.max(x)) >= width {
-                    return Some(i);
+    /// Writes the counted values in order without a test per counter
+    /// (copy of the 16-bit flat write): every counter writes a block of 16
+    /// copies at its position (overwritten by the next values when it held
+    /// fewer), longer runs then filled; the last 16 keys by plain fills.
+    pub(super) fn write_flat<U: Copy>(keys: &mut [U], counts: &[u32], value: impl Fn(usize) -> U) {
+        let n = keys.len();
+        let mut start = 0;
+        for (d, &c) in counts.iter().enumerate() {
+            let c = c as usize;
+            let v = value(d);
+            if n - start >= 16 {
+                keys[start..start + 16].copy_from_slice(&[v; 16]);
+                if c > 16 {
+                    keys[start + 16..start + c].fill(v);
                 }
-                // SAFETY: each offset is below width, the length of each lane.
-                unsafe { add_block(b, &d, &p, &mut rot) };
-                i += R;
+            } else {
+                keys[start..start + c].fill(v);
             }
+            start += c;
         }
-        for &k in tail {
-            let d = off(k);
-            if d >= width {
-                return Some(i);
-            }
-            counts[d] += 1;
-            i += 1;
-        }
-        None
-    }
-
-    /// `count_masked` by blocks of `R = L / 1000` keys on 4 lanes
-    /// (`add_block`).
-    #[inline(always)]
-    fn count_masked_runs<U: Key, E: Fn(U) -> U + Copy, const L: usize>(
-        keys: &[U],
-        encode: E,
-        base: u64,
-        size: usize,
-        counts: &mut [u32],
-    ) {
-        if L / 1000 == 4 {
-            count_masked_runs_r::<U, E, 4>(keys, encode, base, size, counts)
-        } else {
-            count_masked_runs_r::<U, E, 8>(keys, encode, base, size, counts)
-        }
-    }
-
-    #[inline(always)]
-    fn count_masked_runs_r<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
-        keys: &[U],
-        encode: E,
-        base: u64,
-        size: usize,
-        counts: &mut [u32],
-    ) {
-        let mask = size - 1;
-        let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize & mask;
-        let (blocks, tail) = keys.as_chunks::<R>();
-        let mut rot = 0;
-        {
-            let mut it = counts.chunks_exact_mut(size);
-            let p: [*mut u32; 4] = std::array::from_fn(|_| it.next().unwrap().as_mut_ptr());
-            for b in blocks {
-                let d: [usize; R] = std::array::from_fn(|j| off(b[j]));
-                // SAFETY: a masked offset is below `size`, the length of each lane.
-                unsafe { add_block(b, &d, &p, &mut rot) };
-            }
-        }
-        for &k in tail {
-            counts[off(k)] += 1;
-        }
+        debug_assert_eq!(start, n);
     }
 
     /// `count_window` at 8 keys per round, key `j` of a round on lane
@@ -805,7 +917,7 @@ pub(crate) mod ab {
         let mut counts = vec![0u32; size * lanes];
         if lanes > 1 {
             if L > 1000 {
-                count_masked_runs::<U, E, L>(keys, encode, base, size, &mut counts);
+                count_masked_runs_l::<U, E, L>(keys, encode, base, size, &mut counts);
             } else {
                 count_masked8::<U, E, L>(keys, encode, base, size, &mut counts);
             }
