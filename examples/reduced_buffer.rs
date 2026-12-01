@@ -15,6 +15,9 @@
 //!   cargo run --release --example reduced_buffer
 //!
 //! FRESH=1 (cold runs): new pages for every big allocation (common/fresh_pages.rs).
+//! ALIAS=0: the buffer where the allocator puts it (default: placed half a page
+//! plus a cache line from the keys modulo 4 KiB, against 4 KiB aliasing).
+//! Page faults per sort: getrusage (Linux, macOS), GetProcessMemoryInfo (Windows).
 //! KIND: char = 21-bit code points, 2 passes (LB + 21 - LB bits), u16 buffer;
 //! u16 = 16-bit keys, 2 x 8 bits, u8 buffer; u32 = full range, 2 x 16 bits,
 //! u16 buffer; u32n = 24-bit range, 2 x 12 bits, u16 buffer; u64n = 40-bit
@@ -57,21 +60,54 @@ word!(u64);
 /// holds only the high digit (`x >> B1`, an `S`), the low one being the bucket
 /// index; pass 2 reads the buffer bucket by bucket and the stored value is the
 /// high digit itself. Else `S` is `K` and the buffer holds whole keys.
-fn lsd2<K: Word, S: Word, const B1: u32, const B2: u32, const REDUCE: bool>(
+/// `TUNED`: both histograms on 4 lanes of counters and every pass by 4 keys
+/// at once (read ahead), the same for the full and the reduced buffer.
+fn lsd2<K: Word, S: Word, const B1: u32, const B2: u32, const REDUCE: bool, const TUNED: bool>(
     keys: &mut [K],
     buf: &mut [S],
     min: u64,
 ) {
     let n = keys.len();
     let (m1, m2) = ((1u64 << B1) - 1, (1u64 << B2) - 1);
-    let mut h1 = vec![0u32; 1 << B1];
-    let mut h2 = vec![0u32; 1 << B2];
-    for &x in keys.iter() {
-        let x = x.to64() - min;
-        // SAFETY: masked digits.
-        unsafe {
-            *h1.get_unchecked_mut((x & m1) as usize) += 1;
-            *h2.get_unchecked_mut(((x >> B1) & m2) as usize) += 1;
+    let lanes = if TUNED { 4 } else { 1 };
+    let (w1, w2) = (1usize << B1, 1usize << B2);
+    let mut h1 = vec![0u32; w1 * lanes];
+    let mut h2 = vec![0u32; w2 * lanes];
+    if TUNED {
+        let (quads, tail) = keys.as_chunks::<4>();
+        for q in quads {
+            for l in 0..4 {
+                let x = q[l].to64() - min;
+                // SAFETY: masked digits, lane l of 4.
+                unsafe {
+                    *h1.get_unchecked_mut(l * w1 + (x & m1) as usize) += 1;
+                    *h2.get_unchecked_mut(l * w2 + ((x >> B1) & m2) as usize) += 1;
+                }
+            }
+        }
+        for &x in tail {
+            let x = x.to64() - min;
+            h1[(x & m1) as usize] += 1;
+            h2[((x >> B1) & m2) as usize] += 1;
+        }
+        for l in 1..4 {
+            for d in 0..w1 {
+                h1[d] += h1[l * w1 + d];
+            }
+            for d in 0..w2 {
+                h2[d] += h2[l * w2 + d];
+            }
+        }
+        h1.truncate(w1);
+        h2.truncate(w2);
+    } else {
+        for &x in keys.iter() {
+            let x = x.to64() - min;
+            // SAFETY: masked digits.
+            unsafe {
+                *h1.get_unchecked_mut((x & m1) as usize) += 1;
+                *h2.get_unchecked_mut(((x >> B1) & m2) as usize) += 1;
+            }
         }
     }
     let starts = |h: &[u32]| {
@@ -88,7 +124,7 @@ fn lsd2<K: Word, S: Word, const B1: u32, const B2: u32, const REDUCE: bool>(
     let mut at1: Vec<usize> = o1[..1 << B1].to_vec();
     let mut at2: Vec<usize> = starts(&h2)[..1 << B2].to_vec();
     // SAFETY (both passes): indices are bucket offsets of n keys.
-    for &x in keys.iter() {
+    let mut scatter1 = |x: K| {
         let x = x.to64() - min;
         let d = (x & m1) as usize;
         let v = if REDUCE { x >> B1 } else { x };
@@ -97,18 +133,71 @@ fn lsd2<K: Word, S: Word, const B1: u32, const B2: u32, const REDUCE: bool>(
             *buf.get_unchecked_mut(*i) = S::from64(v);
             *i += 1;
         }
+    };
+    if TUNED {
+        let (quads, tail) = keys.as_chunks::<4>();
+        for q in quads {
+            let q = *q;
+            scatter1(q[0]);
+            scatter1(q[1]);
+            scatter1(q[2]);
+            scatter1(q[3]);
+        }
+        for &x in tail {
+            scatter1(x);
+        }
+    } else {
+        for &x in keys.iter() {
+            scatter1(x);
+        }
     }
     if REDUCE {
         for j in 0..1usize << B1 {
             let low = j as u64 + min;
-            for i in o1[j]..o1[j + 1] {
-                let h = unsafe { buf.get_unchecked(i) }.to64();
-                unsafe {
-                    let a = at2.get_unchecked_mut(h as usize);
-                    *keys.get_unchecked_mut(*a) = K::from64((h << B1) + low);
-                    *a += 1;
+            let mut put = |h: u64| unsafe {
+                let a = at2.get_unchecked_mut(h as usize);
+                *keys.get_unchecked_mut(*a) = K::from64((h << B1) + low);
+                *a += 1;
+            };
+            let (mut i, end) = (o1[j], o1[j + 1]);
+            if TUNED {
+                while i + 4 <= end {
+                    let h = unsafe {
+                        [
+                            buf.get_unchecked(i).to64(),
+                            buf.get_unchecked(i + 1).to64(),
+                            buf.get_unchecked(i + 2).to64(),
+                            buf.get_unchecked(i + 3).to64(),
+                        ]
+                    };
+                    put(h[0]);
+                    put(h[1]);
+                    put(h[2]);
+                    put(h[3]);
+                    i += 4;
                 }
             }
+            while i < end {
+                put(unsafe { buf.get_unchecked(i) }.to64());
+                i += 1;
+            }
+        }
+    } else if TUNED {
+        let mut put = |x: u64| unsafe {
+            let a = at2.get_unchecked_mut((x >> B1) as usize);
+            *keys.get_unchecked_mut(*a) = K::from64(x + min);
+            *a += 1;
+        };
+        let (quads, tail) = buf[..n].as_chunks::<4>();
+        for q in quads {
+            let q = *q;
+            put(q[0].to64());
+            put(q[1].to64());
+            put(q[2].to64());
+            put(q[3].to64());
+        }
+        for &x in tail {
+            put(x.to64());
         }
     } else {
         for &x in buf[..n].iter() {
@@ -214,15 +303,106 @@ impl Rng {
     }
 }
 
-/// Minor page faults of the process so far (Linux), else 0.
-fn minor_faults() -> u64 {
-    std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|s| {
-            let after = s.rsplit_once(')')?.1;
-            after.split_whitespace().nth(7)?.parse().ok()
-        })
-        .unwrap_or(0)
+/// Page faults of the process so far: minor faults (getrusage) on Linux and
+/// macOS, all page faults (GetProcessMemoryInfo) on Windows.
+fn minor_faults() -> u64 { os_faults::get() }
+
+#[cfg(unix)]
+mod os_faults {
+    /// `struct rusage` of Linux and macOS (64-bit): two timevals, then longs.
+    #[repr(C)]
+    struct Rusage {
+        utime: [i64; 2],
+        stime: [i64; 2],
+        maxrss: i64,
+        ixrss: i64,
+        idrss: i64,
+        isrss: i64,
+        minflt: i64,
+        majflt: i64,
+        rest: [i64; 8],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+    }
+    pub fn get() -> u64 {
+        let mut r = std::mem::MaybeUninit::<Rusage>::zeroed();
+        // SAFETY: RUSAGE_SELF (0) fills the struct.
+        if unsafe { getrusage(0, r.as_mut_ptr()) } != 0 {
+            return 0;
+        }
+        unsafe { r.assume_init() }.minflt as u64
+    }
+}
+
+#[cfg(windows)]
+mod os_faults {
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        rest: [usize; 8],
+    }
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn K32GetProcessMemoryInfo(p: isize, c: *mut Counters, cb: u32) -> i32;
+    }
+    pub fn get() -> u64 {
+        let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, page_fault_count: 0, rest: [0; 8] };
+        // SAFETY: the current process handle and a sized struct.
+        if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } == 0 {
+            return 0;
+        }
+        c.page_fault_count as u64
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod os_faults {
+    pub fn get() -> u64 { 0 }
+}
+
+/// The buffer placed against `keys` (ALIAS unset or 1): its start at half a
+/// page plus one cache line from the start of `keys` modulo 4 KiB, so that
+/// the two arrays never share their offsets within a page (fresh pages all
+/// start at offset 0: the worst case of 4 KiB aliasing). ALIAS=0: where the
+/// allocator puts it. `v` has `n + PAD` slots.
+const PAD: usize = 4096;
+
+fn placed<'a, S>(v: &'a mut [S], n: usize, keys: *const u8) -> &'a mut [S] {
+    if !alias_managed() {
+        return &mut v[..n];
+    }
+    let size = std::mem::size_of::<S>();
+    let want = (keys as usize + 2048 + 64) % 4096;
+    let have = v.as_ptr() as usize % 4096;
+    let skip = ((want + 4096 - have) % 4096) / size;
+    &mut v[skip..skip + n]
+}
+
+fn alias_managed() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ALIAS").map(|v| v != "0").unwrap_or(true))
+}
+
+/// PIN=<logical cpu>: the thread pinned to that cpu (Windows: a P-core on the
+/// Core Ultra is cpu 0; Linux: use taskset instead; macOS cannot pin).
+fn pin() {
+    let Ok(cpu) = std::env::var("PIN") else { return };
+    let cpu: u32 = cpu.parse().expect("PIN: a cpu index");
+    #[cfg(windows)]
+    {
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadAffinityMask(t: isize, mask: usize) -> usize;
+        }
+        // SAFETY: the current thread's pseudo handle.
+        let old = unsafe { SetThreadAffinityMask(GetCurrentThread(), 1usize << cpu) };
+        assert!(old != 0, "PIN: SetThreadAffinityMask failed");
+    }
+    #[cfg(not(windows))]
+    let _ = cpu;
 }
 
 fn env(name: &str, default: &str) -> String { std::env::var(name).unwrap_or(default.into()) }
@@ -277,29 +457,31 @@ fn run<K: Word, S: Word>(
         full_k(&mut a, &mut vec![K::default(); n], min);
         red_k(&mut b, &mut vec![S::default(); n], min);
         assert!(a == check && b == check, "wrong order at {} keys", n);
-        let mut wbuf_k = vec![K::default(); n];
-        let mut wbuf_s = vec![S::default(); n];
+        let mut wbuf_k = vec![K::default(); n + PAD];
+        let mut wbuf_s = vec![S::default(); n + PAD];
         let mut full = |w: &mut [K]| {
             let m = w.iter().min().unwrap().to64();
+            let kp = w.as_ptr() as *const u8;
             if cold {
-                let mut buf = Vec::<K>::with_capacity(w.len());
+                let mut buf = Vec::<K>::with_capacity(w.len() + PAD);
                 // SAFETY: every slot is written by pass 0 before being read.
-                unsafe { buf.set_len(w.len()) };
-                full_k(w, &mut buf, m);
+                unsafe { buf.set_len(w.len() + PAD) };
+                full_k(w, placed(&mut buf, w.len(), kp), m);
             } else {
-                full_k(w, &mut wbuf_k, m);
+                full_k(w, placed(&mut wbuf_k, w.len(), kp), m);
             }
         };
         let (tf, ff) = measure(&input, reps, total, &mut full);
         let mut reduced = |w: &mut [K]| {
             let m = w.iter().min().unwrap().to64();
+            let kp = w.as_ptr() as *const u8;
             if cold {
-                let mut buf = Vec::<S>::with_capacity(w.len());
+                let mut buf = Vec::<S>::with_capacity(w.len() + PAD);
                 // SAFETY: as above.
-                unsafe { buf.set_len(w.len()) };
-                red_k(w, &mut buf, m);
+                unsafe { buf.set_len(w.len() + PAD) };
+                red_k(w, placed(&mut buf, w.len(), kp), m);
             } else {
-                red_k(w, &mut wbuf_s, m);
+                red_k(w, placed(&mut wbuf_s, w.len(), kp), m);
             }
         };
         let (tr, fr) = measure(&input, reps, total, &mut reduced);
@@ -308,45 +490,65 @@ fn run<K: Word, S: Word>(
 }
 
 fn main() {
+    pin();
     let kind = env("KIND", "char");
     let cold = env("MODE", "cold") == "cold";
-    let sizes: Vec<usize> = env("SIZES", "16384,65536,262144,1048576,4194304,16777216")
+    // Powers of two and sizes off them (cache and 4 KiB aliasing: the full and
+    // the reduced buffers have different strides).
+    let sizes: Vec<usize> = env("SIZES", "16384,20000,65536,100000,262144,1000000,1048576,3000000,4194304,10000000,16777216")
         .split(',')
         .map(|s| s.trim().parse().unwrap())
         .collect();
     let reps: usize = env("REPS", "15").parse().unwrap();
     let total: usize = env("TOTAL", "32000000").parse().unwrap();
-    println!("# KIND={kind} MODE={} REPS={reps}", if cold { "cold" } else { "warm" });
+    println!(
+        "# KIND={kind} MODE={} REPS={reps} ALIAS={} FRESH={}",
+        if cold { "cold" } else { "warm" },
+        if alias_managed() { "managed" } else { "raw" },
+        env("FRESH", "0")
+    );
     let (c, z, r) = (cold, &sizes[..], reps);
+    // TUNED=1 (char): the unrolled kernels (kinds u16t, u32nt for the others).
+    let tuned = env("TUNED", "0") == "1";
     match kind.as_str() {
         "char" => {
             // Code points: 21 bits, first digit LB (8 to 13 here).
             let gen = |g: &mut Rng| (g.next() % 0x11_0000) as u32;
             macro_rules! chr {
-                ($lb:literal) => {
-                    run::<u32, u16>(&gen, lsd2::<u32, u32, $lb, { 21 - $lb }, false>, lsd2::<u32, u16, $lb, { 21 - $lb }, true>, c, z, r, total)
+                ($lb:literal, $t:literal) => {
+                    run::<u32, u16>(&gen, lsd2::<u32, u32, $lb, { 21 - $lb }, false, $t>, lsd2::<u32, u16, $lb, { 21 - $lb }, true, $t>, c, z, r, total)
                 };
             }
             match env("LB", "11").as_str() {
-                "8" => chr!(8),
-                "9" => chr!(9),
-                "10" => chr!(10),
-                "11" => chr!(11),
-                "12" => chr!(12),
-                "13" => chr!(13),
+                "8" => if tuned { chr!(8, true) } else { chr!(8, false) },
+                "9" => if tuned { chr!(9, true) } else { chr!(9, false) },
+                "10" => if tuned { chr!(10, true) } else { chr!(10, false) },
+                "11" => if tuned { chr!(11, true) } else { chr!(11, false) },
+                "12" => if tuned { chr!(12, true) } else { chr!(12, false) },
+                "13" => if tuned { chr!(13, true) } else { chr!(13, false) },
                 _ => panic!("LB: 8 to 13"),
             }
         },
-        "u16" => run::<u16, u8>(&|g: &mut Rng| g.next() as u16, lsd2::<u16, u16, 8, 8, false>, lsd2::<u16, u8, 8, 8, true>, c, z, r, total),
-        "u32" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsd2::<u32, u32, 16, 16, false>, lsd2::<u32, u16, 16, 16, true>, c, z, r, total),
+        "u16t" => run::<u16, u8>(&|g: &mut Rng| g.next() as u16, lsd2::<u16, u16, 8, 8, false, true>, lsd2::<u16, u8, 8, 8, true, true>, c, z, r, total),
+        "u32nt" => run::<u32, u16>(
+            &|g: &mut Rng| 1_000_000 + (g.next() % (1 << 24)) as u32,
+            lsd2::<u32, u32, 12, 12, false, true>,
+            lsd2::<u32, u16, 12, 12, true, true>,
+            c,
+            z,
+            r,
+            total,
+        ),
+        "u16" => run::<u16, u8>(&|g: &mut Rng| g.next() as u16, lsd2::<u16, u16, 8, 8, false, false>, lsd2::<u16, u8, 8, 8, true, false>, c, z, r, total),
+        "u32" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsd2::<u32, u32, 16, 16, false, false>, lsd2::<u32, u16, 16, 16, true, false>, c, z, r, total),
         // Full range: the usual 4 x 8 LSD against the reduced 16 + 16.
-        "u32b" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsd2::<u32, u16, 16, 16, true>, c, z, r, total),
+        "u32b" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsd2::<u32, u16, 16, 16, true, false>, c, z, r, total),
         // Full range, 4 x 8 with and without the reduced buffer (24 bits stored: no gain expected).
         "u32_4x8" => run::<u32, u32>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsdp::<u32, u32, 8, 4, true>, c, z, r, total),
         "u32n" => run::<u32, u16>(
             &|g: &mut Rng| 1_000_000 + (g.next() % (1 << 24)) as u32,
-            lsd2::<u32, u32, 12, 12, false>,
-            lsd2::<u32, u16, 12, 12, true>,
+            lsd2::<u32, u32, 12, 12, false, false>,
+            lsd2::<u32, u16, 12, 12, true, false>,
             c,
             z,
             r,
