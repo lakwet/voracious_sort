@@ -67,6 +67,17 @@ macro_rules! chain_char {
                 true
             }
 
+            /// ARM, beyond `DLSD_MAX`: keys with a global trend (timestamps with
+            /// jitter, nearly sorted keys) stay with the chain's engines (Surface
+            /// cold: Wide jitter 1.18-1.19, Wide near sorted 1.11-1.16 through
+            /// the half buffer at 600k-1M; with this rule 0.84-0.93 of it). Local
+            /// order alone (short sorted runs) keeps the half buffer (1.17-1.40
+            /// without it). x86 keeps it for all (Ryzen 0.86-0.91 on both).
+            #[inline(always)]
+            fn arm_trend(bits: &[u32]) -> bool {
+                cfg!(target_arch = "aarch64") && globally_ordered(bits)
+            }
+
             /// Below this many keys the half buffer LSD (from 2^20 a char array
             /// is mostly counted: 1.1M code points).
             const HALF_MAX: usize = 1 << 20;
@@ -910,7 +921,7 @@ macro_rules! chain_char {
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
-                } else if half_on() && n < HALF_MAX {
+                } else if half_on() && n < HALF_MAX && !arm_trend(bits) {
                     trace!("half_lsd");
                     super::half_buffer_lsd(bits);
                 } else if big_to_dlsd(bits) {
