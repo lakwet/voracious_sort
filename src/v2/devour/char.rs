@@ -23,7 +23,9 @@ macro_rules! chain_char {
             };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
-            use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
+            use crate::v2::special::heavy::{
+                dominant, heavy_from_spread, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+            };
             use crate::v2::special::{spread, DENSE_MIN};
 
             /// Up to this size, when the direct networks do not apply:
@@ -308,6 +310,28 @@ macro_rules! chain_char {
                 n
             }
 
+            /// Whether the spread sample holds more than two values within
+            /// fewer than n integers (as `range_first`).
+            fn narrow_sample(arr: &[$t]) -> bool {
+                let sample = spread(arr);
+                let first = sample[0];
+                let second = sample.iter().copied().find(|&v| v != first).unwrap_or(first);
+                if sample.iter().all(|&v| v == first || v == second) {
+                    return false;
+                }
+                let (lo, hi) = sample.iter().fold((u32::MAX, 0), |(l, h), &v| {
+                    let e = $c(v as u32);
+                    (l.min(e), h.max(e))
+                });
+                ((hi - lo) as usize) < arr.len()
+            }
+
+            /// The heavy values (1 to 4 holding a quarter of the sample)
+            /// extracted, the other keys sorted by the chain (`heavy`).
+            fn heavy_try(arr: &mut [$t], sample: [$t; crate::v2::special::SAMPLE]) -> bool {
+                heavy_from_spread(arr, sample, 0, &|r: &mut [$t]| sort(r), |x, y| x == y, |x, y| x < y)
+            }
+
             /// Trial 127: blocks of 64 keys on 16 accumulators (an exit per
             /// block), the tail by a last row of 16 overlapping the blocks.
             #[inline]
@@ -424,6 +448,17 @@ macro_rules! chain_char {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
+                // Trial 133: ARM, a narrow range ending lower than it starts
+                // (descending text) left to the range count (one read, one
+                // write) instead of the scan and the reversal.
+                if super::char_trial(133)
+                    && cfg!(target_arch = "aarch64")
+                    && n >= 10_000
+                    && arr[0] > arr[n - 1]
+                    && narrow_sample(arr)
+                {
+                    return Some(Unsorted::default());
+                }
                 if (n < 262_144 || super::char_trial(124))
                     && arr[0] > arr[n - 1]
                     && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
@@ -676,6 +711,16 @@ macro_rules! chain_char {
                 }
                 if detectors::range(arr, &sample) {
                     trace!("light_range");
+                    return;
+                }
+                // 1 to 4 heavy values (a quarter of the sample; at most 12
+                // values in its first 16 keys: Heavy 4 shows about 10, Sparse
+                // 3, wide uniform keys 16) extracted, only the other keys
+                // sorted. Cold, 601-5000 keys, Ryzen / Haswell / Surface:
+                // Wide heavy 4 0.40-0.64, Wide sparse 0.66-0.97 (now ahead of
+                // std); 300-600 keys lost (Digits CSV 1.2-2.1).
+                if distinct16(&sample) <= 12 && heavy_try(arr, sample) {
+                    trace!("light_heavy");
                     return;
                 }
                 // One dominant value (Sparse): the std partition (as `detect`).
