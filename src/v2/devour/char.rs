@@ -932,6 +932,36 @@ macro_rules! chain_char {
                 }
             }
 
+            /// The narrow-range count on the spread sample, before the repair,
+            /// when the sample holds more than two values within fewer than n
+            /// integers (feature `ab`, switch 96: skipped, the chain as before).
+            #[inline(always)]
+            fn range_first(arr: &mut [$t]) -> bool {
+                #[cfg(feature = "ab")]
+                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 96 {
+                    return false;
+                }
+                let sample = spread(arr);
+                // One or two values: `few4` (two tests per key) beats the count
+                // (Yes / No).
+                let first = sample[0];
+                let second = sample.iter().copied().find(|&v| v != first).unwrap_or(first);
+                if sample.iter().all(|&v| v == first || v == second) {
+                    return false;
+                }
+                // A sample spanning n values or more: no full read for a count
+                // that would fail or lose (Wide pipe organ 1.04-1.37 on the Ryzen
+                // with it: its repair is a reversal).
+                let (lo, hi) = sample.iter().fold((u32::MAX, 0), |(l, h), &v| {
+                    let e = $c(v as u32);
+                    (l.min(e), h.max(e))
+                });
+                if (hi - lo) as usize >= arr.len() {
+                    return false;
+                }
+                detectors::range(arr, &sample)
+            }
+
             /// The radix path (as `decide::path`); the first matching rule wins.
             fn path(
                 arr: &mut [$t],
@@ -948,6 +978,15 @@ macro_rules! chain_char {
                     "tail_first" if tail_first(n, p) => do { tail_then_merge(arr, p, detect, sort) };
                 }
                 let simd_rule = merge::simd_rule_applies::<$t>(n);
+                // A narrow range counted before the near-sorted repair: text
+                // nearly sorted costs more repaired than counted, or the repair
+                // fails after its tries (Near sorted 2k-600k cold: Ryzen
+                // 0.39-0.66, Surface 0.35-0.56; Plateaus 0.85-0.96). Wide keys
+                // fail on the sample at once.
+                if range_first(arr) {
+                    trace!("range_first");
+                    return;
+                }
                 let (sorted, _) = repair_nearly_sorted(arr, known);
                 chain! {
                     "repaired" if sorted => do {};
