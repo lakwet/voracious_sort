@@ -308,10 +308,6 @@ macro_rules! chain_char {
                 n
             }
 
-            /// `asc_len_i32` kept out of line (trial 132).
-            #[inline(never)]
-            fn asc_len_i32_apart(b: &[u32]) -> usize { asc_len_i32(b) }
-
             /// Trial 127: blocks of 64 keys on 16 accumulators (an exit per
             /// block), the tail by a last row of 16 overlapping the blocks.
             #[inline]
@@ -436,23 +432,14 @@ macro_rules! chain_char {
                     trace!("desc_scan");
                     return None;
                 }
-                // Trial 128: ends in order: one ascending scan comparing the
-                // code points as i32 (below 2^31: SSE2's signed compare,
-                // no unsigned one), blocks of 64 pairs; constant arrays too.
-                let t129 = super::char_trial(129)
-                    && cfg!(not(target_arch = "aarch64"))
-                    && n >= 1000
-                    && arr[0] < arr[n - 1];
-                let t132 = super::char_trial(132)
-                    && cfg!(not(target_arch = "aarch64"))
-                    && n >= 1000
-                    && arr[0] < arr[n - 1];
-                if (super::char_trial(128) && arr[0] <= arr[n - 1]) || t129 || t132 {
-                    let prefix = if t132 {
-                        asc_len_i32_apart(bits_of(arr))
-                    } else {
-                        asc_len_i32(bits_of(arr))
-                    };
+                // x86, ends in order: one ascending scan comparing the code
+                // points as i32 (below 2^31: SSE2 has a signed compare, no
+                // unsigned one), blocks of 64 pairs. Cold, Sorted text
+                // 1k-10M: Ryzen 0.73-0.89, Haswell 0.65-0.90; constant arrays
+                // keep `presorted`'s equality test (1.04-1.6x slower here).
+                let asc_i32 = cfg!(not(target_arch = "aarch64")) && n >= 1000 && arr[0] < arr[n - 1];
+                if asc_i32 || (super::char_trial(128) && arr[0] <= arr[n - 1]) {
+                    let prefix = asc_len_i32(bits_of(arr));
                     if prefix == n {
                         trace!("presorted");
                         return None;
