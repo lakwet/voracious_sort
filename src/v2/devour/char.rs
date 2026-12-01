@@ -413,6 +413,76 @@ macro_rules! chain_char {
                 true
             }
 
+            /// Whether at least 8 of the first 32 pairs of neighbours are equal
+            /// (Yes / No about 18, text about 2).
+            #[inline(always)]
+            fn repeats_near(bits: &[u32]) -> bool {
+                let m = bits.len().min(33);
+                bits[..m].windows(2).filter(|w| w[0] == w[1]).count() >= 8
+            }
+
+            /// Whether `count_stack4` may be used (always; feature `ab`: not when
+            /// the trial switch is 94, the chain as before it).
+            #[inline(always)]
+            fn lanes4_on() -> bool {
+                #[cfg(feature = "ab")]
+                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 94 {
+                    return false;
+                }
+                true
+            }
+
+            /// `count_stack` beyond 4 values on 4 lanes, only `width` counters of
+            /// each zeroed. Cold, 100-600 keys: Yes / No 0.63-0.91, Padded 90 %
+            /// 0.82-0.98, Plateaus 0.86-0.97 (Ryzen, Haswell, Surface); text of
+            /// many values 1.03-1.18 on the Ryzen, hence `repeats_near`.
+            fn count_stack4(bits: &mut [u32], lo: u32, width: usize) {
+                let mut t = [std::mem::MaybeUninit::<[u32; 256]>::uninit(); 4];
+                for l in t.iter_mut() {
+                    // SAFETY: the first `width` counters of each lane are
+                    // zeroed here and only those are read or written.
+                    unsafe { (l.as_mut_ptr() as *mut u32).write_bytes(0, width) };
+                }
+                let p: [*mut u32; 4] = std::array::from_fn(|i| t[i].as_mut_ptr() as *mut u32);
+                let off = |k: u32| ($c(k).wrapping_sub(lo) & 255) as usize;
+                let (quads, tail) = bits.as_chunks::<4>();
+                // SAFETY: offsets are below `width` (the keys lie in lo..lo + width).
+                unsafe {
+                    for q in quads {
+                        *p[0].add(off(q[0])) += 1;
+                        *p[1].add(off(q[1])) += 1;
+                        *p[2].add(off(q[2])) += 1;
+                        *p[3].add(off(q[3])) += 1;
+                    }
+                    for &k in tail {
+                        *p[0].add(off(k)) += 1;
+                    }
+                }
+                let n = bits.len();
+                let mut at = 0;
+                for d in 0..width {
+                    // SAFETY: d < width.
+                    let c = unsafe {
+                        (*p[0].add(d) + *p[1].add(d) + *p[2].add(d) + *p[3].add(d)) as usize
+                    };
+                    if c != 0 {
+                        let v = $c(lo + d as u32);
+                        let end = at + c;
+                        if c <= 64 && end + 16 <= n {
+                            let block = [v; 16];
+                            let mut q = at;
+                            while q < end {
+                                bits[q..q + 16].copy_from_slice(&block);
+                                q += 16;
+                            }
+                        } else {
+                            bits[at..end].fill(v);
+                        }
+                        at = end;
+                    }
+                }
+            }
+
             /// The light chain takes the array (the spread pairs compared,
             /// returned in `known`) unless they show plateaus or, on x86,
             /// sorted runs; `None`: the whole path.
@@ -666,6 +736,12 @@ macro_rules! chain_char {
             /// back.
             #[inline(never)]
             fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
+                // Neighbours often equal (Yes / No, padding, plateaus): 4 lanes,
+                // the increments of one counter would wait on each other on 2.
+                if width > 4 && lanes4_on() && repeats_near(bits) {
+                    count_stack4(bits, lo, width);
+                    return;
+                }
                 let mut a = [0u32; 256];
                 let mut b = [0u32; 256];
                 let off = |k: u32| ($c(k).wrapping_sub(lo) & 255) as usize;
