@@ -247,26 +247,19 @@ macro_rules! chain_char {
                 if b[n - 1] != f || b[n / 2] != f {
                     return false;
                 }
+                // 16 independent accumulators per block of 256 (4 NEON
+                // registers, no chain of ORs waiting on each other): cold,
+                // Surface Equal 1k-200k 0.57-0.76 of one accumulator.
                 let (blocks, rest) = b.as_chunks::<256>();
-                if super::char_trial(125) || super::char_trial(126) {
-                    // Trial 125: 16 independent accumulators per block (4 NEON
-                    // registers, no chain of ORs waiting on each other).
-                    for block in blocks {
-                        let (rows, _) = block.as_chunks::<16>();
-                        let mut acc = [0u32; 16];
-                        for r in rows {
-                            for j in 0..16 {
-                                acc[j] |= r[j] ^ f;
-                            }
-                        }
-                        if acc.iter().fold(0, |a, &v| a | v) != 0 {
-                            return false;
+                for block in blocks {
+                    let (rows, _) = block.as_chunks::<16>();
+                    let mut acc = [0u32; 16];
+                    for r in rows {
+                        for j in 0..16 {
+                            acc[j] |= r[j] ^ f;
                         }
                     }
-                    return rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0;
-                }
-                for block in blocks {
-                    if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
+                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
                         return false;
                     }
                 }
@@ -343,9 +336,7 @@ macro_rules! chain_char {
                 // first key (blocks of 256, an exit between blocks) before the
                 // comparisons of `presorted` (Surface: Equal 500 0.79-0.81;
                 // Ryzen: Equal 2k-20k 1.14-1.21, so not on x86).
-                let xor = cfg!(target_arch = "aarch64")
-                    || (super::char_trial(123) && n >= 100_000)
-                    || super::char_trial(126);
+                let xor = cfg!(target_arch = "aarch64") || (super::char_trial(123) && n >= 100_000);
                 if xor && all_equal_xor(bits_of(arr)) {
                     trace!("equal_xor");
                     return None;
