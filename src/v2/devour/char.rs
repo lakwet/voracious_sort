@@ -48,12 +48,28 @@ macro_rules! chain_char {
             /// The light chain up to this many keys.
             const LIGHT_MAX: usize = 8192;
 
-            /// x86: from this many keys to `DLSD_MAX` the LSD instead of the DLSD
-            /// (code points have at most 21 bits: two passes of 11-bit digits;
-            /// wide code points 30k-200k 7-12 % faster on the Ryzen, 8-24 % on
-            /// the Haswell; slower below, 1.15-1.21x at 5000 keys on the Ryzen;
-            /// on the Surface no clear gain).
-            const LSD_X86_MIN: usize = 16_384;
+            /// From this many keys to `HALF_MAX` (the ordered cases aside) the LSD
+            /// through a half buffer (`half_buffer_lsd`): the buffer's new pages
+            /// are most of the gain of a cold sort. Cold, wide code points:
+            /// Ryzen 0.54-0.56 at 30k-50k, 0.80-0.91 at 100k-1M (nothing slower
+            /// from 16 384); Surface 0.59-0.87 at 50k-1M, slower below (CJK
+            /// 1.26 at 30k).
+            const HALF_MIN: usize = if cfg!(target_arch = "aarch64") { 50_000 } else { 16_384 };
+
+            /// Whether the half buffer LSD is on (always; feature `ab`: off when
+            /// the trial switch is 99, the chain as before it).
+            #[inline(always)]
+            fn half_on() -> bool {
+                #[cfg(feature = "ab")]
+                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 99 {
+                    return false;
+                }
+                true
+            }
+
+            /// Below this many keys the half buffer LSD (from 2^20 a char array
+            /// is mostly counted: 1.1M code points).
+            const HALF_MAX: usize = 1 << 20;
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
@@ -783,7 +799,93 @@ macro_rules! chain_char {
                 // at most 21 bits, two passes of 11-bit digits for the LSD.
                 #[cfg(feature = "ab")]
                 {
-                    let lsd_range = match super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) {
+                    let trial = super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed);
+                    let half = match trial {
+                        4 => 16_384..DLSD_MAX,
+                        5 => 4096..DLSD_MAX,
+                        _ => 0..0,
+                    };
+                    if half.contains(&n) {
+                        trace!("lsd21_u16");
+                        super::lsd21_half_buffer(bits);
+                        return;
+                    }
+                    // 15..=21: the half buffer LSD with a first digit of
+                    // `trial - 10` bits (5 to 11).
+                    if (15..=21).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
+                        trace!("lsd21_split");
+                        match trial {
+                            15 => super::lsd21_half::<5>(bits),
+                            16 => super::lsd21_half::<6>(bits),
+                            17 => super::lsd21_half::<7>(bits),
+                            18 => super::lsd21_half::<8>(bits),
+                            19 => super::lsd21_half::<9>(bits),
+                            20 => super::lsd21_half::<10>(bits),
+                            _ => super::lsd21_half::<11>(bits),
+                        }
+                        return;
+                    }
+                    // 200: the half buffer LSD, digit from n, on 16 384..262 144;
+                    // 201: the same on 16 384..2^20; 213..=216: the quarter
+                    // buffer (u8) with a first digit of 13 to 16 bits.
+                    if trial == 200 && (16_384..DLSD_MAX).contains(&n)
+                        || trial == 201 && (16_384..1 << 20).contains(&n)
+                    {
+                        trace!("lsd21_auto");
+                        super::lsd21_auto(bits);
+                        return;
+                    }
+                    // 202: the tuned half buffer LSD on 16 384..262 144; 203: on
+                    // 16 384..2^20.
+                    if trial == 202 && (16_384..DLSD_MAX).contains(&n)
+                        || trial == 203 && (16_384..1 << 20).contains(&n)
+                    {
+                        trace!("lsd21_fast");
+                        super::half_buffer_lsd(bits);
+                        return;
+                    }
+                    if (213..=216).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
+                        trace!("lsd21_quarter");
+                        match trial - 200 {
+                            13 => super::lsd21_quarter::<13>(bits),
+                            14 => super::lsd21_quarter::<14>(bits),
+                            15 => super::lsd21_quarter::<15>(bits),
+                            _ => super::lsd21_quarter::<16>(bits),
+                        }
+                        return;
+                    }
+                    // 105..=116: the half buffer LSD with a first digit of
+                    // `trial - 100` bits (5 to 16, the low ones), the high
+                    // `21 - (trial - 100)` bits kept.
+                    if (105..=116).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
+                        trace!("lsd21_split");
+                        match trial - 100 {
+                            5 => super::lsd21_half::<5>(bits),
+                            6 => super::lsd21_half::<6>(bits),
+                            7 => super::lsd21_half::<7>(bits),
+                            8 => super::lsd21_half::<8>(bits),
+                            9 => super::lsd21_half::<9>(bits),
+                            10 => super::lsd21_half::<10>(bits),
+                            11 => super::lsd21_half::<11>(bits),
+                            12 => super::lsd21_half::<12>(bits),
+                            13 => super::lsd21_half::<13>(bits),
+                            14 => super::lsd21_half::<14>(bits),
+                            15 => super::lsd21_half::<15>(bits),
+                            _ => super::lsd21_half::<16>(bits),
+                        }
+                        return;
+                    }
+                    if trial == 7 && (16_384..DLSD_MAX).contains(&n) {
+                        trace!("lsd21_u16_10");
+                        super::lsd21_half::<10>(bits);
+                        return;
+                    }
+                    if trial == 6 && (16_384..DLSD_MAX).contains(&n) {
+                        trace!("lsd21_u32");
+                        super::lsd21_full_buffer(bits);
+                        return;
+                    }
+                    let lsd_range = match trial {
                         1 => 4096..DLSD_MAX,
                         2 => 16_384..DLSD_MAX,
                         3 => 4096..1 << 20,
@@ -799,15 +901,18 @@ macro_rules! chain_char {
                 {
                     trace!("lsd_trend");
                     $ls::lsd(bits);
-                } else if cfg!(not(target_arch = "aarch64")) && (LSD_X86_MIN..DLSD_MAX).contains(&n) {
-                    trace!("lsd21");
-                    $ls::lsd(bits);
+                } else if half_on() && (HALF_MIN..DLSD_MAX).contains(&n) {
+                    trace!("half_lsd");
+                    super::half_buffer_lsd(bits);
                 } else if n < DLSD_MAX {
                     trace!("dlsd");
                     $st::dlsd(bits);
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
+                } else if half_on() && n < HALF_MAX {
+                    trace!("half_lsd");
+                    super::half_buffer_lsd(bits);
                 } else if big_to_dlsd(bits) {
                     trace!("big_dlsd");
                 } else {
@@ -917,8 +1022,265 @@ macro_rules! chain_char {
     };
 }
 
+/// Dev only (feature `ab`, trial of the user's idea): LSD of code points
+/// (at most 21 bits) in two passes of 11 and 10 bits through a buffer of
+/// `u16`: after the first pass the keys of bucket `b` all have `b` as their
+/// low 11 bits, so only their high 10 bits are written (2n bytes of buffer
+/// instead of 4n); the second pass reads the buffer bucket by bucket and
+/// rebuilds each key as `(high << 11) | b`. Stable passes.
+#[cfg(feature = "ab")]
+fn lsd21_half_buffer(keys: &mut [u32]) { lsd21_half::<11>(keys) }
+
+/// `lsd21_half_buffer` with a first digit of `LB` bits (the low `LB` bits,
+/// `2^LB` buckets), the high `21 - LB` bits kept in the `u16` buffer.
+#[cfg(feature = "ab")]
+fn lsd21_half<const LB: u32>(keys: &mut [u32]) {
+    lsd21_buf::<LB, u16>(keys, |x| x as u16, |b| b as usize)
+}
+
+/// `lsd21_half` with a buffer of `u8` (a first digit of at least 13 bits:
+/// the high part fits 8 bits; a quarter of the keys' bytes).
+#[cfg(feature = "ab")]
+fn lsd21_quarter<const LB: u32>(keys: &mut [u32]) {
+    const { assert!(21 - LB <= 8) };
+    lsd21_buf::<LB, u8>(keys, |x| x as u8, |b| b as usize)
+}
+
+/// The half buffer LSD with the first digit chosen from n: about 32 keys
+/// per bucket of the first pass (log2(n) - 5 bits, 9 to 13; Ryzen cold:
+/// 10 bits at 16k-30k, 11 at 50k, 12 at 100k-200k).
+#[cfg(feature = "ab")]
+fn lsd21_auto(keys: &mut [u32]) {
+    let lb = (usize::BITS - 1 - keys.len().leading_zeros()).saturating_sub(5).clamp(9, 13);
+    match lb {
+        9 => lsd21_half::<9>(keys),
+        10 => lsd21_half::<10>(keys),
+        11 => lsd21_half::<11>(keys),
+        12 => lsd21_half::<12>(keys),
+        _ => lsd21_half::<13>(keys),
+    }
+}
+
+/// LSD of code points (at most 21 bits) in two passes through a buffer of
+/// `u16` (idea of the user): after the first pass, on the low `LB` bits, the
+/// bucket of a key gives those bits, so the buffer keeps only the high
+/// `21 - LB` bits (2n bytes instead of 4n: half the new pages of a cold
+/// sort); the second pass reads it bucket by bucket and rebuilds each key.
+/// The first digit takes log2(n) - 4 bits (10 to 13: about 16 keys per
+/// bucket; Ryzen cold: 10 bits best at 16k-30k, 11 at 50k, 12 at 100k-200k).
+fn half_buffer_lsd(keys: &mut [u32]) {
+    let lb = (usize::BITS - 1 - keys.len().leading_zeros()).saturating_sub(4).clamp(10, 13);
+    match lb {
+        10 => half_buffer_lsd_with::<10>(keys),
+        11 => half_buffer_lsd_with::<11>(keys),
+        12 => half_buffer_lsd_with::<12>(keys),
+        _ => half_buffer_lsd_with::<13>(keys),
+    }
+}
+
+/// `half_buffer_lsd` with a first digit of `LB` bits: counters on the stack,
+/// 4 keys per round in the histograms and the first pass, the bucket ends of
+/// the first pass reused by the second (one function: hot loops).
+#[inline(always)]
+fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
+    const { assert!(LB >= 10 && LB <= 13) };
+    let low = 1usize << LB;
+    let n = keys.len();
+    let mut lo = [0u32; 1 << 13];
+    let mut hi = [0u32; 1 << 11];
+    let lmask = low - 1;
+    let (quads, tail) = keys.as_chunks::<4>();
+    // SAFETY (whole function): a code point is below 2^21, so its low part is
+    // below `low` <= 8192 and its high part below 2^(21 - LB) <= 2048; the
+    // heads stay within their buckets, below n.
+    unsafe {
+        for q in quads {
+            for &k in q {
+                *lo.get_unchecked_mut(k as usize & lmask) += 1;
+                *hi.get_unchecked_mut((k >> LB) as usize) += 1;
+            }
+        }
+        for &k in tail {
+            *lo.get_unchecked_mut(k as usize & lmask) += 1;
+            *hi.get_unchecked_mut((k >> LB) as usize) += 1;
+        }
+        let mut at = 0u32;
+        for c in lo[..low].iter_mut() {
+            let x = *c;
+            *c = at;
+            at += x;
+        }
+        let mut at = 0u32;
+        for c in hi[..1 << (21 - LB)].iter_mut() {
+            let x = *c;
+            *c = at;
+            at += x;
+        }
+        let mut buf: Vec<std::mem::MaybeUninit<u16>> = Vec::with_capacity(n);
+        buf.set_len(n);
+        let bp = buf.as_mut_ptr();
+        for q in quads {
+            let (b0, b1, b2, b3) = (
+                q[0] as usize & lmask,
+                q[1] as usize & lmask,
+                q[2] as usize & lmask,
+                q[3] as usize & lmask,
+            );
+            let p0 = *lo.get_unchecked(b0);
+            *lo.get_unchecked_mut(b0) += 1;
+            let p1 = *lo.get_unchecked(b1);
+            *lo.get_unchecked_mut(b1) += 1;
+            let p2 = *lo.get_unchecked(b2);
+            *lo.get_unchecked_mut(b2) += 1;
+            let p3 = *lo.get_unchecked(b3);
+            *lo.get_unchecked_mut(b3) += 1;
+            (*bp.add(p0 as usize)).write((q[0] >> LB) as u16);
+            (*bp.add(p1 as usize)).write((q[1] >> LB) as u16);
+            (*bp.add(p2 as usize)).write((q[2] >> LB) as u16);
+            (*bp.add(p3 as usize)).write((q[3] >> LB) as u16);
+        }
+        for &k in tail {
+            let b = k as usize & lmask;
+            let p = *lo.get_unchecked(b);
+            *lo.get_unchecked_mut(b) += 1;
+            (*bp.add(p as usize)).write((k >> LB) as u16);
+        }
+        // `lo[b]` now ends bucket b (and starts b + 1).
+        let mut s = 0usize;
+        for b in 0..low {
+            let e = *lo.get_unchecked(b) as usize;
+            let low_bits = b as u32;
+            for i in s..e {
+                let h = (*bp.add(i)).assume_init() as usize;
+                let o = hi.get_unchecked_mut(h);
+                *keys.get_unchecked_mut(*o as usize) = ((h as u32) << LB) | low_bits;
+                *o += 1;
+            }
+            s = e;
+        }
+    }
+}
+
+/// The half buffer LSD over a buffer of `B` (`to` the high part of a key,
+/// `from` back to an index).
+#[cfg(feature = "ab")]
+#[inline(always)]
+fn lsd21_buf<const LB: u32, B: Copy>(
+    keys: &mut [u32],
+    to: impl Fn(u32) -> B,
+    from: impl Fn(B) -> usize,
+) {
+    const { assert!(LB >= 5 && 21 - LB <= 16) };
+    let low = 1usize << LB;
+    let high = 1usize << (21 - LB);
+    let n = keys.len();
+    debug_assert!(keys.iter().all(|&k| k <= 0x10_FFFF));
+    let mut lo = vec![0u32; low];
+    let mut hi = vec![0u32; high];
+    for &k in keys.iter() {
+        // SAFETY: a code point is below 2^21: its low part is below `low`, its
+        // high part below `high`.
+        unsafe {
+            *lo.get_unchecked_mut(k as usize & (low - 1)) += 1;
+            *hi.get_unchecked_mut((k >> LB) as usize) += 1;
+        }
+    }
+    // Bucket starts of the first pass (kept: the second pass reads bucket
+    // by bucket), then the heads that move.
+    let mut starts = vec![0u32; low + 1];
+    for b in 0..low {
+        starts[b + 1] = starts[b] + lo[b];
+    }
+    let mut heads = starts[..low].to_vec();
+    let mut buf: Vec<std::mem::MaybeUninit<B>> = Vec::with_capacity(n);
+    // SAFETY: every slot is written by the first pass before it is read.
+    unsafe { buf.set_len(n) };
+    for &k in keys.iter() {
+        let b = k as usize & (low - 1);
+        // SAFETY: b < low; each head stays below the end of its bucket <= n.
+        unsafe {
+            let h = heads.get_unchecked_mut(b);
+            buf.get_unchecked_mut(*h as usize).write(to(k >> LB));
+            *h += 1;
+        }
+    }
+    let mut out = vec![0u32; high];
+    let mut at = 0u32;
+    for (o, &c) in out.iter_mut().zip(hi.iter()) {
+        *o = at;
+        at += c;
+    }
+    for b in 0..low {
+        let (s, e) = (starts[b] as usize, starts[b + 1] as usize);
+        for i in s..e {
+            // SAFETY: slots below n were all written by the first pass; the
+            // high part is below `high`; each output head stays below n.
+            unsafe {
+                let h = from(buf.get_unchecked(i).assume_init());
+                let o = out.get_unchecked_mut(h);
+                *keys.get_unchecked_mut(*o as usize) = ((h as u32) << LB) | b as u32;
+                *o += 1;
+            }
+        }
+    }
+}
+
+/// Dev only (feature `ab`, control of `lsd21_half_buffer`): the same two
+/// passes of 11 and 10 bits, the whole keys in a buffer of `u32`.
+#[cfg(feature = "ab")]
+fn lsd21_full_buffer(keys: &mut [u32]) {
+    const LOW: usize = 1 << 11;
+    const HIGH: usize = 1 << 10;
+    let n = keys.len();
+    let mut lo = [0u32; LOW];
+    let mut hi = [0u32; HIGH];
+    for &k in keys.iter() {
+        // SAFETY: a code point is below 2^21.
+        unsafe {
+            *lo.get_unchecked_mut(k as usize & (LOW - 1)) += 1;
+            *hi.get_unchecked_mut((k >> 11) as usize) += 1;
+        }
+    }
+    let mut heads = [0u32; LOW];
+    let mut at = 0u32;
+    for (h, &c) in heads.iter_mut().zip(lo.iter()) {
+        *h = at;
+        at += c;
+    }
+    let mut buf: Vec<std::mem::MaybeUninit<u32>> = Vec::with_capacity(n);
+    // SAFETY: every slot is written by the first pass before it is read.
+    unsafe { buf.set_len(n) };
+    for &k in keys.iter() {
+        // SAFETY: as in `lsd21_half_buffer`.
+        unsafe {
+            let h = heads.get_unchecked_mut(k as usize & (LOW - 1));
+            buf.get_unchecked_mut(*h as usize).write(k);
+            *h += 1;
+        }
+    }
+    let mut out = [0u32; HIGH];
+    let mut at = 0u32;
+    for (o, &c) in out.iter_mut().zip(hi.iter()) {
+        *o = at;
+        at += c;
+    }
+    for i in 0..n {
+        // SAFETY: as in `lsd21_half_buffer`.
+        unsafe {
+            let k = buf.get_unchecked(i).assume_init();
+            let o = out.get_unchecked_mut((k >> 11) as usize);
+            *keys.get_unchecked_mut(*o as usize) = k;
+            *o += 1;
+        }
+    }
+}
+
 /// Dev only (feature `ab`): the trial of the engine choice (0 the chain's;
-/// 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144, 4096..2^20 keys).
+/// 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144, 4096..2^20 keys; 4, 5
+/// the half buffer LSD on 16 384..262 144, 4096..262 144; 6 its control with
+/// a buffer of `u32` on 16 384..262 144; 7 the half buffer LSD with the low
+/// 10 bits first on 16 384..262 144; 15 to 21 the half buffer LSD with a first
+/// digit of 5 to 11 bits on 16 384..262 144).
 #[cfg(feature = "ab")]
 pub(crate) static CHAR_TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
