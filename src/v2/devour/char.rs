@@ -24,7 +24,7 @@ macro_rules! chain_char {
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
             use crate::v2::special::heavy::{
-                dominant, heavy_from_spread, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+                dominant, heavy_from_spread, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
             };
             use crate::v2::special::{spread, DENSE_MIN};
 
@@ -1015,7 +1015,7 @@ macro_rules! chain_char {
                 sample.sort_unstable();
                 chain! {
                     return true;
-                    "heavy" => try heavy_sorted_by(
+                    "heavy" => try heavy_sorted_inline(
                         arr,
                         &sample,
                         HEAVY_MIN,
@@ -1189,7 +1189,11 @@ macro_rules! chain_char {
                     return;
                 }
                 if tail.len() >= TAIL_PATH_MIN {
-                    path(tail, Unsorted::default(), detect, sort);
+                    // The tail scanned first: a descending one (Wide pipe organ)
+                    // reversed at once, not counted (Surface 5M-30M: 0.14-0.16).
+                    if let Err(known) = presorted(tail) {
+                        path(tail, known, detect, sort);
+                    }
                 } else if presorted(tail).is_err() {
                     sort(tail);
                 }
