@@ -86,6 +86,14 @@ A key of your own (a date, a composite key...) only needs to be encoded into
 an unsigned integer of the same order: implement `SortKey` (see the
 [documentation](https://docs.rs/voracious_radix_sort/)).
 
+> **⚠ Sorts by key: no radix sort for very wide keys.** The sorts by key
+> pack each key (minus the smallest) with its position into a 128-bit
+> integer. **When the key range needs more than 128 − log2(n) bits, the
+> slice is sorted by the standard library's `sort_by_key` instead**, at its
+> speed: typically `u128` / `i128` keys spread over their whole range
+> (UUIDs, hashes). Slices of `u128` / `i128` themselves (`voracious_sort`)
+> are not affected.
+
 ### Memory
 
 Some paths of the sort use a buffer as large as the array or half of it

@@ -93,10 +93,18 @@ pub trait RadixSort<T> {
     /// Sorts the elements by `key`, stably: elements with equal keys keep
     /// their order. Keys: `bool`, `char`, integers, `f32`, `f64` (or any
     /// type implementing [`SortKey`]).
+    ///
+    /// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
+    /// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
+    /// standard library's `sort_by_key`, not by a radix sort.**
     fn voracious_sort_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F);
 
     /// Sorts the elements by `key`; elements with equal keys may come out
     /// in any order (faster on some inputs).
+    ///
+    /// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
+    /// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
+    /// standard library's `sort_by_key`, not by a radix sort.**
     fn voracious_sort_unstable_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F);
 }
 
