@@ -21,7 +21,8 @@
 //! KIND: char = 21-bit code points, 2 passes (LB + 21 - LB bits), u16 buffer;
 //! u16 = 16-bit keys, 2 x 8 bits, u8 buffer; u32 = full range, 2 x 16 bits,
 //! u16 buffer; u32n = 24-bit range, 2 x 12 bits, u16 buffer; u64n = 40-bit
-//! range, 4 x 10 bits, u32 buffers. Output: one line per size, ns per key
+//! range, 4 x 10 bits, u32 buffers; u32p / u64p = full range, 8-bit digits,
+//! intermediates packed on 3 / 7 bytes. Output: one line per size, ns per key
 //! (median of REPS) full / reduced and their ratio; on Linux also the minor
 //! page faults per sort.
 
@@ -55,6 +56,34 @@ word!(u16);
 word!(u32);
 word!(u64);
 
+/// `N` bytes, unaligned, little endian: a key stored on exactly the bytes its
+/// remaining bits need (idea of Axelle Piot: with 8-bit digits, a pass on a
+/// 32-bit key leaves 24 bits, 3 bytes; on a 64-bit key 56 bits, 7 bytes).
+/// Small histograms (256 counters) and still a narrower intermediate array.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[repr(C)]
+struct Packed<const N: usize>([u8; N]);
+
+impl<const N: usize> Default for Packed<N> {
+    fn default() -> Self { Packed([0; N]) }
+}
+
+impl<const N: usize> Word for Packed<N> {
+    #[inline(always)]
+    fn to64(self) -> u64 {
+        let mut b = [0u8; 8];
+        b[..N].copy_from_slice(&self.0);
+        u64::from_le_bytes(b)
+    }
+    #[inline(always)]
+    fn from64(v: u64) -> Self {
+        let b = v.to_le_bytes();
+        let mut o = [0u8; N];
+        o.copy_from_slice(&b[..N]);
+        Packed(o)
+    }
+}
+
 /// Two passes over keys of `B1 + B2` effective bits (after `min`): the low
 /// digit of `B1` bits, then the high digit of `B2` bits. `REDUCE`: the buffer
 /// holds only the high digit (`x >> B1`, an `S`), the low one being the bucket
@@ -76,8 +105,8 @@ fn lsd2<K: Word, S: Word, const B1: u32, const B2: u32, const REDUCE: bool, cons
     if TUNED {
         let (quads, tail) = keys.as_chunks::<4>();
         for q in quads {
-            for l in 0..4 {
-                let x = q[l].to64() - min;
+            for (l, &k) in q.iter().enumerate() {
+                let x = k.to64() - min;
                 // SAFETY: masked digits, lane l of 4.
                 unsafe {
                     *h1.get_unchecked_mut(l * w1 + (x & m1) as usize) += 1;
@@ -369,7 +398,7 @@ mod os_faults {
 /// allocator puts it. `v` has `n + PAD` slots.
 const PAD: usize = 4096;
 
-fn placed<'a, S>(v: &'a mut [S], n: usize, keys: *const u8) -> &'a mut [S] {
+fn placed<S>(v: &mut [S], n: usize, keys: *const u8) -> &mut [S] {
     if !alias_managed() {
         return &mut v[..n];
     }
@@ -432,6 +461,23 @@ fn measure<K: Word>(input: &[K], reps: usize, total: usize, sort: &mut dyn FnMut
     (times[reps / 2], faults as f64 / (reps * iters) as f64)
 }
 
+/// A buffer of `n` slots left uninitialised: zeroing it would touch the new
+/// pages whose first-touch cost is being measured.
+fn fresh<S>(n: usize) -> Vec<std::mem::MaybeUninit<S>> {
+    let mut v = Vec::with_capacity(n);
+    // SAFETY: MaybeUninit slots need no initialisation; nothing is written.
+    unsafe { v.set_len(n) };
+    v
+}
+
+/// The slots of `fresh` as `S` (written by the sort's first pass before any
+/// read: every scatter pass writes each slot it later reads).
+fn uninit_as_slice<S: Word>(v: &mut [std::mem::MaybeUninit<S>]) -> &mut [S] {
+    // SAFETY: plain integers; each slot is written before being read (pass 0
+    // writes the n slots the next pass reads; the padding is never read).
+    unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut S, v.len()) }
+}
+
 /// A sort under test: full (`false`) or reduced (`true`) buffer.
 type Kernel<K, S> = fn(&mut [K], &mut [S], u64);
 
@@ -463,10 +509,8 @@ fn run<K: Word, S: Word>(
             let m = w.iter().min().unwrap().to64();
             let kp = w.as_ptr() as *const u8;
             if cold {
-                let mut buf = Vec::<K>::with_capacity(w.len() + PAD);
-                // SAFETY: every slot is written by pass 0 before being read.
-                unsafe { buf.set_len(w.len() + PAD) };
-                full_k(w, placed(&mut buf, w.len(), kp), m);
+                let mut buf = fresh::<K>(w.len() + PAD);
+                full_k(w, placed(uninit_as_slice(&mut buf), w.len(), kp), m);
             } else {
                 full_k(w, placed(&mut wbuf_k, w.len(), kp), m);
             }
@@ -476,10 +520,8 @@ fn run<K: Word, S: Word>(
             let m = w.iter().min().unwrap().to64();
             let kp = w.as_ptr() as *const u8;
             if cold {
-                let mut buf = Vec::<S>::with_capacity(w.len() + PAD);
-                // SAFETY: as above.
-                unsafe { buf.set_len(w.len() + PAD) };
-                red_k(w, placed(&mut buf, w.len(), kp), m);
+                let mut buf = fresh::<S>(w.len() + PAD);
+                red_k(w, placed(uninit_as_slice(&mut buf), w.len(), kp), m);
             } else {
                 red_k(w, placed(&mut wbuf_s, w.len(), kp), m);
             }
@@ -544,6 +586,11 @@ fn main() {
         // Full range: the usual 4 x 8 LSD against the reduced 16 + 16.
         "u32b" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsd2::<u32, u16, 16, 16, true, false>, c, z, r, total),
         // Full range, 4 x 8 with and without the reduced buffer (24 bits stored: no gain expected).
+        // Full range, 4 x 8 with the intermediates packed on 3 bytes (the
+        // byte of each pass given by the bucket: 24 bits stored).
+        "u32p" => run::<u32, Packed<3>>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsdp::<u32, Packed<3>, 8, 4, true>, c, z, r, total),
+        // Full range 64-bit keys, 8 x 8 with the intermediates packed on 7 bytes.
+        "u64p" => run::<u64, Packed<7>>(&|g: &mut Rng| g.next(), lsdp::<u64, u64, 8, 8, false>, lsdp::<u64, Packed<7>, 8, 8, true>, c, z, r, total),
         "u32_4x8" => run::<u32, u32>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsdp::<u32, u32, 8, 4, true>, c, z, r, total),
         "u32n" => run::<u32, u16>(
             &|g: &mut Rng| 1_000_000 + (g.next() % (1 << 24)) as u32,
@@ -563,6 +610,6 @@ fn main() {
             r,
             total,
         ),
-        _ => panic!("KIND: char, u16, u32, u32b, u32_4x8, u32n, u64n"),
+        _ => panic!("KIND: char, u16, u16t, u32, u32b, u32p, u32_4x8, u32n, u32nt, u64n, u64p"),
     }
 }

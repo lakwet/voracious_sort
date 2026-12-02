@@ -6,7 +6,8 @@
 # only if it holds in every build). Each build runs, cold (FRESH=1: new pages
 # for every buffer) and warm (one buffer reused):
 #   - plain kernels: char (21 bits, u16 buffer), u16 (u8 buffer), u32n (24-bit
-#     range, u16 buffer), u64n (40-bit range, 4 passes, u32 buffers), u32_4x8
+#     range, u16 buffer), u64n (40-bit range, 4 passes, u32 buffers), u32p / u64p
+#     (full range, 8-bit digits, intermediates packed on 3 / 7 bytes), u32_4x8
 #     (control: nothing shrinks);
 #   - tuned kernels (4 counter lanes, unrolled by 4): chart, u16t, u32nt;
 #   - char with the buffer placed by the allocator (ALIAS=0) to show 4 KiB
@@ -53,7 +54,7 @@ for vec in vec novec; do
     B=$T/release/examples/reduced_buffer$X
     {
       echo "# BUILD=$name RUSTFLAGS=$flags CGU=$u"
-      for k in char u16 u32n u64n u32_4x8 u16t u32nt; do
+      for k in char u16 u32n u64n u32_4x8 u32p u64p u16t u32nt; do
         FRESH=1 KIND=$k MODE=cold REPS=$REPS TOTAL=$TOTAL $P $B
         FRESH= KIND=$k MODE=warm REPS=$REPS TOTAL=$TOTAL $P $B
       done

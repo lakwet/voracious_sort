@@ -36,8 +36,9 @@ the machine.
   call) and warm runs (one buffer reused).
 - Plain and tuned kernels (4 counter lanes, unrolled by 4).
 - 21-bit keys (Unicode code points), 16-bit keys, 32-bit keys of a 24-bit
-  range, 64-bit keys of a 40-bit range, and a 32-bit control where nothing
-  shrinks.
+  range, 64-bit keys of a 40-bit range, full-range 32-bit and 64-bit keys
+  with 8-bit digits and intermediates packed on 3 and 7 bytes, and a 32-bit
+  control where nothing shrinks.
 - 4 KiB aliasing managed (the buffer placed half a page plus a cache line away
   from the keys) and raw (where the allocator puts it).
 - Sizes on and off the powers of two, from 16 384 to 16 777 216 keys.

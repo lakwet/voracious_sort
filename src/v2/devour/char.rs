@@ -58,17 +58,6 @@ macro_rules! chain_char {
             /// 1.26 at 30k).
             const HALF_MIN: usize = if cfg!(target_arch = "aarch64") { 50_000 } else { 16_384 };
 
-            /// Whether the half buffer LSD is on (always; feature `ab`: off when
-            /// the trial switch is 99, the chain as before it).
-            #[inline(always)]
-            fn half_on() -> bool {
-                #[cfg(feature = "ab")]
-                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 99 {
-                    return false;
-                }
-                true
-            }
-
             /// ARM, beyond `DLSD_MAX`: keys with a global trend (timestamps with
             /// jitter, nearly sorted keys) stay with the chain's engines (Surface
             /// cold: Wide jitter 1.18-1.19, Wide near sorted 1.11-1.16 through
@@ -80,9 +69,17 @@ macro_rules! chain_char {
                 cfg!(target_arch = "aarch64") && globally_ordered(bits)
             }
 
-            /// Below this many keys the half buffer LSD (from 2^20 a char array
-            /// is mostly counted: 1.1M code points).
+            /// Up to this many keys the half buffer LSD, and beyond while its
+            /// buffer (2 bytes per key) stays within twice the largest cache
+            /// (`half_up_to`).
             const HALF_MAX: usize = 1 << 20;
+
+            /// The half buffer LSD up to `HALF_MAX` keys, or beyond while n keys
+            /// of 2 bytes fit twice the largest cache. Cold, wide code points,
+            /// 1M-4M: Ryzen 0.70-0.79, Haswell 0.63-0.81 (up to 6M), Surface
+            /// 0.63-0.82; the Haswell 1.21x slower at 10M (beyond its L3).
+            #[inline(always)]
+            fn half_up_to(n: usize) -> bool { n < HALF_MAX || n <= crate::v2::cache::largest_bytes() }
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
@@ -261,20 +258,6 @@ macro_rules! chain_char {
                 n >= EQUAL_LONG_MIN && equal_long_blocks(bits_of(arr))
             }
 
-            /// Every key equal to the first, at most 1024 keys: fixed blocks of
-            /// 64 (unrolled XOR reductions), an exit per block (trial 138).
-            #[inline(always)]
-            fn small_constant(b: &[u32]) -> bool {
-                let f = b[0];
-                let (blocks, rest) = b.as_chunks::<64>();
-                for blk in blocks {
-                    if blk.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
-                        return false;
-                    }
-                }
-                rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
-            }
-
             /// x86: the long-block constant scan from this many keys (3M: a
             /// tie; 10M: 0.92-0.94).
             const EQUAL_LONG_MIN: usize = 4_000_000;
@@ -285,9 +268,6 @@ macro_rules! chain_char {
                 let (n, f) = (b.len(), b[0]);
                 if b[n - 1] != f || b[n / 2] != f {
                     return false;
-                }
-                if super::char_trial(127) || (super::char_trial(131) && n >= 1_000_000) {
-                    return equal_rows(b, f);
                 }
                 // 16 independent accumulators per block of 256 (4 NEON
                 // registers, no chain of ORs waiting on each other): cold,
@@ -356,61 +336,10 @@ macro_rules! chain_char {
                 block(head) && tail.chunks(4096).all(block)
             }
 
-            /// Whether the spread sample holds more than two values within
-            /// fewer than n integers (as `range_first`).
-            fn narrow_sample(arr: &[$t]) -> bool {
-                let sample = spread(arr);
-                let first = sample[0];
-                let second = sample.iter().copied().find(|&v| v != first).unwrap_or(first);
-                if sample.iter().all(|&v| v == first || v == second) {
-                    return false;
-                }
-                let (lo, hi) = sample.iter().fold((u32::MAX, 0), |(l, h), &v| {
-                    let e = $c(v as u32);
-                    (l.min(e), h.max(e))
-                });
-                ((hi - lo) as usize) < arr.len()
-            }
-
             /// The heavy values (1 to 4 holding a quarter of the sample)
             /// extracted, the other keys sorted by the chain (`heavy`).
             fn heavy_try(arr: &mut [$t], sample: [$t; crate::v2::special::SAMPLE]) -> bool {
                 heavy_from_spread(arr, sample, 0, &|r: &mut [$t]| sort(r), |x, y| x == y, |x, y| x < y)
-            }
-
-            /// Trial 127: blocks of 64 keys on 16 accumulators (an exit per
-            /// block), the tail by a last row of 16 overlapping the blocks.
-            #[inline]
-            fn equal_rows(b: &[u32], f: u32) -> bool {
-                let (blocks, _) = b.as_chunks::<64>();
-                for block in blocks {
-                    let (rows, _) = block.as_chunks::<16>();
-                    let mut acc = [0u32; 16];
-                    for r in rows {
-                        for j in 0..16 {
-                            acc[j] |= r[j] ^ f;
-                        }
-                    }
-                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
-                        return false;
-                    }
-                }
-                let n = b.len();
-                if n % 64 == 0 {
-                    return true;
-                }
-                if n < 16 {
-                    return b.iter().all(|&v| v == f);
-                }
-                let mut acc = [0u32; 16];
-                let (rows, _) = b[n - n % 64..].as_chunks::<16>();
-                let (last, _) = b[n - 16..].as_chunks::<16>();
-                for r in rows.iter().chain(last) {
-                    for j in 0..16 {
-                        acc[j] |= r[j] ^ f;
-                    }
-                }
-                acc.iter().fold(0, |a, &v| a | v) == 0
             }
 
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
@@ -433,12 +362,6 @@ macro_rules! chain_char {
             #[inline(never)]
             fn sort_large(arr: &mut [$t]) {
                 let n = arr.len();
-                // Trial 138: up to 1024 keys, a constant array settled at the
-                // entry (blazing-radix tests it first), fixed blocks of 64.
-                if super::char_trial(138) && n <= 1024 && arr[0] == arr[n - 1] && small_constant(bits_of(arr)) {
-                    trace!("equal_entry");
-                    return;
-                }
                 chain! {
                     "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
                 }
@@ -462,7 +385,7 @@ macro_rules! chain_char {
                     }
                     // Narrow keys counted at once up to `QUICK_MAX` (text: the
                     // light chain's steps cost more than the count there).
-                    if n <= QUICK_MAX && quick_on() && quick_count(arr) {
+                    if n <= QUICK_MAX && quick_count(arr) {
                         trace!("quick_count");
                         return;
                     }
@@ -497,18 +420,7 @@ macro_rules! chain_char {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
-                // Trial 133: ARM, a narrow range ending lower than it starts
-                // (descending text) left to the range count (one read, one
-                // write) instead of the scan and the reversal.
-                if super::char_trial(133)
-                    && cfg!(target_arch = "aarch64")
-                    && n >= 10_000
-                    && arr[0] > arr[n - 1]
-                    && narrow_sample(arr)
-                {
-                    return Some(Unsorted::default());
-                }
-                if (n < 262_144 || super::char_trial(124))
+                if n < 262_144
                     && arr[0] > arr[n - 1]
                     && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
                 {
@@ -522,7 +434,7 @@ macro_rules! chain_char {
                 // 1k-10M: Ryzen 0.73-0.89, Haswell 0.65-0.90; constant arrays
                 // keep `presorted`'s equality test (1.04-1.6x slower here).
                 let asc_i32 = cfg!(not(target_arch = "aarch64")) && n >= 1000 && arr[0] < arr[n - 1];
-                if asc_i32 || (super::char_trial(128) && arr[0] <= arr[n - 1]) {
+                if asc_i32 {
                     let prefix = asc_len_i32(bits_of(arr));
                     if prefix == n {
                         trace!("presorted");
@@ -560,17 +472,6 @@ macro_rules! chain_char {
             /// count on 4 lanes wins there).
             const QUICK_MAX: usize = 2048;
 
-            /// Whether `quick_count` is on (always; feature `ab`: off when the
-            /// trial switch is 95, the chain as before it).
-            #[inline(always)]
-            fn quick_on() -> bool {
-                #[cfg(feature = "ab")]
-                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 95 {
-                    return false;
-                }
-                true
-            }
-
             /// Counts the keys when 8 spread keys hold more than two values
             /// (two: `few4` of the light chain, 1.1-3.4x faster on Yes / No)
             /// within n integers, and the exact bounds too (a stack table up
@@ -606,28 +507,6 @@ macro_rules! chain_char {
             fn repeats_near(bits: &[u32]) -> bool {
                 let m = bits.len().min(33);
                 bits[..m].windows(2).filter(|w| w[0] == w[1]).count() >= 8
-            }
-
-            /// Whether the global-trend LSD goes through the half buffer on x86
-            /// (always; feature `ab`: not when the trial switch is 93).
-            #[inline(always)]
-            fn trend_half_on() -> bool {
-                #[cfg(feature = "ab")]
-                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 93 {
-                    return false;
-                }
-                true
-            }
-
-            /// Whether `count_stack4` may be used (always; feature `ab`: not when
-            /// the trial switch is 94, the chain as before it).
-            #[inline(always)]
-            fn lanes4_on() -> bool {
-                #[cfg(feature = "ab")]
-                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 94 {
-                    return false;
-                }
-                true
             }
 
             /// `count_stack` beyond 4 values on 4 lanes, only `width` counters of
@@ -893,7 +772,12 @@ macro_rules! chain_char {
                 if let Some((lo, hi)) = short_bounds(up, down, e0, any_below) {
                     // Counted up to n values (as blazing-radix); up to 256 on the
                     // stack.
-                    if ((hi - lo) as usize) < n {
+                    // Counted up to 2n values (the bounds are powers of two around
+                    // the first key: Latin text at 500 keys spans about 600).
+                    // Cold, 300-600 keys, Surface / Ryzen / Haswell: Digits CSV
+                    // 0.30-0.47, ASCII 0.46-0.68, Latin 0.54-0.74, Charset
+                    // 0.77-0.88, Plateaus 0.75-0.96, Cyrillic 600 0.48-0.85.
+                    if ((hi - lo) as usize) < 2 * n {
                         if hi - lo < 256 {
                             trace!("short32_count_stack");
                             count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
@@ -939,7 +823,10 @@ macro_rules! chain_char {
                 // 0..n starting at their minimum).
                 let below = if !any_below { 0 } else { 1u32 << tn };
                 if tp < 31 && tn < 31 {
-                    match (e0.checked_sub(below), e0.checked_add((1u32 << tp) - 1)) {
+                    // The low bound clamped to 0: code points are never negative,
+                    // and text holds the newline (10) near it (dropping the bounds
+                    // there sent text to the DLSD: Digits CSV 500 2x slower).
+                    match (Some(e0.saturating_sub(below)), e0.checked_add((1u32 << tp) - 1)) {
                         (Some(l), Some(h)) => Some((l, h)),
                         _ => None,
                     }
@@ -955,7 +842,7 @@ macro_rules! chain_char {
             fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
                 // Neighbours often equal (Yes / No, padding, plateaus): 4 lanes,
                 // the increments of one counter would wait on each other on 2.
-                if width > 4 && lanes4_on() && repeats_near(bits) {
+                if width > 4 && repeats_near(bits) {
                     count_stack4(bits, lo, width);
                     return;
                 }
@@ -1152,121 +1039,19 @@ macro_rules! chain_char {
                 // Beyond the cache, the rollercoaster only on ordered keys (the
                 // MSD pass then writes in few sequential streams; random keys go
                 // 15 to 45 % faster through the LSD from 30M to 1G).
-                // Trial (feature `ab`, `ab_set_char_trial`): code points have
-                // at most 21 bits, two passes of 11-bit digits for the LSD.
-                #[cfg(feature = "ab")]
-                {
-                    let trial = super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed);
-                    let half = match trial {
-                        4 => 16_384..DLSD_MAX,
-                        5 => 4096..DLSD_MAX,
-                        _ => 0..0,
-                    };
-                    if half.contains(&n) {
-                        trace!("lsd21_u16");
-                        super::lsd21_half_buffer(bits);
-                        return;
-                    }
-                    // 15..=21: the half buffer LSD with a first digit of
-                    // `trial - 10` bits (5 to 11).
-                    if (15..=21).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
-                        trace!("lsd21_split");
-                        match trial {
-                            15 => super::lsd21_half::<5>(bits),
-                            16 => super::lsd21_half::<6>(bits),
-                            17 => super::lsd21_half::<7>(bits),
-                            18 => super::lsd21_half::<8>(bits),
-                            19 => super::lsd21_half::<9>(bits),
-                            20 => super::lsd21_half::<10>(bits),
-                            _ => super::lsd21_half::<11>(bits),
-                        }
-                        return;
-                    }
-                    // 200: the half buffer LSD, digit from n, on 16 384..262 144;
-                    // 201: the same on 16 384..2^20; 213..=216: the quarter
-                    // buffer (u8) with a first digit of 13 to 16 bits.
-                    if trial == 200 && (16_384..DLSD_MAX).contains(&n)
-                        || trial == 201 && (16_384..1 << 20).contains(&n)
-                    {
-                        trace!("lsd21_auto");
-                        super::lsd21_auto(bits);
-                        return;
-                    }
-                    // 202: the tuned half buffer LSD on 16 384..262 144; 203: on
-                    // 16 384..2^20.
-                    if trial == 202 && (16_384..DLSD_MAX).contains(&n)
-                        || trial == 203 && (16_384..1 << 20).contains(&n)
-                    {
-                        trace!("lsd21_fast");
-                        super::half_buffer_lsd(bits);
-                        return;
-                    }
-                    if (213..=216).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
-                        trace!("lsd21_quarter");
-                        match trial - 200 {
-                            13 => super::lsd21_quarter::<13>(bits),
-                            14 => super::lsd21_quarter::<14>(bits),
-                            15 => super::lsd21_quarter::<15>(bits),
-                            _ => super::lsd21_quarter::<16>(bits),
-                        }
-                        return;
-                    }
-                    // 105..=116: the half buffer LSD with a first digit of
-                    // `trial - 100` bits (5 to 16, the low ones), the high
-                    // `21 - (trial - 100)` bits kept.
-                    if (105..=116).contains(&trial) && (16_384..DLSD_MAX).contains(&n) {
-                        trace!("lsd21_split");
-                        match trial - 100 {
-                            5 => super::lsd21_half::<5>(bits),
-                            6 => super::lsd21_half::<6>(bits),
-                            7 => super::lsd21_half::<7>(bits),
-                            8 => super::lsd21_half::<8>(bits),
-                            9 => super::lsd21_half::<9>(bits),
-                            10 => super::lsd21_half::<10>(bits),
-                            11 => super::lsd21_half::<11>(bits),
-                            12 => super::lsd21_half::<12>(bits),
-                            13 => super::lsd21_half::<13>(bits),
-                            14 => super::lsd21_half::<14>(bits),
-                            15 => super::lsd21_half::<15>(bits),
-                            _ => super::lsd21_half::<16>(bits),
-                        }
-                        return;
-                    }
-                    if trial == 7 && (16_384..DLSD_MAX).contains(&n) {
-                        trace!("lsd21_u16_10");
-                        super::lsd21_half::<10>(bits);
-                        return;
-                    }
-                    if trial == 6 && (16_384..DLSD_MAX).contains(&n) {
-                        trace!("lsd21_u32");
-                        super::lsd21_full_buffer(bits);
-                        return;
-                    }
-                    let lsd_range = match trial {
-                        1 => 4096..DLSD_MAX,
-                        2 => 16_384..DLSD_MAX,
-                        3 => 4096..1 << 20,
-                        _ => 0..0,
-                    };
-                    if lsd_range.contains(&n) {
-                        trace!("lsd21");
-                        $ls::lsd(bits);
-                        return;
-                    }
-                }
                 if (4096..DLSD_MAX).contains(&n) && globally_ordered(bits) && !locally_ordered(bits)
                 {
                     // x86: through the half buffer too (Ryzen cold, Wide jitter
                     // 16k-50k 0.61-0.78, 100k-200k 0.93-0.95; Surface 1.11-1.20
                     // at 100k-200k: ARM keeps the LSD).
-                    if cfg!(not(target_arch = "aarch64")) && n >= HALF_MIN && trend_half_on() {
+                    if cfg!(not(target_arch = "aarch64")) && n >= HALF_MIN {
                         trace!("lsd_trend_half");
                         super::half_buffer_lsd(bits);
                         return;
                     }
                     trace!("lsd_trend");
                     $ls::lsd(bits);
-                } else if half_on() && (HALF_MIN..DLSD_MAX).contains(&n) {
+                } else if (HALF_MIN..DLSD_MAX).contains(&n) {
                     trace!("half_lsd");
                     super::half_buffer_lsd(bits);
                 } else if n < DLSD_MAX {
@@ -1275,7 +1060,7 @@ macro_rules! chain_char {
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
-                } else if half_on() && n < HALF_MAX && !arm_trend(bits) {
+                } else if half_up_to(n) && !arm_trend(bits) {
                     trace!("half_lsd");
                     super::half_buffer_lsd(bits);
                 } else if big_to_dlsd(bits) {
@@ -1288,13 +1073,9 @@ macro_rules! chain_char {
 
             /// The narrow-range count on the spread sample, before the repair,
             /// when the sample holds more than two values within fewer than n
-            /// integers (feature `ab`, switch 96: skipped, the chain as before).
+            /// integers.
             #[inline(always)]
             fn range_first(arr: &mut [$t]) -> bool {
-                #[cfg(feature = "ab")]
-                if super::CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == 96 {
-                    return false;
-                }
                 let sample = spread(arr);
                 // One or two values: `few4` (two tests per key) beats the count
                 // (Yes / No).
@@ -1313,9 +1094,41 @@ macro_rules! chain_char {
                 if (hi - lo) as usize >= arr.len() {
                     return false;
                 }
-                // Trial 121: no count whose table leaves the L2 (Wide keys at
-                // 10M: 1.1M counters).
-                if super::char_trial(121) && (hi - lo) as usize * 4 > crate::v2::cache::l2_bytes() {
+                // A sample within one block of 256 values (text): the keys counted
+                // on their low byte (`byte_count`), unless they come in long runs
+                // of one value (Plateaus, Near sorted: the run count) or one value
+                // dominates the sample (Padded: the window count). Cold, text
+                // 10k-1M: Ryzen 0.92-0.97, Haswell 0.78-0.82, Surface 0.56-0.97;
+                // Late emoji (one late outlier) 0.26-0.40.
+                if (lo >> 8) == (hi >> 8)
+                    && !super::runs_of_equal(bits_of(arr))
+                    && !dominant(&sample, |x, y| x == y)
+                    && super::byte_count(bits_of(arr), lo & !255)
+                {
+                    trace!("byte_count");
+                    return true;
+                }
+                // One value dominating wide keys (Wide sparse): extracted at once
+                // (one pass sets the other keys aside, only those sorted); one
+                // counter would take 90 % of the increments, each waiting on the
+                // previous one (Surface 10M 0.28 of the count). Narrow keys
+                // (Padded) stay counted (x86: extracted 1.4-1.7x slower).
+                if (hi - lo) as usize >= 1 << 16
+                    && arr.len() >= HEAVY_MIN
+                    && dominant(&sample, |x, y| x == y)
+                    && heavy_try(arr, sample)
+                {
+                    trace!("dominant_heavy");
+                    return true;
+                }
+                // No count whose table leaves the L2, unless one value dominates
+                // the sample (Wide sparse: counted well anyway). Wide keys at
+                // 10M span 1.1M integers (a 4.4 MB table): Wide pipe organ 10M
+                // 0.47-0.55 on the Ryzen / Haswell; the Surface's 12 MB L2 keeps
+                // its tables, the rule never fires there.
+                if (hi - lo) as usize * 4 > crate::v2::cache::l2_bytes()
+                    && !dominant(&sample, |x, y| x == y)
+                {
                     return false;
                 }
                 detectors::range(arr, &sample)
@@ -1431,55 +1244,30 @@ macro_rules! chain_char {
     };
 }
 
-/// Dev only (feature `ab`, trial of the user's idea): LSD of code points
-/// (at most 21 bits) in two passes of 11 and 10 bits through a buffer of
-/// `u16`: after the first pass the keys of bucket `b` all have `b` as their
-/// low 11 bits, so only their high 10 bits are written (2n bytes of buffer
-/// instead of 4n); the second pass reads the buffer bucket by bucket and
-/// rebuilds each key as `(high << 11) | b`. Stable passes.
-#[cfg(feature = "ab")]
-fn lsd21_half_buffer(keys: &mut [u32]) { lsd21_half::<11>(keys) }
-
-/// `lsd21_half_buffer` with a first digit of `LB` bits (the low `LB` bits,
-/// `2^LB` buckets), the high `21 - LB` bits kept in the `u16` buffer.
-#[cfg(feature = "ab")]
-fn lsd21_half<const LB: u32>(keys: &mut [u32]) {
-    lsd21_buf::<LB, u16>(keys, |x| x as u16, |b| b as usize)
-}
-
-/// `lsd21_half` with a buffer of `u8` (a first digit of at least 13 bits:
-/// the high part fits 8 bits; a quarter of the keys' bytes).
-#[cfg(feature = "ab")]
-fn lsd21_quarter<const LB: u32>(keys: &mut [u32]) {
-    const { assert!(21 - LB <= 8) };
-    lsd21_buf::<LB, u8>(keys, |x| x as u8, |b| b as usize)
-}
-
-/// The half buffer LSD with the first digit chosen from n: about 32 keys
-/// per bucket of the first pass (log2(n) - 5 bits, 9 to 13; Ryzen cold:
-/// 10 bits at 16k-30k, 11 at 50k, 12 at 100k-200k).
-#[cfg(feature = "ab")]
-fn lsd21_auto(keys: &mut [u32]) {
-    let lb = (usize::BITS - 1 - keys.len().leading_zeros()).saturating_sub(5).clamp(9, 13);
-    match lb {
-        9 => lsd21_half::<9>(keys),
-        10 => lsd21_half::<10>(keys),
-        11 => lsd21_half::<11>(keys),
-        12 => lsd21_half::<12>(keys),
-        _ => lsd21_half::<13>(keys),
-    }
-}
-
 /// LSD of code points (at most 21 bits) in two passes through a buffer of
 /// `u16` (idea of the user): after the first pass, on the low `LB` bits, the
 /// bucket of a key gives those bits, so the buffer keeps only the high
 /// `21 - LB` bits (2n bytes instead of 4n: half the new pages of a cold
 /// sort); the second pass reads it bucket by bucket and rebuilds each key.
-/// The first digit takes log2(n) - 4 bits (10 to 13: about 16 keys per
-/// bucket; Ryzen cold: 10 bits best at 16k-30k, 11 at 50k, 12 at 100k-200k).
+/// The first digit: 12 bits from `HALF_BIG_DIGIT` keys; from 2^16, 9 bits
+/// where the L2 holds 512 KiB or more (its 4096-counter second pass stays
+/// there); otherwise log2(n) - 4 bits (10 to 13). Cold sweep of 8 to 13
+/// bits, 65k-4M: Haswell (256 KiB L2) 12 best everywhere, small first digits
+/// 1.3-1.5x slower; Ryzen and Surface 8 to 10 best up to 524k (0.77-0.93),
+/// 12 from 1M (0.66-0.76; at 1 000 000 keys 9 bits 1.10x slower on the
+/// Surface).
 fn half_buffer_lsd(keys: &mut [u32]) {
-    let lb = (usize::BITS - 1 - keys.len().leading_zeros()).saturating_sub(4).clamp(10, 13);
+    let n = keys.len();
+    let lb = if n >= HALF_BIG_DIGIT {
+        12
+    } else if n >= 1 << 16 && crate::v2::cache::l2_bytes() >= 512 * 1024 {
+        9
+    } else {
+        (usize::BITS - 1 - n.leading_zeros()).saturating_sub(4).clamp(10, 13)
+    };
     match lb {
+        8 => half_buffer_lsd_with::<8>(keys),
+        9 => half_buffer_lsd_with::<9>(keys),
         10 => half_buffer_lsd_with::<10>(keys),
         11 => half_buffer_lsd_with::<11>(keys),
         12 => half_buffer_lsd_with::<12>(keys),
@@ -1487,20 +1275,164 @@ fn half_buffer_lsd(keys: &mut [u32]) {
     }
 }
 
+/// Keys counted on their low byte, all assumed within `base..base + 256`
+/// (from the sample), 4 lanes of 256 counters on the stack, checked by
+/// blocks of 1024 keys. No bet on the sample: a key outside the block is set
+/// aside (its block counted again key by key) and the count goes on; past 8
+/// of them (frequent outliers: Charset Den), one read of the rest gives the
+/// bounds and a countable span goes on in a wider table (`widen_count`) that
+/// keeps every count. At the end the outliers below the block, sorted, the
+/// counted values, then the outliers above. False only past n / 16 outliers
+/// (wide keys, found early), nothing written then. Idea of blazing-radix's
+/// one-byte count; its sample bet (a miss throws the count away: Late emoji
+/// 5.7-6x slower there) replaced by the outliers set aside (Axelle's rule).
+fn byte_count(keys: &mut [u32], base: u32) -> bool {
+    let n = keys.len();
+    let mut c = [[0u32; 256]; 4];
+    let mut out: Vec<u32> = Vec::new();
+    let max_out = n / 16;
+    let mut widened = false;
+    let mut at = 0;
+    while at < n {
+        let end = if at == 0 { n.min(64) } else { (at + 1024).min(n) };
+        let block = &keys[at..end];
+        let mut outside = 0u32;
+        let (quads, tail) = block.as_chunks::<4>();
+        for q in quads {
+            for (l, &k) in q.iter().enumerate() {
+                outside |= (k ^ base) & !255;
+                // SAFETY: masked to 0..256, l below 4.
+                unsafe { *c.get_unchecked_mut(l).get_unchecked_mut((k & 255) as usize) += 1 };
+            }
+        }
+        for &k in tail {
+            outside |= (k ^ base) & !255;
+            c[0][(k & 255) as usize] += 1;
+        }
+        if outside != 0 {
+            // Undo the block, then count it again key by key.
+            for (i, &k) in block.iter().enumerate() {
+                let l = if i < quads.len() * 4 { i % 4 } else { 0 };
+                c[l][(k & 255) as usize] -= 1;
+            }
+            for &k in block {
+                if (k ^ base) & !255 == 0 {
+                    c[0][(k & 255) as usize] += 1;
+                } else {
+                    out.push(k);
+                }
+            }
+            if out.len() > max_out {
+                return false;
+            }
+            // Past 8 outliers (frequent ones), one read of the rest for its
+            // bounds; a countable span goes on in a wider table.
+            if !widened && out.len() > 8 {
+                widened = true;
+                if widen_count(keys, end, &c, &out, base) {
+                    return true;
+                }
+            }
+        }
+        at = end;
+    }
+    out.sort_unstable();
+    let below = out.partition_point(|&k| k < base);
+    keys[..below].copy_from_slice(&out[..below]);
+    let mut start = below;
+    for b in 0..256 {
+        let m = (c[0][b] + c[1][b] + c[2][b] + c[3][b]) as usize;
+        if m != 0 {
+            keys[start..start + m].fill(base | b as u32);
+            start += m;
+        }
+    }
+    keys[start..].copy_from_slice(&out[below..]);
+    true
+}
+
+/// The count of `byte_count` moved to a table spanning
+/// the counted keys, the outliers and the keys from `from` on (one read for
+/// their bounds), then the rest counted there and everything written. False,
+/// nothing written, when the span is wider than 2^16 or than n.
+fn widen_count(keys: &mut [u32], from: usize, c: &[[u32; 256]; 4], out: &[u32], base: u32) -> bool {
+    let n = keys.len();
+    let used = |b: usize| c[0][b] + c[1][b] + c[2][b] + c[3][b] != 0;
+    let first = (0..256).find(|&b| used(b)).map_or(u32::MAX, |b| base + b as u32);
+    let last = (0..256).rev().find(|&b| used(b)).map_or(0, |b| base + b as u32);
+    let (mut lo, mut hi) = out.iter().fold((first, last), |(l, h), &k| (l.min(k), h.max(k)));
+    for &k in &keys[from..] {
+        lo = lo.min(k);
+        hi = hi.max(k);
+    }
+    let span = (hi - lo) as usize + 1;
+    if span > 1 << 16 || span > n {
+        return false;
+    }
+    let mut t = vec![0u32; span];
+    for b in 0..256 {
+        let m = c[0][b] + c[1][b] + c[2][b] + c[3][b];
+        if m != 0 {
+            t[(base + b as u32 - lo) as usize] += m;
+        }
+    }
+    for &k in out {
+        t[(k - lo) as usize] += 1;
+    }
+    for &k in &keys[from..] {
+        // SAFETY: lo <= k <= hi.
+        unsafe { *t.get_unchecked_mut((k - lo) as usize) += 1 };
+    }
+    let mut start = 0;
+    for (d, &m) in t.iter().enumerate() {
+        if m != 0 {
+            keys[start..start + m as usize].fill(lo + d as u32);
+            start += m as usize;
+        }
+    }
+    true
+}
+
+/// At least 56 of 64 spread aligned quadruples made of one value (as the
+/// run count's own test).
+fn runs_of_equal(keys: &[u32]) -> bool {
+    let (quads, _) = keys.as_chunks::<4>();
+    if quads.len() < 64 {
+        return false;
+    }
+    let step = quads.len() / 64;
+    (0..64).filter(|&i| {
+        let q = quads[i * step];
+        q[0] == q[1] && q[1] == q[2] && q[2] == q[3]
+    }).count() >= 56
+}
+
+/// From this many keys the half buffer LSD's first digit takes 12 bits (the
+/// sweep's crossover, between 524 288 and 1 000 000 keys).
+const HALF_BIG_DIGIT: usize = 3 << 18;
+
 /// `half_buffer_lsd` with a first digit of `LB` bits: counters on the stack,
 /// 4 keys per round in the histograms and the first pass, the bucket ends of
 /// the first pass reused by the second (one function: hot loops).
 #[inline(always)]
 fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
-    const { assert!(LB >= 10 && LB <= 13) };
+    const { assert!(LB >= 8 && LB <= 13) };
     let low = 1usize << LB;
     let n = keys.len();
     let mut lo = [0u32; 1 << 13];
-    let mut hi = [0u32; 1 << 11];
+    // The high counters: 2^(21 - LB) used (2048 for LB 10, 8192 for LB 8),
+    // only those zeroed.
+    let hn = 1usize << (21 - LB);
+    let mut hi_raw = [std::mem::MaybeUninit::<u32>::uninit(); 1 << 13];
+    for x in hi_raw[..hn].iter_mut() {
+        x.write(0);
+    }
+    // SAFETY: the first `hn` counters are initialised above.
+    let hi: &mut [u32] = unsafe { std::slice::from_raw_parts_mut(hi_raw.as_mut_ptr() as *mut u32, hn) };
     let lmask = low - 1;
     let (quads, tail) = keys.as_chunks::<4>();
     // SAFETY (whole function): a code point is below 2^21, so its low part is
-    // below `low` <= 8192 and its high part below 2^(21 - LB) <= 2048; the
+    // below `low` <= 8192 and its high part below 2^(21 - LB) <= 8192; the
     // heads stay within their buckets, below n.
     unsafe {
         for q in quads {
@@ -1570,140 +1502,10 @@ fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
     }
 }
 
-/// The half buffer LSD over a buffer of `B` (`to` the high part of a key,
-/// `from` back to an index).
-#[cfg(feature = "ab")]
-#[inline(always)]
-fn lsd21_buf<const LB: u32, B: Copy>(
-    keys: &mut [u32],
-    to: impl Fn(u32) -> B,
-    from: impl Fn(B) -> usize,
-) {
-    const { assert!(LB >= 5 && 21 - LB <= 16) };
-    let low = 1usize << LB;
-    let high = 1usize << (21 - LB);
-    let n = keys.len();
-    debug_assert!(keys.iter().all(|&k| k <= 0x10_FFFF));
-    let mut lo = vec![0u32; low];
-    let mut hi = vec![0u32; high];
-    for &k in keys.iter() {
-        // SAFETY: a code point is below 2^21: its low part is below `low`, its
-        // high part below `high`.
-        unsafe {
-            *lo.get_unchecked_mut(k as usize & (low - 1)) += 1;
-            *hi.get_unchecked_mut((k >> LB) as usize) += 1;
-        }
-    }
-    // Bucket starts of the first pass (kept: the second pass reads bucket
-    // by bucket), then the heads that move.
-    let mut starts = vec![0u32; low + 1];
-    for b in 0..low {
-        starts[b + 1] = starts[b] + lo[b];
-    }
-    let mut heads = starts[..low].to_vec();
-    let mut buf: Vec<std::mem::MaybeUninit<B>> = Vec::with_capacity(n);
-    // SAFETY: every slot is written by the first pass before it is read.
-    unsafe { buf.set_len(n) };
-    for &k in keys.iter() {
-        let b = k as usize & (low - 1);
-        // SAFETY: b < low; each head stays below the end of its bucket <= n.
-        unsafe {
-            let h = heads.get_unchecked_mut(b);
-            buf.get_unchecked_mut(*h as usize).write(to(k >> LB));
-            *h += 1;
-        }
-    }
-    let mut out = vec![0u32; high];
-    let mut at = 0u32;
-    for (o, &c) in out.iter_mut().zip(hi.iter()) {
-        *o = at;
-        at += c;
-    }
-    for b in 0..low {
-        let (s, e) = (starts[b] as usize, starts[b + 1] as usize);
-        for i in s..e {
-            // SAFETY: slots below n were all written by the first pass; the
-            // high part is below `high`; each output head stays below n.
-            unsafe {
-                let h = from(buf.get_unchecked(i).assume_init());
-                let o = out.get_unchecked_mut(h);
-                *keys.get_unchecked_mut(*o as usize) = ((h as u32) << LB) | b as u32;
-                *o += 1;
-            }
-        }
-    }
-}
-
-/// Dev only (feature `ab`, control of `lsd21_half_buffer`): the same two
-/// passes of 11 and 10 bits, the whole keys in a buffer of `u32`.
-#[cfg(feature = "ab")]
-fn lsd21_full_buffer(keys: &mut [u32]) {
-    const LOW: usize = 1 << 11;
-    const HIGH: usize = 1 << 10;
-    let n = keys.len();
-    let mut lo = [0u32; LOW];
-    let mut hi = [0u32; HIGH];
-    for &k in keys.iter() {
-        // SAFETY: a code point is below 2^21.
-        unsafe {
-            *lo.get_unchecked_mut(k as usize & (LOW - 1)) += 1;
-            *hi.get_unchecked_mut((k >> 11) as usize) += 1;
-        }
-    }
-    let mut heads = [0u32; LOW];
-    let mut at = 0u32;
-    for (h, &c) in heads.iter_mut().zip(lo.iter()) {
-        *h = at;
-        at += c;
-    }
-    let mut buf: Vec<std::mem::MaybeUninit<u32>> = Vec::with_capacity(n);
-    // SAFETY: every slot is written by the first pass before it is read.
-    unsafe { buf.set_len(n) };
-    for &k in keys.iter() {
-        // SAFETY: as in `lsd21_half_buffer`.
-        unsafe {
-            let h = heads.get_unchecked_mut(k as usize & (LOW - 1));
-            buf.get_unchecked_mut(*h as usize).write(k);
-            *h += 1;
-        }
-    }
-    let mut out = [0u32; HIGH];
-    let mut at = 0u32;
-    for (o, &c) in out.iter_mut().zip(hi.iter()) {
-        *o = at;
-        at += c;
-    }
-    for i in 0..n {
-        // SAFETY: as in `lsd21_half_buffer`.
-        unsafe {
-            let k = buf.get_unchecked(i).assume_init();
-            let o = out.get_unchecked_mut((k >> 11) as usize);
-            *keys.get_unchecked_mut(*o as usize) = k;
-            *o += 1;
-        }
-    }
-}
-
-/// Dev only (feature `ab`): the trial of the engine choice (0 the chain's;
-/// 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144, 4096..2^20 keys; 4, 5
-/// the half buffer LSD on 16 384..262 144, 4096..262 144; 6 its control with
-/// a buffer of `u32` on 16 384..262 144; 7 the half buffer LSD with the low
-/// 10 bits first on 16 384..262 144; 15 to 21 the half buffer LSD with a first
-/// digit of 5 to 11 bits on 16 384..262 144).
+/// Dev only (feature `ab`): the number of a trial of the char chain, set by
+/// the A/B example before a sort (0: none; no trial pending).
 #[cfg(feature = "ab")]
 pub(crate) static CHAR_TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Whether the char trial `v` is on (feature `ab`; never otherwise).
-#[inline(always)]
-fn char_trial(v: u8) -> bool {
-    #[cfg(feature = "ab")]
-    return CHAR_TRIAL.load(std::sync::atomic::Ordering::Relaxed) == v;
-    #[cfg(not(feature = "ab"))]
-    {
-        let _ = v;
-        false
-    }
-}
 
 chain_char!(cchar, u32, id32, wu32, s32u, ru32);
 
