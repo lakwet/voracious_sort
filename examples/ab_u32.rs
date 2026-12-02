@@ -2,7 +2,7 @@
 //! in a binary that builds in seconds (the test crate takes minutes).
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
-//! Env: T=u32|i32 (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
+//! Env: T=u32|i32|char (default u32; char: `copy` is the u32 chain on the code points); SORTS="v2,lsd,std,blz" (`v2` the library,
 //! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
 //! ends in the LSD is what the chain's failed questions cost);
 //! `copy` the A/B copy of the chain (`ab_copy32.rs`);
@@ -23,8 +23,8 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_dv, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
-    devour_sort,
+    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_dv, ab_set_unroll,
+    ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
@@ -79,6 +79,33 @@ impl Key for i32 {
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
     fn copy(w: &mut [i32]) { ab_i32_copy(w) }
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
+}
+
+/// The `char` as its code points (`u32`, same order).
+fn codes(w: &mut [char]) -> &mut [u32] {
+    // SAFETY: `char` has the size and alignment of `u32`, every `char` is a valid `u32`.
+    unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u32, w.len()) }
+}
+
+/// The `char` distributions of the official bench (the 5 basic ones, then the text ones).
+fn char_gens() -> Gens<char> {
+    let mut g = generators::char::generators_char();
+    g.extend(generators::narrow_extra::extra_char::generators());
+    g
+}
+
+impl Key for char {
+    fn v2(w: &mut [char]) { devour_sort(w) }
+    fn glide(w: &mut [char]) { glidesort::sort(w) }
+    fn reference(w: &mut [char]) { w.sort_unstable() }
+    fn gens() -> Gens<char> { char_gens() }
+    fn lsd(w: &mut [char]) { ab_u32_lsd(codes(w)) }
+    fn blz(w: &mut [char]) { blazing_radix::radix_sort::<u32>(codes(w)) }
+    fn turbo(w: &mut [char]) { turbosort::sort(codes(w)) }
+    fn engine(name: &str, w: &mut [char]) { ab_u32_engine(name, codes(w)) }
+    /// The u32 chain on the code points (the trial: `char` through `chain32`).
+    fn copy(w: &mut [char]) { ab_u32_copy(codes(w)) }
+    fn enc(k: char) -> u32 { k as u32 }
 }
 
 /// Dev distributions with bits equal in every key that do not fill whole
@@ -209,6 +236,21 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
         d if d.starts_with("dv") => T::engine(name, w),
         d if d.starts_with("lsdv") => T::engine(name, w),
+        // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
+        // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
+        // 8 keys per round.
+        // `v2c1` .. `v2c3`: the char chain with the engine trial
+        // (`ab_set_char_trial`).
+        d if d.starts_with("v2c") => {
+            ab_set_char_trial(d[3..].parse().unwrap_or(0));
+            T::v2(w);
+            ab_set_char_trial(0);
+        },
+        d if d.starts_with("v2u") => {
+            ab_set_unroll(d[3..].parse().unwrap_or(0));
+            T::v2(w);
+            ab_set_unroll(0);
+        },
         d if d.starts_with("cdv") => {
             ab_set_dv(d[3..].parse().unwrap_or(0));
             T::copy(w);
@@ -272,9 +314,22 @@ fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
 
 #[cfg(feature = "v2_trace")]
 fn trace<T: Key>(sizes: &[usize]) {
+    // The same keys at every run (traces diffed cell by cell): one seed per
+    // cell, generated on a pool of one thread (as the reference traces).
+    struct Shared<G>(G);
+    unsafe impl<G> Send for Shared<G> {}
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     for &n in sizes {
         for (gen, title) in gens_wanted::<T>().iter() {
-            let mut w = gen(n);
+            let seed = format!("{} {}", n, title).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+            });
+            let g = Shared(*gen);
+            let mut w = pool.install(move || {
+                let g = g;
+                generators::seed(seed);
+                (g.0)(n)
+            });
             let _ = voracious_radix_sort::ab_trace_take();
             // TRACE_SORT: the sort traced (default v2).
             run::<T>(&std::env::var("TRACE_SORT").unwrap_or("v2".into()), &mut w);
@@ -505,6 +560,7 @@ fn main2() {
     fresh_pages::init();
     match std::env::var("T").as_deref() {
         Ok("i32") => go::<i32>(),
+        Ok("char") => go::<char>(),
         Ok("u8") => go::<u8>(),
         Ok("i8") => go::<i8>(),
         Ok("u64") => go::<u64>(),

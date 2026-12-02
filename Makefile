@@ -211,6 +211,24 @@ abench-oracle: ## cold oracle of the 32-bit engines: the chain, its copy, the LS
 	cargo build -q --release --example ab_u32 --features "bench ab"
 	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  CHECK=1 FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 oracle, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/oracle-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=1000,5000,20000,100000,200000,1000000 SORTS=v2,copy,lsd,dlsds,roller,blz,turbo,glide 	  $(AB_U32) > bench_work/$(ABENCH_HOST)/oracle-$$t-$(BUILD_KIND).txt || exit 1; done
 
+# Measurements of the reduced-buffer paper (examples/reduced_buffer.rs, idea of
+# Axelle Piot): 8 builds (LLVM auto-vectorisation on / off x 4 code placements),
+# cold and warm, plain and tuned kernels, 4 KiB aliasing managed and raw, sizes
+# on and off the powers of two (tools/paper_reduced_buffer.sh). Several hours:
+# idle machine, plugged in, best-performance mode. Results in
+# bench_work/paper-reduced-buffer/<cpu>-<date>/: send the whole folder.
+PAPER_RB_DIR = bench_work/paper-reduced-buffer/$(CPU_SLUG)-$(BENCH_STAMP)
+paper-reduced-buffer: ## reduced-buffer paper measurements (8 builds, several hours; send bench_work/paper-reduced-buffer/<cpu>-<date>/)
+ifeq ($(OS),Windows_NT)
+	PIN=$(PIN_CPU) EXTRA_RUSTFLAGS='$(BENCH_RUSTFLAGS)' bash tools/paper_reduced_buffer.sh $(PAPER_RB_DIR) cargo "" .exe
+else ifeq ($(shell uname),Darwin)
+	bash tools/paper_reduced_buffer.sh $(PAPER_RB_DIR) cargo
+else
+	bash tools/paper_reduced_buffer.sh $(PAPER_RB_DIR) cargo "taskset -c 2"
+endif
+# Windows: the logical cpu the paper runs are pinned to (0: a P-core on the Core Ultra).
+PIN_CPU ?= 0
+
 abench-route: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 abench-route: ## cold A/B of the copy's routing trial (AB_ROUTE 0 then 1, same binary, 3 rounds; u32, i32; NATIVE=1)
 	@mkdir -p bench_work/$(ABENCH_HOST)

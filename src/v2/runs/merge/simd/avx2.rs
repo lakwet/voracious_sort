@@ -199,6 +199,7 @@ unsafe fn run_all<const M: u8>(streams: &mut [Stream]) {
 /// AVX2 is present, `a.len() >= 8`, `b.len() >= 8`,
 /// `dst.len() == a.len() + b.len()`.
 #[target_feature(enable = "avx2")]
+#[allow(clippy::needless_range_loop)] // p is the split number (d = p * n / k), not just an index
 pub(super) unsafe fn merge_split<const M: u8>(a: &[E], b: &[E], dst: &mut [E], k: usize) {
     let n = a.len() + b.len();
     let k = if k >= 4 {

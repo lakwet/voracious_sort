@@ -101,6 +101,24 @@ pub(crate) fn heavy_sorted_by<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T) -
     eq: E,
     lt: L,
 ) -> bool {
+    heavy_sorted_inline(arr, sample, min, sort, eq, lt)
+}
+
+/// `heavy_sorted_by` inlined in its caller: char's extraction specialised
+/// there (Ryzen, Wide heavy 4 10k-1M: 0.71-0.75 of the out-of-line call).
+#[inline(always)]
+pub(crate) fn heavy_sorted_inline<
+    T: Copy,
+    E: Fn(T, T) -> bool + Copy,
+    L: Fn(T, T) -> bool + Copy,
+>(
+    arr: &mut [T],
+    sample: &[T; SAMPLE],
+    min: usize,
+    sort: &dyn Fn(&mut [T]),
+    eq: E,
+    lt: L,
+) -> bool {
     let n = arr.len();
     if n < min {
         return false;
