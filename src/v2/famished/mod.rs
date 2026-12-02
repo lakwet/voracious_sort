@@ -41,6 +41,10 @@ pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// famished_sort_by_key(&mut v, |x| x.0);
 /// assert_eq!(v, vec![(1, 'a'), (1, 'z'), (2, 'b'), (3, 'c')]);
 /// ```
+///
+/// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
+/// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
+/// standard library's `sort_by_key`, not by a radix sort.**
 pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     K::sort_records(arr, &|x: &T| key(x).encode(), false);
 }
@@ -49,6 +53,10 @@ pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F
 /// The stable sort's path, where the freedom pays: the run merges by
 /// vector blocks (`simd`), large records in disorder by the in-place MSD
 /// (`unstable`: no buffer).
+///
+/// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
+/// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
+/// standard library's `sort_by_key`, not by a radix sort.**
 pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     K::sort_records(arr, &|x: &T| key(x).encode(), true);
 }
