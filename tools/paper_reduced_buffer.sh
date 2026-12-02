@@ -26,6 +26,9 @@
 set -u
 O=$1; CARGO=${2:-cargo}; P=${3:-}; X=${4:-}
 REPS=${REPS:-11}; TOTAL=${TOTAL:-16000000}
+# RB_PHASE=build: the 8 builds only; run: the runs only (built before; on a
+# machine short of memory, build first with nothing else running).
+PHASE=${RB_PHASE:-all}
 mkdir -p "$O"; rm -f "$O/campaign.done"
 {
   echo "date: $(date)"
@@ -47,10 +50,12 @@ for vec in vec novec; do
       flags="${EXTRA_RUSTFLAGS:-} -C llvm-args=-align-loops=$a"
     fi
     [ $vec = novec ] && flags="$flags -C llvm-args=-vectorize-loops=false -C llvm-args=-vectorize-slp=false"
-    if ! CARGO_TARGET_DIR=$T CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$u RUSTFLAGS="$flags" \
-        $CARGO build -q --release --example reduced_buffer > "$O/build-$name.log" 2>&1; then
+    if [ "$PHASE" != run ] && ! CARGO_TARGET_DIR=$T CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$u \
+        RUSTFLAGS="$flags" $CARGO build -q --release --example reduced_buffer \
+        > "$O/build-$name.log" 2>&1; then
       echo "build failed: $name" > "$O/campaign.done"; exit 1
     fi
+    [ "$PHASE" = build ] && continue
     B=$T/release/examples/reduced_buffer$X
     {
       echo "# BUILD=$name RUSTFLAGS=$flags CGU=$u"
@@ -70,5 +75,6 @@ for vec in vec novec; do
     echo "done $name $(date +%H:%M)" >> "$O/progress.txt"
   done
 done
+[ "$PHASE" = build ] && { echo "builds done"; exit 0; }
 echo ok > "$O/campaign.done"
 echo "Results in $O (send the whole folder)."
