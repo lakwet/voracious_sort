@@ -20,13 +20,14 @@ reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
 down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
-2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`);
-the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
+2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`),
+2.1.4 one for `char`; the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 Benchmark results are published family by family as they are reworked, in
 `resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
 `resultsbenchs/benchmark_2_1_2/`, those of the 32-bit integers and `bool`
-for 2.1.3 in `resultsbenchs/benchmark_2_1_3/` (summaries below), those of
+for 2.1.3 in `resultsbenchs/benchmark_2_1_3/`, those of `char` for 2.1.4 in
+`resultsbenchs/benchmark_2_1_4/` (summaries below), those of
 1.x are there too. You can run
 the benchmarks on your own machine (see below): they show how long each sort
 takes there.
@@ -96,7 +97,7 @@ memory. A strictly in-place sort (no buffer at all) will be added later.
 The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
 131 072 keys or more (a table of counters over the whole 16-bit domain,
 faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters) for `u32` and `i32` arrays below 4096
+few tens of KiB (buffers and counters) for `u32`, `i32` and `char` arrays below 4096
 keys. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
@@ -210,6 +211,26 @@ make test-fuzzy   # random arrays, for a while
 The results can be explored online, with nothing to install, in the bench viewer at
 **[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
 losses, one type across machines.
+
+### Results of 2.1.4: `char`
+
+Cells won / tied / lost by voracious 2.1.4 against the best other sort of each
+cell, out of 480 per machine and build (32 distributions of code points:
+text, wide code points, the usual shapes; 15 sizes, 500 to 30 million keys,
+cold calls). A cell is a tie when the gap is within 3 % or under 2 ns per
+sort. The other sorts: `slice::sort_unstable` (Rust 1.100.0),
+voracious_radix_sort 1.2.2, glidesort 0.1.2, blazing-radix 0.1.0, radsort
+0.1.1.
+
+| Machine | `char` generic | `char` native |
+|---|---|---|
+| AMD Ryzen 9 3950X | 446 / 23 / 11 | 446 / 23 / 11 |
+| Intel Core i5-4690K | 417 / 18 / 45 | 357 / 47 / 76 |
+| Snapdragon X Elite X1E80100 | 427 / 23 / 30 | 423 / 21 / 36 |
+
+The details are in
+[Sorting `char`: the benchmark results](articles/sorting_char_benchmark_results.md),
+and the files in [`resultsbenchs/benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/).
 
 ### Results of 2.1.3: 32-bit keys and `bool`
 
@@ -438,6 +459,8 @@ at [voracioussort.fr](https://voracioussort.fr/)):
 - [Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md):
   the official benchmark of 2.1.3 (`u32`, `i32`, `bool`) on four machines,
   and where it still loses;
+- [Sorting `char`: the benchmark results](articles/sorting_char_benchmark_results.md):
+  the official benchmark of 2.1.4 on three machines, and where it still loses;
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
 - [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how

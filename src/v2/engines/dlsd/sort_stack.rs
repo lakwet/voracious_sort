@@ -241,7 +241,8 @@ macro_rules! dlsd_stack_parts {
             // Trial (feature `ab`, `ab_set_unroll(3)`): 8 keys per round on the
             // same lanes.
             #[cfg(feature = "ab")]
-            if crate::v2::engines::counting::ab::UNROLL.load(std::sync::atomic::Ordering::Relaxed) == 3
+            if crate::v2::engines::counting::ab::UNROLL.load(std::sync::atomic::Ordering::Relaxed)
+                == 3
                 && digits <= 4
             {
                 match (four, digits) {

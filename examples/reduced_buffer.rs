@@ -30,8 +30,7 @@ use std::time::Instant;
 
 // FRESH=1: new pages from the system for every allocation of 128 KiB or more
 // (an isolated sort in a fresh program), whatever the allocator's history.
-#[path = "common/fresh_pages.rs"]
-mod fresh_pages;
+#[path = "common/fresh_pages.rs"] mod fresh_pages;
 #[global_allocator]
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
@@ -377,7 +376,11 @@ mod os_faults {
         fn K32GetProcessMemoryInfo(p: isize, c: *mut Counters, cb: u32) -> i32;
     }
     pub fn get() -> u64 {
-        let mut c = Counters { cb: std::mem::size_of::<Counters>() as u32, page_fault_count: 0, rest: [0; 8] };
+        let mut c = Counters {
+            cb: std::mem::size_of::<Counters>() as u32,
+            page_fault_count: 0,
+            rest: [0; 8],
+        };
         // SAFETY: the current process handle and a sized struct.
         if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) } == 0 {
             return 0;
@@ -438,7 +441,12 @@ fn env(name: &str, default: &str) -> String { std::env::var(name).unwrap_or(defa
 
 /// Times `sort` on fresh copies of `input`: ns per key (median of `reps`)
 /// and minor page faults per sort.
-fn measure<K: Word>(input: &[K], reps: usize, total: usize, sort: &mut dyn FnMut(&mut [K])) -> (f64, f64) {
+fn measure<K: Word>(
+    input: &[K],
+    reps: usize,
+    total: usize,
+    sort: &mut dyn FnMut(&mut [K]),
+) -> (f64, f64) {
     let n = input.len();
     let iters = (total / n).max(1);
     let mut times = Vec::new();
@@ -490,7 +498,10 @@ fn run<K: Word, S: Word>(
     reps: usize,
     total: usize,
 ) {
-    println!("{:>10} {:>9} {:>9} {:>6} {:>11} {:>11}", "keys", "full", "reduced", "ratio", "faults_full", "faults_red");
+    println!(
+        "{:>10} {:>9} {:>9} {:>6} {:>11} {:>11}",
+        "keys", "full", "reduced", "ratio", "faults_full", "faults_red"
+    );
     for &n in sizes {
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ n as u64);
         let input: Vec<K> = (0..n).map(|_| gen(&mut rng)).collect();
@@ -537,10 +548,13 @@ fn main() {
     let cold = env("MODE", "cold") == "cold";
     // Powers of two and sizes off them (cache and 4 KiB aliasing: the full and
     // the reduced buffers have different strides).
-    let sizes: Vec<usize> = env("SIZES", "16384,20000,65536,100000,262144,1000000,1048576,3000000,4194304,10000000,16777216")
-        .split(',')
-        .map(|s| s.trim().parse().unwrap())
-        .collect();
+    let sizes: Vec<usize> = env(
+        "SIZES",
+        "16384,20000,65536,100000,262144,1000000,1048576,3000000,4194304,10000000,16777216",
+    )
+    .split(',')
+    .map(|s| s.trim().parse().unwrap())
+    .collect();
     let reps: usize = env("REPS", "15").parse().unwrap();
     let total: usize = env("TOTAL", "32000000").parse().unwrap();
     println!(
@@ -558,20 +572,72 @@ fn main() {
             let gen = |g: &mut Rng| (g.next() % 0x11_0000) as u32;
             macro_rules! chr {
                 ($lb:literal, $t:literal) => {
-                    run::<u32, u16>(&gen, lsd2::<u32, u32, $lb, { 21 - $lb }, false, $t>, lsd2::<u32, u16, $lb, { 21 - $lb }, true, $t>, c, z, r, total)
+                    run::<u32, u16>(
+                        &gen,
+                        lsd2::<u32, u32, $lb, { 21 - $lb }, false, $t>,
+                        lsd2::<u32, u16, $lb, { 21 - $lb }, true, $t>,
+                        c,
+                        z,
+                        r,
+                        total,
+                    )
                 };
             }
             match env("LB", "11").as_str() {
-                "8" => if tuned { chr!(8, true) } else { chr!(8, false) },
-                "9" => if tuned { chr!(9, true) } else { chr!(9, false) },
-                "10" => if tuned { chr!(10, true) } else { chr!(10, false) },
-                "11" => if tuned { chr!(11, true) } else { chr!(11, false) },
-                "12" => if tuned { chr!(12, true) } else { chr!(12, false) },
-                "13" => if tuned { chr!(13, true) } else { chr!(13, false) },
+                "8" => {
+                    if tuned {
+                        chr!(8, true)
+                    } else {
+                        chr!(8, false)
+                    }
+                },
+                "9" => {
+                    if tuned {
+                        chr!(9, true)
+                    } else {
+                        chr!(9, false)
+                    }
+                },
+                "10" => {
+                    if tuned {
+                        chr!(10, true)
+                    } else {
+                        chr!(10, false)
+                    }
+                },
+                "11" => {
+                    if tuned {
+                        chr!(11, true)
+                    } else {
+                        chr!(11, false)
+                    }
+                },
+                "12" => {
+                    if tuned {
+                        chr!(12, true)
+                    } else {
+                        chr!(12, false)
+                    }
+                },
+                "13" => {
+                    if tuned {
+                        chr!(13, true)
+                    } else {
+                        chr!(13, false)
+                    }
+                },
                 _ => panic!("LB: 8 to 13"),
             }
         },
-        "u16t" => run::<u16, u8>(&|g: &mut Rng| g.next() as u16, lsd2::<u16, u16, 8, 8, false, true>, lsd2::<u16, u8, 8, 8, true, true>, c, z, r, total),
+        "u16t" => run::<u16, u8>(
+            &|g: &mut Rng| g.next() as u16,
+            lsd2::<u16, u16, 8, 8, false, true>,
+            lsd2::<u16, u8, 8, 8, true, true>,
+            c,
+            z,
+            r,
+            total,
+        ),
         "u32nt" => run::<u32, u16>(
             &|g: &mut Rng| 1_000_000 + (g.next() % (1 << 24)) as u32,
             lsd2::<u32, u32, 12, 12, false, true>,
@@ -581,17 +647,65 @@ fn main() {
             r,
             total,
         ),
-        "u16" => run::<u16, u8>(&|g: &mut Rng| g.next() as u16, lsd2::<u16, u16, 8, 8, false, false>, lsd2::<u16, u8, 8, 8, true, false>, c, z, r, total),
-        "u32" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsd2::<u32, u32, 16, 16, false, false>, lsd2::<u32, u16, 16, 16, true, false>, c, z, r, total),
+        "u16" => run::<u16, u8>(
+            &|g: &mut Rng| g.next() as u16,
+            lsd2::<u16, u16, 8, 8, false, false>,
+            lsd2::<u16, u8, 8, 8, true, false>,
+            c,
+            z,
+            r,
+            total,
+        ),
+        "u32" => run::<u32, u16>(
+            &|g: &mut Rng| g.next() as u32,
+            lsd2::<u32, u32, 16, 16, false, false>,
+            lsd2::<u32, u16, 16, 16, true, false>,
+            c,
+            z,
+            r,
+            total,
+        ),
         // Full range: the usual 4 x 8 LSD against the reduced 16 + 16.
-        "u32b" => run::<u32, u16>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsd2::<u32, u16, 16, 16, true, false>, c, z, r, total),
+        "u32b" => run::<u32, u16>(
+            &|g: &mut Rng| g.next() as u32,
+            lsdp::<u32, u32, 8, 4, false>,
+            lsd2::<u32, u16, 16, 16, true, false>,
+            c,
+            z,
+            r,
+            total,
+        ),
         // Full range, 4 x 8 with and without the reduced buffer (24 bits stored: no gain expected).
         // Full range, 4 x 8 with the intermediates packed on 3 bytes (the
         // byte of each pass given by the bucket: 24 bits stored).
-        "u32p" => run::<u32, Packed<3>>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsdp::<u32, Packed<3>, 8, 4, true>, c, z, r, total),
+        "u32p" => run::<u32, Packed<3>>(
+            &|g: &mut Rng| g.next() as u32,
+            lsdp::<u32, u32, 8, 4, false>,
+            lsdp::<u32, Packed<3>, 8, 4, true>,
+            c,
+            z,
+            r,
+            total,
+        ),
         // Full range 64-bit keys, 8 x 8 with the intermediates packed on 7 bytes.
-        "u64p" => run::<u64, Packed<7>>(&|g: &mut Rng| g.next(), lsdp::<u64, u64, 8, 8, false>, lsdp::<u64, Packed<7>, 8, 8, true>, c, z, r, total),
-        "u32_4x8" => run::<u32, u32>(&|g: &mut Rng| g.next() as u32, lsdp::<u32, u32, 8, 4, false>, lsdp::<u32, u32, 8, 4, true>, c, z, r, total),
+        "u64p" => run::<u64, Packed<7>>(
+            &|g: &mut Rng| g.next(),
+            lsdp::<u64, u64, 8, 8, false>,
+            lsdp::<u64, Packed<7>, 8, 8, true>,
+            c,
+            z,
+            r,
+            total,
+        ),
+        "u32_4x8" => run::<u32, u32>(
+            &|g: &mut Rng| g.next() as u32,
+            lsdp::<u32, u32, 8, 4, false>,
+            lsdp::<u32, u32, 8, 4, true>,
+            c,
+            z,
+            r,
+            total,
+        ),
         "u32n" => run::<u32, u16>(
             &|g: &mut Rng| 1_000_000 + (g.next() % (1 << 24)) as u32,
             lsd2::<u32, u32, 12, 12, false, false>,

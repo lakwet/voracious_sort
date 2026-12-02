@@ -1405,10 +1405,13 @@ fn runs_of_equal(keys: &[u32]) -> bool {
         return false;
     }
     let step = quads.len() / 64;
-    (0..64).filter(|&i| {
-        let q = quads[i * step];
-        q[0] == q[1] && q[1] == q[2] && q[2] == q[3]
-    }).count() >= 56
+    (0..64)
+        .filter(|&i| {
+            let q = quads[i * step];
+            q[0] == q[1] && q[1] == q[2] && q[2] == q[3]
+        })
+        .count()
+        >= 56
 }
 
 /// From this many keys the half buffer LSD's first digit takes 12 bits (the
@@ -1432,7 +1435,8 @@ fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
         x.write(0);
     }
     // SAFETY: the first `hn` counters are initialised above.
-    let hi: &mut [u32] = unsafe { std::slice::from_raw_parts_mut(hi_raw.as_mut_ptr() as *mut u32, hn) };
+    let hi: &mut [u32] =
+        unsafe { std::slice::from_raw_parts_mut(hi_raw.as_mut_ptr() as *mut u32, hn) };
     let lmask = low - 1;
     let (quads, tail) = keys.as_chunks::<4>();
     // SAFETY (whole function): a code point is below 2^21, so its low part is

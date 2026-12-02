@@ -490,7 +490,11 @@ pub mod extra_char {
             .into_par_iter()
             .map(|_| {
                 let mut rng = crate::generators::rng();
-                if rng.random_range(0..10) == 0 { any_code_point(&mut rng) } else { ' ' }
+                if rng.random_range(0..10) == 0 {
+                    any_code_point(&mut rng)
+                } else {
+                    ' '
+                }
             })
             .collect()
     }

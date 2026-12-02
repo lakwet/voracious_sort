@@ -23,8 +23,8 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_dv, ab_set_unroll, ab_u32_copy, ab_u32_engine, ab_u32_lsd,
-    devour_sort,
+    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_dv, ab_set_unroll,
+    ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
@@ -321,9 +321,9 @@ fn trace<T: Key>(sizes: &[usize]) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     for &n in sizes {
         for (gen, title) in gens_wanted::<T>().iter() {
-            let seed = format!("{} {}", n, title)
-                .bytes()
-                .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+            let seed = format!("{} {}", n, title).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+            });
             let g = Shared(*gen);
             let mut w = pool.install(move || {
                 let g = g;

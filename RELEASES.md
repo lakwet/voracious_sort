@@ -1,3 +1,39 @@
+# Version **2.1.4** (December 2<sup>nd</sup> 2026)
+
+`char` tuned on three machines, and its first benchmark. No API change.
+
+- `char` has its own decision chain: the 32-bit one adapted to the 21 bits
+  of a code point, without the steps that code points never reach.
+- Text is counted rather than sorted:
+  - code points within one block of 256 values are counted on their low
+    byte; the few keys outside the block are set aside and, past 8 of
+    them, a wider table keeps the counts (no work lost when the sample
+    missed them);
+  - a narrow range is counted before the repair of nearly sorted data,
+    while the table fits the L2 (or one value dominates);
+  - arrays of two values (yes / no) are counted with 32-bit counters per
+    block of 65 536 keys; on ARM, keys in runs of equal values are counted
+    8 at a time.
+- Short arrays (up to 600 keys) count their keys up to 2n values (text holds
+  the newline, so the bounds start at 0), on 4 lanes when neighbours repeat;
+  from 601 keys, 1 to 4 heavy values are extracted before the rest is
+  sorted, and one value dominating wide keys is extracted at once.
+- Order checks: a constant array is found by one vectorised scan (16
+  accumulators on ARM, long blocks on x86 from 4 million keys); on x86 a
+  sorted array by one scan from 1 000 keys; after a long sorted prefix, the
+  tail is scanned first and a descending tail reversed at once.
+- The LSD radix sort of wide code points uses a half buffer (idea of Axelle
+  Piot): after the first pass the bucket tells the low bits of each key, so
+  the buffer keeps only the high bits, on 16 bits; the next pass rebuilds
+  the key. Half the pages of a 32-bit buffer: 0.63 to 0.82 of the time from
+  1 to 4 million keys. It runs up to 2^20 keys, and beyond while it fits
+  twice the largest cache; its first digit takes 12 bits from 786 432 keys,
+  9 bits below where the L2 holds 512 KiB. On x86 the LSD replaces the
+  diverting LSD from 16 384 to 262 143 keys.
+- The benchmark of `char` on three machines (generic and native builds) is
+  in `resultsbenchs/benchmark_2_1_4/` and the article [Sorting `char`: the
+  benchmark results](articles/sorting_char_benchmark_results.md).
+
 # Version **2.1.3** (November 30<sup>th</sup> 2026)
 
 `u32` and `i32` tuned on four machines, and their first benchmark, with the
