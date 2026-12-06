@@ -1,0 +1,641 @@
+voracious_radix_sort 2.1.4: bench-type-char
+
+How to read this report
+-----------------------
+For each key type and array size, one line per distribution of the keys
+and one column per sort. The title of each table gives the array size, how
+many arrays each sort sorts per measurement (several for small arrays, so
+that a measurement lasts long enough) and how many measurements are made
+(the median is kept). Each cell gives three numbers:
+  - duration: the time to sort one array of that size (ns, us, ms or s):
+              in each measurement, the time of all its arrays divided by
+              their number; then the median of the measurements;
+  - ns/key:   that duration divided by the number of keys;
+  - ratio:    the duration of that sort over the duration of voracious v2
+              (> 1: v2 is faster; < 1: the other sort is faster).
+The last lines of each table summarise each column: its geometric mean and
+median over the distributions, and the number of distributions where v2 is
+faster.
+
+The sorts: voracious v2 (this version), voracious v1 (1.2.2), the sort of
+the Rust standard library (stable or unstable, as the case) and the best
+rivals of each type: the two fastest other crates on that type, and a
+third one where it beats v2 on cases the two others do not (chosen on a
+previous full bench over three machines).
+
+How it is measured, to be close to real use:
+  - every sort sorts the same arrays, made new for each measurement;
+  - each sort is called once per array, as a program would (no buffer kept
+    from one call to the next: each sort pays its own memory, page faults
+    included; freed memory is given back to the system between sorts);
+  - the order of the sorts changes at each measurement;
+  - the crate is compiled as a user compiles it (release, no CPU-specific
+    flags; `NATIVE=1` compiles every sort for this CPU, see the target
+    features in the machine section) and pinned to one fast core, single
+    thread;
+  - every result is checked to be sorted.
+
+Machine
+-------
+  cpu              Intel(R) Core(TM) Ultra 9 185H
+  cpu details      GenuineIntel, Intel64 Family 6 Model 170 Stepping 4, 3.07 GHz, 16 physical cores
+  power            381b4222-f694-41f0-9685-ff5bb260df2e  (Utilisation normale)
+  arch             x86_64
+  os               windows (Microsoft Windows [version 10.0.26200.9974])
+  threads          22
+  ram              63.5 GiB
+  l2               2048 KiB used (reported: 2048 KiB)
+  caches           L1d 32 KiB, L2 2048 KiB, L3 24576 KiB
+  page             4096 B
+  target features  baseline
+  rustc            rustc 1.100.0 (0ef1bc386 2026-11-09)
+  sorts            voracious 2.1.4; voracious 1.2.2 (src/v1); std (rustc 1.100.0); blazing-radix 0.1.0; glidesort 0.1.2; radsort 0.1.1; rdst 0.20.14; turbosort 0.2.2
+  commit           v2.1.4-2-g1a3d795
+  settings         sizes 0 to 100000000 reps 11 memory budget 32490 MiB parts int float wide, cold (fresh copies, inputs beyond the caches), fresh pages (every buffer of 128 KiB or more)
+  core             pinned to logical processor 10 (core 10, class 1), now on processor 11; 22 logical processors, 12 of the fastest class 1 (classes 0-1)
+
+char, arrays of 500 keys: each sort timed on 24000 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   1.18 us    2.35   1.00 |   3.37 us    6.75   2.87 |   3.40 us    6.79   2.89 |   5.84 us   11.68   4.97 |   1.82 us    3.64   1.55 |   1.69 us    3.38   1.44
+Equal            |   36.6 ns    0.07   1.00 |    125 ns    0.25   3.42 |    120 ns    0.24   3.27 |    132 ns    0.26   3.61 |   26.2 ns    0.05   0.72 |    848 ns    1.70  23.18
+Charset          |    400 ns    0.80   1.00 |   3.18 us    6.36   7.95 |   3.22 us    6.44   8.06 |   5.66 us   11.32  14.15 |    669 ns    1.34   1.67 |   1.21 us    2.42   3.02
+Charset Den      |   1.13 us    2.25   1.00 |   3.15 us    6.31   2.80 |   3.18 us    6.37   2.83 |   5.69 us   11.37   5.05 |   2.67 us    5.34   2.37 |   2.09 us    4.18   1.86
+Charset VDe      |   1.15 us    2.31   1.00 |   3.23 us    6.45   2.80 |   3.22 us    6.43   2.79 |   5.75 us   11.50   4.98 |   2.83 us    5.67   2.46 |   2.84 us    5.68   2.46
+Sorted desc      |   75.4 ns    0.15   1.00 |   2.56 us    5.13  34.03 |   2.58 us    5.16  34.24 |   4.58 us    9.15  60.72 |   87.0 ns    0.17   1.15 |   1.37 us    2.75  18.22
+Near sorted      |    428 ns    0.86   1.00 |   2.58 us    5.17   6.04 |   2.60 us    5.21   6.09 |   4.13 us    8.26   9.65 |   1.46 us    2.92   3.41 |   1.35 us    2.70   3.16
+Runs 8           |    433 ns    0.87   1.00 |   2.61 us    5.22   6.03 |   2.60 us    5.20   6.00 |   2.25 us    4.50   5.20 |   1.09 us    2.19   2.53 |   1.25 us    2.50   2.89
+Padded 90%       |    556 ns    1.11   1.00 |    689 ns    1.38   1.24 |    692 ns    1.38   1.25 |   1.41 us    2.81   2.53 |   1.67 us    3.33   3.00 |   1.69 us    3.38   3.04
+All planes       |   1.17 us    2.33   1.00 |   3.40 us    6.81   2.92 |   3.39 us    6.78   2.90 |   5.86 us   11.72   5.02 |   1.83 us    3.67   1.57 |   1.51 us    3.03   1.30
+ASCII text       |    423 ns    0.85   1.00 |   2.59 us    5.18   6.13 |   2.57 us    5.13   6.07 |   5.19 us   10.39  12.28 |    737 ns    1.47   1.74 |   1.17 us    2.34   2.77
+Latin text       |    496 ns    0.99   1.00 |   2.68 us    5.36   5.40 |   2.68 us    5.36   5.40 |   5.22 us   10.44  10.53 |    686 ns    1.37   1.38 |   1.19 us    2.38   2.40
+Cyrillic         |   1.18 us    2.36   1.00 |   3.07 us    6.14   2.61 |   3.07 us    6.14   2.60 |   5.41 us   10.82   4.59 |   2.15 us    4.30   1.82 |   1.98 us    3.96   1.68
+CJK text         |   1.49 us    2.98   1.00 |   3.36 us    6.73   2.26 |   3.39 us    6.77   2.28 |   6.13 us   12.25   4.12 |   1.89 us    3.78   1.27 |   1.64 us    3.28   1.10
+Emoji            |   1.39 us    2.79   1.00 |   3.61 us    7.23   2.59 |   3.71 us    7.42   2.66 |   6.44 us   12.89   4.62 |   1.65 us    3.30   1.18 |   1.67 us    3.33   1.19
+Mixed web        |   1.24 us    2.49   1.00 |   3.10 us    6.20   2.49 |   3.13 us    6.26   2.51 |   5.83 us   11.66   4.68 |   3.33 us    6.65   2.67 |   3.04 us    6.08   2.44
+Digits CSV       |    371 ns    0.74   1.00 |   2.04 us    4.08   5.50 |   1.82 us    3.65   4.91 |   4.61 us    9.23  12.42 |    477 ns    0.95   1.28 |   1.32 us    2.65   3.57
+Sorted text      |   32.1 ns    0.06   1.00 |    164 ns    0.33   5.13 |    115 ns    0.23   3.59 |    166 ns    0.33   5.19 |   78.2 ns    0.16   2.44 |   1.54 us    3.08  48.04
+Late emoji       |   1.28 us    2.57   1.00 |   2.89 us    5.78   2.25 |   2.77 us    5.53   2.16 |   5.36 us   10.73   4.18 |   4.08 us    8.17   3.18 |   3.58 us    7.16   2.79
+BMP              |   1.25 us    2.49   1.00 |   3.67 us    7.34   2.95 |   3.98 us    7.97   3.20 |   6.46 us   12.93   5.19 |   1.67 us    3.34   1.34 |   1.86 us    3.72   1.50
+DNA ACGT         |    410 ns    0.82   1.00 |    929 ns    1.86   2.27 |    965 ns    1.93   2.35 |   1.55 us    3.10   3.79 |    573 ns    1.15   1.40 |   1.42 us    2.85   3.47
+Yes / No         |    373 ns    0.75   1.00 |    583 ns    1.17   1.56 |    630 ns    1.26   1.69 |   1.04 us    2.08   2.78 |    411 ns    0.82   1.10 |   1.66 us    3.32   4.45
+Hex digest       |    408 ns    0.82   1.00 |   2.35 us    4.70   5.75 |   2.24 us    4.48   5.49 |   5.36 us   10.71  13.12 |    583 ns    1.17   1.43 |   1.37 us    2.73   3.35
+Wide runs 8      |   1.48 us    2.96   1.00 |   3.87 us    7.75   2.62 |   3.73 us    7.46   2.52 |   2.62 us    5.24   1.77 |   2.07 us    4.14   1.40 |   1.63 us    3.25   1.10
+Wide rnd runs    |   1.30 us    2.60   1.00 |   4.09 us    8.19   3.15 |   3.86 us    7.72   2.97 |   7.23 us   14.45   5.55 |   2.18 us    4.37   1.68 |   1.71 us    3.42   1.31
+Wide near sorted |   1.22 us    2.44   1.00 |   2.86 us    5.72   2.34 |   2.81 us    5.61   2.30 |   4.72 us    9.44   3.86 |   2.34 us    4.69   1.92 |   1.73 us    3.47   1.42
+Wide sorted tail |   1.36 us    2.71   1.00 |   3.93 us    7.86   2.90 |   3.56 us    7.13   2.63 |   2.07 us    4.15   1.53 |   2.26 us    4.52   1.67 |   1.96 us    3.92   1.45
+Wide pipe organ  |    132 ns    0.26   1.00 |   2.67 us    5.34  20.29 |   2.70 us    5.40  20.54 |    840 ns    1.68   6.38 |    157 ns    0.31   1.20 |   1.91 us    3.82  14.53
+Wide jitter      |   1.13 us    2.27   1.00 |   3.42 us    6.84   3.02 |   3.32 us    6.65   2.93 |   5.62 us   11.23   4.96 |   1.86 us    3.71   1.64 |   1.73 us    3.46   1.53
+Wide heavy 4     |   1.36 us    2.73   1.00 |   1.50 us    3.00   1.10 |   1.50 us    3.00   1.10 |   2.86 us    5.72   2.10 |   2.89 us    5.77   2.12 |   2.56 us    5.12   1.88
+Wide sparse      |    994 ns    1.99   1.00 |    712 ns    1.42   0.72 |    720 ns    1.44   0.72 |   1.33 us    2.67   1.34 |   3.62 us    7.25   3.65 |   3.33 us    6.66   3.35
+Plateaus         |    428 ns    0.86   1.00 |    841 ns    1.68   1.97 |    812 ns    1.62   1.90 |    770 ns    1.54   1.80 |    444 ns    0.89   1.04 |   1.62 us    3.24   3.79
+geo. mean        |    588 ns    1.18   1.00 |   1.98 us    3.95   3.36 |   1.94 us    3.88   3.30 |   2.94 us    5.88   5.00 |   1.01 us    2.02   1.71 |   1.71 us    3.41   2.90
+median           |   1.13 us    2.25   1.00 |   2.86 us    5.72   2.90 |   2.77 us    5.53   2.89 |   5.19 us   10.39   4.97 |   1.67 us    3.34   1.67 |   1.67 us    3.33   2.77
+v2 faster        |                           |                   31 / 32 |                   31 / 32 |                   32 / 32 |                   31 / 32 |                   32 / 32
+
+char, arrays of 1 000 keys: each sort timed on 12000 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   4.05 us    4.05   1.00 |   8.38 us    8.38   2.07 |   7.04 us    7.04   1.74 |   12.5 us   12.53   3.09 |   3.54 us    3.54   0.87 |   2.82 us    2.82   0.70
+Equal            |   38.1 ns    0.04   1.00 |    213 ns    0.21   5.59 |    256 ns    0.26   6.72 |    228 ns    0.23   5.99 |   38.3 ns    0.04   1.01 |   1.73 us    1.73  45.54
+Charset          |    953 ns    0.95   1.00 |   5.95 us    5.95   6.24 |   1.84 us    1.84   1.93 |   11.4 us   11.37  11.93 |    696 ns    0.70   0.73 |   2.26 us    2.26   2.37
+Charset Den      |   3.57 us    3.57   1.00 |   5.95 us    5.95   1.67 |   6.15 us    6.15   1.72 |   11.3 us   11.25   3.15 |   4.62 us    4.62   1.29 |   3.97 us    3.97   1.11
+Charset VDe      |   2.96 us    2.96   1.00 |   6.26 us    6.26   2.11 |   8.88 us    8.88   3.00 |   11.6 us   11.60   3.92 |   5.75 us    5.75   1.94 |   5.51 us    5.51   1.86
+Sorted desc      |    131 ns    0.13   1.00 |   4.48 us    4.48  34.05 |   1.29 us    1.29   9.81 |   8.69 us    8.69  66.07 |    175 ns    0.17   1.33 |   2.79 us    2.79  21.20
+Near sorted      |    871 ns    0.87   1.00 |   4.49 us    4.49   5.15 |   4.39 us    4.39   5.04 |   8.89 us    8.89  10.20 |   2.20 us    2.20   2.52 |   2.79 us    2.79   3.20
+Runs 8           |    889 ns    0.89   1.00 |   4.44 us    4.44   5.00 |   6.54 us    6.54   7.36 |   3.51 us    3.51   3.95 |    978 ns    0.98   1.10 |   2.45 us    2.45   2.75
+Padded 90%       |   1.07 us    1.07   1.00 |   1.44 us    1.44   1.35 |   2.62 us    2.62   2.44 |   3.25 us    3.25   3.03 |   1.40 us    1.40   1.30 |   3.29 us    3.29   3.07
+All planes       |   3.22 us    3.22   1.00 |   7.27 us    7.27   2.25 |   6.45 us    6.45   2.00 |   12.3 us   12.29   3.81 |   3.46 us    3.46   1.07 |   2.59 us    2.59   0.80
+ASCII text       |    881 ns    0.88   1.00 |   4.45 us    4.45   5.05 |   1.88 us    1.88   2.13 |   8.75 us    8.75   9.93 |    886 ns    0.89   1.01 |   2.31 us    2.31   2.62
+Latin text       |    932 ns    0.93   1.00 |   4.68 us    4.68   5.02 |   1.99 us    1.99   2.14 |   9.17 us    9.17   9.84 |    837 ns    0.84   0.90 |   2.36 us    2.36   2.53
+Cyrillic         |   2.93 us    2.93   1.00 |   5.82 us    5.82   1.99 |   6.02 us    6.02   2.06 |   10.6 us   10.57   3.61 |   3.99 us    3.99   1.36 |   3.85 us    3.85   1.32
+CJK text         |   3.55 us    3.55   1.00 |   6.36 us    6.36   1.79 |   7.84 us    7.84   2.21 |   11.5 us   11.52   3.24 |   3.55 us    3.55   1.00 |   3.17 us    3.17   0.89
+Emoji            |   2.90 us    2.90   1.00 |   7.28 us    7.28   2.51 |   5.74 us    5.74   1.98 |   12.4 us   12.43   4.28 |   3.06 us    3.06   1.05 |   3.01 us    3.01   1.03
+Mixed web        |   4.67 us    4.67   1.00 |   5.11 us    5.11   1.09 |   8.70 us    8.70   1.86 |   9.92 us    9.92   2.12 |   5.51 us    5.51   1.18 |   5.41 us    5.41   1.16
+Digits CSV       |    827 ns    0.83   1.00 |   2.80 us    2.80   3.38 |   1.39 us    1.39   1.68 |   5.28 us    5.28   6.39 |    862 ns    0.86   1.04 |   2.30 us    2.30   2.78
+Sorted text      |   28.4 ns    0.03   1.00 |    193 ns    0.19   6.78 |    332 ns    0.33  11.67 |    221 ns    0.22   7.76 |   92.2 ns    0.09   3.24 |   2.70 us    2.70  94.96
+Late emoji       |   6.17 us    6.17   1.00 |   4.44 us    4.44   0.72 |   8.87 us    8.87   1.44 |   8.62 us    8.62   1.40 |   7.17 us    7.17   1.16 |   5.83 us    5.83   0.95
+BMP              |   3.08 us    3.08   1.00 |   7.30 us    7.30   2.37 |   6.78 us    6.78   2.20 |   12.3 us   12.33   4.00 |   2.87 us    2.87   0.93 |   2.79 us    2.79   0.91
+DNA ACGT         |    724 ns    0.72   1.00 |   1.64 us    1.64   2.26 |   1.38 us    1.38   1.90 |   2.69 us    2.69   3.72 |    941 ns    0.94   1.30 |   2.40 us    2.40   3.31
+Yes / No         |    406 ns    0.41   1.00 |   1.01 us    1.01   2.48 |   2.06 us    2.06   5.07 |   1.90 us    1.90   4.69 |    584 ns    0.58   1.44 |   3.04 us    3.04   7.48
+Hex digest       |    844 ns    0.84   1.00 |   3.00 us    3.00   3.55 |   1.39 us    1.39   1.65 |   5.51 us    5.51   6.53 |    878 ns    0.88   1.04 |   2.32 us    2.32   2.75
+Wide runs 8      |   3.36 us    3.36   1.00 |   7.30 us    7.30   2.17 |   11.8 us   11.80   3.51 |   3.71 us    3.71   1.10 |   3.51 us    3.51   1.04 |   2.64 us    2.64   0.78
+Wide rnd runs    |   3.58 us    3.58   1.00 |   7.23 us    7.23   2.02 |   6.50 us    6.50   1.81 |   13.4 us   13.35   3.73 |   3.51 us    3.51   0.98 |   2.61 us    2.61   0.73
+Wide near sorted |   2.10 us    2.10   1.00 |   5.93 us    5.93   2.83 |   10.0 us   10.04   4.79 |   9.37 us    9.37   4.47 |   4.12 us    4.12   1.96 |   2.92 us    2.92   1.39
+Wide sorted tail |   2.37 us    2.37   1.00 |   7.15 us    7.15   3.02 |   2.46 us    2.46   1.04 |   3.78 us    3.78   1.60 |   3.55 us    3.55   1.50 |   2.88 us    2.88   1.22
+Wide pipe organ  |    175 ns    0.18   1.00 |   5.28 us    5.28  30.11 |   1.25 us    1.25   7.10 |   1.73 us    1.73   9.84 |    247 ns    0.25   1.41 |   2.94 us    2.94  16.75
+Wide jitter      |   2.90 us    2.90   1.00 |   6.84 us    6.84   2.36 |   6.37 us    6.37   2.20 |   11.5 us   11.49   3.97 |   3.45 us    3.45   1.19 |   2.86 us    2.86   0.99
+Wide heavy 4     |   2.53 us    2.53   1.00 |   2.89 us    2.89   1.14 |   8.24 us    8.24   3.26 |   4.93 us    4.93   1.95 |   5.31 us    5.31   2.10 |   4.73 us    4.73   1.87
+Wide sparse      |   1.12 us    1.12   1.00 |   1.52 us    1.52   1.36 |   9.40 us    9.40   8.42 |   3.02 us    3.02   2.71 |   6.85 us    6.85   6.14 |   6.38 us    6.38   5.71
+Plateaus         |    974 ns    0.97   1.00 |   2.05 us    2.05   2.10 |   1.98 us    1.98   2.03 |   2.24 us    2.24   2.31 |   1.47 us    1.47   1.51 |   3.16 us    3.16   3.25
+geo. mean        |   1.22 us    1.22   1.00 |   3.61 us    3.61   2.95 |   3.50 us    3.50   2.87 |   5.37 us    5.37   4.40 |   1.62 us    1.62   1.33 |   3.06 us    3.06   2.50
+median           |   2.10 us    2.10   1.00 |   5.11 us    5.11   2.37 |   6.02 us    6.02   2.20 |   8.75 us    8.75   3.95 |   3.06 us    3.06   1.19 |   2.86 us    2.86   2.37
+v2 faster        |                           |                   31 / 32 |                   32 / 32 |                   32 / 32 |                   26 / 32 |                   24 / 32
+
+char, arrays of 5 000 keys: each sort timed on 2400 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   13.9 us    2.78   1.00 |   44.7 us    8.95   3.22 |   23.6 us    4.71   1.69 |   77.2 us   15.43   5.55 |   15.2 us    3.03   1.09 |   13.6 us    2.73   0.98
+Equal            |    266 ns    0.05   1.00 |   1.26 us    0.25   4.74 |   1.17 us    0.23   4.40 |   1.44 us    0.29   5.41 |    243 ns    0.05   0.91 |   9.22 us    1.84  34.68
+Charset          |   3.59 us    0.72   1.00 |   21.3 us    4.25   5.93 |   5.37 us    1.07   1.50 |   32.9 us    6.57   9.16 |   3.40 us    0.68   0.95 |   12.2 us    2.44   3.40
+Charset Den      |   7.73 us    1.55   1.00 |   20.8 us    4.16   2.69 |   24.0 us    4.80   3.10 |   37.5 us    7.49   4.84 |   20.9 us    4.18   2.70 |   20.5 us    4.11   2.66
+Charset VDe      |   10.9 us    2.19   1.00 |   23.8 us    4.77   2.18 |   37.7 us    7.55   3.45 |   40.1 us    8.02   3.66 |   33.1 us    6.62   3.03 |   31.8 us    6.37   2.91
+Sorted desc      |    603 ns    0.12   1.00 |   18.4 us    3.69  30.57 |   3.86 us    0.77   6.40 |   30.0 us    6.01  49.81 |    823 ns    0.16   1.36 |   16.1 us    3.22  26.67
+Near sorted      |   3.39 us    0.68   1.00 |   18.8 us    3.77   5.55 |   9.51 us    1.90   2.80 |   58.9 us   11.79  17.37 |   15.9 us    3.18   4.68 |   15.9 us    3.18   4.68
+Runs 8           |   3.13 us    0.63   1.00 |   17.5 us    3.50   5.59 |   18.5 us    3.71   5.93 |   13.7 us    2.74   4.37 |   4.43 us    0.89   1.42 |   15.2 us    3.04   4.85
+Padded 90%       |   3.60 us    0.72   1.00 |   7.99 us    1.60   2.22 |   10.6 us    2.12   2.94 |   24.2 us    4.84   6.73 |   11.4 us    2.29   3.18 |   16.8 us    3.37   4.68
+All planes       |   14.5 us    2.89   1.00 |   44.7 us    8.95   3.09 |   21.9 us    4.38   1.51 |   72.6 us   14.52   5.02 |   14.0 us    2.81   0.97 |   13.4 us    2.68   0.92
+ASCII text       |   3.73 us    0.75   1.00 |   18.0 us    3.61   4.84 |   5.44 us    1.09   1.46 |   34.0 us    6.79   9.11 |   3.90 us    0.78   1.04 |   11.9 us    2.39   3.20
+Latin text       |   4.28 us    0.86   1.00 |   20.3 us    4.06   4.74 |   6.61 us    1.32   1.54 |   35.7 us    7.14   8.33 |   3.71 us    0.74   0.87 |   12.1 us    2.42   2.83
+Cyrillic         |   5.05 us    1.01   1.00 |   21.7 us    4.34   4.29 |   24.3 us    4.86   4.80 |   35.8 us    7.17   7.09 |   20.8 us    4.15   4.11 |   20.9 us    4.17   4.13
+CJK text         |   18.7 us    3.74   1.00 |   33.5 us    6.70   1.79 |   28.8 us    5.76   1.54 |   61.0 us   12.20   3.26 |   13.4 us    2.68   0.72 |   17.5 us    3.51   0.94
+Emoji            |   7.23 us    1.45   1.00 |   45.4 us    9.08   6.28 |   20.8 us    4.16   2.87 |   78.4 us   15.69  10.85 |   13.3 us    2.66   1.84 |   14.9 us    2.98   2.06
+Mixed web        |   14.8 us    2.96   1.00 |   23.9 us    4.77   1.61 |   35.1 us    7.02   2.37 |   41.9 us    8.39   2.84 |   31.2 us    6.25   2.11 |   29.6 us    5.92   2.00
+Digits CSV       |   3.09 us    0.62   1.00 |   12.3 us    2.46   3.98 |   4.40 us    0.88   1.43 |   20.8 us    4.17   6.75 |   2.83 us    0.57   0.92 |   12.9 us    2.59   4.19
+Sorted text      |    229 ns    0.05   1.00 |   1.10 us    0.22   4.82 |   1.31 us    0.26   5.71 |   1.42 us    0.28   6.22 |    947 ns    0.19   4.14 |   16.8 us    3.35  73.38
+Late emoji       |   9.86 us    1.97   1.00 |   18.1 us    3.62   1.83 |   34.5 us    6.91   3.50 |   32.3 us    6.47   3.28 |   33.1 us    6.63   3.36 |   30.9 us    6.19   3.14
+BMP              |   13.2 us    2.64   1.00 |   44.0 us    8.80   3.33 |   23.3 us    4.66   1.76 |   74.4 us   14.88   5.64 |   11.5 us    2.30   0.87 |   16.0 us    3.20   1.21
+DNA ACGT         |   1.47 us    0.29   1.00 |   7.45 us    1.49   5.06 |   4.76 us    0.95   3.23 |   12.2 us    2.43   8.26 |   4.30 us    0.86   2.92 |   13.5 us    2.71   9.19
+Yes / No         |    949 ns    0.19   1.00 |   5.70 us    1.14   6.01 |   8.42 us    1.68   8.87 |   9.20 us    1.84   9.69 |   3.54 us    0.71   3.73 |   16.8 us    3.37  17.76
+Hex digest       |   2.95 us    0.59   1.00 |   13.5 us    2.69   4.57 |   4.22 us    0.84   1.43 |   20.9 us    4.17   7.08 |   3.09 us    0.62   1.05 |   12.2 us    2.44   4.15
+Wide runs 8      |   13.2 us    2.64   1.00 |   44.6 us    8.93   3.38 |   61.2 us   12.24   4.64 |   14.1 us    2.83   1.07 |   15.9 us    3.17   1.20 |   14.7 us    2.94   1.11
+Wide rnd runs    |   14.6 us    2.92   1.00 |   45.0 us    8.99   3.08 |   21.9 us    4.39   1.50 |   84.5 us   16.91   5.78 |   15.8 us    3.16   1.08 |   13.8 us    2.76   0.94
+Wide near sorted |   10.5 us    2.10   1.00 |   41.4 us    8.29   3.94 |   23.4 us    4.67   2.22 |   65.1 us   13.02   6.19 |   28.6 us    5.73   2.73 |   19.9 us    3.99   1.90
+Wide sorted tail |   11.8 us    2.36   1.00 |   45.5 us    9.10   3.86 |   14.4 us    2.88   1.22 |   17.2 us    3.44   1.46 |   15.2 us    3.03   1.29 |   18.5 us    3.69   1.57
+Wide pipe organ  |   2.95 us    0.59   1.00 |   37.6 us    7.53  12.76 |   6.14 us    1.23   2.08 |   13.3 us    2.67   4.52 |   1.17 us    0.23   0.40 |   17.4 us    3.48   5.90
+Wide jitter      |   17.2 us    3.44   1.00 |   40.9 us    8.19   2.38 |   22.5 us    4.51   1.31 |   66.8 us   13.37   3.88 |   15.0 us    3.00   0.87 |   17.2 us    3.43   1.00
+Wide heavy 4     |   10.7 us    2.15   1.00 |   15.8 us    3.17   1.48 |   29.9 us    5.97   2.78 |   25.1 us    5.02   2.33 |   28.7 us    5.75   2.68 |   22.6 us    4.53   2.11
+Wide sparse      |   5.61 us    1.12   1.00 |   8.33 us    1.67   1.48 |   35.0 us    7.00   6.24 |   20.3 us    4.06   3.62 |   42.0 us    8.39   7.48 |   32.1 us    6.43   5.73
+Plateaus         |   3.41 us    0.68   1.00 |   13.3 us    2.65   3.88 |   18.7 us    3.74   5.48 |   20.6 us    4.11   6.02 |   4.10 us    0.82   1.20 |   15.9 us    3.18   4.65
+geo. mean        |   4.79 us    0.96   1.00 |   18.3 us    3.65   3.82 |   12.9 us    2.59   2.70 |   26.7 us    5.33   5.57 |   7.94 us    1.59   1.66 |   16.8 us    3.36   3.51
+median           |   5.61 us    1.12   1.00 |   20.8 us    4.16   3.94 |   20.8 us    4.16   2.80 |   32.9 us    6.57   5.78 |   13.4 us    2.68   1.36 |   16.1 us    3.22   3.20
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   23 / 32 |                   27 / 32
+
+char, arrays of 10 000 keys: each sort timed on 1200 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   27.5 us    2.75   1.00 |   91.5 us    9.15   3.33 |   42.1 us    4.21   1.53 |    149 us   14.86   5.41 |   30.9 us    3.09   1.13 |   28.8 us    2.88   1.05
+Equal            |   64.2 ns    0.01   1.00 |   2.00 us    0.20  31.05 |   1.60 us    0.16  24.85 |   2.57 us    0.26  39.93 |   0.00 ns    0.00   0.00 |   17.3 us    1.73 269.97
+Charset          |   4.41 us    0.44   1.00 |   35.5 us    3.55   8.04 |   9.14 us    0.91   2.07 |   54.7 us    5.47  12.41 |   5.90 us    0.59   1.34 |   23.2 us    2.32   5.27
+Charset Den      |   9.71 us    0.97   1.00 |   35.9 us    3.59   3.70 |   44.2 us    4.42   4.55 |   57.0 us    5.70   5.87 |   34.8 us    3.48   3.58 |   39.8 us    3.98   4.10
+Charset VDe      |   13.8 us    1.38   1.00 |   37.5 us    3.75   2.71 |   61.2 us    6.12   4.43 |   59.3 us    5.93   4.29 |   59.7 us    5.97   4.32 |   54.6 us    5.46   3.95
+Sorted desc      |    946 ns    0.09   1.00 |   32.0 us    3.20  33.86 |   6.21 us    0.62   6.56 |   38.6 us    3.86  40.84 |   1.51 us    0.15   1.59 |   32.4 us    3.24  34.28
+Near sorted      |   5.97 us    0.60   1.00 |   33.7 us    3.37   5.64 |   17.9 us    1.79   3.01 |    119 us   11.95  20.01 |   34.9 us    3.49   5.84 |   32.4 us    3.24   5.43
+Runs 8           |   5.32 us    0.53   1.00 |   33.5 us    3.35   6.30 |   32.2 us    3.22   6.06 |   26.6 us    2.66   4.99 |   7.27 us    0.73   1.37 |   29.3 us    2.93   5.51
+Padded 90%       |   6.04 us    0.60   1.00 |   13.7 us    1.37   2.26 |   19.9 us    1.99   3.29 |   50.2 us    5.02   8.31 |   21.6 us    2.16   3.57 |   34.0 us    3.40   5.64
+All planes       |   27.0 us    2.70   1.00 |   91.5 us    9.15   3.39 |   40.6 us    4.06   1.51 |    147 us   14.66   5.43 |   30.5 us    3.05   1.13 |   27.4 us    2.74   1.01
+ASCII text       |   4.76 us    0.48   1.00 |   31.1 us    3.11   6.53 |   9.47 us    0.95   1.99 |   48.8 us    4.88  10.24 |   5.67 us    0.57   1.19 |   24.2 us    2.42   5.07
+Latin text       |   5.14 us    0.51   1.00 |   32.5 us    3.25   6.33 |   9.67 us    0.97   1.88 |   52.0 us    5.20  10.11 |   6.10 us    0.61   1.19 |   23.8 us    2.38   4.64
+Cyrillic         |   7.81 us    0.78   1.00 |   35.8 us    3.58   4.58 |   43.0 us    4.30   5.51 |   54.1 us    5.41   6.93 |   39.1 us    3.91   5.01 |   40.0 us    4.00   5.12
+CJK text         |   33.1 us    3.31   1.00 |   62.3 us    6.23   1.88 |   54.4 us    5.44   1.64 |    107 us   10.67   3.22 |   27.1 us    2.71   0.82 |   33.2 us    3.32   1.00
+Emoji            |   9.46 us    0.95   1.00 |   88.6 us    8.86   9.37 |   36.9 us    3.69   3.90 |    149 us   14.94  15.79 |   24.9 us    2.49   2.64 |   29.2 us    2.92   3.09
+Mixed web        |   23.2 us    2.32   1.00 |   41.4 us    4.14   1.79 |   59.5 us    5.95   2.57 |   66.0 us    6.60   2.85 |   56.9 us    5.69   2.46 |   55.0 us    5.50   2.37
+Digits CSV       |   4.13 us    0.41   1.00 |   22.7 us    2.27   5.51 |   8.01 us    0.80   1.94 |   36.5 us    3.65   8.85 |   4.99 us    0.50   1.21 |   24.2 us    2.42   5.85
+Sorted text      |    340 ns    0.03   1.00 |   2.04 us    0.20   5.98 |   2.46 us    0.25   7.22 |   2.74 us    0.27   8.05 |   1.11 us    0.11   3.26 |   32.9 us    3.29  96.68
+Late emoji       |   5.49 us    0.55   1.00 |   30.4 us    3.04   5.54 |   61.7 us    6.17  11.23 |   48.4 us    4.84   8.81 |   65.6 us    6.56  11.95 |   57.4 us    5.74  10.45
+BMP              |   26.1 us    2.61   1.00 |   89.7 us    8.97   3.44 |   42.6 us    4.26   1.64 |    147 us   14.68   5.63 |   21.2 us    2.12   0.81 |   28.1 us    2.81   1.08
+DNA ACGT         |   4.39 us    0.44   1.00 |   15.0 us    1.50   3.42 |   8.68 us    0.87   1.98 |   24.1 us    2.41   5.49 |   8.55 us    0.86   1.95 |   24.4 us    2.44   5.55
+Yes / No         |   2.03 us    0.20   1.00 |   9.37 us    0.94   4.61 |   15.4 us    1.54   7.56 |   16.7 us    1.67   8.20 |   5.19 us    0.52   2.55 |   30.4 us    3.04  14.95
+Hex digest       |   4.53 us    0.45   1.00 |   24.9 us    2.49   5.50 |   8.41 us    0.84   1.85 |   37.7 us    3.77   8.32 |   5.75 us    0.57   1.27 |   23.6 us    2.36   5.21
+Wide runs 8      |   20.6 us    2.06   1.00 |   90.2 us    9.02   4.39 |    117 us   11.67   5.68 |   26.2 us    2.62   1.27 |   30.2 us    3.02   1.47 |   30.8 us    3.08   1.50
+Wide rnd runs    |   27.7 us    2.77   1.00 |   90.6 us    9.06   3.27 |   41.4 us    4.14   1.50 |    163 us   16.30   5.88 |   30.4 us    3.04   1.10 |   28.9 us    2.89   1.04
+Wide near sorted |   20.1 us    2.01   1.00 |   88.8 us    8.88   4.43 |   42.6 us    4.26   2.12 |    143 us   14.35   7.15 |   61.5 us    6.15   3.07 |   35.2 us    3.52   1.75
+Wide sorted tail |   19.5 us    1.95   1.00 |   95.1 us    9.51   4.88 |   24.9 us    2.49   1.28 |   34.1 us    3.41   1.75 |   34.4 us    3.44   1.77 |   35.3 us    3.53   1.81
+Wide pipe organ  |   5.46 us    0.55   1.00 |   73.0 us    7.30  13.37 |   11.6 us    1.16   2.13 |   33.2 us    3.32   6.08 |   2.29 us    0.23   0.42 |   36.3 us    3.63   6.66
+Wide jitter      |   25.3 us    2.53   1.00 |   85.7 us    8.57   3.39 |   42.0 us    4.20   1.66 |    139 us   13.95   5.51 |   37.1 us    3.71   1.46 |   36.3 us    3.63   1.43
+Wide heavy 4     |   19.7 us    1.97   1.00 |   30.8 us    3.08   1.56 |   55.2 us    5.52   2.80 |   49.6 us    4.96   2.52 |   53.8 us    5.38   2.73 |   45.3 us    4.53   2.30
+Wide sparse      |   10.5 us    1.05   1.00 |   16.1 us    1.61   1.53 |   65.5 us    6.55   6.23 |   42.6 us    4.26   4.06 |   78.7 us    7.87   7.48 |   61.6 us    6.16   5.86
+Plateaus         |   6.16 us    0.62   1.00 |   28.1 us    2.81   4.56 |   24.0 us    2.40   3.90 |   48.6 us    4.86   7.89 |   6.57 us    0.66   1.07 |   31.5 us    3.15   5.12
+geo. mean        |   7.16 us    0.72   1.00 |   33.8 us    3.38   4.73 |   22.8 us    2.28   3.19 |   48.7 us    4.87   6.80 |   0.00 ns    0.00   0.00 |   32.6 us    3.26   4.55
+median           |   7.81 us    0.78   1.00 |   35.5 us    3.55   4.58 |   36.9 us    3.69   2.80 |   50.2 us    5.02   6.93 |   27.1 us    2.71   1.59 |   32.4 us    3.24   5.12
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   28 / 32 |                   32 / 32
+
+char, arrays of 20 000 keys: each sort timed on 600 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   40.7 us    2.04   1.00 |    190 us    9.51   4.67 |   74.3 us    3.72   1.82 |    302 us   15.10   7.41 |   60.6 us    3.03   1.49 |   54.2 us    2.71   1.33
+Equal            |   1.25 us    0.06   1.00 |   4.73 us    0.24   3.80 |   3.79 us    0.19   3.04 |   5.71 us    0.29   4.58 |   1.06 us    0.05   0.85 |   33.6 us    1.68  26.96
+Charset          |   8.09 us    0.40   1.00 |   69.1 us    3.45   8.54 |   17.2 us    0.86   2.13 |    100 us    5.02  12.42 |   10.1 us    0.51   1.25 |   47.3 us    2.37   5.85
+Charset Den      |   16.5 us    0.83   1.00 |   68.9 us    3.44   4.17 |    221 us   11.06  13.39 |    103 us    5.17   6.26 |   69.4 us    3.47   4.20 |   78.5 us    3.92   4.75
+Charset VDe      |   16.2 us    0.81   1.00 |   72.0 us    3.60   4.45 |   91.4 us    4.57   5.65 |    111 us    5.55   6.86 |    116 us    5.81   7.18 |    109 us    5.44   6.73
+Sorted desc      |   2.57 us    0.13   1.00 |   62.2 us    3.11  24.20 |   11.4 us    0.57   4.43 |   67.5 us    3.38  26.29 |   3.44 us    0.17   1.34 |   65.2 us    3.26  25.39
+Near sorted      |   11.7 us    0.58   1.00 |   63.1 us    3.15   5.40 |   37.1 us    1.86   3.18 |    229 us   11.43  19.57 |   69.2 us    3.46   5.92 |   65.2 us    3.26   5.58
+Runs 8           |   11.5 us    0.58   1.00 |   62.2 us    3.11   5.41 |   58.0 us    2.90   5.04 |   50.0 us    2.50   4.35 |   13.0 us    0.65   1.13 |   60.5 us    3.03   5.26
+Padded 90%       |   11.6 us    0.58   1.00 |   26.5 us    1.33   2.29 |   37.8 us    1.89   3.27 |   90.5 us    4.52   7.81 |   40.5 us    2.02   3.50 |   66.1 us    3.30   5.71
+All planes       |   42.0 us    2.10   1.00 |    192 us    9.60   4.57 |   76.5 us    3.82   1.82 |    303 us   15.15   7.22 |   61.7 us    3.08   1.47 |   55.6 us    2.78   1.32
+ASCII text       |   9.30 us    0.46   1.00 |   65.8 us    3.29   7.07 |   19.3 us    0.96   2.07 |   97.3 us    4.87  10.47 |   11.5 us    0.58   1.24 |   50.7 us    2.54   5.45
+Latin text       |   9.28 us    0.46   1.00 |   63.5 us    3.18   6.84 |   19.2 us    0.96   2.06 |    100 us    5.00  10.78 |   11.2 us    0.56   1.21 |   50.9 us    2.54   5.48
+Cyrillic         |   12.1 us    0.60   1.00 |   68.6 us    3.43   5.69 |    222 us   11.10  18.40 |    102 us    5.08   8.42 |   79.5 us    3.97   6.59 |   79.3 us    3.97   6.58
+CJK text         |   53.6 us    2.68   1.00 |    124 us    6.20   2.32 |    288 us   14.40   5.38 |    206 us   10.28   3.84 |   55.2 us    2.76   1.03 |   67.7 us    3.38   1.26
+Emoji            |   13.4 us    0.67   1.00 |    180 us    9.02  13.48 |   92.6 us    4.63   6.92 |    301 us   15.04  22.48 |   50.0 us    2.50   3.73 |   58.2 us    2.91   4.35
+Mixed web        |   39.8 us    1.99   1.00 |   81.3 us    4.07   2.04 |   96.1 us    4.80   2.41 |    125 us    6.25   3.14 |    112 us    5.62   2.82 |    110 us    5.50   2.76
+Digits CSV       |   8.20 us    0.41   1.00 |   46.3 us    2.31   5.64 |   15.9 us    0.79   1.93 |   69.1 us    3.46   8.43 |   10.3 us    0.51   1.25 |   47.5 us    2.37   5.79
+Sorted text      |   1.07 us    0.05   1.00 |   4.28 us    0.21   3.99 |   4.91 us    0.25   4.58 |   5.08 us    0.25   4.74 |   2.36 us    0.12   2.20 |   66.7 us    3.33  62.23
+Late emoji       |   10.0 us    0.50   1.00 |   60.5 us    3.03   6.03 |    100 us    5.01   9.98 |   89.7 us    4.48   8.93 |    131 us    6.53  13.01 |    115 us    5.74  11.44
+BMP              |   41.4 us    2.07   1.00 |    190 us    9.51   4.59 |    395 us   19.76   9.55 |    304 us   15.22   7.35 |   44.5 us    2.23   1.08 |   56.2 us    2.81   1.36
+DNA ACGT         |   8.46 us    0.42   1.00 |   30.5 us    1.52   3.61 |   17.7 us    0.88   2.09 |   48.2 us    2.41   5.70 |   17.3 us    0.86   2.04 |   48.9 us    2.45   5.78
+Yes / No         |   4.29 us    0.21   1.00 |   19.1 us    0.96   4.46 |   29.4 us    1.47   6.86 |   33.3 us    1.67   7.77 |   10.9 us    0.54   2.54 |   61.7 us    3.08  14.39
+Hex digest       |   8.00 us    0.40   1.00 |   48.7 us    2.43   6.08 |   16.0 us    0.80   2.00 |   73.9 us    3.70   9.24 |   10.1 us    0.50   1.26 |   48.7 us    2.44   6.09
+Wide runs 8      |   34.0 us    1.70   1.00 |    190 us    9.51   5.60 |    236 us   11.81   6.95 |   50.7 us    2.54   1.49 |   61.3 us    3.06   1.80 |   66.9 us    3.34   1.97
+Wide rnd runs    |   44.0 us    2.20   1.00 |    192 us    9.58   4.35 |   74.7 us    3.73   1.70 |    324 us   16.21   7.36 |   61.6 us    3.08   1.40 |   54.7 us    2.74   1.24
+Wide near sorted |   39.0 us    1.95   1.00 |    185 us    9.25   4.74 |   81.5 us    4.07   2.09 |    289 us   14.44   7.40 |    122 us    6.09   3.12 |   75.1 us    3.76   1.92
+Wide sorted tail |   36.9 us    1.84   1.00 |    193 us    9.65   5.23 |   53.2 us    2.66   1.44 |   60.7 us    3.03   1.64 |   68.3 us    3.42   1.85 |   75.0 us    3.75   2.03
+Wide pipe organ  |   11.5 us    0.57   1.00 |    160 us    8.02  13.99 |   23.9 us    1.20   2.09 |   90.8 us    4.54   7.92 |   5.85 us    0.29   0.51 |   76.6 us    3.83   6.69
+Wide jitter      |   45.0 us    2.25   1.00 |    178 us    8.91   3.96 |   77.4 us    3.87   1.72 |    286 us   14.29   6.35 |   73.5 us    3.68   1.63 |   71.6 us    3.58   1.59
+Wide heavy 4     |   38.8 us    1.94   1.00 |   67.1 us    3.36   1.73 |   84.1 us    4.21   2.16 |    104 us    5.19   2.67 |    106 us    5.31   2.73 |    101 us    5.05   2.60
+Wide sparse      |   20.8 us    1.04   1.00 |   34.4 us    1.72   1.66 |    107 us    5.35   5.15 |   85.8 us    4.29   4.13 |    160 us    8.02   7.72 |    127 us    6.34   6.10
+Plateaus         |   11.4 us    0.57   1.00 |   58.2 us    2.91   5.09 |   33.7 us    1.69   2.95 |    112 us    5.61   9.81 |   11.7 us    0.58   1.02 |   63.7 us    3.18   5.57
+geo. mean        |   14.1 us    0.70   1.00 |   68.8 us    3.44   4.88 |   49.4 us    2.47   3.51 |   96.0 us    4.80   6.81 |   29.4 us    1.47   2.08 |   66.0 us    3.30   4.68
+median           |   12.1 us    0.60   1.00 |   68.6 us    3.43   4.74 |   74.3 us    3.72   3.04 |    100 us    5.02   7.40 |   55.2 us    2.76   1.80 |   65.2 us    3.26   5.57
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   30 / 32 |                   32 / 32
+
+char, arrays of 50 000 keys: each sort timed on 240 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    111 us    2.22   1.00 |    513 us   10.27   4.63 |    218 us    4.36   1.97 |    866 us   17.32   7.81 |    221 us    4.41   1.99 |    200 us    4.00   1.80
+Equal            |   0.00 ns    0.00    NaN |   6.24 us    0.12    inf |   6.29 us    0.13    inf |   9.20 us    0.18    inf |   0.00 ns    0.00    NaN |   74.8 us    1.50    inf
+Charset          |   18.7 us    0.37   1.00 |    170 us    3.41   9.10 |   42.1 us    0.84   2.25 |    298 us    5.96  15.93 |   23.6 us    0.47   1.26 |    173 us    3.47   9.26
+Charset Den      |   27.8 us    0.56   1.00 |    191 us    3.82   6.87 |    250 us    5.01   9.01 |    306 us    6.13  11.02 |    242 us    4.84   8.71 |    277 us    5.54   9.98
+Charset VDe      |   43.4 us    0.87   1.00 |    199 us    3.98   4.58 |    285 us    5.71   6.57 |    339 us    6.77   7.80 |    392 us    7.84   9.03 |    348 us    6.96   8.01
+Sorted desc      |   6.51 us    0.13   1.00 |    173 us    3.47  26.60 |   27.4 us    0.55   4.20 |    204 us    4.08  31.36 |   14.0 us    0.28   2.16 |    235 us    4.70  36.04
+Near sorted      |   27.1 us    0.54   1.00 |    165 us    3.30   6.08 |    101 us    2.02   3.73 |    604 us   12.07  22.27 |    189 us    3.78   6.97 |    221 us    4.42   8.16
+Runs 8           |   21.5 us    0.43   1.00 |    154 us    3.07   7.15 |    136 us    2.72   6.33 |    145 us    2.90   6.75 |   25.4 us    0.51   1.18 |    211 us    4.21   9.81
+Padded 90%       |   35.5 us    0.71   1.00 |   77.8 us    1.56   2.19 |   87.2 us    1.74   2.46 |    286 us    5.73   8.07 |    101 us    2.03   2.85 |    206 us    4.12   5.80
+All planes       |    109 us    2.19   1.00 |    503 us   10.07   4.61 |    213 us    4.27   1.95 |    842 us   16.84   7.70 |    208 us    4.17   1.91 |    190 us    3.81   1.74
+ASCII text       |   30.5 us    0.61   1.00 |    162 us    3.23   5.30 |   46.0 us    0.92   1.51 |    311 us    6.22  10.21 |   28.0 us    0.56   0.92 |    201 us    4.02   6.60
+Latin text       |   24.9 us    0.50   1.00 |    149 us    2.98   6.00 |   58.5 us    1.17   2.35 |    288 us    5.77  11.59 |   25.1 us    0.50   1.01 |    177 us    3.53   7.10
+Cyrillic         |   27.1 us    0.54   1.00 |    184 us    3.68   6.78 |    252 us    5.04   9.30 |    343 us    6.85  12.65 |    276 us    5.52  10.19 |    265 us    5.30   9.78
+CJK text         |   97.1 us    1.94   1.00 |    290 us    5.80   2.99 |    290 us    5.80   2.99 |    521 us   10.42   5.37 |    193 us    3.86   1.99 |    221 us    4.43   2.28
+Emoji            |   26.7 us    0.53   1.00 |    398 us    7.96  14.88 |    258 us    5.17   9.67 |    772 us   15.44  28.87 |    181 us    3.61   6.76 |    202 us    4.04   7.55
+Mixed web        |   87.1 us    1.74   1.00 |    196 us    3.92   2.25 |    269 us    5.38   3.09 |    354 us    7.08   4.06 |    334 us    6.68   3.83 |    328 us    6.57   3.77
+Digits CSV       |   22.2 us    0.44   1.00 |    128 us    2.55   5.74 |   44.9 us    0.90   2.02 |    264 us    5.29  11.89 |   29.0 us    0.58   1.30 |    195 us    3.90   8.78
+Sorted text      |   10.6 us    0.21   1.00 |   16.8 us    0.34   1.59 |   20.9 us    0.42   1.98 |   16.8 us    0.34   1.58 |   9.79 us    0.20   0.93 |    223 us    4.47  21.11
+Late emoji       |   22.1 us    0.44   1.00 |    152 us    3.03   6.85 |    283 us    5.65  12.78 |    272 us    5.44  12.31 |    379 us    7.58  17.14 |    352 us    7.05  15.94
+BMP              |    113 us    2.27   1.00 |    516 us   10.32   4.55 |    560 us   11.20   4.94 |    872 us   17.45   7.69 |    172 us    3.44   1.52 |    200 us    4.00   1.76
+DNA ACGT         |   22.5 us    0.45   1.00 |   89.0 us    1.78   3.96 |   37.0 us    0.74   1.65 |    179 us    3.59   7.99 |   41.6 us    0.83   1.85 |    194 us    3.89   8.65
+Yes / No         |   8.79 us    0.18   1.00 |   66.2 us    1.32   7.53 |   81.5 us    1.63   9.27 |    139 us    2.78  15.80 |   30.1 us    0.60   3.42 |    212 us    4.24  24.11
+Hex digest       |   22.6 us    0.45   1.00 |    155 us    3.10   6.87 |   42.4 us    0.85   1.88 |    258 us    5.17  11.45 |   36.3 us    0.73   1.61 |    196 us    3.92   8.68
+Wide runs 8      |    121 us    2.42   1.00 |    518 us   10.37   4.28 |    581 us   11.61   4.80 |    144 us    2.89   1.19 |    212 us    4.25   1.76 |    230 us    4.60   1.90
+Wide rnd runs    |    111 us    2.22   1.00 |    520 us   10.40   4.68 |    219 us    4.38   1.97 |    875 us   17.49   7.87 |    217 us    4.35   1.96 |    202 us    4.04   1.82
+Wide near sorted |    106 us    2.12   1.00 |    503 us   10.06   4.74 |    241 us    4.82   2.27 |    856 us   17.12   8.07 |    365 us    7.31   3.44 |    238 us    4.76   2.24
+Wide sorted tail |   90.0 us    1.80   1.00 |    522 us   10.44   5.80 |    118 us    2.35   1.31 |    150 us    3.00   1.67 |    225 us    4.50   2.50 |    235 us    4.70   2.61
+Wide pipe organ  |   26.1 us    0.52   1.00 |    459 us    9.17  17.60 |   63.2 us    1.26   2.43 |    361 us    7.22  13.84 |   41.5 us    0.83   1.59 |    239 us    4.79   9.18
+Wide jitter      |    141 us    2.82   1.00 |    477 us    9.54   3.38 |    238 us    4.75   1.68 |    817 us   16.34   5.78 |    233 us    4.66   1.65 |    244 us    4.88   1.73
+Wide heavy 4     |   91.4 us    1.83   1.00 |    170 us    3.41   1.87 |    230 us    4.60   2.51 |    315 us    6.30   3.44 |    308 us    6.16   3.37 |    280 us    5.60   3.06
+Wide sparse      |   50.2 us    1.00   1.00 |   91.2 us    1.82   1.82 |    290 us    5.79   5.76 |    257 us    5.13   5.11 |    422 us    8.43   8.39 |    353 us    7.06   7.03
+Plateaus         |   28.4 us    0.57   1.00 |    149 us    2.98   5.25 |   80.1 us    1.60   2.82 |    369 us    7.38  13.01 |   26.6 us    0.53   0.94 |    206 us    4.13   7.27
+geo. mean        |   0.00 ns    0.00    NaN |    182 us    3.63    inf |    118 us    2.37    inf |    287 us    5.74    inf |   0.00 ns    0.00    NaN |    222 us    4.43    inf
+median           |   28.4 us    0.57   1.00 |    173 us    3.47   5.30 |    213 us    4.27   2.82 |    311 us    6.22   8.07 |    189 us    3.78   1.99 |    221 us    4.42   7.55
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   28 / 32 |                   32 / 32
+
+char, arrays of 80 000 keys: each sort timed on 150 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    215 us    2.69   1.00 |    843 us   10.54   3.92 |    336 us    4.20   1.56 |   1.37 ms   17.17   6.39 |    335 us    4.19   1.56 |    308 us    3.85   1.43
+Equal            |   0.00 ns    0.00    NaN |   10.7 us    0.13    inf |   8.08 us    0.10    inf |   15.0 us    0.19    inf |   0.00 ns    0.00    NaN |    130 us    1.62    inf
+Charset          |   33.6 us    0.42   1.00 |    274 us    3.42   8.13 |   62.5 us    0.78   1.86 |    491 us    6.14  14.60 |   36.5 us    0.46   1.08 |    291 us    3.64   8.64
+Charset Den      |   49.2 us    0.61   1.00 |    264 us    3.30   5.37 |    279 us    3.49   5.67 |    503 us    6.29  10.24 |    374 us    4.67   7.61 |    420 us    5.25   8.55
+Charset VDe      |   58.5 us    0.73   1.00 |    288 us    3.60   4.92 |    433 us    5.41   7.40 |    486 us    6.07   8.31 |    599 us    7.48  10.23 |    549 us    6.87   9.39
+Sorted desc      |   9.40 us    0.12   1.00 |    248 us    3.09  26.33 |   40.4 us    0.51   4.30 |    300 us    3.74  31.85 |   10.2 us    0.13   1.08 |    345 us    4.32  36.71
+Near sorted      |   61.3 us    0.77   1.00 |    255 us    3.19   4.16 |    152 us    1.90   2.48 |    954 us   11.93  15.56 |    288 us    3.60   4.69 |    376 us    4.70   6.13
+Runs 8           |   42.5 us    0.53   1.00 |    245 us    3.06   5.76 |    249 us    3.11   5.86 |    235 us    2.94   5.54 |   44.1 us    0.55   1.04 |    333 us    4.16   7.85
+Padded 90%       |   39.4 us    0.49   1.00 |   97.5 us    1.22   2.48 |    140 us    1.75   3.55 |    362 us    4.53   9.20 |    155 us    1.93   3.93 |    306 us    3.82   7.76
+All planes       |    226 us    2.83   1.00 |    880 us   11.00   3.89 |    394 us    4.93   1.74 |   1.56 ms   19.46   6.88 |    391 us    4.89   1.73 |    385 us    4.81   1.70
+ASCII text       |   35.3 us    0.44   1.00 |    240 us    3.00   6.79 |   68.7 us    0.86   1.95 |    410 us    5.13  11.64 |   35.8 us    0.45   1.01 |    270 us    3.38   7.66
+Latin text       |   33.5 us    0.42   1.00 |    246 us    3.08   7.36 |   72.8 us    0.91   2.17 |    425 us    5.31  12.69 |   41.6 us    0.52   1.24 |    270 us    3.37   8.06
+Cyrillic         |   38.7 us    0.48   1.00 |    272 us    3.40   7.03 |    262 us    3.28   6.77 |    461 us    5.77  11.91 |    406 us    5.07  10.47 |    401 us    5.02  10.36
+CJK text         |    138 us    1.72   1.00 |    525 us    6.56   3.80 |    326 us    4.07   2.36 |    860 us   10.75   6.23 |    352 us    4.40   2.55 |    389 us    4.87   2.82
+Emoji            |   49.3 us    0.62   1.00 |    616 us    7.70  12.51 |    427 us    5.34   8.67 |   1.30 ms   16.25  26.40 |    323 us    4.04   6.55 |    343 us    4.28   6.96
+Mixed web        |    160 us    2.00   1.00 |    344 us    4.30   2.15 |    450 us    5.62   2.81 |    607 us    7.59   3.79 |    599 us    7.49   3.74 |    567 us    7.09   3.54
+Digits CSV       |   31.0 us    0.39   1.00 |    180 us    2.25   5.80 |   60.3 us    0.75   1.95 |    350 us    4.38  11.30 |   37.6 us    0.47   1.21 |    275 us    3.44   8.89
+Sorted text      |   5.59 us    0.07   1.00 |   18.0 us    0.23   3.22 |   21.5 us    0.27   3.84 |   22.1 us    0.28   3.95 |   9.21 us    0.12   1.65 |    322 us    4.02  57.53
+Late emoji       |   37.6 us    0.47   1.00 |    281 us    3.52   7.49 |    445 us    5.56  11.85 |    446 us    5.57  11.87 |    665 us    8.31  17.70 |    575 us    7.19  15.30
+BMP              |    207 us    2.58   1.00 |    977 us   12.21   4.73 |    672 us    8.39   3.25 |   1.57 ms   19.61   7.59 |    293 us    3.66   1.42 |    340 us    4.25   1.65
+DNA ACGT         |   54.6 us    0.68   1.00 |    144 us    1.80   2.64 |   85.2 us    1.07   1.56 |    318 us    3.98   5.82 |   73.2 us    0.92   1.34 |    337 us    4.21   6.17
+Yes / No         |   8.39 us    0.10   1.00 |   71.2 us    0.89   8.48 |    124 us    1.56  14.84 |    274 us    3.42  32.60 |   50.5 us    0.63   6.02 |    368 us    4.60  43.82
+Hex digest       |   46.0 us    0.58   1.00 |    240 us    3.00   5.21 |   81.9 us    1.02   1.78 |    490 us    6.13  10.65 |   61.8 us    0.77   1.34 |    340 us    4.25   7.39
+Wide runs 8      |    181 us    2.26   1.00 |    859 us   10.74   4.74 |    972 us   12.15   5.37 |    220 us    2.75   1.22 |    355 us    4.44   1.96 |    390 us    4.88   2.15
+Wide rnd runs    |    217 us    2.71   1.00 |    841 us   10.51   3.88 |    338 us    4.23   1.56 |   1.41 ms   17.64   6.51 |    338 us    4.22   1.56 |    319 us    3.99   1.47
+Wide near sorted |    189 us    2.37   1.00 |    866 us   10.83   4.57 |    399 us    4.99   2.11 |   1.52 ms   19.02   8.03 |    595 us    7.44   3.14 |    401 us    5.01   2.11
+Wide sorted tail |    146 us    1.82   1.00 |    922 us   11.53   6.34 |    205 us    2.56   1.41 |    262 us    3.27   1.80 |    375 us    4.69   2.58 |    410 us    5.12   2.82
+Wide pipe organ  |   46.7 us    0.58   1.00 |    815 us   10.19  17.46 |    164 us    2.06   3.52 |    699 us    8.73  14.96 |   60.3 us    0.75   1.29 |    435 us    5.43   9.31
+Wide jitter      |    245 us    3.06   1.00 |    793 us    9.91   3.24 |    388 us    4.84   1.58 |   1.35 ms   16.93   5.53 |    368 us    4.60   1.50 |    402 us    5.03   1.64
+Wide heavy 4     |    154 us    1.93   1.00 |    291 us    3.63   1.88 |    366 us    4.57   2.37 |    510 us    6.38   3.30 |    524 us    6.55   3.39 |    466 us    5.83   3.02
+Wide sparse      |   73.5 us    0.92   1.00 |    161 us    2.01   2.19 |    454 us    5.67   6.17 |    429 us    5.37   5.84 |    720 us    9.01   9.80 |    553 us    6.91   7.52
+Plateaus         |   43.2 us    0.54   1.00 |    268 us    3.35   6.21 |    139 us    1.74   3.23 |    857 us   10.71  19.83 |   41.3 us    0.52   0.96 |    373 us    4.66   8.63
+geo. mean        |   0.00 ns    0.00    NaN |    287 us    3.59    inf |    181 us    2.27    inf |    467 us    5.84    inf |   0.00 ns    0.00    NaN |    362 us    4.53    inf
+median           |   49.3 us    0.62   1.00 |    274 us    3.42   5.21 |    262 us    3.28   3.23 |    490 us    6.13   9.20 |    323 us    4.04   1.73 |    373 us    4.66   7.66
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   30 / 32 |                   32 / 32
+
+char, arrays of 100 000 keys: each sort timed on 120 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    273 us    2.73   1.00 |   1.11 ms   11.06   4.05 |    416 us    4.16   1.52 |   1.84 ms   18.35   6.72 |    444 us    4.44   1.62 |    407 us    4.07   1.49
+Equal            |   8.50 us    0.08   1.00 |   27.4 us    0.27   3.22 |   25.2 us    0.25   2.96 |   42.8 us    0.43   5.04 |   14.3 us    0.14   1.68 |    177 us    1.77  20.82
+Charset          |   39.4 us    0.39   1.00 |    371 us    3.71   9.40 |   98.8 us    0.99   2.51 |    622 us    6.22  15.80 |   47.9 us    0.48   1.22 |    343 us    3.43   8.71
+Charset Den      |   64.8 us    0.65   1.00 |    357 us    3.57   5.51 |    299 us    2.99   4.62 |    671 us    6.71  10.35 |    475 us    4.75   7.33 |    519 us    5.19   8.01
+Charset VDe      |   72.4 us    0.72   1.00 |    383 us    3.83   5.29 |    508 us    5.08   7.02 |    651 us    6.51   8.99 |    743 us    7.43  10.26 |    731 us    7.31  10.10
+Sorted desc      |   38.4 us    0.38   1.00 |    320 us    3.20   8.33 |   62.3 us    0.62   1.62 |    404 us    4.04  10.52 |   22.0 us    0.22   0.57 |    470 us    4.70  12.25
+Near sorted      |   56.0 us    0.56   1.00 |    307 us    3.07   5.48 |    212 us    2.12   3.78 |   1.24 ms   12.38  22.11 |    308 us    3.08   5.50 |    476 us    4.76   8.50
+Runs 8           |   78.5 us    0.79   1.00 |    341 us    3.41   4.35 |    314 us    3.14   4.00 |    324 us    3.24   4.12 |   53.1 us    0.53   0.68 |    456 us    4.56   5.81
+Padded 90%       |   57.8 us    0.58   1.00 |    120 us    1.20   2.08 |    212 us    2.12   3.67 |    462 us    4.62   7.99 |    203 us    2.03   3.52 |    402 us    4.02   6.96
+All planes       |    275 us    2.75   1.00 |   1.09 ms   10.90   3.97 |    413 us    4.13   1.50 |   1.78 ms   17.81   6.49 |    430 us    4.30   1.57 |    402 us    4.02   1.46
+ASCII text       |   39.0 us    0.39   1.00 |    301 us    3.01   7.74 |   85.7 us    0.86   2.20 |    572 us    5.72  14.67 |   54.2 us    0.54   1.39 |    362 us    3.62   9.29
+Latin text       |   41.4 us    0.41   1.00 |    294 us    2.94   7.10 |   95.0 us    0.95   2.29 |    529 us    5.29  12.76 |   49.6 us    0.50   1.20 |    386 us    3.86   9.32
+Cyrillic         |   47.8 us    0.48   1.00 |    364 us    3.64   7.63 |    292 us    2.92   6.12 |    615 us    6.15  12.87 |    509 us    5.09  10.67 |    562 us    5.62  11.78
+CJK text         |    214 us    2.14   1.00 |    675 us    6.75   3.15 |    395 us    3.95   1.84 |   1.42 ms   14.22   6.64 |    490 us    4.90   2.29 |    562 us    5.62   2.62
+Emoji            |   63.8 us    0.64   1.00 |    711 us    7.11  11.14 |    576 us    5.76   9.03 |   1.35 ms   13.52  21.17 |    373 us    3.73   5.85 |    481 us    4.81   7.54
+Mixed web        |    272 us    2.72   1.00 |    440 us    4.40   1.62 |    590 us    5.90   2.17 |    740 us    7.40   2.72 |    766 us    7.66   2.82 |    756 us    7.56   2.78
+Digits CSV       |   48.9 us    0.49   1.00 |    255 us    2.55   5.22 |   80.3 us    0.80   1.64 |    555 us    5.55  11.34 |   50.2 us    0.50   1.03 |    460 us    4.60   9.41
+Sorted text      |   20.6 us    0.21   1.00 |   57.1 us    0.57   2.77 |   41.6 us    0.42   2.02 |   51.3 us    0.51   2.50 |   17.3 us    0.17   0.84 |    521 us    5.21  25.30
+Late emoji       |   38.9 us    0.39   1.00 |    301 us    3.01   7.72 |    566 us    5.66  14.55 |    609 us    6.09  15.65 |    838 us    8.38  21.53 |    754 us    7.54  19.38
+BMP              |    261 us    2.61   1.00 |   1.17 ms   11.71   4.49 |    689 us    6.89   2.64 |   1.97 ms   19.69   7.55 |    376 us    3.76   1.44 |    438 us    4.38   1.68
+DNA ACGT         |   42.9 us    0.43   1.00 |    154 us    1.54   3.59 |   89.0 us    0.89   2.07 |    334 us    3.34   7.78 |   85.0 us    0.85   1.98 |    337 us    3.37   7.86
+Yes / No         |   21.6 us    0.22   1.00 |   96.6 us    0.97   4.47 |    144 us    1.44   6.66 |    260 us    2.60  12.05 |   52.8 us    0.53   2.45 |    362 us    3.62  16.77
+Hex digest       |   42.1 us    0.42   1.00 |    240 us    2.40   5.72 |   79.4 us    0.79   1.89 |    456 us    4.56  10.85 |   46.8 us    0.47   1.11 |    342 us    3.42   8.13
+Wide runs 8      |    241 us    2.41   1.00 |   1.22 ms   12.16   5.04 |   1.41 ms   14.06   5.82 |    325 us    3.25   1.35 |    433 us    4.33   1.80 |    537 us    5.37   2.22
+Wide rnd runs    |    277 us    2.77   1.00 |   1.18 ms   11.78   4.26 |    448 us    4.48   1.62 |   1.98 ms   19.82   7.17 |    495 us    4.95   1.79 |    444 us    4.44   1.61
+Wide near sorted |    247 us    2.47   1.00 |   1.14 ms   11.41   4.62 |    505 us    5.05   2.05 |   1.96 ms   19.60   7.94 |    734 us    7.34   2.97 |    550 us    5.50   2.23
+Wide sorted tail |    195 us    1.95   1.00 |   1.14 ms   11.38   5.83 |    248 us    2.48   1.27 |    315 us    3.15   1.61 |    457 us    4.57   2.34 |    489 us    4.89   2.51
+Wide pipe organ  |   57.6 us    0.58   1.00 |   1.03 ms   10.28  17.86 |    187 us    1.87   3.25 |    914 us    9.14  15.87 |   71.4 us    0.71   1.24 |    532 us    5.32   9.25
+Wide jitter      |    332 us    3.32   1.00 |   1.14 ms   11.41   3.44 |    504 us    5.04   1.52 |   1.84 ms   18.35   5.53 |    476 us    4.76   1.43 |    553 us    5.53   1.67
+Wide heavy 4     |    199 us    1.99   1.00 |    402 us    4.02   2.02 |    494 us    4.94   2.48 |    711 us    7.11   3.57 |    698 us    6.98   3.51 |    606 us    6.06   3.04
+Wide sparse      |    106 us    1.06   1.00 |    196 us    1.96   1.85 |    570 us    5.70   5.36 |    535 us    5.35   5.03 |    924 us    9.24   8.70 |    733 us    7.33   6.89
+Plateaus         |   60.3 us    0.60   1.00 |    300 us    3.00   4.97 |    180 us    1.80   2.98 |   1.00 ms   10.01  16.61 |   47.4 us    0.47   0.79 |    408 us    4.08   6.77
+geo. mean        |   80.7 us    0.81   1.00 |    382 us    3.82   4.74 |    236 us    2.36   2.93 |    622 us    6.22   7.72 |    184 us    1.84   2.28 |    468 us    4.68   5.80
+median           |   63.8 us    0.64   1.00 |    364 us    3.64   4.97 |    299 us    2.99   2.51 |    622 us    6.22   7.99 |    376 us    3.76   1.80 |    476 us    4.76   7.86
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   28 / 32 |                   32 / 32
+
+char, arrays of 200 000 keys: each sort timed on 60 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    512 us    2.56   1.00 |   2.29 ms   11.46   4.48 |    799 us    4.00   1.56 |   3.59 ms   17.95   7.01 |    827 us    4.14   1.62 |    793 us    3.96   1.55
+Equal            |   14.6 us    0.07   1.00 |   33.6 us    0.17   2.29 |   5.68 us    0.03   0.39 |   26.3 us    0.13   1.79 |   0.00 ns    0.00   0.00 |    360 us    1.80  24.60
+Charset          |    138 us    0.69   1.00 |    723 us    3.62   5.25 |    219 us    1.10   1.59 |   1.30 ms    6.52   9.47 |    104 us    0.52   0.76 |    804 us    4.02   5.83
+Charset Den      |    112 us    0.56   1.00 |    706 us    3.53   6.30 |    414 us    2.07   3.69 |   1.24 ms    6.22  11.09 |    952 us    4.76   8.49 |   1.11 ms    5.53   9.86
+Charset VDe      |    138 us    0.69   1.00 |    735 us    3.68   5.32 |    985 us    4.93   7.14 |   1.18 ms    5.91   8.56 |   1.48 ms    7.40  10.73 |   1.38 ms    6.88   9.96
+Sorted desc      |   43.8 us    0.22   1.00 |    700 us    3.50  15.98 |    143 us    0.71   3.25 |    877 us    4.39  20.02 |   42.3 us    0.21   0.96 |   1.01 ms    5.03  22.96
+Near sorted      |    141 us    0.70   1.00 |    710 us    3.55   5.04 |    451 us    2.25   3.20 |   2.26 ms   11.28  16.02 |    736 us    3.68   5.23 |   1.03 ms    5.16   7.32
+Runs 8           |    163 us    0.81   1.00 |    736 us    3.68   4.52 |    710 us    3.55   4.36 |    624 us    3.12   3.84 |    133 us    0.66   0.82 |    916 us    4.58   5.63
+Padded 90%       |    117 us    0.59   1.00 |    274 us    1.37   2.34 |    419 us    2.09   3.57 |   1.03 ms    5.17   8.83 |    442 us    2.21   3.77 |    788 us    3.94   6.73
+All planes       |    579 us    2.90   1.00 |   2.71 ms   13.55   4.68 |    912 us    4.56   1.57 |   4.32 ms   21.58   7.45 |    967 us    4.84   1.67 |    942 us    4.71   1.63
+ASCII text       |   87.1 us    0.44   1.00 |    588 us    2.94   6.75 |    174 us    0.87   2.00 |   1.05 ms    5.27  12.10 |    101 us    0.50   1.16 |    784 us    3.92   9.00
+Latin text       |   86.5 us    0.43   1.00 |    651 us    3.26   7.53 |    186 us    0.93   2.15 |   1.08 ms    5.40  12.49 |  100.0 us    0.50   1.16 |    687 us    3.44   7.95
+Cyrillic         |    102 us    0.51   1.00 |    685 us    3.43   6.74 |    378 us    1.89   3.71 |   1.16 ms    5.80  11.41 |    999 us    4.99   9.82 |    998 us    4.99   9.81
+CJK text         |    219 us    1.09   1.00 |   1.10 ms    5.48   5.01 |    438 us    2.19   2.00 |   1.84 ms    9.21   8.42 |    797 us    3.98   3.64 |    900 us    4.50   4.12
+Emoji            |    122 us    0.61   1.00 |   1.33 ms    6.63  10.85 |    986 us    4.93   8.07 |   2.12 ms   10.59  17.34 |    762 us    3.81   6.24 |    842 us    4.21   6.89
+Mixed web        |    420 us    2.10   1.00 |    762 us    3.81   1.81 |   1.01 ms    5.03   2.39 |   1.29 ms    6.46   3.07 |   1.35 ms    6.77   3.22 |   1.35 ms    6.75   3.21
+Digits CSV       |   83.6 us    0.42   1.00 |    507 us    2.53   6.06 |    158 us    0.79   1.89 |    998 us    4.99  11.93 |    107 us    0.54   1.28 |    746 us    3.73   8.92
+Sorted text      |   19.0 us    0.09   1.00 |   57.6 us    0.29   3.03 |   60.8 us    0.30   3.20 |   43.6 us    0.22   2.29 |   30.7 us    0.15   1.62 |    816 us    4.08  42.95
+Late emoji       |   92.2 us    0.46   1.00 |    674 us    3.37   7.31 |   1.12 ms    5.61  12.16 |   1.23 ms    6.14  13.32 |   1.65 ms    8.25  17.90 |   1.52 ms    7.59  16.47
+BMP              |    400 us    2.00   1.00 |   2.24 ms   11.18   5.59 |    887 us    4.43   2.21 |   3.68 ms   18.39   9.18 |    671 us    3.35   1.68 |    802 us    4.01   2.00
+DNA ACGT         |   85.3 us    0.43   1.00 |    348 us    1.74   4.08 |    186 us    0.93   2.18 |    718 us    3.59   8.42 |    191 us    0.96   2.24 |    694 us    3.47   8.14
+Yes / No         |   41.7 us    0.21   1.00 |    187 us    0.94   4.50 |    323 us    1.62   7.75 |    562 us    2.81  13.49 |    114 us    0.57   2.74 |    729 us    3.64  17.49
+Hex digest       |    135 us    0.68   1.00 |    520 us    2.60   3.84 |    200 us    1.00   1.48 |    970 us    4.85   7.16 |    110 us    0.55   0.82 |    711 us    3.55   5.25
+Wide runs 8      |    422 us    2.11   1.00 |   2.27 ms   11.35   5.38 |   2.42 ms   12.10   5.74 |    555 us    2.77   1.32 |    883 us    4.41   2.09 |    957 us    4.79   2.27
+Wide rnd runs    |    540 us    2.70   1.00 |   2.30 ms   11.49   4.26 |    840 us    4.20   1.56 |   3.71 ms   18.54   6.87 |    840 us    4.20   1.56 |    811 us    4.05   1.50
+Wide near sorted |    587 us    2.94   1.00 |   2.24 ms   11.21   3.82 |    958 us    4.79   1.63 |   3.60 ms   18.01   6.13 |   1.46 ms    7.30   2.48 |   1.02 ms    5.10   1.74
+Wide sorted tail |    345 us    1.73   1.00 |   2.35 ms   11.73   6.79 |    435 us    2.17   1.26 |    600 us    3.00   1.74 |    891 us    4.46   2.58 |   1.01 ms    5.03   2.91
+Wide pipe organ  |    107 us    0.54   1.00 |   2.16 ms   10.79  20.12 |    398 us    1.99   3.71 |   1.90 ms    9.51  17.73 |    131 us    0.66   1.22 |   1.07 ms    5.33   9.94
+Wide jitter      |    670 us    3.35   1.00 |   2.31 ms   11.57   3.45 |    979 us    4.90   1.46 |   3.74 ms   18.68   5.58 |    982 us    4.91   1.47 |   1.09 ms    5.44   1.62
+Wide heavy 4     |    347 us    1.73   1.00 |    794 us    3.97   2.29 |    913 us    4.56   2.63 |   1.40 ms    7.01   4.05 |   1.31 ms    6.57   3.79 |   1.13 ms    5.67   3.27
+Wide sparse      |    188 us    0.94   1.00 |    443 us    2.22   2.36 |   1.19 ms    5.96   6.35 |   1.24 ms    6.19   6.60 |   1.86 ms    9.32   9.94 |   1.43 ms    7.15   7.62
+Plateaus         |    134 us    0.67   1.00 |    719 us    3.60   5.37 |    360 us    1.80   2.69 |   2.20 ms   10.98  16.40 |    160 us    0.80   1.19 |    946 us    4.73   7.06
+geo. mean        |    153 us    0.76   1.00 |    754 us    3.77   4.94 |    414 us    2.07   2.71 |   1.14 ms    5.69   7.45 |   0.00 ns    0.00   0.00 |    911 us    4.56   5.97
+median           |    138 us    0.69   1.00 |    723 us    3.62   5.04 |    438 us    2.19   2.63 |   1.24 ms    6.19   8.56 |    762 us    3.81   2.09 |    942 us    4.71   7.06
+v2 faster        |                           |                   32 / 32 |                   31 / 32 |                   32 / 32 |                   27 / 32 |                   32 / 32
+
+char, arrays of 500 000 keys: each sort timed on 24 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   1.58 ms    3.15   1.00 |   6.67 ms   13.34   4.24 |   2.32 ms    4.65   1.48 |   10.2 ms   20.41   6.48 |   2.74 ms    5.49   1.74 |   2.49 ms    4.98   1.58
+Equal            |   72.0 us    0.14   1.00 |    123 us    0.25   1.71 |    137 us    0.27   1.91 |    160 us    0.32   2.22 |   97.9 us    0.20   1.36 |    876 us    1.75  12.16
+Charset          |    237 us    0.47   1.00 |   2.11 ms    4.22   8.91 |    556 us    1.11   2.35 |   3.64 ms    7.28  15.37 |    442 us    0.88   1.87 |   2.18 ms    4.36   9.21
+Charset Den      |    368 us    0.74   1.00 |   1.89 ms    3.78   5.14 |    826 us    1.65   2.25 |   3.15 ms    6.30   8.57 |   2.46 ms    4.92   6.68 |   2.79 ms    5.59   7.59
+Charset VDe      |    398 us    0.80   1.00 |   1.84 ms    3.68   4.62 |   2.50 ms    4.99   6.27 |   3.33 ms    6.67   8.37 |   3.70 ms    7.40   9.29 |   3.93 ms    7.86   9.87
+Sorted desc      |    133 us    0.27   1.00 |   1.62 ms    3.24  12.13 |    350 us    0.70   2.62 |   1.96 ms    3.93  14.72 |    160 us    0.32   1.20 |   2.26 ms    4.52  16.94
+Near sorted      |    324 us    0.65   1.00 |   1.62 ms    3.24   5.00 |   1.04 ms    2.07   3.20 |   3.53 ms    7.05  10.87 |   1.54 ms    3.08   4.74 |   2.18 ms    4.37   6.73
+Runs 8           |    350 us    0.70   1.00 |   1.65 ms    3.29   4.71 |   1.61 ms    3.22   4.60 |   1.46 ms    2.92   4.17 |    397 us    0.79   1.14 |   2.20 ms    4.40   6.28
+Padded 90%       |    350 us    0.70   1.00 |    700 us    1.40   2.00 |   1.03 ms    2.05   2.93 |   2.01 ms    4.03   5.74 |    654 us    1.31   1.87 |   1.96 ms    3.93   5.61
+All planes       |   1.43 ms    2.87   1.00 |   6.62 ms   13.25   4.62 |   2.18 ms    4.36   1.52 |   10.5 ms   20.93   7.30 |   2.33 ms    4.66   1.63 |   2.24 ms    4.48   1.56
+ASCII text       |    260 us    0.52   1.00 |   1.76 ms    3.52   6.78 |    535 us    1.07   2.06 |   3.08 ms    6.15  11.85 |    401 us    0.80   1.55 |   2.00 ms    4.00   7.69
+Latin text       |    307 us    0.61   1.00 |   1.81 ms    3.62   5.90 |    617 us    1.23   2.01 |   3.24 ms    6.48  10.57 |    421 us    0.84   1.37 |   2.00 ms    3.99   6.51
+Cyrillic         |    305 us    0.61   1.00 |   1.89 ms    3.78   6.20 |    725 us    1.45   2.38 |   3.65 ms    7.30  11.99 |   2.84 ms    5.69   9.33 |   3.01 ms    6.02   9.87
+CJK text         |    427 us    0.85   1.00 |   2.93 ms    5.85   6.86 |    834 us    1.67   1.95 |   5.08 ms   10.16  11.90 |   2.12 ms    4.24   4.97 |   2.56 ms    5.12   6.00
+Emoji            |    384 us    0.77   1.00 |   3.14 ms    6.27   8.17 |   2.59 ms    5.18   6.76 |   5.11 ms   10.23  13.33 |   1.98 ms    3.96   5.16 |   2.20 ms    4.40   5.73
+Mixed web        |   1.13 ms    2.27   1.00 |   2.00 ms    3.99   1.76 |   2.61 ms    5.22   2.31 |   3.42 ms    6.85   3.02 |   3.46 ms    6.92   3.06 |   3.43 ms    6.85   3.02
+Digits CSV       |    280 us    0.56   1.00 |   1.27 ms    2.54   4.54 |    472 us    0.94   1.68 |   2.58 ms    5.16   9.21 |    422 us    0.84   1.51 |   1.87 ms    3.74   6.69
+Sorted text      |    128 us    0.26   1.00 |    155 us    0.31   1.21 |    205 us    0.41   1.60 |    141 us    0.28   1.10 |    107 us    0.21   0.84 |   2.12 ms    4.25  16.59
+Late emoji       |    300 us    0.60   1.00 |   1.59 ms    3.17   5.30 |   2.71 ms    5.41   9.03 |   2.83 ms    5.66   9.45 |   4.03 ms    8.06  13.46 |   3.55 ms    7.10  11.85
+BMP              |    689 us    1.38   1.00 |   5.91 ms   11.82   8.58 |   1.36 ms    2.73   1.98 |   9.34 ms   18.68  13.55 |   1.75 ms    3.50   2.54 |   2.09 ms    4.18   3.03
+DNA ACGT         |    289 us    0.58   1.00 |    840 us    1.68   2.91 |    491 us    0.98   1.70 |   1.92 ms    3.84   6.65 |    528 us    1.06   1.83 |   1.64 ms    3.29   5.69
+Yes / No         |    159 us    0.32   1.00 |    564 us    1.13   3.56 |    807 us    1.61   5.09 |   1.50 ms    3.01   9.49 |    457 us    0.91   2.88 |   1.83 ms    3.66  11.53
+Hex digest       |    294 us    0.59   1.00 |   1.37 ms    2.74   4.65 |    533 us    1.07   1.81 |   2.69 ms    5.39   9.15 |    473 us    0.95   1.61 |   2.14 ms    4.28   7.27
+Wide runs 8      |   1.21 ms    2.41   1.00 |   6.50 ms   13.00   5.39 |   6.62 ms   13.24   5.49 |   1.49 ms    2.99   1.24 |   2.42 ms    4.83   2.00 |   2.78 ms    5.57   2.31
+Wide rnd runs    |   1.54 ms    3.08   1.00 |   6.27 ms   12.54   4.07 |   2.13 ms    4.25   1.38 |   9.79 ms   19.58   6.35 |   2.36 ms    4.72   1.53 |   2.23 ms    4.46   1.45
+Wide near sorted |   1.88 ms    3.76   1.00 |   6.39 ms   12.78   3.40 |   2.69 ms    5.37   1.43 |   9.53 ms   19.07   5.07 |   3.71 ms    7.42   1.97 |   3.12 ms    6.24   1.66
+Wide sorted tail |   1.07 ms    2.15   1.00 |   6.43 ms   12.86   5.99 |   1.31 ms    2.63   1.22 |   1.68 ms    3.37   1.57 |   2.64 ms    5.27   2.46 |   3.03 ms    6.05   2.82
+Wide pipe organ  |    365 us    0.73   1.00 |   5.86 ms   11.72  16.04 |   1.25 ms    2.50   3.42 |   4.71 ms    9.41  12.88 |    402 us    0.80   1.10 |   3.07 ms    6.14   8.41
+Wide jitter      |   1.78 ms    3.56   1.00 |   6.14 ms   12.28   3.45 |   2.66 ms    5.31   1.49 |   9.09 ms   18.18   5.10 |   2.55 ms    5.09   1.43 |   2.94 ms    5.88   1.65
+Wide heavy 4     |    942 us    1.88   1.00 |   2.09 ms    4.18   2.22 |   2.37 ms    4.74   2.52 |   3.71 ms    7.42   3.94 |   3.04 ms    6.09   3.23 |   2.91 ms    5.82   3.09
+Wide sparse      |    521 us    1.04   1.00 |   1.15 ms    2.31   2.21 |   3.12 ms    6.23   5.98 |   2.89 ms    5.78   5.55 |   4.02 ms    8.05   7.73 |   4.04 ms    8.09   7.76
+Plateaus         |    347 us    0.69   1.00 |   1.68 ms    3.36   4.84 |    916 us    1.83   2.64 |   5.80 ms   11.60  16.71 |    445 us    0.89   1.28 |   2.17 ms    4.34   6.25
+geo. mean        |    445 us    0.89   1.00 |   1.99 ms    3.99   4.48 |   1.13 ms    2.27   2.55 |   3.01 ms    6.01   6.76 |   1.08 ms    2.17   2.43 |   2.40 ms    4.80   5.39
+median           |    365 us    0.73   1.00 |   1.89 ms    3.78   4.71 |   1.25 ms    2.50   2.31 |   3.33 ms    6.67   8.57 |   1.98 ms    3.96   1.87 |   2.24 ms    4.48   6.51
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   31 / 32 |                   32 / 32
+
+char, arrays of 1 000 000 keys: each sort timed on 12 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   3.28 ms    3.28   1.00 |   13.0 ms   12.99   3.96 |   4.55 ms    4.55   1.39 |   19.9 ms   19.89   6.07 |   4.84 ms    4.84   1.48 |   4.47 ms    4.47   1.36
+Equal            |    199 us    0.20   1.00 |    243 us    0.24   1.22 |    265 us    0.26   1.33 |    300 us    0.30   1.51 |    232 us    0.23   1.17 |   1.75 ms    1.75   8.77
+Charset          |    835 us    0.84   1.00 |   3.76 ms    3.76   4.50 |   1.33 ms    1.33   1.59 |   6.91 ms    6.91   8.27 |   1.02 ms    1.02   1.22 |   3.82 ms    3.82   4.58
+Charset Den      |    892 us    0.89   1.00 |   3.90 ms    3.90   4.37 |   1.42 ms    1.42   1.59 |   6.73 ms    6.73   7.54 |   4.84 ms    4.84   5.42 |   5.40 ms    5.40   6.06
+Charset VDe      |   1.05 ms    1.05   1.00 |   3.91 ms    3.91   3.74 |   5.17 ms    5.17   4.95 |   6.89 ms    6.89   6.59 |   7.63 ms    7.63   7.30 |   6.92 ms    6.92   6.62
+Sorted desc      |    288 us    0.29   1.00 |   3.39 ms    3.39  11.78 |    742 us    0.74   2.58 |   4.10 ms    4.10  14.23 |    352 us    0.35   1.22 |   4.61 ms    4.61  16.00
+Near sorted      |    863 us    0.86   1.00 |   3.47 ms    3.47   4.03 |   2.20 ms    2.20   2.55 |   6.53 ms    6.53   7.58 |   2.13 ms    2.13   2.47 |   4.40 ms    4.40   5.10
+Runs 8           |    913 us    0.91   1.00 |   3.43 ms    3.43   3.76 |   3.38 ms    3.38   3.70 |   3.01 ms    3.01   3.30 |    958 us    0.96   1.05 |   4.56 ms    4.56   4.99
+Padded 90%       |    934 us    0.93   1.00 |   1.45 ms    1.45   1.56 |   2.15 ms    2.15   2.30 |   5.27 ms    5.27   5.64 |   1.41 ms    1.41   1.51 |   4.07 ms    4.07   4.36
+All planes       |   3.34 ms    3.34   1.00 |   13.0 ms   12.99   3.88 |   4.63 ms    4.63   1.38 |   20.1 ms   20.08   6.01 |   4.96 ms    4.96   1.48 |   4.46 ms    4.46   1.33
+ASCII text       |    838 us    0.84   1.00 |   3.39 ms    3.39   4.05 |   1.17 ms    1.17   1.40 |   6.27 ms    6.27   7.49 |    954 us    0.95   1.14 |   3.75 ms    3.75   4.48
+Latin text       |    830 us    0.83   1.00 |   3.45 ms    3.45   4.16 |   1.25 ms    1.25   1.50 |   6.47 ms    6.47   7.80 |    975 us    0.97   1.18 |   3.68 ms    3.68   4.43
+Cyrillic         |    911 us    0.91   1.00 |   3.71 ms    3.71   4.07 |   1.48 ms    1.48   1.62 |   6.48 ms    6.48   7.11 |   5.25 ms    5.25   5.76 |   5.31 ms    5.31   5.83
+CJK text         |    785 us    0.78   1.00 |   5.18 ms    5.18   6.60 |   1.40 ms    1.40   1.79 |   9.49 ms    9.49  12.10 |   4.17 ms    4.17   5.31 |   4.80 ms    4.80   6.11
+Emoji            |    918 us    0.92   1.00 |   6.36 ms    6.36   6.92 |   5.39 ms    5.39   5.87 |   10.6 ms   10.55  11.49 |   3.98 ms    3.98   4.33 |   4.42 ms    4.42   4.81
+Mixed web        |   1.65 ms    1.65   1.00 |   4.20 ms    4.20   2.54 |   5.33 ms    5.33   3.23 |   7.34 ms    7.34   4.45 |   7.06 ms    7.06   4.28 |   6.95 ms    6.95   4.21
+Digits CSV       |    790 us    0.79   1.00 |   2.69 ms    2.69   3.40 |   1.05 ms    1.05   1.33 |   5.63 ms    5.63   7.13 |    951 us    0.95   1.20 |   3.50 ms    3.50   4.42
+Sorted text      |    208 us    0.21   1.00 |    246 us    0.25   1.19 |    382 us    0.38   1.84 |    298 us    0.30   1.43 |    236 us    0.24   1.14 |   4.08 ms    4.08  19.63
+Late emoji       |    831 us    0.83   1.00 |   3.38 ms    3.38   4.07 |   5.56 ms    5.56   6.70 |   6.25 ms    6.25   7.53 |   8.35 ms    8.35  10.05 |   7.14 ms    7.14   8.59
+BMP              |   1.44 ms    1.44   1.00 |   11.6 ms   11.63   8.10 |   2.24 ms    2.24   1.56 |   20.0 ms   20.04  13.96 |   3.74 ms    3.74   2.60 |   4.47 ms    4.47   3.12
+DNA ACGT         |    815 us    0.82   1.00 |   1.92 ms    1.92   2.36 |   1.11 ms    1.11   1.36 |   4.17 ms    4.17   5.11 |   1.22 ms    1.22   1.50 |   3.37 ms    3.37   4.14
+Yes / No         |    401 us    0.40   1.00 |   1.29 ms    1.29   3.23 |   1.75 ms    1.75   4.37 |   3.18 ms    3.18   7.92 |   1.08 ms    1.08   2.69 |   3.64 ms    3.64   9.07
+Hex digest       |    805 us    0.81   1.00 |   2.80 ms    2.80   3.48 |   1.11 ms    1.11   1.37 |   5.53 ms    5.53   6.87 |    987 us    0.99   1.23 |   3.56 ms    3.56   4.42
+Wide runs 8      |   2.38 ms    2.38   1.00 |   12.9 ms   12.87   5.40 |   12.6 ms   12.56   5.27 |   2.85 ms    2.85   1.20 |   4.93 ms    4.93   2.07 |   5.31 ms    5.31   2.23
+Wide rnd runs    |   3.27 ms    3.27   1.00 |   12.7 ms   12.71   3.89 |   4.49 ms    4.49   1.37 |   19.7 ms   19.69   6.02 |   4.70 ms    4.70   1.44 |   4.38 ms    4.38   1.34
+Wide near sorted |   3.73 ms    3.73   1.00 |   12.9 ms   12.95   3.47 |   5.36 ms    5.36   1.44 |   18.3 ms   18.33   4.91 |   6.11 ms    6.11   1.64 |   6.23 ms    6.23   1.67
+Wide sorted tail |   2.14 ms    2.14   1.00 |   13.0 ms   13.00   6.08 |   2.55 ms    2.55   1.19 |   3.21 ms    3.21   1.50 |   4.93 ms    4.93   2.30 |   6.07 ms    6.07   2.84
+Wide pipe organ  |    358 us    0.36   1.00 |   12.1 ms   12.12  33.83 |   2.88 ms    2.88   8.03 |   9.81 ms    9.81  27.38 |    795 us    0.79   2.22 |   6.13 ms    6.13  17.11
+Wide jitter      |   3.90 ms    3.90   1.00 |   11.7 ms   11.69   2.99 |   5.12 ms    5.12   1.31 |   17.8 ms   17.84   4.57 |   4.81 ms    4.81   1.23 |   5.93 ms    5.93   1.52
+Wide heavy 4     |   1.83 ms    1.83   1.00 |   4.09 ms    4.09   2.23 |   4.54 ms    4.54   2.48 |   7.27 ms    7.27   3.97 |   5.82 ms    5.82   3.18 |   5.61 ms    5.61   3.07
+Wide sparse      |   1.27 ms    1.27   1.00 |   2.54 ms    2.54   2.00 |   6.32 ms    6.32   4.96 |   9.50 ms    9.50   7.46 |   9.00 ms    9.00   7.06 |   7.30 ms    7.30   5.73
+Plateaus         |    915 us    0.92   1.00 |   3.79 ms    3.79   4.14 |   2.20 ms    2.20   2.40 |   14.1 ms   14.15  15.46 |   1.04 ms    1.04   1.14 |   4.72 ms    4.72   5.16
+geo. mean        |   1.03 ms    1.03   1.00 |   4.03 ms    4.03   3.91 |   2.31 ms    2.31   2.24 |   6.24 ms    6.24   6.05 |   2.24 ms    2.24   2.17 |   4.66 ms    4.66   4.53
+median           |    913 us    0.91   1.00 |   3.79 ms    3.79   3.96 |   2.24 ms    2.24   1.79 |   6.73 ms    6.73   7.11 |   3.98 ms    3.98   1.64 |   4.56 ms    4.56   4.58
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32
+
+char, arrays of 2 000 000 keys: each sort timed on 6 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   7.05 ms    3.52   1.00 |   27.0 ms   13.51   3.83 |   9.62 ms    4.81   1.36 |   41.3 ms   20.63   5.85 |   10.8 ms    5.41   1.53 |   9.70 ms    4.85   1.38
+Equal            |    433 us    0.22   1.00 |    527 us    0.26   1.22 |    590 us    0.29   1.36 |    698 us    0.35   1.61 |    490 us    0.25   1.13 |   3.46 ms    1.73   8.00
+Charset          |   1.81 ms    0.91   1.00 |   7.67 ms    3.84   4.24 |   2.67 ms    1.33   1.47 |   13.7 ms    6.86   7.58 |   2.07 ms    1.04   1.14 |   7.72 ms    3.86   4.26
+Charset Den      |   2.12 ms    1.06   1.00 |   7.68 ms    3.84   3.62 |   2.91 ms    1.45   1.37 |   14.0 ms    7.01   6.60 |   9.91 ms    4.96   4.67 |   11.2 ms    5.58   5.26
+Charset VDe      |   2.27 ms    1.14   1.00 |   8.10 ms    4.05   3.56 |   10.6 ms    5.31   4.67 |   14.3 ms    7.15   6.29 |   15.4 ms    7.68   6.76 |   14.5 ms    7.27   6.40
+Sorted desc      |    669 us    0.33   1.00 |   7.00 ms    3.50  10.45 |   1.72 ms    0.86   2.56 |   8.57 ms    4.29  12.81 |    765 us    0.38   1.14 |   9.04 ms    4.52  13.50
+Near sorted      |   2.01 ms    1.01   1.00 |   6.93 ms    3.46   3.44 |   4.60 ms    2.30   2.29 |   11.3 ms    5.65   5.62 |   3.35 ms    1.67   1.66 |   8.70 ms    4.35   4.33
+Runs 8           |   1.97 ms    0.98   1.00 |   7.11 ms    3.56   3.62 |   6.98 ms    3.49   3.55 |   6.28 ms    3.14   3.19 |   2.06 ms    1.03   1.05 |   8.81 ms    4.41   4.48
+Padded 90%       |   1.98 ms    0.99   1.00 |   2.88 ms    1.44   1.46 |   4.32 ms    2.16   2.18 |   8.53 ms    4.27   4.31 |   2.38 ms    1.19   1.20 |   8.21 ms    4.10   4.15
+All planes       |   6.86 ms    3.43   1.00 |   31.5 ms   15.75   4.59 |   9.67 ms    4.83   1.41 |   41.2 ms   20.61   6.01 |   11.9 ms    5.95   1.73 |   10.1 ms    5.07   1.48
+ASCII text       |   1.86 ms    0.93   1.00 |   7.80 ms    3.90   4.19 |   3.46 ms    1.73   1.86 |   16.1 ms    8.06   8.66 |   2.17 ms    1.08   1.17 |   7.61 ms    3.81   4.09
+Latin text       |   1.77 ms    0.88   1.00 |   7.73 ms    3.86   4.38 |   2.67 ms    1.33   1.51 |   13.7 ms    6.87   7.78 |   2.05 ms    1.02   1.16 |   7.66 ms    3.83   4.34
+Cyrillic         |   1.88 ms    0.94   1.00 |   8.13 ms    4.06   4.32 |   2.96 ms    1.48   1.57 |   14.2 ms    7.12   7.56 |   11.8 ms    5.88   6.24 |   11.3 ms    5.63   5.98
+CJK text         |   1.77 ms    0.89   1.00 |   11.1 ms    5.57   6.29 |   2.93 ms    1.46   1.65 |   18.9 ms    9.45  10.67 |   8.93 ms    4.47   5.04 |   10.5 ms    5.24   5.92
+Emoji            |   1.92 ms    0.96   1.00 |   13.9 ms    6.94   7.24 |   11.4 ms    5.72   5.97 |   20.9 ms   10.44  10.89 |   9.23 ms    4.61   4.81 |   9.42 ms    4.71   4.92
+Mixed web        |   2.55 ms    1.28   1.00 |   9.56 ms    4.78   3.75 |   11.6 ms    5.80   4.54 |   15.7 ms    7.84   6.15 |   15.1 ms    7.55   5.92 |   15.6 ms    7.78   6.10
+Digits CSV       |   1.84 ms    0.92   1.00 |   6.24 ms    3.12   3.39 |   2.25 ms    1.12   1.22 |   13.0 ms    6.52   7.09 |   2.11 ms    1.06   1.15 |   8.14 ms    4.07   4.43
+Sorted text      |    479 us    0.24   1.00 |    633 us    0.32   1.32 |    903 us    0.45   1.89 |    680 us    0.34   1.42 |    542 us    0.27   1.13 |   9.27 ms    4.63  19.35
+Late emoji       |   1.78 ms    0.89   1.00 |   7.31 ms    3.65   4.10 |   12.2 ms    6.10   6.84 |   13.8 ms    6.89   7.72 |   18.4 ms    9.18  10.29 |   15.9 ms    7.94   8.90
+BMP              |   2.87 ms    1.43   1.00 |   23.2 ms   11.61   8.09 |   3.70 ms    1.85   1.29 |   42.8 ms   21.38  14.90 |   9.28 ms    4.64   3.23 |   10.1 ms    5.07   3.53
+DNA ACGT         |   1.67 ms    0.83   1.00 |   3.95 ms    1.97   2.37 |   2.43 ms    1.22   1.46 |   9.56 ms    4.78   5.73 |   2.59 ms    1.29   1.55 |   6.75 ms    3.37   4.05
+Yes / No         |    931 us    0.47   1.00 |   2.54 ms    1.27   2.73 |   3.65 ms    1.83   3.92 |   6.87 ms    3.43   7.38 |   2.27 ms    1.14   2.44 |   7.47 ms    3.74   8.03
+Hex digest       |   1.64 ms    0.82   1.00 |   5.47 ms    2.74   3.35 |   2.41 ms    1.21   1.47 |   11.8 ms    5.91   7.23 |   2.04 ms    1.02   1.25 |   6.78 ms    3.39   4.14
+Wide runs 8      |   4.56 ms    2.28   1.00 |   26.9 ms   13.43   5.89 |   25.2 ms   12.58   5.52 |   5.70 ms    2.85   1.25 |   10.1 ms    5.06   2.22 |   11.6 ms    5.82   2.55
+Wide rnd runs    |   6.98 ms    3.49   1.00 |   26.8 ms   13.39   3.84 |   9.44 ms    4.72   1.35 |   40.9 ms   20.44   5.86 |   10.7 ms    5.36   1.54 |   9.28 ms    4.64   1.33
+Wide near sorted |   8.64 ms    4.32   1.00 |   27.2 ms   13.60   3.15 |   10.8 ms    5.40   1.25 |   38.0 ms   18.98   4.39 |   12.4 ms    6.22   1.44 |   12.8 ms    6.41   1.48
+Wide sorted tail |   4.34 ms    2.17   1.00 |   29.0 ms   14.48   6.68 |   5.07 ms    2.53   1.17 |   6.49 ms    3.25   1.50 |   11.0 ms    5.50   2.54 |   12.5 ms    6.26   2.89
+Wide pipe organ  |    711 us    0.36   1.00 |   29.0 ms   14.48  40.76 |   6.51 ms    3.26   9.16 |   21.6 ms   10.79  30.36 |   1.81 ms    0.91   2.55 |   14.2 ms    7.12  20.04
+Wide jitter      |   8.27 ms    4.13   1.00 |   25.7 ms   12.87   3.12 |   10.4 ms    5.21   1.26 |   38.7 ms   19.36   4.68 |   11.1 ms    5.56   1.34 |   12.9 ms    6.44   1.56
+Wide heavy 4     |   3.83 ms    1.92   1.00 |   8.79 ms    4.40   2.29 |   9.37 ms    4.69   2.44 |   15.0 ms    7.51   3.92 |   13.1 ms    6.54   3.41 |   11.5 ms    5.77   3.01
+Wide sparse      |   2.69 ms    1.35   1.00 |   4.80 ms    2.40   1.78 |   11.8 ms    5.90   4.38 |   13.0 ms    6.48   4.81 |   15.9 ms    7.96   5.91 |   14.6 ms    7.30   5.42
+Plateaus         |   1.80 ms    0.90   1.00 |   6.95 ms    3.47   3.86 |   3.96 ms    1.98   2.20 |   23.0 ms   11.52  12.79 |   2.12 ms    1.06   1.18 |   8.27 ms    4.13   4.59
+geo. mean        |   2.19 ms    1.09   1.00 |   8.56 ms    4.28   3.91 |   4.85 ms    2.42   2.22 |   12.8 ms    6.41   5.86 |   4.77 ms    2.38   2.18 |   9.75 ms    4.88   4.46
+median           |   1.97 ms    0.98   1.00 |   7.80 ms    3.90   3.83 |   4.60 ms    2.30   1.86 |   14.0 ms    7.01   6.29 |   9.23 ms    4.61   1.66 |   9.70 ms    4.85   4.43
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32
+
+char, arrays of 5 000 000 keys: each sort timed on 2 arrays per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   23.1 ms    4.62   1.00 |   72.8 ms   14.56   3.15 |   24.6 ms    4.91   1.06 |    109 ms   21.74   4.70 |   27.8 ms    5.56   1.20 |   26.0 ms    5.20   1.12
+Equal            |    996 us    0.20   1.00 |   1.33 ms    0.27   1.34 |   1.47 ms    0.29   1.48 |   1.51 ms    0.30   1.52 |   1.23 ms    0.25   1.23 |   8.80 ms    1.76   8.84
+Charset          |   4.59 ms    0.92   1.00 |   20.5 ms    4.11   4.48 |   7.21 ms    1.44   1.57 |   36.3 ms    7.26   7.91 |   5.64 ms    1.13   1.23 |   18.5 ms    3.70   4.03
+Charset Den      |   5.48 ms    1.10   1.00 |   20.5 ms    4.10   3.74 |   6.77 ms    1.35   1.24 |   34.8 ms    6.96   6.36 |   22.7 ms    4.55   4.15 |   25.8 ms    5.16   4.70
+Charset VDe      |   6.53 ms    1.31   1.00 |   21.5 ms    4.30   3.29 |   26.1 ms    5.21   3.99 |   36.2 ms    7.24   5.54 |   37.2 ms    7.44   5.69 |   34.1 ms    6.82   5.22
+Sorted desc      |   1.85 ms    0.37   1.00 |   19.1 ms    3.81  10.33 |   4.53 ms    0.91   2.45 |   22.7 ms    4.55  12.31 |   1.85 ms    0.37   1.00 |   22.6 ms    4.53  12.26
+Near sorted      |   5.36 ms    1.07   1.00 |   18.4 ms    3.67   3.42 |   11.7 ms    2.35   2.19 |   27.7 ms    5.55   5.17 |   10.5 ms    2.09   1.95 |   21.8 ms    4.35   4.06
+Runs 8           |   5.08 ms    1.02   1.00 |   19.1 ms    3.82   3.76 |   18.7 ms    3.73   3.67 |   15.5 ms    3.10   3.05 |   5.19 ms    1.04   1.02 |   21.8 ms    4.36   4.29
+Padded 90%       |   5.07 ms    1.01   1.00 |   7.48 ms    1.50   1.48 |   11.5 ms    2.29   2.26 |   19.9 ms    3.99   3.94 |   7.89 ms    1.58   1.56 |   20.4 ms    4.09   4.04
+All planes       |   21.7 ms    4.35   1.00 |   73.1 ms   14.61   3.36 |   24.7 ms    4.93   1.13 |    106 ms   21.27   4.90 |   29.2 ms    5.84   1.34 |   25.6 ms    5.11   1.18
+ASCII text       |   4.58 ms    0.92   1.00 |   18.2 ms    3.64   3.98 |   6.51 ms    1.30   1.42 |   32.5 ms    6.50   7.10 |   5.19 ms    1.04   1.13 |   18.3 ms    3.67   4.01
+Latin text       |   4.59 ms    0.92   1.00 |   19.0 ms    3.79   4.14 |   7.06 ms    1.41   1.54 |   32.4 ms    6.48   7.06 |   5.20 ms    1.04   1.13 |   18.5 ms    3.70   4.03
+Cyrillic         |   4.92 ms    0.98   1.00 |   20.1 ms    4.01   4.08 |   7.18 ms    1.44   1.46 |   33.6 ms    6.73   6.84 |   26.5 ms    5.30   5.39 |   25.6 ms    5.12   5.20
+CJK text         |   4.16 ms    0.83   1.00 |   27.9 ms    5.59   6.71 |   6.24 ms    1.25   1.50 |   43.3 ms    8.67  10.41 |   21.4 ms    4.29   5.15 |   24.6 ms    4.91   5.90
+Emoji            |   5.01 ms    1.00   1.00 |   33.8 ms    6.77   6.75 |   27.9 ms    5.59   5.58 |   50.3 ms   10.06  10.04 |   23.3 ms    4.66   4.65 |   24.4 ms    4.87   4.86
+Mixed web        |   5.37 ms    1.07   1.00 |   22.8 ms    4.57   4.25 |   26.8 ms    5.37   4.99 |   38.2 ms    7.64   7.11 |   35.9 ms    7.19   6.69 |   34.5 ms    6.91   6.43
+Digits CSV       |   4.64 ms    0.93   1.00 |   15.0 ms    2.99   3.22 |   5.77 ms    1.15   1.24 |   29.5 ms    5.89   6.34 |   5.49 ms    1.10   1.18 |   17.2 ms    3.43   3.70
+Sorted text      |   1.15 ms    0.23   1.00 |   1.26 ms    0.25   1.09 |   2.19 ms    0.44   1.91 |   1.47 ms    0.29   1.28 |   1.18 ms    0.24   1.02 |   21.1 ms    4.21  18.34
+Late emoji       |   4.64 ms    0.93   1.00 |   18.6 ms    3.71   4.01 |   27.9 ms    5.57   6.01 |   32.3 ms    6.47   6.97 |   42.5 ms    8.49   9.16 |   35.0 ms    7.01   7.56
+BMP              |   6.80 ms    1.36   1.00 |   48.3 ms    9.67   7.11 |   7.43 ms    1.49   1.09 |   94.4 ms   18.89  13.90 |   20.6 ms    4.11   3.03 |   23.7 ms    4.74   3.49
+DNA ACGT         |   4.39 ms    0.88   1.00 |   10.2 ms    2.04   2.32 |   6.03 ms    1.21   1.37 |   24.9 ms    4.99   5.68 |   6.24 ms    1.25   1.42 |   16.5 ms    3.30   3.75
+Yes / No         |   2.61 ms    0.52   1.00 |   7.24 ms    1.45   2.77 |   8.93 ms    1.79   3.42 |   16.9 ms    3.38   6.48 |   5.84 ms    1.17   2.24 |   18.3 ms    3.67   7.02
+Hex digest       |   4.48 ms    0.90   1.00 |   15.5 ms    3.09   3.45 |   5.72 ms    1.14   1.28 |   28.1 ms    5.62   6.27 |   5.17 ms    1.03   1.15 |   17.2 ms    3.44   3.83
+Wide runs 8      |   6.82 ms    1.36   1.00 |   70.9 ms   14.17  10.38 |   60.4 ms   12.08   8.85 |   14.8 ms    2.96   2.17 |   29.1 ms    5.82   4.27 |   31.5 ms    6.31   4.62
+Wide rnd runs    |   18.8 ms    3.77   1.00 |   70.5 ms   14.10   3.74 |   24.0 ms    4.79   1.27 |    106 ms   21.11   5.60 |   28.4 ms    5.68   1.51 |   26.3 ms    5.25   1.40
+Wide near sorted |   9.69 ms    1.94   1.00 |   72.3 ms   14.46   7.46 |   29.3 ms    5.86   3.02 |   98.8 ms   19.75  10.19 |   30.9 ms    6.19   3.19 |   33.1 ms    6.63   3.42
+Wide sorted tail |   10.9 ms    2.17   1.00 |   75.1 ms   15.01   6.91 |   12.9 ms    2.58   1.18 |   16.7 ms    3.33   1.53 |   31.6 ms    6.31   2.91 |   33.2 ms    6.64   3.06
+Wide pipe organ  |   1.81 ms    0.36   1.00 |   69.7 ms   13.94  38.60 |   11.9 ms    2.38   6.60 |   53.0 ms   10.61  29.37 |   4.00 ms    0.80   2.22 |   33.7 ms    6.75  18.69
+Wide jitter      |   6.63 ms    1.33   1.00 |   67.1 ms   13.42  10.12 |   25.9 ms    5.18   3.91 |   97.1 ms   19.42  14.64 |   29.5 ms    5.90   4.45 |   33.2 ms    6.63   5.00
+Wide heavy 4     |   19.7 ms    3.95   1.00 |   23.4 ms    4.68   1.19 |   23.3 ms    4.66   1.18 |   39.5 ms    7.90   2.00 |   28.8 ms    5.76   1.46 |   29.1 ms    5.82   1.47
+Wide sparse      |   6.56 ms    1.31   1.00 |   13.0 ms    2.60   1.98 |   28.9 ms    5.77   4.40 |   34.0 ms    6.81   5.19 |   30.7 ms    6.14   4.68 |   35.6 ms    7.13   5.43
+Plateaus         |   4.87 ms    0.97   1.00 |   17.9 ms    3.58   3.68 |   10.5 ms    2.10   2.16 |   48.8 ms    9.76  10.03 |   5.51 ms    1.10   1.13 |   20.9 ms    4.17   4.29
+geo. mean        |   5.36 ms    1.07   1.00 |   21.8 ms    4.35   4.06 |   11.8 ms    2.36   2.20 |   31.2 ms    6.23   5.81 |   11.9 ms    2.37   2.21 |   23.9 ms    4.78   4.46
+median           |   5.07 ms    1.01   1.00 |   20.5 ms    4.10   3.76 |   11.7 ms    2.35   1.91 |   34.0 ms    6.81   6.36 |   21.4 ms    4.29   1.95 |   24.6 ms    4.91   4.29
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   32 / 32
+
+char, arrays of 10 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   39.6 ms    3.96   1.00 |    147 ms   14.66   3.70 |   48.8 ms    4.88   1.23 |    219 ms   21.93   5.54 |   58.5 ms    5.85   1.48 |   51.7 ms    5.17   1.31
+Equal            |   2.14 ms    0.21   1.00 |   2.63 ms    0.26   1.23 |   2.95 ms    0.29   1.38 |   2.79 ms    0.28   1.30 |   2.58 ms    0.26   1.20 |   17.4 ms    1.74   8.10
+Charset          |   8.89 ms    0.89   1.00 |   42.5 ms    4.25   4.78 |   13.8 ms    1.38   1.56 |   68.8 ms    6.88   7.74 |   10.7 ms    1.07   1.20 |   34.4 ms    3.44   3.86
+Charset Den      |   10.0 ms    1.00   1.00 |   42.1 ms    4.21   4.21 |   13.9 ms    1.39   1.39 |   69.0 ms    6.90   6.90 |   43.5 ms    4.35   4.35 |   49.2 ms    4.92   4.92
+Charset VDe      |   11.5 ms    1.15   1.00 |   42.9 ms    4.29   3.73 |   50.4 ms    5.04   4.38 |   72.3 ms    7.23   6.28 |   71.6 ms    7.16   6.23 |   65.9 ms    6.59   5.73
+Sorted desc      |   4.81 ms    0.48   1.00 |   41.1 ms    4.11   8.53 |   8.93 ms    0.89   1.86 |   43.9 ms    4.39   9.12 |   3.77 ms    0.38   0.78 |   43.8 ms    4.38   9.10
+Near sorted      |   10.1 ms    1.01   1.00 |   39.0 ms    3.90   3.85 |   23.1 ms    2.31   2.28 |   51.4 ms    5.14   5.08 |   22.1 ms    2.21   2.18 |   42.4 ms    4.24   4.19
+Runs 8           |   10.7 ms    1.07   1.00 |   40.8 ms    4.08   3.81 |   37.7 ms    3.77   3.52 |   30.2 ms    3.02   2.82 |   11.0 ms    1.10   1.03 |   43.4 ms    4.34   4.05
+Padded 90%       |   10.6 ms    1.06   1.00 |   16.4 ms    1.64   1.55 |   21.6 ms    2.16   2.04 |   34.0 ms    3.40   3.21 |   11.2 ms    1.12   1.06 |   40.8 ms    4.08   3.85
+All planes       |   40.4 ms    4.04   1.00 |    149 ms   14.88   3.68 |   50.0 ms    5.00   1.24 |    220 ms   21.96   5.44 |   57.6 ms    5.76   1.43 |   51.0 ms    5.10   1.26
+ASCII text       |   9.47 ms    0.95   1.00 |   39.1 ms    3.91   4.12 |   13.3 ms    1.33   1.40 |   64.5 ms    6.45   6.81 |   11.1 ms    1.11   1.18 |   35.4 ms    3.54   3.73
+Latin text       |   8.96 ms    0.90   1.00 |   38.9 ms    3.89   4.34 |   14.0 ms    1.40   1.56 |   65.5 ms    6.55   7.31 |   10.9 ms    1.09   1.21 |   34.8 ms    3.48   3.89
+Cyrillic         |   10.0 ms    1.00   1.00 |   42.4 ms    4.24   4.24 |   14.5 ms    1.45   1.45 |   67.5 ms    6.75   6.74 |   50.5 ms    5.05   5.05 |   49.5 ms    4.95   4.94
+CJK text         |   8.02 ms    0.80   1.00 |   56.4 ms    5.64   7.03 |   12.0 ms    1.20   1.49 |   86.1 ms    8.61  10.74 |   42.8 ms    4.28   5.34 |   48.3 ms    4.83   6.02
+Emoji            |   10.5 ms    1.05   1.00 |   70.9 ms    7.09   6.75 |   57.2 ms    5.72   5.44 |    103 ms   10.34   9.84 |   44.5 ms    4.45   4.24 |   48.1 ms    4.81   4.58
+Mixed web        |   36.3 ms    3.63   1.00 |   47.6 ms    4.76   1.31 |   53.3 ms    5.33   1.47 |   78.3 ms    7.83   2.16 |   70.3 ms    7.03   1.94 |   67.8 ms    6.78   1.87
+Digits CSV       |   9.03 ms    0.90   1.00 |   30.9 ms    3.09   3.42 |   11.9 ms    1.19   1.31 |   62.9 ms    6.29   6.97 |   11.2 ms    1.12   1.24 |   33.8 ms    3.38   3.74
+Sorted text      |   2.17 ms    0.22   1.00 |   2.49 ms    0.25   1.15 |   4.44 ms    0.44   2.05 |   2.48 ms    0.25   1.14 |   2.66 ms    0.27   1.23 |   41.6 ms    4.16  19.16
+Late emoji       |   9.33 ms    0.93   1.00 |   39.7 ms    3.97   4.25 |   54.5 ms    5.45   5.85 |   64.6 ms    6.46   6.92 |   85.6 ms    8.56   9.17 |   69.6 ms    6.96   7.46
+BMP              |   13.3 ms    1.33   1.00 |   95.7 ms    9.57   7.20 |   15.7 ms    1.57   1.18 |    167 ms   16.74  12.60 |   38.8 ms    3.88   2.92 |   45.3 ms    4.53   3.41
+DNA ACGT         |   9.35 ms    0.93   1.00 |   24.9 ms    2.49   2.66 |   12.3 ms    1.23   1.31 |   45.4 ms    4.54   4.85 |   10.6 ms    1.06   1.13 |   34.5 ms    3.45   3.69
+Yes / No         |   6.85 ms    0.68   1.00 |   16.7 ms    1.67   2.43 |   19.0 ms    1.90   2.77 |   33.8 ms    3.38   4.93 |   11.7 ms    1.17   1.71 |   37.2 ms    3.72   5.44
+Hex digest       |   9.25 ms    0.93   1.00 |   32.8 ms    3.28   3.54 |   12.3 ms    1.23   1.33 |   56.7 ms    5.67   6.13 |   10.7 ms    1.07   1.16 |   34.8 ms    3.48   3.76
+Wide runs 8      |   11.8 ms    1.18   1.00 |    147 ms   14.70  12.45 |    108 ms   10.79   9.14 |   29.4 ms    2.94   2.49 |   58.5 ms    5.85   4.95 |   64.5 ms    6.45   5.46
+Wide rnd runs    |   39.4 ms    3.94   1.00 |    149 ms   14.85   3.77 |   50.9 ms    5.09   1.29 |    223 ms   22.34   5.68 |   61.6 ms    6.16   1.56 |   49.9 ms    4.99   1.27
+Wide near sorted |   17.5 ms    1.75   1.00 |    155 ms   15.47   8.83 |   56.8 ms    5.68   3.25 |    209 ms   20.89  11.93 |   71.2 ms    7.12   4.07 |   62.4 ms    6.24   3.57
+Wide sorted tail |   21.6 ms    2.16   1.00 |    156 ms   15.58   7.21 |   25.4 ms    2.54   1.18 |   35.0 ms    3.50   1.62 |   61.3 ms    6.13   2.84 |   62.5 ms    6.25   2.89
+Wide pipe organ  |   4.49 ms    0.45   1.00 |    146 ms   14.63  32.56 |   20.1 ms    2.01   4.47 |    111 ms   11.11  24.72 |   59.9 ms    5.99  13.34 |   63.2 ms    6.32  14.07
+Wide jitter      |   13.4 ms    1.34   1.00 |    139 ms   13.88  10.38 |   51.5 ms    5.15   3.85 |    198 ms   19.76  14.77 |   55.7 ms    5.57   4.17 |   61.5 ms    6.15   4.60
+Wide heavy 4     |   31.0 ms    3.10   1.00 |   48.3 ms    4.83   1.56 |   45.7 ms    4.57   1.47 |   81.4 ms    8.14   2.62 |   57.6 ms    5.76   1.86 |   59.3 ms    5.93   1.91
+Wide sparse      |   13.6 ms    1.36   1.00 |   26.1 ms    2.61   1.92 |   55.8 ms    5.58   4.10 |   63.6 ms    6.36   4.67 |   78.1 ms    7.81   5.74 |   70.5 ms    7.05   5.18
+Plateaus         |   11.9 ms    1.19   1.00 |   37.0 ms    3.70   3.11 |   20.6 ms    2.06   1.74 |   84.4 ms    8.44   7.09 |   10.3 ms    1.03   0.87 |   39.7 ms    3.97   3.34
+geo. mean        |   11.2 ms    1.12   1.00 |   45.5 ms    4.55   4.06 |   23.4 ms    2.34   2.09 |   61.1 ms    6.11   5.45 |   25.3 ms    2.53   2.26 |   46.7 ms    4.67   4.17
+median           |   10.5 ms    1.05   1.00 |   42.4 ms    4.24   3.85 |   21.6 ms    2.16   1.56 |   67.5 ms    6.75   6.28 |   43.5 ms    4.35   1.86 |   48.3 ms    4.83   4.05
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   30 / 32 |                   32 / 32
+
+char, arrays of 30 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution     | v2                        | std                       | v1                        | glidesort                 | blazing                   | radsort                  
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    101 ms    3.37   1.00 |    421 ms   14.05   4.17 |    152 ms    5.05   1.50 |    661 ms   22.05   6.54 |    169 ms    5.65   1.68 |    136 ms    4.52   1.34
+Equal            |   5.95 ms    0.20   1.00 |   8.15 ms    0.27   1.37 |   7.55 ms    0.25   1.27 |   8.03 ms    0.27   1.35 |   5.88 ms    0.20   0.99 |   53.0 ms    1.77   8.91
+Charset          |   28.3 ms    0.94   1.00 |    140 ms    4.66   4.94 |   43.7 ms    1.46   1.54 |    201 ms    6.70   7.10 |   31.8 ms    1.06   1.12 |    101 ms    3.37   3.58
+Charset Den      |   31.2 ms    1.04   1.00 |    140 ms    4.66   4.48 |   43.5 ms    1.45   1.40 |    200 ms    6.66   6.41 |    129 ms    4.31   4.15 |    145 ms    4.85   4.67
+Charset VDe      |   33.8 ms    1.13   1.00 |    144 ms    4.81   4.27 |    154 ms    5.13   4.55 |    207 ms    6.90   6.12 |    212 ms    7.06   6.26 |    197 ms    6.56   5.81
+Sorted desc      |   13.8 ms    0.46   1.00 |    129 ms    4.29   9.30 |   28.3 ms    0.94   2.05 |    133 ms    4.43   9.60 |   12.2 ms    0.41   0.88 |    127 ms    4.25   9.22
+Near sorted      |   30.4 ms    1.01   1.00 |    120 ms    4.00   3.94 |   68.7 ms    2.29   2.26 |    177 ms    5.91   5.82 |   60.2 ms    2.01   1.98 |    124 ms    4.13   4.07
+Runs 8           |   33.7 ms    1.12   1.00 |    130 ms    4.34   3.86 |    112 ms    3.73   3.32 |   94.9 ms    3.16   2.82 |   34.0 ms    1.13   1.01 |    133 ms    4.44   3.95
+Padded 90%       |   30.6 ms    1.02   1.00 |   47.0 ms    1.57   1.54 |   63.7 ms    2.12   2.08 |    131 ms    4.36   4.27 |   31.9 ms    1.06   1.04 |    117 ms    3.90   3.82
+All planes       |    116 ms    3.87   1.00 |    407 ms   13.56   3.50 |    145 ms    4.83   1.25 |    644 ms   21.46   5.54 |    167 ms    5.56   1.44 |    132 ms    4.41   1.14
+ASCII text       |   27.3 ms    0.91   1.00 |    118 ms    3.92   4.31 |   41.4 ms    1.38   1.51 |    176 ms    5.86   6.43 |   31.3 ms    1.04   1.14 |   98.7 ms    3.29   3.61
+Latin text       |   27.4 ms    0.91   1.00 |    121 ms    4.05   4.44 |   42.3 ms    1.41   1.54 |    176 ms    5.85   6.41 |   30.3 ms    1.01   1.11 |   98.4 ms    3.28   3.60
+Cyrillic         |   28.4 ms    0.95   1.00 |    131 ms    4.38   4.63 |   40.9 ms    1.36   1.44 |    190 ms    6.33   6.68 |    138 ms    4.61   4.87 |    141 ms    4.70   4.96
+CJK text         |   24.5 ms    0.82   1.00 |    174 ms    5.79   7.09 |   37.3 ms    1.24   1.52 |    237 ms    7.90   9.68 |    115 ms    3.83   4.69 |    132 ms    4.42   5.41
+Emoji            |   29.7 ms    0.99   1.00 |    211 ms    7.04   7.11 |    164 ms    5.48   5.53 |    278 ms    9.28   9.37 |    108 ms    3.60   3.63 |    122 ms    4.08   4.12
+Mixed web        |   31.8 ms    1.06   1.00 |    141 ms    4.71   4.45 |    154 ms    5.13   4.85 |    207 ms    6.89   6.51 |    197 ms    6.58   6.21 |    195 ms    6.51   6.15
+Digits CSV       |   27.0 ms    0.90   1.00 |   98.3 ms    3.28   3.64 |   35.7 ms    1.19   1.32 |    151 ms    5.02   5.58 |   30.9 ms    1.03   1.14 |   98.1 ms    3.27   3.63
+Sorted text      |   6.66 ms    0.22   1.00 |   8.36 ms    0.28   1.26 |   13.7 ms    0.46   2.06 |   7.91 ms    0.26   1.19 |   5.79 ms    0.19   0.87 |    121 ms    4.03  18.18
+Late emoji       |   26.7 ms    0.89   1.00 |    119 ms    3.95   4.44 |    158 ms    5.25   5.90 |    181 ms    6.04   6.77 |    243 ms    8.09   9.08 |    199 ms    6.65   7.46
+BMP              |   39.2 ms    1.31   1.00 |    281 ms    9.38   7.18 |   45.2 ms    1.51   1.15 |    374 ms   12.46   9.54 |    101 ms    3.38   2.59 |    119 ms    3.96   3.04
+DNA ACGT         |   26.9 ms    0.90   1.00 |   66.0 ms    2.20   2.45 |   38.9 ms    1.30   1.45 |    127 ms    4.25   4.73 |   37.1 ms    1.24   1.38 |   96.4 ms    3.21   3.58
+Yes / No         |   22.0 ms    0.73   1.00 |   47.4 ms    1.58   2.15 |   54.5 ms    1.82   2.48 |   90.3 ms    3.01   4.10 |   33.6 ms    1.12   1.53 |    106 ms    3.54   4.82
+Hex digest       |   27.0 ms    0.90   1.00 |    103 ms    3.43   3.81 |   37.3 ms    1.24   1.38 |    160 ms    5.32   5.91 |   30.9 ms    1.03   1.14 |   97.5 ms    3.25   3.61
+Wide runs 8      |   41.3 ms    1.38   1.00 |    465 ms   15.51  11.27 |    248 ms    8.25   6.00 |   97.7 ms    3.26   2.37 |    179 ms    5.98   4.35 |    197 ms    6.58   4.78
+Wide rnd runs    |    111 ms    3.68   1.00 |    482 ms   16.06   4.36 |    173 ms    5.76   1.56 |    785 ms   26.18   7.11 |    200 ms    6.67   1.81 |    167 ms    5.57   1.51
+Wide near sorted |   62.8 ms    2.09   1.00 |    515 ms   17.17   8.21 |    208 ms    6.92   3.31 |    737 ms   24.55  11.74 |    219 ms    7.30   3.49 |    203 ms    6.76   3.23
+Wide sorted tail |   61.5 ms    2.05   1.00 |    520 ms   17.34   8.46 |   79.5 ms    2.65   1.29 |    121 ms    4.02   1.96 |    188 ms    6.28   3.06 |    201 ms    6.68   3.26
+Wide pipe organ  |   16.9 ms    0.56   1.00 |    485 ms   16.17  28.75 |   57.0 ms    1.90   3.38 |    397 ms   13.24  23.55 |   31.7 ms    1.06   1.88 |    200 ms    6.66  11.83
+Wide jitter      |   48.4 ms    1.61   1.00 |    442 ms   14.74   9.14 |    201 ms    6.70   4.16 |    690 ms   23.00  14.26 |    207 ms    6.89   4.27 |    203 ms    6.75   4.19
+Wide heavy 4     |   54.0 ms    1.80   1.00 |    178 ms    5.93   3.29 |    161 ms    5.37   2.99 |    268 ms    8.92   4.96 |    241 ms    8.03   4.46 |    212 ms    7.08   3.94
+Wide sparse      |   46.7 ms    1.56   1.00 |   99.3 ms    3.31   2.13 |    197 ms    6.57   4.22 |    240 ms    7.99   5.13 |    309 ms   10.29   6.61 |    270 ms    9.00   5.79
+Plateaus         |   39.6 ms    1.32   1.00 |    134 ms    4.45   3.37 |   76.4 ms    2.55   1.93 |    275 ms    9.16   6.93 |   34.9 ms    1.16   0.88 |    140 ms    4.67   3.53
+geo. mean        |   32.3 ms    1.08   1.00 |    143 ms    4.77   4.44 |   71.8 ms    2.39   2.22 |    184 ms    6.15   5.72 |   70.8 ms    2.36   2.19 |    139 ms    4.63   4.30
+median           |   30.6 ms    1.02   1.00 |    140 ms    4.66   4.36 |   68.7 ms    2.29   2.05 |    200 ms    6.66   6.41 |    108 ms    3.60   1.88 |    133 ms    4.44   4.07
+v2 faster        |                           |                   32 / 32 |                   32 / 32 |                   32 / 32 |                   28 / 32 |                   32 / 32
+
