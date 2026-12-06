@@ -189,6 +189,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
         "dlsd" => du32::dlsd(keys),
+        "dlsd_fa" => v2::engines::dlsd::du32_float_alias::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
@@ -226,6 +227,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     match name {
         "lsd" => w32::lsd(b),
         "dlsd" => d32::dlsd(b),
+        "dlsd_ia" => v2::engines::dlsd::d32_int_alias::dlsd(b),
         "roller" => r32::roller(b),
         u if u.starts_with("u_") => {
             b.iter_mut().for_each(|k| *k = encode(*k));

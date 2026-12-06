@@ -229,6 +229,12 @@ dlsd_width!(u64, wi64, di64, alias_min_bytes_int);
 dlsd_width!(u32, wi32, di32, alias_min_bytes_int);
 dlsd_width!(u128, wu128, du128, alias_min_bytes_int);
 dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
+// Dev only (feature `ab`): the f32 DLSD with the integer aliasing bound, and
+// the u32 DLSD with the float one (which of codec and bound makes the gap).
+#[cfg(feature = "ab")]
+dlsd_width!(u32, w32, d32_int_alias, alias_min_bytes_int);
+#[cfg(feature = "ab")]
+dlsd_width!(u32, wu32, du32_float_alias, alias_min_bytes);
 
 #[cfg(test)] mod tests;
 

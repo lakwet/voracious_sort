@@ -444,6 +444,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
         d if d.starts_with("u_") => T::engine(name, w),
+        "dlsd_ia" | "dlsd_fa" => T::engine(name, w),
         d if d.starts_with("lsdv") || d.starts_with("dlsdw") => T::engine(name, w),
         // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
         // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
