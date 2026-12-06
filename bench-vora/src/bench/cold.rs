@@ -52,14 +52,20 @@ pub(crate) fn time<T: Clone>(arrays: &[Vec<T>], work: &mut [Vec<T>], sort: &dyn 
     if work.is_empty() {
         for a in arrays {
             let mut w = a.clone();
+            // The array escapes before the clock is read: the compiler may
+            // otherwise move an inlined sort after the second read (the
+            // array is local and the clock cannot see it), which timed sorts
+            // of 100k keys at 0.000-0.004 ns per key.
+            let w = std::hint::black_box(&mut w[..]);
             let start = Instant::now();
-            sort(&mut w);
+            sort(w);
             total += start.elapsed();
             std::hint::black_box(&w);
         }
     } else {
         for (w, a) in work.iter_mut().zip(arrays) {
             w.clone_from_slice(a);
+            let w = std::hint::black_box(&mut w[..]);
             let start = Instant::now();
             sort(w);
             total += start.elapsed();
