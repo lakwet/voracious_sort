@@ -212,6 +212,34 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     }
 }
 
+/// Dev only (feature `ab`): f32 engines alone, by name, in the total order:
+/// the float-codec engines (`lsd`, `dlsd`, `roller`: the codec fused into
+/// their passes), or `u_<name>` the u32 code on the encoded keys (one pass
+/// each way): `u_chain` the whole u32 chain, `u_<engine>` a u32 engine
+/// (`ab_u32_engine`). Anything else: the library.
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
+    use v2::engines::{dlsd::d32, lsd::w32, roller::r32};
+    use v2::ravenous::f32_bits::{bits, decode, encode};
+    let b = bits(keys);
+    match name {
+        "lsd" => w32::lsd(b),
+        "dlsd" => d32::dlsd(b),
+        "roller" => r32::roller(b),
+        u if u.starts_with("u_") => {
+            b.iter_mut().for_each(|k| *k = encode(*k));
+            if u == "u_chain" {
+                devour_sort(b);
+            } else {
+                ab_u32_engine(&u[2..], b);
+            }
+            b.iter_mut().for_each(|k| *k = decode(*k));
+        },
+        _ => ravenous_sort(keys),
+    }
+}
+
 /// Dev only (feature `ab`): i32 engines alone (see `ab_u32_engine`).
 #[cfg(feature = "ab")]
 #[doc(hidden)]

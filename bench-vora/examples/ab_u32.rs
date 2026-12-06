@@ -258,13 +258,17 @@ impl Key for f32 {
     fn reference(w: &mut [f32]) { w.sort_by(f32::total_cmp) }
     fn glide(w: &mut [f32]) { glidesort::sort_by(w, f32::total_cmp) }
     fn gens() -> Gens<f32> { generators::float_32::generators_f32() }
-    fn lsd(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn lsd(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("lsd", w) }
     fn blz(w: &mut [f32]) { blazing_radix::radix_sort::<f32>(w) }
-    fn v1(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn v1(w: &mut [f32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn engine(_: &str, w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn copy(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn enc(_: f32) -> u32 { 0 }
+    fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
+    // The whole u32 chain on the encoded keys.
+    fn copy(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("u_chain", w) }
+    fn enc(k: f32) -> u32 {
+        let b = k.to_bits();
+        b ^ ((((b as i32) >> 31) as u32) | 0x8000_0000)
+    }
 }
 other_key!(
     f64,
@@ -438,6 +442,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
+        // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
+        d if d.starts_with("u_") => T::engine(name, w),
         d if d.starts_with("lsdv") || d.starts_with("dlsdw") => T::engine(name, w),
         // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
         // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
