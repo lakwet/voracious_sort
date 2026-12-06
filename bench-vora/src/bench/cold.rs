@@ -47,7 +47,11 @@ pub(crate) fn buffers<T: Clone>(arrays: &[Vec<T>]) -> Vec<Vec<T>> {
 /// subtracted (subtracting the copies timed apart gave 0.00 on sorts as
 /// fast as a copy, 1-7 cells per published file since 2.1.2). The clock read
 /// costs some tens of ns per sort, the same for every sort.
-pub(crate) fn time<T: Clone>(arrays: &[Vec<T>], work: &mut [Vec<T>], sort: &dyn Fn(&mut [T])) -> f64 {
+pub(crate) fn time<T: Clone>(
+    arrays: &[Vec<T>],
+    work: &mut [Vec<T>],
+    sort: &dyn Fn(&mut [T]),
+) -> f64 {
     let mut total = std::time::Duration::ZERO;
     if work.is_empty() {
         for a in arrays {

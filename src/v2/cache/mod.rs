@@ -189,8 +189,7 @@ pub(crate) static AB_L2: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 /// Benchmarks: L2 size forced (0: the detected one), to check on a machine
 /// that the thresholds derived from it hold.
 #[cfg(any(test, feature = "bench_api"))]
-pub static L2_OVERRIDE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+pub static L2_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The L2 size as the OS reports it (`None`: not read, the default is used).
 #[cfg(feature = "bench_api")]

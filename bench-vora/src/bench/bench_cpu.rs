@@ -1104,7 +1104,10 @@ pub fn run() {
     // `BENCH_OUT`, else resultsbenchs/<cpu>/; `BENCH_NAME`: the bench
     // (bench, bench-type-u32, bench-big...).
     let dir: std::path::PathBuf = std::env::var("BENCH_OUT").map(Into::into).unwrap_or_else(|_| {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resultsbenchs").join(cpu_slug())
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("resultsbenchs")
+            .join(cpu_slug())
     });
     std::fs::create_dir_all(&dir).unwrap();
     let name = std::env::var("BENCH_NAME").unwrap_or_else(|_| "bench-cpu".into());
@@ -1369,7 +1372,9 @@ pub fn run() {
             ($label:expr, $ty:ty, $gens:expr) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| {
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                        }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("std cached", |a: &mut [$ty]| a.sort_by_cached_key(|x| x.key)),
@@ -1401,7 +1406,9 @@ pub fn run() {
             ($label:expr, $ty:ty) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| {
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                        }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("glidesort", |a: &mut [$ty]| glidesort::sort_by_key(a, |x| x.key)),
@@ -1956,7 +1963,9 @@ pub fn run() {
                 (with_l2(l2 / 2), with_l2(l2 * 2), with_l2(l2 * 4), with_l2(ARM_L2));
             type R = Rec<u64, 6>;
             let variants: Vec<Variant<R>> = vec![
-                variant("detected L2", |a: &mut [R]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
+                variant("detected L2", |a: &mut [R]| {
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                }),
                 variant("L2 / 2", move |a: &mut [R]| {
                     half();
                     voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
@@ -2102,7 +2111,8 @@ mod pin {
         }
         std::thread::yield_now();
         format!(
-            "pinned (hard affinity) to logical processor {} (core {}, class {}), now on processor {}; {}",
+            "pinned (hard affinity) to logical processor {} (core {}, class {}), now on processor \
+             {}; {}",
             pick.1,
             pick.2,
             class,
