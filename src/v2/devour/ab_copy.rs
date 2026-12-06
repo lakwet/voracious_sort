@@ -6,6 +6,11 @@
 //! (no vector gather of the counters: built for recent Intel CPUs,
 //! `target-cpu=meteorlake`, it gathered them, 2x slower).
 
+/// Trials of the 16-bit copy (`c16_N` columns of ab_u16 / ab_i16): 1 the
+/// descending check fused with the reversal in SIMD (short sort, ARM light
+/// chain) from 64 keys, 2 the kept form (x86 AVX2 from 1024 keys).
+pub(crate) static TRIAL16: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 macro_rules! narrow16_ab {
     ($m:ident, $k:ty, $f:expr, $enc:ident) => {
 pub(crate) mod $m {
@@ -23,6 +28,28 @@ use crate::v2::special::{spread, SAMPLE};
 
 /// The key type (the slices sorted are its bits).
 type K = $k;
+
+/// A descending array reversed (`true`), else left as it was: the scan then
+/// the reversal, or with trial 1 the SIMD check fused with the reversal.
+#[inline(always)]
+fn desc_reversed(arr: &mut [u16]) -> bool {
+    let n = arr.len();
+    let t16 = super::TRIAL16.load(std::sync::atomic::Ordering::Relaxed);
+    // 1: forced from 64 keys; 2: the kept form (the library's).
+    let simd = (t16 & 1 != 0 && n >= 64)
+        || (t16 & 2 != 0 && n >= 1024 && crate::v2::inspect::presorted::simd_desc16());
+    if simd {
+        if let Some(r) = crate::v2::inspect::presorted::reversed_if_desc16(arr, F) {
+            return r;
+        }
+    }
+    if run_win::<true>(arr) == n {
+        arr.reverse();
+        true
+    } else {
+        false
+    }
+}
 /// Xored onto the bits for their order.
 const F: u16 = $f;
 
@@ -98,9 +125,8 @@ fn short_sort(arr: &mut [u16]) {
         trace!("presorted");
         return;
     }
-    if ord(arr[0]) > ord(arr[n - 1]) && run_win::<true>(arr) == n {
+    if ord(arr[0]) > ord(arr[n - 1]) && desc_reversed(arr) {
         trace!("presorted");
-        arr.reverse();
         return;
     }
     let done = if n >= TINY_MAX {
@@ -138,9 +164,8 @@ fn light_chain(arr: &mut [u16]) {
             trace!("presorted");
             return;
         }
-        if ord(first) > ord(last) && run_win::<true>(arr) == n {
+        if ord(first) > ord(last) && desc_reversed(arr) {
             trace!("presorted");
-            arr.reverse();
             return;
         }
         Unsorted { ascending_prefix: p, probes: None }

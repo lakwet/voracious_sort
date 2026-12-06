@@ -75,6 +75,53 @@ pub fn explore_forward_desc<T: PartialOrd>(arr: &[T], start: usize) -> usize {
     scan_forward(arr, start, |a, b| a >= b)
 }
 
+/// `scan_forward` with `B` pairs per block (two arrays of `B` keys offset by
+/// one, so no bound check either): 16 for 64-bit keys on ARM.
+#[inline(always)]
+fn scan_forward_by<const B: usize, T, F: Fn(&T, &T) -> bool>(
+    arr: &[T],
+    start: usize,
+    ok: F,
+) -> usize {
+    let n = arr.len();
+    if start + 1 >= n {
+        return n;
+    }
+    let mut i = start;
+    while i + B < n {
+        let x: &[T; B] = arr[i..i + B].try_into().unwrap();
+        let y: &[T; B] = arr[i + 1..i + B + 1].try_into().unwrap();
+        let mut good = true;
+        for k in 0..B {
+            good &= ok(&x[k], &y[k]);
+        }
+        if !good {
+            break;
+        }
+        i += B;
+    }
+    while i + 1 < n {
+        if ok(&arr[i], &arr[i + 1]) {
+            i += 1;
+        } else {
+            return i + 1;
+        }
+    }
+    n
+}
+
+/// `explore_forward_asc` with `B` pairs per block.
+#[inline]
+pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
+    scan_forward_by::<B, T, _>(arr, start, |a, b| a <= b)
+}
+
+/// `explore_forward_desc` with `B` pairs per block.
+#[inline]
+pub fn explore_forward_desc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
+    scan_forward_by::<B, T, _>(arr, start, |a, b| a >= b)
+}
+
 #[inline]
 pub fn explore_forward_plateau<T: PartialOrd>(arr: &[T], start: usize) -> usize {
     scan_forward(arr, start, |a, b| a == b)

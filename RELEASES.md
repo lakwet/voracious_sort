@@ -1,3 +1,54 @@
+# Version **2.1.6** (December 6<sup>th</sup> 2026)
+
+`u64` and `i64` reworked on four machines, and their first benchmark; a
+reduced buffer for `u32` / `i32`. No API change.
+
+- `u64` and `i64` have one decision chain:
+  - small arrays (from 97 keys) have their own sort after the order checks:
+    the diverting LSD on the stack, two byte digits on a constant mask, a
+    span below n counted, at most 4 values counted, without the detectors
+    of larger arrays; ordered shapes with a global trend take the repair
+    path;
+  - up to 8192 keys a light chain (4 values, a range, a dominant value, few
+    values, dense keys on the spread sample); it reads every key once when
+    the sample proposes it (a span below n, or at most 16 varying bits,
+    sorted exactly by two byte windows on ARM); a sorted half at either
+    end, either way, goes to the repair path;
+  - keys with a global trend under local noise (timestamps with jitter)
+    and keys whose span fits 32 bits from 2^22 keys are narrowed in place
+    and sorted by the 32-bit chain;
+  - the diverting LSD places its digits on the bits that vary when a run of
+    8 or more constant bits lies inside them (bit fields), takes two byte
+    digits when its layout allows it, and sorts its prefix sample by a
+    sorting network; its min / max pass uses AVX2 on x86 (checked at run
+    time);
+  - the rollercoaster (in-place MSD, then LSD leaves) from 2^18 keys
+    (327 680 on ARM), its MSD digit at most 12 bits (an 18-bit digit missed
+    the cache on every key of the permutation); beyond 4 times the largest
+    cache, on x86, its keys are distributed by blocks of 256 (whole blocks
+    moved, buckets counted while classifying: 3 times fewer page walks).
+- Order checks: a constant array is found by the OR of the XORs with the
+  first key per block (64 bits); a descending array is reversed and checked
+  in one pass in SIMD (NEON, AVX2 detected at run time), for 64-bit keys
+  and for 32-bit keys from 1 024 keys; `char` takes the 32-bit rule, 16-bit
+  keys use it on x86 with AVX2 from 1 024 keys in the short sort. Only
+  arrays sorted in reverse are affected: the published benchmarks of `char`,
+  `u16` and `i16` are still those of 2.1.4 and earlier (descending inputs
+  are faster now: 0.36 to 0.81 of the time on x86).
+- `u32` / `i32`:
+  - the reduced-buffer LSD (idea of Axelle Piot): from 50 000 to 65 535
+    keys whose span fits 17 to 22 bits (and at least twice the number of
+    keys), the buffer keeps only the high digit on 16 bits; the bucket
+    tells the low digit and the second pass rebuilds the key. Not on older
+    Intel cores (L2 of 256 KiB);
+  - 1 to 4 heavy values extracted inline, as `char` does.
+- Experimental: `voracious_argsort` (the indices that sort 16-byte keys,
+  GUID / UUID columns) behind the feature `argsort`; not part of the stable
+  API yet, its options (descending order, nulls, limit, stability) are
+  still being designed.
+- The benchmark of `u64` / `i64` (and of `u32` / `i32`) on four machines is
+  in `resultsbenchs/benchmark_2_1_6/`.
+
 # Version **2.1.5** (December 6<sup>th</sup> 2026)
 
 A fix release. No API change.

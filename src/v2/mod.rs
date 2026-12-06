@@ -36,6 +36,9 @@ pub(crate) mod decide;
 pub(crate) mod devour;
 pub(crate) mod engines;
 pub(crate) mod famished;
+#[cfg(any(feature = "argsort", test))]
+#[cfg_attr(not(feature = "argsort"), allow(dead_code))]
+pub(crate) mod gluttonous;
 pub(crate) mod inspect;
 pub(crate) mod ravenous;
 pub(crate) mod runs;

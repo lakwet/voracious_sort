@@ -1198,22 +1198,36 @@ fn bench_cpu() {
             variant("rdst", |a: &mut [u32]| a.radix_sort_unstable()),
             variant("turbosort", |a: &mut [u32]| turbosort::sort(a))
         ]);
-        int!(u64, all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()), [
-            variant("blazing", |a: &mut [u64]| blazing_radix::radix_sort::<u64>(a)),
-            variant("radsort", |a: &mut [u64]| radsort::sort(a)),
-            variant("rdst", |a: &mut [u64]| a.radix_sort_unstable()),
-            variant("turbosort", |a: &mut [u64]| turbosort::sort(a))
-        ]);
+        int!(
+            u64,
+            all(
+                all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
+                g::wide64_extra::generators_u64()
+            ),
+            [
+                variant("blazing", |a: &mut [u64]| blazing_radix::radix_sort::<u64>(a)),
+                variant("radsort", |a: &mut [u64]| radsort::sort(a)),
+                variant("rdst", |a: &mut [u64]| a.radix_sort_unstable()),
+                variant("turbosort", |a: &mut [u64]| turbosort::sort(a))
+            ]
+        );
         int!(i32, all(g::signed_i32::generators_i32(), g::int_extra::extra_i32::generators()), [
             variant("blazing", |a: &mut [i32]| blazing_radix::radix_sort::<i32>(a)),
             variant("radsort", |a: &mut [i32]| radsort::sort(a)),
             variant("turbosort", |a: &mut [i32]| turbosort::sort(a))
         ]);
-        int!(i64, all(g::signed_i64::generators_i64(), g::int_extra::extra_i64::generators()), [
-            variant("blazing", |a: &mut [i64]| blazing_radix::radix_sort::<i64>(a)),
-            variant("radsort", |a: &mut [i64]| radsort::sort(a)),
-            variant("turbosort", |a: &mut [i64]| turbosort::sort(a))
-        ]);
+        int!(
+            i64,
+            all(
+                all(g::signed_i64::generators_i64(), g::int_extra::extra_i64::generators()),
+                g::wide64_extra::generators_i64()
+            ),
+            [
+                variant("blazing", |a: &mut [i64]| blazing_radix::radix_sort::<i64>(a)),
+                variant("radsort", |a: &mut [i64]| radsort::sort(a)),
+                variant("turbosort", |a: &mut [i64]| turbosort::sort(a))
+            ]
+        );
         int!(
             u16,
             all(g::unsigned_u16::generators_u16(), g::narrow_extra::extra_u16::generators()),

@@ -4,6 +4,17 @@
 //! stack DLSD (`su32x` / `si32x`, switches from the env, unset: the
 //! library's choice).
 
+/// Trials of the 32-bit copy (`c32_N` columns of examples/ab_u32.rs): 1 the
+/// descending check fused with the reversal in SIMD from 262 144 keys (the
+/// probes' branch of `presorted`), 2 the same in the scalar split form, 4
+/// below 262 144 keys the descending scan replaced by the SIMD reverse-check,
+/// 8 / 16 the ordered scans by blocks of 16 / 64 pairs (else 32), 32 the kept
+/// form (SIMD reverse-check from 1024 keys and in the probes branch, where
+/// SIMD is available; the heavy values inline), 64 the heavy values extracted inline (char's
+/// `heavy_sorted_inline`), 128 a long sorted head's tail scanned before its
+/// path (char's rule).
+pub(crate) static TRIAL32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 macro_rules! chain32_ab {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
         pub(crate) mod $name {
@@ -24,7 +35,9 @@ macro_rules! chain32_ab {
             };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
-            use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
+            use crate::v2::special::heavy::{
+                dominant, heavy_sorted_by, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
+            };
             use crate::v2::special::plateaus::plateaus;
             use crate::v2::special::{spread, DENSE_MIN};
 
@@ -213,6 +226,33 @@ macro_rules! chain32_ab {
                 }
             }
 
+            /// `presorted` under the trials of `TRIAL32` (fused reverse-check,
+            /// scan blocks); else the library's.
+            #[inline(always)]
+            fn presorted_trial32(arr: &mut [$t], t: u32) -> Result<(), Unsorted> {
+                use crate::v2::inspect::presorted::presorted_by;
+                macro_rules! by {
+                    ($b:literal) => {
+                        if t & 1 != 0 {
+                            presorted_by::<$b, 3, $t>(arr)
+                        } else if t & 2 != 0 {
+                            presorted_by::<$b, 2, $t>(arr)
+                        } else {
+                            presorted_by::<$b, 0, $t>(arr)
+                        }
+                    };
+                }
+                if t & 8 != 0 {
+                    by!(16)
+                } else if t & 16 != 0 {
+                    by!(64)
+                } else if t & 3 != 0 {
+                    by!(32)
+                } else {
+                    presorted(arr)
+                }
+            }
+
             /// Every key equal to the first (ends and middle checked first).
             #[inline]
             fn all_equal_xor(b: &[u32]) -> bool {
@@ -302,7 +342,17 @@ macro_rules! chain32_ab {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
-                if n < 262_144
+                let t32 = super::TRIAL32.load(std::sync::atomic::Ordering::Relaxed);
+                // 32: the kept form (the library's): the SIMD reverse-check
+                // from 1024 keys below 262 144, mode 3 in the probes branch.
+                let kept = t32 & 32 != 0 && crate::v2::inspect::presorted::simd_desc();
+                let t32 = if kept && n >= 262_144 { t32 | 1 } else { t32 };
+                if (t32 & 4 != 0 || (kept && n >= 1024)) && n < 262_144 && arr[0] > arr[n - 1] {
+                    if crate::v2::inspect::presorted::reversed_if_desc(arr) {
+                        trace!("desc_scan");
+                        return None;
+                    }
+                } else if n < 262_144
                     && arr[0] > arr[n - 1]
                     && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
                 {
@@ -310,7 +360,7 @@ macro_rules! chain32_ab {
                     trace!("desc_scan");
                     return None;
                 }
-                let known = match presorted(arr) {
+                let known = match presorted_trial32(arr, t32) {
                     Ok(()) => {
                         trace!("presorted");
                         return None;
@@ -934,14 +984,25 @@ macro_rules! chain32_ab {
                 sample.sort_unstable();
                 chain! {
                     return true;
-                    "heavy" => try heavy_sorted_by(
-                        arr,
-                        &sample,
-                        HEAVY_MIN,
-                        &|r: &mut [$t]| sort(r),
-                        |x, y| x == y,
-                        |x, y| x < y,
-                    );
+                    "heavy" => try if super::TRIAL32.load(std::sync::atomic::Ordering::Relaxed) & (64 | 32) != 0 {
+                        heavy_sorted_inline(
+                            arr,
+                            &sample,
+                            HEAVY_MIN,
+                            &|r: &mut [$t]| sort(r),
+                            |x, y| x == y,
+                            |x, y| x < y,
+                        )
+                    } else {
+                        heavy_sorted_by(
+                            arr,
+                            &sample,
+                            HEAVY_MIN,
+                            &|r: &mut [$t]| sort(r),
+                            |x, y| x == y,
+                            |x, y| x < y,
+                        )
+                    };
                     "dense" if arr.len() >= DENSE_MIN => try detectors::dense(arr, &sample);
                 }
                 false
@@ -1032,7 +1093,14 @@ macro_rules! chain32_ab {
                     return;
                 }
                 if tail.len() >= TAIL_PATH_MIN {
-                    path(tail, Unsorted::default(), detect, sort);
+                    if super::TRIAL32.load(std::sync::atomic::Ordering::Relaxed) & 128 != 0 {
+                        // The tail scanned first (char's rule).
+                        if let Err(known) = presorted(tail) {
+                            path(tail, known, detect, sort);
+                        }
+                    } else {
+                        path(tail, Unsorted::default(), detect, sort);
+                    }
                 } else if presorted(tail).is_err() {
                     sort(tail);
                 }

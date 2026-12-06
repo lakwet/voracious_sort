@@ -716,3 +716,47 @@ fn test_v2_devour_sort_min_and_max() {
         assert!(u == e, "u64 n {}", n);
     }
 }
+
+/// devour_sort on 32-bit keys of a span of 16 to 23 bits, around the sizes
+/// and spans of the reduced-buffer LSD (50 000 to 65 535 keys, 17 to 22
+/// bits, not dense): at both ends of the domain, and with one outlier at the
+/// end that only the full read sees (the spread keys fit, the span does not).
+#[test]
+fn test_v2_devour_sort_short_spans() {
+    use rand::RngExt;
+    macro_rules! check {
+        ($t:ty) => {
+            let mut rng = rand::rng();
+            for &n in [49_999usize, 50_000, 57_000, 65_535, 65_536].iter() {
+                for bits in 16..=23u32 {
+                    let width = 1u64 << bits;
+                    let bases = [<$t>::MIN, (<$t>::MAX - (width - 1) as $t), 0 as $t];
+                    for (b, &base) in bases.iter().enumerate() {
+                        for outlier in [false, true] {
+                            let mut arr: Vec<$t> = (0..n)
+                                .map(|_| base.wrapping_add(rng.random_range(0..width) as $t))
+                                .collect();
+                            if outlier {
+                                arr[n - 1] = base.wrapping_add((width * 2) as $t);
+                            }
+                            let mut expected = arr.clone();
+                            expected.sort_unstable();
+                            devour_sort(&mut arr);
+                            assert!(
+                                arr == expected,
+                                "{} n {} bits {} base {} outlier {}",
+                                stringify!($t),
+                                n,
+                                bits,
+                                b,
+                                outlier
+                            );
+                        }
+                    }
+                }
+            }
+        };
+    }
+    check!(u32);
+    check!(i32);
+}

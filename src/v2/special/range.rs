@@ -14,6 +14,50 @@ macro_rules! int_range {
         /// the exact min / max first, then the count. One wide outlier late
         /// in narrow keys costs a wasted counting pass.
         pub(crate) fn range(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
+            range_by(values, sample, None)
+        }
+
+        /// The sample's bounds read once for `range_by` and the chain's
+        /// other sample tests: min and max (with the first key, as
+        /// `range`), the same with the keys rotated by half the domain, and
+        /// the bits that vary (encoded).
+        #[derive(Clone, Copy)]
+        #[allow(dead_code)]
+        pub(crate) struct SampleBounds {
+            pub(crate) lo: $t,
+            pub(crate) hi: $t,
+            pub(crate) rlo: $t,
+            pub(crate) rhi: $t,
+            pub(crate) var: $uint,
+        }
+
+        /// `SampleBounds` of `sample` and the first key, in one read.
+        #[allow(dead_code)]
+        pub(crate) fn sample_bounds(first: $t, sample: &[$t; SAMPLE]) -> SampleBounds {
+            let rot = |v: $t| $encode(v as $uint) ^ ((1 as $uint) << (<$uint>::BITS - 1));
+            let e0 = $encode(sample[0] as $uint);
+            let (mut lo, mut hi, mut rlo, mut rhi) = (first, first, first, first);
+            let mut var = $encode(first as $uint) ^ e0;
+            for &v in sample.iter() {
+                lo = lo.min(v);
+                hi = hi.max(v);
+                var |= $encode(v as $uint) ^ e0;
+                if rot(v) < rot(rlo) {
+                    rlo = v;
+                }
+                if rot(v) > rot(rhi) {
+                    rhi = v;
+                }
+            }
+            SampleBounds { lo, hi, rlo, rhi, var }
+        }
+
+        /// `range`, the sample's bounds `given` (else read here).
+        pub(crate) fn range_by(
+            values: &mut [$t],
+            sample: &[$t; SAMPLE],
+            given: Option<&SampleBounds>,
+        ) -> bool {
             let n = values.len();
             if n < FEW_MIN {
                 return false;
@@ -34,14 +78,18 @@ macro_rules! int_range {
             // offsets stored unsigned) becomes contiguous.
             let rot = |v: $t| $encode(v as $uint) ^ ((1 as $uint) << (<$uint>::BITS - 1));
             let (mut rlo, mut rhi) = (values[0], values[0]);
-            for &v in sample.iter() {
-                lo = lo.min(v);
-                hi = hi.max(v);
-                if rot(v) < rot(rlo) {
-                    rlo = v;
-                }
-                if rot(v) > rot(rhi) {
-                    rhi = v;
+            if let Some(b) = given {
+                (lo, hi, rlo, rhi) = (b.lo, b.hi, b.rlo, b.rhi);
+            } else {
+                for &v in sample.iter() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                    if rot(v) < rot(rlo) {
+                        rlo = v;
+                    }
+                    if rot(v) > rot(rhi) {
+                        rhi = v;
+                    }
                 }
             }
             if domain {
@@ -77,7 +125,7 @@ macro_rules! int_range {
                 // Low bits equal in all keys (aligned values, a 16-bit field
                 // in the middle of the key): counted on the keys shifted
                 // right past them.
-                if n <= u32::MAX as usize && shifted_count(values, sample, limit) {
+                if n <= u32::MAX as usize && shifted_count(values, sample, limit, given) {
                     return true;
                 }
                 // Values at both ends of the domain, wider than a window.
@@ -161,14 +209,25 @@ macro_rules! int_range {
             /// of them, on `key >> tz` (the shifted range within `limit`):
             /// from the sample first, then checked on all the keys (one pass
             /// for the exact min / max and the bits that differ).
-            fn shifted_count(values: &mut [$t], sample: &[$t; SAMPLE], limit: u64) -> bool {
+            fn shifted_count(
+                values: &mut [$t],
+                sample: &[$t; SAMPLE],
+                limit: u64,
+                given: Option<&SampleBounds>,
+            ) -> bool {
                 let e0 = $encode(sample[0] as $uint);
                 let (mut slo, mut shi, mut sdiff) = (e0, e0, 0 as $uint);
-                for &v in sample.iter() {
-                    let e = $encode(v as $uint);
-                    sdiff |= e ^ e0;
-                    slo = slo.min(e);
-                    shi = shi.max(e);
+                if let Some(b) = given {
+                    // The first key is in the given bounds: a wider span, a
+                    // narrower tz, the same tests on the keys below.
+                    (slo, shi, sdiff) = ($encode(b.lo as $uint), $encode(b.hi as $uint), b.var);
+                } else {
+                    for &v in sample.iter() {
+                        let e = $encode(v as $uint);
+                        sdiff |= e ^ e0;
+                        slo = slo.min(e);
+                        shi = shi.max(e);
+                    }
                 }
                 let tz = sdiff.trailing_zeros();
                 if tz == 0 || tz >= <$uint>::BITS || ((shi - slo) >> tz) as u64 >= limit {

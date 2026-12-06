@@ -204,4 +204,152 @@ pub(crate) fn permute<T, D: Fn(&T) -> usize>(
     }
 }
 
+/// A distribution in place into `k` buckets by blocks of `B` elements (the idea of IPS4o / IPS²Ra, Axtmann et al. 2017 /
+/// 2022), so that the scattered writes are whole blocks (one page and a few
+/// lines each) instead of single elements; `digit` the bucket of an
+/// element. Returns the end of each bucket (counted by the classification:
+/// no histogram pass needed). 1. Classification: each element goes to its
+/// bucket's buffer of `B`; a full buffer is written back as one block at
+/// the front of the array (never past the elements read). 2. Block
+/// permutation: bucket `c` owns the block slots of `[round(start),
+/// round(end))` (rounded up to `b`); each unplaced block is swapped into
+/// the next free slot of its bucket (one block past the end of the array
+/// goes to an overflow block). 3. Cleanup, buckets in order: the elements
+/// past a bucket's exact end, its buffer and its overflow fill the gaps at
+/// its head and tail.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn distribute_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> usize>(
+    arr: &mut [T],
+    k: usize,
+    digit: D,
+) -> Vec<usize> {
+    let b = B;
+    let mut bufs = vec![T::default(); k * b];
+    let mut fill = vec![0usize; k];
+    let mut blocks = vec![0usize; k];
+    let w = classify_blocks::<B, T, D>(arr, &digit, &mut bufs, &mut fill, &mut blocks);
+    let mut starts = vec![0usize; k];
+    let mut ends = vec![0usize; k];
+    let mut sum = 0;
+    for c in 0..k {
+        starts[c] = sum;
+        sum += blocks[c] * b + fill[c];
+        ends[c] = sum;
+    }
+    let round = |x: usize| x.div_ceil(b) * b;
+    let mut wp: Vec<usize> = starts.iter().map(|&s| round(s)).collect();
+    let mut rp: Vec<isize> = (0..k).map(|c| round(ends[c]).min(w) as isize - b as isize).collect();
+    let mut overflow = vec![T::default(); b];
+    let over = permute_full_blocks::<B, T, D>(arr, &digit, &mut wp, &mut rp, &mut overflow);
+    let mut extra: Vec<T> = Vec::with_capacity(2 * b);
+    for c in 0..k {
+        let lo = round(starts[c]);
+        let mut hi = wp[c].max(lo);
+        extra.clear();
+        extra.extend_from_slice(&bufs[c * b..c * b + fill[c]]);
+        if over == Some(c) {
+            hi -= b;
+            extra.extend_from_slice(&overflow);
+        }
+        let (d0, d1) = (starts[c], ends[c]);
+        // (`lo` may lie past the array's end: a last bucket of under `b`
+        // keys has no block.)
+        if hi > d1.max(lo) {
+            extra.extend_from_slice(&arr[d1.max(lo)..hi]);
+        }
+        let head = d0..lo.min(d1);
+        let tail = hi.min(d1).max(lo.min(d1))..d1;
+        let (h, t) = (head.len(), tail.len());
+        debug_assert_eq!(h + t, extra.len());
+        arr[head].copy_from_slice(&extra[..h]);
+        arr[tail].copy_from_slice(&extra[h..h + t]);
+    }
+    ends
+}
+
+/// Phase 1 of `distribute_blocks`: returns the end of the full blocks
+/// written at the front; `bufs` / `fill` keep each bucket's partial buffer,
+/// `blocks` counts its full blocks.
+#[inline(never)]
+fn classify_blocks<const B: usize, T: Copy, D: Fn(&T) -> usize>(
+    arr: &mut [T],
+    digit: &D,
+    bufs: &mut [T],
+    fill: &mut [usize],
+    blocks: &mut [usize],
+) -> usize {
+    let n = arr.len();
+    let p = arr.as_mut_ptr();
+    let q = bufs.as_mut_ptr();
+    let mut w = 0;
+    // SAFETY: `c < k` (the caller's digit), slots `< B`; a block is written
+    // at `w` only once `B` more elements than written have been read, so
+    // `w + B <= r + 1 <= n` and no unread element is overwritten.
+    unsafe {
+        for r in 0..n {
+            let x = *p.add(r);
+            let c = digit(&x);
+            let f = *fill.get_unchecked(c);
+            q.add(c * B + f).write(x);
+            if f + 1 == B {
+                std::ptr::copy_nonoverlapping(
+                    q.add(c * B) as *const [T; B],
+                    p.add(w) as *mut [T; B],
+                    1,
+                );
+                w += B;
+                *fill.get_unchecked_mut(c) = 0;
+                *blocks.get_unchecked_mut(c) += 1;
+            } else {
+                *fill.get_unchecked_mut(c) = f + 1;
+            }
+        }
+    }
+    w
+}
+
+/// Phase 2 of `distribute_blocks`: `wp[c]` the next free slot of bucket `c`,
+/// `rp[c]` its last unplaced block (below `wp[c]`: none). Returns the
+/// bucket whose last block went to `overflow` (past the array's end).
+#[inline(never)]
+fn permute_full_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> usize>(
+    arr: &mut [T],
+    digit: &D,
+    wp: &mut [usize],
+    rp: &mut [isize],
+    overflow: &mut [T],
+) -> Option<usize> {
+    let n = arr.len();
+    let b = B;
+    let mut cur = vec![T::default(); b];
+    let mut other = vec![T::default(); b];
+    let mut over = None;
+    for c0 in 0..wp.len() {
+        while rp[c0] >= wp[c0] as isize {
+            let src = rp[c0] as usize;
+            rp[c0] -= b as isize;
+            cur.copy_from_slice(&arr[src..src + b]);
+            loop {
+                let c = digit(&cur[0]);
+                let dst = wp[c];
+                wp[c] += b;
+                if dst as isize <= rp[c] {
+                    other.copy_from_slice(&arr[dst..dst + b]);
+                    arr[dst..dst + b].copy_from_slice(&cur);
+                    std::mem::swap(&mut cur, &mut other);
+                } else {
+                    if dst + b > n {
+                        overflow.copy_from_slice(&cur);
+                        over = Some(c);
+                    } else {
+                        arr[dst..dst + b].copy_from_slice(&cur);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    over
+}
+
 #[cfg(test)] mod tests;

@@ -39,6 +39,8 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     fn gens() -> Gens<Self>;
     fn lsd(w: &mut [Self]);
     fn blz(w: &mut [Self]);
+    /// voracious 1.2.2 (the last v1 release, bug fixes only; external crate).
+    fn v1(w: &mut [Self]);
     fn turbo(w: &mut [Self]);
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
@@ -57,6 +59,7 @@ impl Key for u32 {
     }
     fn lsd(w: &mut [u32]) { ab_u32_lsd(w) }
     fn blz(w: &mut [u32]) { blazing_radix::radix_sort::<u32>(w) }
+    fn v1(w: &mut [u32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
     fn copy(w: &mut [u32]) { ab_u32_copy(w) }
@@ -75,6 +78,7 @@ impl Key for i32 {
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
     fn blz(w: &mut [i32]) { blazing_radix::radix_sort::<i32>(w) }
+    fn v1(w: &mut [i32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
     fn copy(w: &mut [i32]) { ab_i32_copy(w) }
@@ -101,6 +105,7 @@ impl Key for char {
     fn gens() -> Gens<char> { char_gens() }
     fn lsd(w: &mut [char]) { ab_u32_lsd(codes(w)) }
     fn blz(w: &mut [char]) { blazing_radix::radix_sort::<u32>(codes(w)) }
+    fn v1(w: &mut [char]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [char]) { turbosort::sort(codes(w)) }
     fn engine(name: &str, w: &mut [char]) { ab_u32_engine(name, codes(w)) }
     /// The u32 chain on the code points (the trial: `char` through `chain32`).
@@ -143,6 +148,7 @@ macro_rules! other_key {
             fn gens() -> Gens<$t> { $gens }
             fn lsd(w: &mut [$t]) { $v2(w) }
             fn blz(w: &mut [$t]) { $v2(w) }
+            fn v1(w: &mut [$t]) { $v2(w) }
             fn turbo(w: &mut [$t]) { $v2(w) }
             fn engine(_: &str, w: &mut [$t]) { $v2(w) }
             fn copy(w: &mut [$t]) { $v2(w) }
@@ -151,60 +157,93 @@ macro_rules! other_key {
     };
 }
 
-other_key!(u8, generators::unsigned_u8::generators_u8(), devour_sort, <[u8]>::sort_unstable);
-other_key!(i8, generators::signed_i8::generators_i8(), devour_sort, <[i8]>::sort_unstable);
-/// 64-bit keys with their engines (`lsd`, `pack`) and the packed-bits dev
-/// distributions.
-macro_rules! key64 {
-    ($t:ty, $gens:expr, $engine:path, $conv:expr) => {
+/// 8-bit keys: the library, the rivals (`blz`, `glide`, `turbo`, `rdst`,
+/// `v1`) and the distributions of the type plus `narrow_extra`.
+macro_rules! key8 {
+    ($t:ty, $gens:expr, $extra:expr) => {
         impl Key for $t {
             fn v2(w: &mut [$t]) { devour_sort(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
-            fn glide(w: &mut [$t]) { devour_sort(w) }
+            fn glide(w: &mut [$t]) { glidesort::sort(w) }
             fn gens() -> Gens<$t> {
                 let mut g = $gens;
-                g.extend(pack_gens64::<$t>($conv));
+                g.extend($extra);
                 g
             }
-            fn lsd(w: &mut [$t]) { $engine("lsd", w) }
-            fn blz(w: &mut [$t]) { devour_sort(w) }
-            fn turbo(w: &mut [$t]) { devour_sort(w) }
-            fn engine(name: &str, w: &mut [$t]) { $engine(name, w) }
+            fn lsd(w: &mut [$t]) { devour_sort(w) }
+            fn blz(w: &mut [$t]) { blazing_radix::radix_sort::<$t>(w) }
+            fn v1(w: &mut [$t]) { voracious_v1::RadixSort::voracious_sort(w) }
+            fn turbo(w: &mut [$t]) { turbosort::sort(w) }
+            fn engine(name: &str, w: &mut [$t]) {
+                if name == "rdst" {
+                    use rdst::RadixSort as _;
+                    w.radix_sort_unstable();
+                } else {
+                    devour_sort(w)
+                }
+            }
             fn copy(w: &mut [$t]) { devour_sort(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
 }
 
-key64!(u64, generators::unsigned_u64::generators_u64(), voracious_radix_sort::ab_u64_engine, |x| x);
-key64!(i64, generators::signed_i64::generators_i64(), voracious_radix_sort::ab_i64_engine, |x| x
-    as i64);
-
-/// 64-bit dev distributions with bits equal in every key not filling whole
-/// digits: multiples of 8 over 2^43, three fields (12 bits at 52, 20 at 20,
-/// 10 at 0), aligned addresses (16 bytes, 36-bit range above a fixed base),
-/// timestamps in microseconds (36 varying bits).
-fn pack_gens64<T: 'static>(f: fn(u64) -> T) -> Gens<T> {
-    fn mk<T>(n: usize, f: fn(u64) -> T, g: fn(u64) -> u64) -> Vec<T> {
-        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ n as u64;
-        (0..n).map(|_| f(g(rng(&mut s)))).collect()
-    }
-    let b: [Box<dyn Fn(usize) -> Vec<T>>; 4] = [
-        Box::new(move |n| mk(n, f, |r| (r & 0xFF_FFFF_FFFF) << 3)),
-        Box::new(move |n| {
-            mk(n, f, |r| ((r >> 52) << 52) | (r & 0xF_FFFF_0000_0000) >> 12 | (r & 0x3FF))
-        }),
-        Box::new(move |n| mk(n, f, |r| 0x7F00_0000_0000 | ((r & 0xF_FFFF_FFFF) << 4))),
-        Box::new(move |n| mk(n, f, |r| 1_764_000_000_000_000 + (r & 0xF_FFFF_FFFF))),
-    ];
-    let [a, c, d, e] = b;
-    vec![
-        (Box::leak(a), "-- Mult 8:"),
-        (Box::leak(c), "-- Fields 64:"),
-        (Box::leak(d), "-- Pointers:"),
-        (Box::leak(e), "-- Micros:"),
-    ]
+key8!(
+    u8,
+    generators::unsigned_u8::generators_u8(),
+    generators::narrow_extra::extra_u8::generators()
+);
+key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
+/// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
+/// `narrow`, `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
+/// the 64-bit distributions (`wide64_extra`).
+macro_rules! key64 {
+    ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path, $copy:path) => {
+        impl Key for $t {
+            fn v2(w: &mut [$t]) { devour_sort(w) }
+            fn reference(w: &mut [$t]) { w.sort_unstable() }
+            fn glide(w: &mut [$t]) { glidesort::sort(w) }
+            fn gens() -> Gens<$t> {
+                let mut g = $gens;
+                g.extend($extra);
+                g.extend($wide);
+                g
+            }
+            fn lsd(w: &mut [$t]) { $engine("lsd", w) }
+            fn blz(w: &mut [$t]) { blazing_radix::radix_sort::<$t>(w) }
+            fn v1(w: &mut [$t]) { voracious_v1::RadixSort::voracious_sort(w) }
+            fn turbo(w: &mut [$t]) { turbosort::sort(w) }
+            fn engine(name: &str, w: &mut [$t]) {
+                if name == "rdst" {
+                    use rdst::RadixSort as _;
+                    w.radix_sort_unstable();
+                } else {
+                    $engine(name, w)
+                }
+            }
+            fn copy(w: &mut [$t]) { $copy(w) }
+            fn enc(_: $t) -> u32 { 0 }
+        }
+    };
 }
+
+key64!(
+    u64,
+    generators::unsigned_u64::generators_u64(),
+    generators::int_extra::extra_u64::generators(),
+    generators::wide64_extra::generators_u64(),
+    voracious_radix_sort::ab_u64_engine,
+    voracious_radix_sort::ab_u64_copy
+);
+key64!(
+    i64,
+    generators::signed_i64::generators_i64(),
+    generators::int_extra::extra_i64::generators(),
+    generators::wide64_extra::generators_i64(),
+    voracious_radix_sort::ab_i64_engine,
+    voracious_radix_sort::ab_i64_copy
+);
+
 other_key!(
     u128,
     generators::unsigned_u128::generators_u128(),
@@ -226,16 +265,171 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
+    // `c32_N`: the 32-bit copy chain with the trial mask N.
+    if let Some(v) = name.strip_prefix("c32_") {
+        voracious_radix_sort::ab_set_trial32(v.parse().unwrap());
+        T::copy(w);
+        voracious_radix_sort::ab_set_trial32(0);
+        return;
+    }
+    // `bmi_<sort>`: <sort> with the DLSD's prefix sort compiled for AVX2 + BMI2.
+    if let Some(sort) = name.strip_prefix("bmi_") {
+        voracious_radix_sort::ab_set_bmi2(true);
+        run(sort, w);
+        voracious_radix_sort::ab_set_bmi2(false);
+        return;
+    }
+    // `oopN_<sort>`: <sort> with the out-of-place rollercoaster's mode N
+    // (`ab_set_oop`).
+    if let Some(rest) = name.strip_prefix("oop") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_oop(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_oop(0);
+            return;
+        }
+    }
+    // `sxN_<sort>`: <sort> with the 64-bit small sort engine's mode N.
+    // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
+    if let Some(rest) = name.strip_prefix("sep") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_sep(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_sep(0);
+            return;
+        }
+    }
+    if let Some(rest) = name.strip_prefix("sx") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_small(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_small(0);
+            return;
+        }
+    }
+    // `l2mN_<sort>`: <sort> with the L2 and largest cache forced to N MiB.
+    if let Some(rest) = name.strip_prefix("l2m") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_l2(v.parse::<usize>().unwrap() << 20);
+            run(sort, w);
+            voracious_radix_sort::ab_set_l2(0);
+            return;
+        }
+    }
+    // `rbmN_<sort>`: <sort> with the 32-bit chain's reduced-buffer mode N.
+    if let Some(rest) = name.strip_prefix("rbm") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_rb32(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_rb32(0);
+            return;
+        }
+    }
+    // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
+    if let Some(rest) = name.strip_prefix("mid") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_mid(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_mid(0);
+            return;
+        }
+    }
+    // `rfromN_<sort>`: <sort> with the 64-bit chain's rollercoaster from N keys.
+    if let Some(rest) = name.strip_prefix("rfrom") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_roller_from(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_roller_from(0);
+            return;
+        }
+    }
+    // `noseparate_<sort>`: <sort> with the light chain instead of the 64-bit
+    // separate small sort.
+    if let Some(sort) = name.strip_prefix("noseparate_") {
+        voracious_radix_sort::ab_set_no_separate(true);
+        run(sort, w);
+        voracious_radix_sort::ab_set_no_separate(false);
+        return;
+    }
+    // `nospread_<sort>`: <sort> without the rollercoaster's spread pass.
+    if let Some(sort) = name.strip_prefix("nospread_") {
+        voracious_radix_sort::ab_set_no_spread(true);
+        run(sort, w);
+        voracious_radix_sort::ab_set_no_spread(false);
+        return;
+    }
+    // `mbN_<sort>`: <sort> with at most N buckets per rollercoaster MSD pass.
+    if let Some(rest) = name.strip_prefix("mb") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_roller_buckets(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_roller_buckets(0);
+            return;
+        }
+    }
+    // `nogap_<sort>`, `nostack_<sort>`, `tmN_<sort>`: <sort> without the
+    // DLSD's gapped digits, with the heap DLSD on ARM, with the 64-bit
+    // trend narrowing from N keys.
+    if let Some(sort) = name.strip_prefix("nogap_") {
+        voracious_radix_sort::ab_set_no_gapped(true);
+        run(sort, w);
+        voracious_radix_sort::ab_set_no_gapped(false);
+        return;
+    }
+    if let Some(sort) = name.strip_prefix("nostack_") {
+        voracious_radix_sort::ab_set_no_stack(true);
+        run(sort, w);
+        voracious_radix_sort::ab_set_no_stack(false);
+        return;
+    }
+    if let Some(rest) = name.strip_prefix("tm") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_trend_min(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_trend_min(0);
+            return;
+        }
+    }
+    // `mdN_<sort>`: <sort> with the DLSD's widest digit N bits.
+    if let Some(rest) = name.strip_prefix("md") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_dlsd_digit(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_dlsd_digit(0);
+            return;
+        }
+    }
+    // `rbN_<sort>`: <sort> with the rollercoaster's widest digit N bits.
+    if let Some(rest) = name.strip_prefix("rb") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_roller_bits(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_roller_bits(0);
+            return;
+        }
+    }
+    // `c64_N`: the 64-bit copy chain with the trial mask N.
+    if let Some(v) = name.strip_prefix("c64_") {
+        voracious_radix_sort::ab_set_trial64(v.parse().unwrap());
+        T::copy(w);
+        voracious_radix_sort::ab_set_trial64(0);
+        return;
+    }
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
+        "v1" => T::v1(w),
         "turbo" => T::turbo(w),
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rollo" | "roller" | "lsd8" | "pack" => T::engine(name, w),
-        d if d.starts_with("dv") => T::engine(name, w),
-        d if d.starts_with("lsdv") => T::engine(name, w),
+        "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
+        | "roller" | "sr" | "srd" | "srm" | "srx" | "merge" | "msn3" | "msn4" | "msn5"
+        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "pack" | "narrow" | "reduced" | "rdst" => {
+            T::engine(name, w)
+        },
+        d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
+        d if d.starts_with("lsdv") || d.starts_with("dlsdw") => T::engine(name, w),
         // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
         // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
         // 8 keys per round.
@@ -376,6 +570,7 @@ settings,ab_u32 example: median of {} interleaved, random order, copy subtracted
                 "v2" => "voracious",
                 "std" => "std",
                 "blz" => "blazing",
+                "v1" => "voracious v1",
                 "turbo" => "turbosort",
                 "glide" => "glidesort",
                 "copy" => "voracious copy",

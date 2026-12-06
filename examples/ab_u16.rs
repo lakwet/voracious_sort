@@ -33,6 +33,11 @@ fn run(name: &str, w: &mut [u16]) {
         "std" => w.sort_unstable(),
         "blz" => blazing_radix::radix_sort::<u16>(w),
         "copy" => ab_u16_copy(w),
+        t if t.starts_with("c16_") => {
+            voracious_radix_sort::ab_set_trial16(t[4..].parse().unwrap());
+            ab_u16_copy(w);
+            voracious_radix_sort::ab_set_trial16(0);
+        },
         "cnt" => {
             // Floor: the counting pass alone (no writing).
             let mut c = vec![0u32; 1 << 16];

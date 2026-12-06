@@ -3,6 +3,7 @@
 #[allow(dead_code)] pub mod float_32;
 #[allow(dead_code)] pub mod float_64;
 #[allow(dead_code)] pub mod float_extra;
+#[allow(dead_code)] pub mod guid_bytes;
 #[allow(dead_code)] pub mod int128_extra;
 #[allow(dead_code)] pub mod int_extra;
 #[allow(dead_code)] pub mod narrow_extra;
@@ -18,6 +19,8 @@
 #[allow(dead_code)] pub mod unsigned_u32;
 #[allow(dead_code)] pub mod unsigned_u64;
 #[allow(dead_code)] pub mod unsigned_u8;
+#[allow(dead_code)] pub mod wide128_extra;
+#[allow(dead_code)] pub mod wide64_extra;
 
 use rand_distr::Distribution;
 use rayon::prelude::*;

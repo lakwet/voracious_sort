@@ -509,7 +509,7 @@ dependencies = [
  "criterion",
  "partition",
  "tikv-jemallocator",
- "voracious_radix_sort 1.2.0",
+ "voracious_radix_sort 1.2.2",
 ]
 
 [[package]]
@@ -677,16 +677,16 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "voracious_radix_sort"
-version = "1.2.0"
+version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446e7ffcb6c27a71d05af7e51ef2ee5b71c48424b122a832f2439651e1914899"
+checksum = "a26840011ddd3172ced523e372fc18d141e68f3b72a17312e51c5fb80b13fe78"
 dependencies = [
  "rayon",
 ]
 
 [[package]]
 name = "voracious_radix_sort"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "blazing-radix",
  "glidesort",
@@ -696,6 +696,7 @@ dependencies = [
  "rayon",
  "rdst",
  "turbosort",
+ "voracious_radix_sort 1.2.2",
 ]
 
 [[package]]

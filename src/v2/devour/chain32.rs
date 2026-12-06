@@ -37,13 +37,17 @@ macro_rules! chain32 {
             };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
-            use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
+            use crate::v2::special::heavy::{dominant, heavy_sorted_inline, may_be_heavy, HEAVY_MIN};
             use crate::v2::special::plateaus::plateaus;
             use crate::v2::special::{spread, DENSE_MIN};
 
             /// Up to this size, when the direct networks do not apply:
             /// `sort_unstable`.
             const SMALL: usize = 96;
+
+            /// The SIMD reverse-check of a descending-ended array from this
+            /// size (500 keys: 0.79-1.14, not kept).
+            const SIMD_DESC_MIN: usize = 1024;
 
             /// The direct SIMD networks up to this many keys: x86 512 (the
             /// networks' limit); ARM 256 (Surface, 129-256 keys: 27-34 cells won
@@ -70,6 +74,19 @@ macro_rules! chain32 {
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
+
+            /// The reduced-buffer LSD in this size range (cold, two code
+            /// placements, against the best rival, spans of 17-22 bits:
+            /// Ryzen 50k 14/1/3 -> 17/0/1, Core Ultra 185H 50k Prefix 20b /
+            /// Normale 16 / Timestamps / Bimodal 0.66-0.74 against the
+            /// library; from 100k Timestamps loses on every x86 measured,
+            /// 1.06-1.5).
+            const REDUCED_KEYS: std::ops::Range<usize> = 50_000..65_536;
+
+            /// Spans the reduced-buffer LSD takes, in bits: two balanced
+            /// digits of at most 11 bits (12 + 12 lost on uniform 24-bit keys:
+            /// Small3, Timestamps 1.07-1.43 on the Core Ultra from 100k).
+            const REDUCED_BITS: u32 = 22;
 
 
             /// Beyond `DLSD_MAX` keys, keys whose `key - min` fits this many
@@ -315,15 +332,30 @@ macro_rules! chain32 {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
-                if n < 262_144
-                    && arr[0] > arr[n - 1]
-                    && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
-                {
-                    arr.reverse();
-                    trace!("desc_scan");
-                    return None;
+                // With SIMD (ARM, x86 AVX2) the check fused with the reversal,
+                // in one pass: from `SIMD_DESC_MIN` keys below 262 144 (cold
+                // Desc 1k-100k: Ryzen 0.53-0.77, Haswell 0.52-0.80, Surface
+                // 0.74-0.94), and in `presorted`'s probes branch from 262 144
+                // (0.43-0.73).
+                let simd = crate::v2::inspect::presorted::simd_desc();
+                if n < 262_144 && arr[0] > arr[n - 1] {
+                    if simd && n >= SIMD_DESC_MIN {
+                        if crate::v2::inspect::presorted::reversed_if_desc(arr) {
+                            trace!("desc_scan");
+                            return None;
+                        }
+                    } else if crate::v2::runs::verge::explore_forward_desc(arr, 0) == n {
+                        arr.reverse();
+                        trace!("desc_scan");
+                        return None;
+                    }
                 }
-                let known = match presorted(arr) {
+                let checked = if simd && n >= 262_144 {
+                    crate::v2::inspect::presorted::presorted_by::<32, 3, $t>(arr)
+                } else {
+                    presorted(arr)
+                };
+                let known = match checked {
                     Ok(()) => {
                         trace!("presorted");
                         return None;
@@ -947,7 +979,9 @@ macro_rules! chain32 {
                 sample.sort_unstable();
                 chain! {
                     return true;
-                    "heavy" => try heavy_sorted_by(
+                    // Inlined here (char's extraction): cold Heavy 4 10k-10M
+                    // Ryzen 0.90-0.97, Haswell 0.91-1.0, Surface neutral.
+                    "heavy" => try heavy_sorted_inline(
                         arr,
                         &sample,
                         HEAVY_MIN,
@@ -964,6 +998,15 @@ macro_rules! chain32 {
             #[inline(always)]
             fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
                 let n = bits.len();
+                if REDUCED_KEYS.contains(&n) && reduced_lsd(bits) {
+                    trace!("reduced_lsd");
+                    return;
+                }
+                #[cfg(feature = "ab")]
+                if reduced_trial(bits) {
+                    trace!("reduced_lsd");
+                    return;
+                }
                 // Below `DLSD_MAX` keys the DLSD, except: a global trend under
                 // local noise (timestamps with jitter: spread keys in order,
                 // neighbours not), the DLSD 1.3-1.9x slower there (Surface
@@ -989,6 +1032,113 @@ macro_rules! chain32 {
                     trace!("lsd");
                     $ls::lsd(bits);
                 }
+            }
+
+            /// The reduced-buffer LSD (`engines::lsd::reduced`) when the encoded
+            /// keys span 17 to `REDUCED_BITS` bits and are not dense (a span of
+            /// at least 2n: Int 0..n and EightDup stay with the DLSD, 1.4-3.7x
+            /// faster there); not on older Intel cores (L2 of 256 KiB:
+            /// Haswell Timestamps 50k 1.06-1.18); not for 64-bit keys narrowed
+            /// to 32 bits (`narrow64::narrowed`). 16 spread keys decline
+            /// first: their span is at most the true span, so a decline only
+            /// gives up a gain; the full read is lost only when outliers
+            /// widen the span past the limit.
+            fn reduced_lsd(bits: &mut [u32]) -> bool {
+                let n = bits.len();
+                if crate::v2::cache::old_intel() || crate::v2::devour::narrow64::narrowed() {
+                    return false;
+                }
+                let step = n / 16;
+                let (mut lo, mut hi) = (u32::MAX, 0u32);
+                for i in 0..16 {
+                    let k = $c(bits[i * step]);
+                    lo = lo.min(k);
+                    hi = hi.max(k);
+                }
+                let fits = |s: u32| s >> REDUCED_BITS == 0 && s as usize >= 2 * n;
+                if !fits(hi - lo) {
+                    return false;
+                }
+                let (min, max) =
+                    bits.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min($c(k)), h.max($c(k))));
+                if !fits(max - min) {
+                    return false;
+                }
+                bits.iter_mut().for_each(|k| *k = $c(*k));
+                crate::v2::engines::lsd::reduced::sort_span(bits, min, max - min);
+                bits.iter_mut().for_each(|k| *k = $c(*k));
+                true
+            }
+
+            /// Dev only (feature `ab`, `ab_set_rb32`): the reduced-buffer LSD
+            /// at the engine step, after every detector, when the span of the
+            /// encoded keys fits: bit 1 a span within 2^16 but not below n
+            /// (8 + 8 bits, u8 buffer) from 10 000 keys, bit 2 the same from
+            /// 50 000; bit 4 a span within 2^24 (12 + 12 bits, u16 buffer)
+            /// from 50 000 keys, bit 8 the same from 500 000. Gated by 16
+            /// spread keys (their span over 2^24: no full read); a full read
+            /// that finds the span too wide is lost (`Int late out` measures
+            /// it). Bit 16: balanced digits; bit 32: no dense keys (span < 2n).
+            #[cfg(feature = "ab")]
+            fn reduced_trial(bits: &mut [u32]) -> bool {
+                let m = super::AB_RB32.load(std::sync::atomic::Ordering::Relaxed);
+                let n = bits.len();
+                let small_min = if m & 1 != 0 { 10_000 } else if m & 2 != 0 { 50_000 } else { usize::MAX };
+                let wide_min = if m & 4 != 0 { 50_000 } else if m & 8 != 0 { 500_000 } else { usize::MAX };
+                if n < small_min.min(wide_min) {
+                    return false;
+                }
+                let step = n / 16;
+                let (mut lo, mut hi) = (u32::MAX, 0u32);
+                for i in 0..16 {
+                    let k = $c(bits[i * step]);
+                    lo = lo.min(k);
+                    hi = hi.max(k);
+                }
+                // Bit 256: wide spans up to 22 bits only (11 + 11 at most: 12 + 12
+                // lost on uniform 24-bit keys, Small3 / Timestamps, gros intel
+                // 1.07-1.43 from 100k, Ryzen 1.19 at 5M).
+                let wide_bits = if m & 256 != 0 { 22 } else { 24 };
+                if (hi - lo) >> wide_bits != 0 {
+                    return false;
+                }
+                // Bit 64: decline on the spread keys before the full read,
+                // which was lost on dense keys (Int 0..n, EightDup: Ryzen
+                // 1.03-1.05). Their span is at most the true span: a span
+                // below 2n there only gives up a gain, never wastes work.
+                if m & 64 != 0 {
+                    let s = (hi - lo) as usize;
+                    let need = if s >> 16 == 0 { small_min } else { wide_min };
+                    if (m & 32 != 0 && s < 2 * n) || n < need {
+                        return false;
+                    }
+                }
+                let (min, max) =
+                    bits.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min($c(k)), h.max($c(k))));
+                let span = max - min;
+                let small = span >> 16 == 0;
+                let fits = if small {
+                    n >= small_min && span as usize >= n
+                } else {
+                    span >> wide_bits == 0 && n >= wide_min
+                };
+                // Bit 32: dense keys (a span below 2n: Int 0..n, EightDup) stay
+                // with the DLSD, 1.4-3.7x faster there (Surface).
+                if !fits || (m & 32 != 0 && (span as usize) < 2 * n) {
+                    return false;
+                }
+                bits.iter_mut().for_each(|k| *k = $c(*k));
+                // Bit 128: spans of 17-24 bits by one MSD pass then buckets in
+                // cache; bit 16: digits balanced on the span's bits.
+                if m & 128 != 0 {
+                    crate::v2::engines::lsd::reduced_ab::sort_known_msd(bits, min, span);
+                } else if m & 16 != 0 {
+                    crate::v2::engines::lsd::reduced_ab::sort_known_balanced(bits, min, span);
+                } else {
+                    crate::v2::engines::lsd::reduced_ab::sort_known(bits, min, span);
+                }
+                bits.iter_mut().for_each(|k| *k = $c(*k));
+                true
             }
 
             /// The radix path (as `decide::path`); the first matching rule wins.
@@ -1099,6 +1249,10 @@ macro_rules! chain32 {
         }
     };
 }
+
+/// Dev only (feature `ab`): the reduced-buffer trial mode (`ab_set_rb32`).
+#[cfg(feature = "ab")]
+pub(crate) static AB_RB32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 chain32!(cu32, u32, id32, wu32, s32u, ru32);
 chain32!(ci32, i32, flip32, wi32, s32i, ri32);

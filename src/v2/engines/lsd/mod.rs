@@ -19,6 +19,8 @@ mod scatter;
 mod passes;
 pub(crate) mod pack;
 #[cfg(feature = "ab")] pub(crate) mod plan_ab;
+pub(crate) mod reduced;
+#[cfg(feature = "ab")] pub(crate) mod reduced_ab;
 pub(crate) mod short16;
 
 pub(crate) use super::counter::Counter;

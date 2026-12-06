@@ -17,6 +17,11 @@ mod sort_stack;
 mod sort_stack32;
 #[cfg(feature = "ab")]
 #[macro_use]
+mod sort_stack32x64;
+#[macro_use]
+mod sort_small64;
+#[cfg(feature = "ab")]
+#[macro_use]
 mod sort_stack_ab;
 #[macro_use]
 mod prefix;
@@ -31,6 +36,83 @@ const SMALL: usize = 64;
 const SMALL_128: usize = 256;
 /// Widest digit (4096 buckets: their write streams still fit in L1/L2).
 const MAX_DIGIT_BITS: u32 = 12;
+/// Dev only (feature `ab`): the digit cap of the next sorts (0: the
+/// library's `MAX_DIGIT_BITS`).
+#[cfg(feature = "ab")]
+pub(crate) static AB_MAX_DIGIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Min / max of 64-bit keys `^ flip` compiled for AVX2: its 64-bit compares
+/// vectorise them; the generic (SSE2) build has none, so its min / max is a
+/// chain of conditional moves, each waiting on the previous key (aarch64
+/// vectorises the plain loop: the AVX2 path only). Ryzen, the DLSD's random
+/// keys 200-100k: 0.89-0.96 (30-40 cells of 62 faster per size, none slower
+/// beyond the noise), 1M cold 0.96-0.98; Haswell 0.97-1.0.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn min_max_avx2(keys: &[u64], flip: u64) -> (u64, u64) {
+    let mut lo = [u64::MAX; 4];
+    let mut hi = [0u64; 4];
+    let (quads, rest) = keys.as_chunks::<4>();
+    for b in quads {
+        for j in 0..4 {
+            let e = b[j] ^ flip;
+            lo[j] = lo[j].min(e);
+            hi[j] = hi[j].max(e);
+        }
+    }
+    for &k in rest {
+        let e = k ^ flip;
+        lo[0] = lo[0].min(e);
+        hi[0] = hi[0].max(e);
+    }
+    (lo.iter().copied().min().unwrap(), hi.iter().copied().max().unwrap())
+}
+
+/// `min_max_avx2` when the CPU has AVX2 (x86-64), else `None`.
+#[inline]
+pub(crate) fn min_max_u64_simd(keys: &[u64], flip: u64) -> Option<(u64, u64)> {
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 detected.
+        return Some(unsafe { min_max_avx2(keys, flip) });
+    }
+    let _ = (keys, flip);
+    None
+}
+/// 64-bit keys: from this size, two digits under 8 bits become two bytes
+/// (`sort_prefix_bytes`).
+const BYTES_MIN: usize = 1000;
+/// 64-bit keys: a prefix beyond this many bits when the sample missed an
+/// outlier (its span 12 bits short of the range) becomes one top digit, the
+/// groups then sorted on their own range (`prefix_from_sample`); up to
+/// `TOP_DIGIT_KEYS` keys (the rollercoaster's leaves lost 14 cells at 100M).
+const TOP_DIGIT_BITS: u32 = 32;
+const TOP_DIGIT_KEYS: usize = 8192;
+// The last prefix was forced to one top digit (`passes_and_finish` then
+// skips the insertion attempt).
+thread_local! {
+    pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+/// Dev only (feature `ab`): no gapped digits in the next sorts
+/// (`ab_set_no_gapped`).
+#[cfg(feature = "ab")]
+pub(crate) static AB_NO_GAPPED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`): the DLSD's prefix sort compiled for AVX2 + BMI2.
+#[cfg(feature = "ab")]
+pub(crate) static AB_BMI2: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// From `GAPPED_MIN` to `GAPPED_MAX` keys, 64-bit integer keys whose varying
+/// bits hold a constant run of `GAP_BITS` bits or more take digits placed
+/// on the varying bits (`sort_gapped`). Cold, Fields 64 against the plain
+/// prefix: Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen
+/// 4096-100k 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k
+/// 0.69-0.96 (500-4096 1.08-1.29); beyond `GAPPED_MAX` the plain prefix
+/// (Surface 200k 1.05, 600k 1.27).
+const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
+const GAPPED_MAX: usize = 1 << 17;
+/// Shortest constant run inside the varying bits that `sort_gapped` skips.
+const GAP_BITS: u32 = 8;
 /// Sample for the prefix length: n / `SAMPLE_DIV` keys, at least
 /// `SAMPLE_MIN` (a sample proportional to n keeps seeing pairs of keys of
 /// the same tight cluster however many clusters there are).
@@ -150,9 +232,9 @@ dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
 
 #[cfg(test)] mod tests;
 
-/// The DLSD of the u32 / i32 chain, its scratch on the stack
-/// (`sort_stack.rs`): `su32`, `si32`.
-#[cfg(feature = "ab")]
+/// The DLSD with its scratch on the stack (`sort_stack.rs`): `su64`, `si64`
+/// (the u64 / i64 chain on ARM), `su32`, `si32` (dev only).
+#[cfg(any(feature = "ab", target_arch = "aarch64"))]
 macro_rules! dlsd_width_stack {
     ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
         pub(crate) mod $m {
@@ -172,11 +254,40 @@ macro_rules! dlsd_width_stack {
     };
 }
 
+/// The engine of the separate small sort of 64-bit keys (`sort_small64.rs`).
+macro_rules! dlsd_width_small {
+    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+        pub(crate) mod $m {
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Smallest sample for the prefix length (shadows the engine's).
+            const SAMPLE_MIN: usize = $smin;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_small!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+dlsd_width_small!(u64, wu64, mu64, alias_min_bytes_int, 16);
+dlsd_width_small!(u64, wi64, mi64, alias_min_bytes_int, 16);
+
 // The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `s32u`).
 #[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wu32, su32, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]
 dlsd_width_stack!(u32, wi32, si32, alias_min_bytes_int, 16);
+// The same for 64-bit keys: on ARM the u64 / i64 chain's engine up to its
+// light chain's size (A/B engine `dlsds`).
+#[cfg(any(feature = "ab", target_arch = "aarch64"))]
+dlsd_width_stack!(u64, wu64, su64, alias_min_bytes_int, 16);
+#[cfg(any(feature = "ab", target_arch = "aarch64"))]
+dlsd_width_stack!(u64, wi64, si64, alias_min_bytes_int, 16);
 
 /// The stack DLSD of the u32 / i32 chain (`sort_stack32.rs`).
 macro_rules! dlsd_width_stack32 {
@@ -192,6 +303,31 @@ macro_rules! dlsd_width_stack32 {
             const WB: usize = 64 / std::mem::size_of::<$uint>();
 
             dlsd_sort_stack32!($uint, $alias_min);
+            dlsd_prefix!($uint);
+            dlsd_kernels!($uint);
+        }
+    };
+}
+
+/// Dev only (feature `ab`): the stack DLSD of the u32 / i32 chain made
+/// generic for 64-bit keys (`sort_stack32x64.rs`).
+#[cfg(feature = "ab")]
+macro_rules! dlsd_width_stack32x64 {
+    (
+        $uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr,
+        $pack:ident, $plain:ident, $rules:expr, $dev:expr
+    ) => {
+        pub(crate) mod $m {
+            use super::super::lsd::$w as w;
+            use super::*;
+
+            /// Smallest sample for the prefix length (shadows the engine's).
+            const SAMPLE_MIN: usize = $smin;
+
+            /// Keys per staging slot (one 64-byte cache line).
+            const WB: usize = 64 / std::mem::size_of::<$uint>();
+
+            dlsd_sort_stack32x64!($uint, $alias_min, $pack, $plain, $rules, $dev);
             dlsd_prefix!($uint);
             dlsd_kernels!($uint);
         }
@@ -225,6 +361,18 @@ macro_rules! dlsd_width_stack_ab {
 
 dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16);
 dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16);
+// Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
+// (the packed LSD `p64`), to port them one by one.
+#[cfg(feature = "ab")]
+dlsd_width_stack32x64!(u64, wu64, s64u, alias_min_bytes_int, 16, p64, wu64, 15, true);
+#[cfg(feature = "ab")]
+dlsd_width_stack32x64!(u64, wi64, s64i, alias_min_bytes_int, 16, p64, wu64, 15, true);
+// Dev only (feature `ab`): the 64-bit candidate for the chain, the packed
+// bits only (`p64`), on the stack DLSD.
+#[cfg(feature = "ab")]
+dlsd_width_stack32x64!(u64, wu64, k64u, alias_min_bytes_int, 16, p64, wu64, 2, false);
+#[cfg(feature = "ab")]
+dlsd_width_stack32x64!(u64, wi64, k64i, alias_min_bytes_int, 16, p64, wu64, 2, false);
 #[cfg(feature = "ab")]
 dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16);
 #[cfg(feature = "ab")]

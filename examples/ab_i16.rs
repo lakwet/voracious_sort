@@ -229,6 +229,11 @@ fn main() {
                                 "std" => w.sort_unstable(),
                                 "turbo" => turbosort::sort(w),
                                 "copy" => ab_i16_copy(w),
+                                t if t.starts_with("c16_") => {
+                                    voracious_radix_sort::ab_set_trial16(t[4..].parse().unwrap());
+                                    ab_i16_copy(w);
+                                    voracious_radix_sort::ab_set_trial16(0);
+                                },
                                 "gen" => ab_i16_gen(w),
                                 // blazing u16 on the keys xored with the sign bit (the
                                 // i16 order with the u16 code; timing only), and the
