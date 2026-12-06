@@ -199,13 +199,21 @@ function ns(c, size, gen) {
   return c.t.cells.get(size + '|' + gen);
 }
 
-// The rival of one cell: { ratio: rival / reference, name, ns }.
+// Times at or below this many ns per key are not measurements: the
+// benchmarks before 2.1.7 subtracted a copy timed apart, and on sorts as
+// fast as a copy the difference fell to 0.00 (1-7 cells per published file).
+const UNMEASURABLE_NS_PER_KEY = 0.005;
+
+// The rival of one cell: { ratio: rival / reference, name, ns }; null when
+// there is none, or when the reference or its best rival is not measurable
+// (left out of the counts and of the heatmap, as a missing cell).
 function rivalOf(c, size, gen) {
   const v = ns(c, size, gen);
   if (!v) return null;
   let best = -1;
   for (const i of c.rivals) if (Number.isFinite(v[i]) && (best < 0 || v[i] < v[best])) best = i;
   if (best < 0) return null;
+  if (v[best] <= UNMEASURABLE_NS_PER_KEY || v[c.refIdx] <= UNMEASURABLE_NS_PER_KEY) return null;
   return { ratio: v[best] / v[c.refIdx], name: c.t.sorts[best], ns: v[best], refNs: v[c.refIdx] };
 }
 
