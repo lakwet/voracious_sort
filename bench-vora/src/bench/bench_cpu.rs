@@ -2017,6 +2017,7 @@ mod pin {
             flags: u32,
         ) -> i32;
         fn SetThreadSelectedCpuSets(thread: isize, ids: *const u32, count: u32) -> i32;
+        fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
         fn GetCurrentThread() -> isize;
         fn GetCurrentProcessorNumber() -> u32;
     }
@@ -2088,13 +2089,24 @@ mod pin {
         // A core of that class other than core 0 (interrupts) when there is one.
         let chosen: Vec<_> = sets.iter().filter(|s| s.3 == class).collect();
         let pick = chosen.iter().find(|s| s.2 != 0).unwrap_or(&chosen[0]);
-        // SAFETY: GetCurrentThread returns a pseudo handle; one valid id.
-        if unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), &pick.0, 1) } == 0 {
-            return format!("not pinned (SetThreadSelectedCpuSets failed); {}", kinds);
+        // A hard affinity to that one logical processor (group 0): CPU sets
+        // alone are a preference, and the scheduler moved the bench thread
+        // across cores during a run (Core Ultra 185H: pinned to processor 10,
+        // seen on 12, ended on 18). The CPU set is kept as well.
+        if (pick.1 as u32) >= usize::BITS {
+            return format!("not pinned (processor {} beyond the mask); {}", pick.1, kinds);
+        }
+        // SAFETY: GetCurrentThread returns a pseudo handle; one valid id, a
+        // mask of one logical processor of the current group.
+        unsafe {
+            SetThreadSelectedCpuSets(GetCurrentThread(), &pick.0, 1);
+            if SetThreadAffinityMask(GetCurrentThread(), 1usize << pick.1) == 0 {
+                return format!("not pinned (SetThreadAffinityMask failed); {}", kinds);
+            }
         }
         std::thread::yield_now();
         format!(
-            "pinned to logical processor {} (core {}, class {}), now on processor {}; {}",
+            "pinned (hard affinity) to logical processor {} (core {}, class {}), now on processor {}; {}",
             pick.1,
             pick.2,
             class,
