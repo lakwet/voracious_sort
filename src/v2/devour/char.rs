@@ -420,6 +420,18 @@ macro_rules! chain_char {
                 // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
                 // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
                 // 0.94; the probes first avoid a long failed scan there).
+                // With SIMD (ARM, x86 AVX2), the 32-bit chain's rule: the
+                // check fused with the reversal from 1024 keys below 262 144,
+                // and in `presorted`'s probes branch from 262 144 (cold Sorted
+                // desc 10k-10M: Ryzen 0.38-0.66, Haswell 0.55-0.63, Surface
+                // 0.53-0.90).
+                let simd = crate::v2::inspect::presorted::simd_desc();
+                if simd && (1024..262_144).contains(&n) && arr[0] > arr[n - 1]
+                    && crate::v2::inspect::presorted::reversed_if_desc(arr)
+                {
+                    trace!("desc_scan");
+                    return None;
+                }
                 if n < 262_144
                     && arr[0] > arr[n - 1]
                     && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
@@ -442,7 +454,12 @@ macro_rules! chain_char {
                     }
                     return Some(Unsorted { ascending_prefix: prefix, probes: None });
                 }
-                let known = match presorted(arr) {
+                let checked = if simd && n >= 262_144 {
+                    crate::v2::inspect::presorted::presorted_by::<32, 3, $t>(arr)
+                } else {
+                    presorted(arr)
+                };
+                let known = match checked {
                     Ok(()) => {
                         trace!("presorted");
                         return None;

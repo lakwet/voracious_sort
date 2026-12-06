@@ -59,14 +59,22 @@ fn integers() {
     );
     check(
         generators_u64(),
-        extra_u64::generators(),
+        {
+            let mut e = extra_u64::generators();
+            e.extend(crate::generators::wide64_extra::generators_u64());
+            e
+        },
         &[0u64, 1, u64::MAX, u64::MAX - 1, 1 << 63, (1 << 32) - 1, 1 << 32],
         "u64",
     );
     check(generators_i32(), extra_i32::generators(), &[0i32, -1, 1, i32::MIN, i32::MAX], "i32");
     check(
         generators_i64(),
-        extra_i64::generators(),
+        {
+            let mut e = extra_i64::generators();
+            e.extend(crate::generators::wide64_extra::generators_i64());
+            e
+        },
         &[0i64, -1, 1, i64::MIN, i64::MAX, 1 << 32, -(1 << 32)],
         "i64",
     );

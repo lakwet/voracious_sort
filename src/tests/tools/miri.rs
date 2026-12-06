@@ -194,3 +194,23 @@ fn miri_records() {
         }
     });
 }
+
+/// The reduced-buffer LSD engine of the 32-bit chain called directly (the
+/// chain takes it from 50,000 keys only, too many for Miri): each digit
+/// split, 17 to 22 bits, near the top of the domain too.
+#[test]
+fn miri_reduced_lsd() {
+    let n = if cfg!(miri) { 700 } else { 20_000 };
+    let mut r = Rng(5);
+    for bits in 17..=22u32 {
+        for &min in [0u32, 12_345, u32::MAX - (1 << bits) + 1].iter() {
+            let mut a: Vec<u32> =
+                (0..n).map(|_| min + (r.next() as u32 & ((1 << bits) - 1))).collect();
+            let span = a.iter().max().unwrap() - min;
+            let mut e = a.clone();
+            e.sort_unstable();
+            crate::v2::engines::lsd::reduced::sort_span(&mut a, min, span);
+            assert!(a == e, "bits {} min {}", bits, min);
+        }
+    }
+}

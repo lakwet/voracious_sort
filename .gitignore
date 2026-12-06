@@ -10,3 +10,7 @@
 
 # Work benches (make abench-*), not published
 /bench_work/
+
+# Local comparison benches built with other projects' code (C++ rivals):
+# used for our tests, never committed
+/bench_argsort/

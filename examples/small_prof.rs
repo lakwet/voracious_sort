@@ -1,0 +1,39 @@
+//! Dev only: one sort run many times on copies of small
+//! random u64 arrays, for `perf stat` / `perf record`. Args: sort (v2, dlsd,
+//! dlsds, blz), n, total keys. Same arrays for every sort (fixed seed).
+//! cargo build --release --example small_prof --features "bench ab"
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let sort = args.get(1).map_or("v2", |s| s.as_str()).to_string();
+    let n: usize = args.get(2).map_or(1000, |s| s.parse().unwrap());
+    let total: usize = args.get(3).map_or(400_000_000, |s| s.parse().unwrap());
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let arrays: Vec<Vec<u64>> = (0..64).map(|_| (0..n).map(|_| next()).collect()).collect();
+    let mut work = vec![0u64; n];
+    if std::env::var("BMI").is_ok() {
+        voracious_radix_sort::ab_set_bmi2(true);
+    }
+    let t = std::time::Instant::now();
+    let rounds = total / n;
+    for r in 0..rounds {
+        work.copy_from_slice(&arrays[r % 64]);
+        match sort.as_str() {
+            "v2" => voracious_radix_sort::devour_sort(&mut work),
+            "blz" => blazing_radix::radix_sort(&mut work),
+            e => voracious_radix_sort::ab_u64_engine(e, &mut work),
+        }
+        std::hint::black_box(&work);
+    }
+    assert!(work.windows(2).all(|w| w[0] <= w[1]));
+    println!(
+        "{sort} n {n}: {:.3} ns/key (copy included)",
+        t.elapsed().as_nanos() as f64 / (rounds * n) as f64
+    );
+}

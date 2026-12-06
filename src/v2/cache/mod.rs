@@ -107,6 +107,13 @@ static SIZES: OnceLock<CacheSizes> = OnceLock::new();
 /// L2 size in bytes.
 #[inline]
 pub(crate) fn l2_bytes() -> usize {
+    #[cfg(feature = "ab")]
+    {
+        let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(test)]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
@@ -121,6 +128,13 @@ pub(crate) fn l2_bytes() -> usize {
 /// above it. For the decisions measured to follow it on three machines.
 #[inline]
 pub(crate) fn largest_bytes() -> usize {
+    #[cfg(feature = "ab")]
+    {
+        let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(test)]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
@@ -166,6 +180,11 @@ fn intel() -> bool {
     #[cfg(not(all(target_arch = "x86_64", not(miri))))]
     false
 }
+
+/// Dev only (feature `ab`, `ab_set_l2`): L2 and largest cache forced (0:
+/// detected), to trace the decisions a cache size changes.
+#[cfg(feature = "ab")]
+pub(crate) static AB_L2: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Benchmarks: L2 size forced (0: the detected one), to check on a machine
 /// that the thresholds derived from it hold.

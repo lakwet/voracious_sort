@@ -61,6 +61,28 @@ pub(crate) fn sort(arr: &mut [u16]) {
     }
 }
 
+/// A descending array reversed (`true`), else left as it was: the scan
+/// then the reversal; on x86 with AVX2 from `SIMD_DESC_MIN` keys the SIMD
+/// check fused with the reversal (`simd_desc16`).
+#[inline(always)]
+fn desc_reversed(arr: &mut [u16]) -> bool {
+    let n = arr.len();
+    if n >= SIMD_DESC_MIN && crate::v2::inspect::presorted::simd_desc16() {
+        if let Some(r) = crate::v2::inspect::presorted::reversed_if_desc16(arr, F) {
+            return r;
+        }
+    }
+    if run_win::<true>(arr) == n {
+        arr.reverse();
+        true
+    } else {
+        false
+    }
+}
+
+/// The SIMD reverse-check from this size (300 keys: 1.24-1.67x slower).
+const SIMD_DESC_MIN: usize = 1024;
+
 /// Up to this size the short sort (its LSD's buffer on the stack).
 const SHORT_SORT_MAX: usize = crate::v2::engines::lsd::short16::STACK_MAX;
 
@@ -96,9 +118,8 @@ fn short_sort(arr: &mut [u16]) {
         trace!("presorted");
         return;
     }
-    if ord(arr[0]) > ord(arr[n - 1]) && run_win::<true>(arr) == n {
+    if ord(arr[0]) > ord(arr[n - 1]) && desc_reversed(arr) {
         trace!("presorted");
-        arr.reverse();
         return;
     }
     let done = if n >= TINY_MAX {
@@ -136,9 +157,8 @@ fn light_chain(arr: &mut [u16]) {
             trace!("presorted");
             return;
         }
-        if ord(first) > ord(last) && run_win::<true>(arr) == n {
+        if ord(first) > ord(last) && desc_reversed(arr) {
             trace!("presorted");
-            arr.reverse();
             return;
         }
         Unsorted { ascending_prefix: p, probes: None }

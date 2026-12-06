@@ -42,7 +42,7 @@ macro_rules! dlsd_sort {
             for (i, slot) in sample.iter_mut().enumerate() {
                 *slot = w::encode_key(bits[spread_position(i, n)]);
             }
-            sample.sort_unstable();
+            sort_sample(sample);
             if reject(sample) {
                 return false;
             }
@@ -53,6 +53,28 @@ macro_rules! dlsd_sort {
                 None,
             );
             true
+        }
+
+        /// Dev only (feature `ab`): `dlsd_with` with the bounds of the
+        /// encoded keys already known (no min / max pass).
+        #[cfg(feature = "ab")]
+        #[allow(dead_code)]
+        pub(crate) fn dlsd_known(
+            bits: &mut [$uint],
+            scratch: &mut Vec<MaybeUninit<$uint>>,
+            lo: $uint,
+            hi: $uint,
+        ) {
+            if bits.len() > u32::MAX as usize {
+                w::lsd(bits);
+                return;
+            }
+            dlsd_rec::<true>(
+                bits,
+                &mut Scratch { stack: &mut [], heap: scratch },
+                None,
+                Some((lo, hi)),
+            );
         }
 
         /// Sorts already encoded keys and writes them back decoded.
@@ -70,14 +92,14 @@ macro_rules! dlsd_sort {
             keys: &mut [$uint],
             scratch: &mut Scratch,
             pre: Option<&mut [$uint]>,
-            _known: Option<($uint, $uint)>,
+            known: Option<($uint, $uint)>,
         ) {
             let n = keys.len();
             if n <= small_limit() {
                 sort_small::<RAW>(keys);
                 return;
             }
-            let (min, max) = min_max::<RAW>(keys);
+            let (min, max) = known.unwrap_or_else(|| min_max::<RAW>(keys));
             let range = max - min;
             if range == 0 {
                 if !RAW {
@@ -91,6 +113,20 @@ macro_rules! dlsd_sort {
             }
             let top = <$uint>::BITS - range.leading_zeros();
             let layout = Layout::new(prefix_bits::<RAW>(keys, min, top, pre), top, n);
+            // Dev only (feature `ab`, env `DLSD_DEBUG=1`): the layout of each call.
+            #[cfg(feature = "ab")]
+            {
+                static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *D.get_or_init(|| std::env::var("DLSD_DEBUG").is_ok()) {
+                    eprintln!(
+                        "dlsd n {} top {} width {} digits {} base {} exact {}",
+                        n, top, layout.width, layout.digits, layout.base, layout.exact
+                    );
+                }
+            }
+            #[cfg(feature = "ab")]
+            sort_prefix_dispatch::<RAW>(keys, scratch, min, &layout);
+            #[cfg(not(feature = "ab"))]
             sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };

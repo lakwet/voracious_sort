@@ -188,8 +188,58 @@ macro_rules! narrow_extra {
                     .collect()
             }
 
+            // Two random values (flags, masks, one bit stored in a byte)
+            pub fn binary(size: usize) -> Vec<$t> {
+                let mut rng = crate::generators::rng();
+                let values: [$t; 2] = [rng.random::<$t>(), rng.random::<$t>()];
+                (0..size).map(|_| values[rng.random_range(0..2)]).collect()
+            }
+
+            // Bytes of English text: letters, spaces and punctuation at
+            // their frequencies in running text (about 30 values, skewed)
+            pub fn text_bytes(size: usize) -> Vec<$t> {
+                const TEXT: &[u8] = b"It was the best of times, it was the worst of times, it                     was the age of wisdom, it was the age of foolishness, it was the epoch                     of belief, it was the epoch of incredulity. The quick brown fox jumps                     over the lazy dog; sorting bytes is counting them, and nothing more.";
+                let mut rng = crate::generators::rng();
+                (0..size).map(|_| TEXT[rng.random_range(0..TEXT.len())] as $t).collect()
+            }
+
+            // Plateaus: runs of one value (1 to 64 keys long), a random
+            // value per run (image rows, run-length data)
+            pub fn plateaus(size: usize) -> Vec<$t> {
+                let mut rng = crate::generators::rng();
+                let mut array = Vec::with_capacity(size);
+                while array.len() < size {
+                    let run = rng.random_range(1..=64).min(size - array.len());
+                    let v = rng.random::<$t>();
+                    array.extend(std::iter::repeat_n(v, run));
+                }
+                array
+            }
+
+            // 8-bit audio: 40 % near silence (within 2 of the middle), the
+            // rest Laplacian around the middle (scale 16), clamped
+            pub fn audio(size: usize) -> Vec<$t> {
+                let mut rng = crate::generators::rng();
+                let (lo, hi, mid) = (<$t>::MIN as i32, <$t>::MAX as i32, MID as i32);
+                (0..size)
+                    .map(|_| {
+                        let d = if rng.random_range(0..10) < 4 {
+                            rng.random_range(-2..=2)
+                        } else {
+                            let u: f64 = rng.random::<f64>() - 0.5;
+                            (-16.0 * u.signum() * (1.0 - 2.0 * u.abs()).ln()) as i32
+                        };
+                        (mid + d).clamp(lo, hi) as $t
+                    })
+                    .collect()
+            }
+
             pub fn generators() -> Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> {
                 vec![
+                    (&binary, "-- Binary     :"),
+                    (&text_bytes, "-- Text bytes :"),
+                    (&plateaus, "-- Plateaus   :"),
+                    (&audio, "-- Audio 8    :"),
                     (&few4, "-- Few 4      :"),
                     (&heavy4, "-- Heavy 4    :"),
                     (&clusters, "-- Clusters   :"),

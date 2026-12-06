@@ -460,6 +460,8 @@ function modeFromUrl() {
 }
 
 function render() {
+  // The hovered cell is replaced by the new page and never gets its mouseleave.
+  Tip.hide();
   document.body.classList.toggle('articles-mode', state.mode === 'articles');
   for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === state.mode;
   applyTheme();
@@ -914,7 +916,10 @@ function tipCell(c, size, gen) {
         html('span', { class: 'swatch', style: `background:${sortColor(c.t.sorts[i])}` }),
         html('span', { class: 'tip-name', text: c.t.sorts[i] }),
         html('span', { class: 'tip-val', text: fmtDur(x * size) }),
-        html('span', { class: 'tip-val muted', text: i === c.refIdx ? 'ref.' : '× ' + fmtRatio(x / v[c.refIdx]) }),
+        html('span', {
+          class: 'tip-val muted',
+          text: (i === c.refIdx ? 'ref.' : '× ' + fmtRatio(x / v[c.refIdx])) + ` (${fmtNs(x)} ns/key)`,
+        }),
       ]),
     );
   }

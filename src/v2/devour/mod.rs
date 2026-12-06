@@ -2,7 +2,7 @@
 //!
 //! The public entry and its trait, and the decision chain of each type (one
 //! file per type; u16 and i16 share the generic `narrow16`, u32 and i32
-//! `chain32`). Shared here:
+//! `chain32`, u64 and i64 `chain64`). Shared here:
 //! the key encodings (`keys`) and the 128-bit helpers (`wide128`). The
 //! engines, detectors, inspections and merges are shared by the three sorts
 //! (`engines`, `special`, `inspect`, `decide`, `runs`).
@@ -21,8 +21,11 @@ pub(crate) mod i8;
 pub(crate) mod narrow16;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
+#[cfg(feature = "ab")] pub(crate) mod ab_copy64;
 #[macro_use]
 pub(crate) mod chain32;
+pub(crate) mod chain64;
+pub(crate) mod narrow64;
 pub(crate) mod simd32;
 pub(crate) mod u128;
 pub(crate) mod u16;

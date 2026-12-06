@@ -54,11 +54,25 @@ macro_rules! dlsd_prefix {
                     for (i, slot) in sample.iter_mut().enumerate() {
                         *slot = enc::<RAW>(keys[spread_position(i, n)]).wrapping_sub(min);
                     }
-                    sample.sort_unstable();
+                    sort_sample(sample);
                     sample
                 },
             };
             prefix_from_sample(sample, n, top)
+        }
+
+        /// Sorts the sample: 64-bit keys by a sorting network up to
+        /// `NETWORK_MAX` keys (`sort_unstable`'s insertion sort mispredicts
+        /// on random keys: up to 8192 keys the sample has 16 to 32 of them).
+        /// Cold, 500-1000 keys: Surface 26-28 cells of 62 faster (random
+        /// keys 0.94-0.97), Ryzen 27 at 500; nothing slower.
+        #[inline(always)]
+        fn sort_sample(sample: &mut [$uint]) {
+            if <$uint>::BITS == 64 && sample.len() <= crate::v2::engines::small::NETWORK_MAX {
+                crate::v2::engines::small::network_sort(sample, |k| k, |k| k);
+                return;
+            }
+            sample.sort_unstable();
         }
 
         /// Prefix length from the sorted sample of `key - min`.
@@ -100,6 +114,21 @@ macro_rules! dlsd_prefix {
             // (clusters, far-apart modes): one top digit instead of 6 to 11
             // passes; each group is then sorted on its own, narrower range.
             if <$uint>::BITS == 128 && bits > 64 {
+                return MAX_DIGIT_BITS.min(top);
+            }
+            // 64-bit keys whose prefix needs more than `TOP_DIGIT_BITS` bits
+            // because one outlier the sample did not see widens the range (a
+            // narrow array with one far key: 8 exact passes otherwise): one
+            // top digit, the groups then sorted on their own, narrower range.
+            // Small arrays only. Cold, Int late out 500-2000: Surface
+            // 0.48-0.53, Ryzen 0.57-0.64, Haswell 0.52-0.56; nothing else
+            // moves (the sample's top is the test, not a guess on the keys).
+            if <$uint>::BITS == 64
+                && bits > TOP_DIGIT_BITS
+                && n <= TOP_DIGIT_KEYS
+                && <$uint>::BITS - sample[s - 1].leading_zeros() + MAX_DIGIT_BITS <= top
+            {
+                super::FORCED_TOP.with(|f| f.set(true));
                 return MAX_DIGIT_BITS.min(top);
             }
             bits

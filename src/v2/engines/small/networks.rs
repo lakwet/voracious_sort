@@ -2783,7 +2783,7 @@ fn network32<K: Copy + Ord>(a: &mut [K; 32]) {
 
 /// Sorts `keys` (length 2..=32) with the network of its length.
 #[inline(always)]
-fn network_any<K: Copy + Ord>(keys: &mut [K]) {
+pub(crate) fn network_any<K: Copy + Ord>(keys: &mut [K]) {
     match keys.len() {
         2 => network2(<&mut [K; 2]>::try_from(keys).unwrap()),
         3 => network3(<&mut [K; 3]>::try_from(keys).unwrap()),

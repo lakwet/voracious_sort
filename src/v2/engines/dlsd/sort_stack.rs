@@ -95,12 +95,23 @@ macro_rules! dlsd_stack_parts {
                         slack = 3;
                     }
                 }
-                let widest = MAX_DIGIT_BITS.min(log_n.saturating_sub(slack).max(8));
+                #[allow(unused_mut)]
+                let mut max_digit = MAX_DIGIT_BITS;
+                // Dev only (feature `ab`): the digit cap of the next sorts
+                // (`ab_set_max_digit`, 0: the library's).
+                #[cfg(feature = "ab")]
+                {
+                    let v = super::AB_MAX_DIGIT.load(std::sync::atomic::Ordering::Relaxed);
+                    if v != 0 {
+                        max_digit = v;
+                    }
+                }
+                let widest = max_digit.min(log_n.saturating_sub(slack).max(8));
                 let mut bits = prefix;
                 if <$uint>::BITS == 128 {
                     bits = (bits.div_ceil(widest) * widest).min(top);
                 }
-                let passes = bits.div_ceil(MAX_DIGIT_BITS);
+                let passes = bits.div_ceil(max_digit);
                 let width = bits.div_ceil(passes).min(log_n.saturating_sub(slack).max(8)).max(1);
                 let digits = bits.div_ceil(width) as usize;
                 let base = top.saturating_sub(digits as u32 * width);
@@ -172,6 +183,38 @@ macro_rules! dlsd_stack_parts {
                 && top + 4 >= <$uint>::BITS
         }
 
+        /// Dev only (feature `ab`, `ab_set_bmi2(true)`): `sort_prefix`
+        /// compiled for AVX2 + BMI2 (variable shifts without the `cl`
+        /// register) when the CPU has them.
+        #[cfg(feature = "ab")]
+        #[allow(dead_code)]
+        fn sort_prefix_dispatch<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            layout: &Layout,
+        ) {
+            #[cfg(target_arch = "x86_64")]
+            if super::AB_BMI2.load(std::sync::atomic::Ordering::Relaxed)
+                && std::arch::is_x86_feature_detected!("bmi2")
+                && std::arch::is_x86_feature_detected!("avx2")
+            {
+                #[target_feature(enable = "avx2,bmi2")]
+                unsafe fn go<const RAW: bool>(
+                    keys: &mut [$uint],
+                    scratch: &mut Scratch,
+                    min: $uint,
+                    layout: &Layout,
+                ) {
+                    sort_prefix::<RAW>(keys, scratch, min, layout)
+                }
+                // SAFETY: AVX2 and BMI2 detected.
+                unsafe { go::<RAW>(keys, scratch, min, layout) };
+                return;
+            }
+            sort_prefix::<RAW>(keys, scratch, min, layout)
+        }
+
         /// Sorts by the prefix `layout` of `key - min`: histograms, scatter
         /// passes, then the finish when the prefix is inexact.
         #[inline(always)]
@@ -181,6 +224,38 @@ macro_rules! dlsd_stack_parts {
             min: $uint,
             layout: &Layout,
         ) {
+            // 64-bit integer keys with a constant run inside their varying
+            // bits: digits placed on the varying bits; raw keys only (the
+            // rollercoaster's leaves and the groups take the plain prefix:
+            // Ryzen cold, Fields 64 600k-3M 1.04-1.10 with gapped leaves).
+            if <$uint>::BITS == 64
+                && RAW
+                && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
+                && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
+                && gapped_on()
+                && sort_gapped::<RAW>(keys, scratch, layout)
+            {
+                return;
+            }
+            // 64-bit keys, at most two digits of under 8 bits: two bytes
+            // instead, their width and mask constants in the hot loops (and
+            // two more prefix bits: fewer collisions for the finish). From
+            // `BYTES_MIN` keys: below, 256 buckets instead of 128 cost more
+            // than the finish saves (Surface 500 keys 1.03-1.04 on random
+            // keys, Ryzen level). Warm, random keys: 1000-2000 keys Surface
+            // 0.89-0.96, Ryzen 0.88-0.99, Haswell 0.89-0.98; nothing lost
+            // beyond the noise to 20k.
+            if <$uint>::BITS == 64
+                && layout.digits <= 2
+                && layout.width < 8
+                && keys.len() >= BYTES_MIN
+            {
+                let top = layout.base + layout.digits as u32 * layout.width;
+                let digits = layout.digits;
+                let base = top.saturating_sub(8 * digits as u32);
+                sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits);
+                return;
+            }
             let (prep, dig) = (layout.prep(min), layout.dig());
             let (r, digits) = (layout.buckets, layout.digits);
             // Histograms: on the stack when they fit (only the part used is
@@ -189,6 +264,162 @@ macro_rules! dlsd_stack_parts {
             let mut heap: Vec<u32> = Vec::new();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
+        }
+
+        /// Gapped digits allowed (dev only, feature `ab`: `ab_set_no_gapped`).
+        #[inline(always)]
+        fn gapped_on() -> bool {
+            #[cfg(feature = "ab")]
+            {
+                !super::AB_NO_GAPPED.load(std::sync::atomic::Ordering::Relaxed)
+            }
+            #[cfg(not(feature = "ab"))]
+            {
+                true
+            }
+        }
+
+        /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
+        /// bits or more between their lowest and highest bit.
+        #[inline(always)]
+        fn has_gap(var: $uint) -> bool {
+            if var == 0 {
+                return false;
+            }
+            let (top, low) = (<$uint>::BITS - var.leading_zeros(), var.trailing_zeros());
+            let inner = var >> low;
+            let mut run = 0;
+            for b in 0..(top - low) {
+                if (inner >> b) & 1 == 0 {
+                    run += 1;
+                    if run >= GAP_BITS {
+                        return true;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            false
+        }
+
+        /// Digits placed on the bits that vary (the OR of the XORs of the
+        /// encoded keys), as blazing-radix does: each digit's top on the
+        /// highest varying bit not yet covered, the constant runs between
+        /// them skipped (bit fields; the plain prefix of `key - min` spends
+        /// whole digits there, and the borrows of the subtraction hide the
+        /// runs from its sample), the digits read from the encoded key itself
+        /// (the keys share every bit above the top varying one); as many
+        /// varying bits as the layout's prefix. Only when a constant run of
+        /// `GAP_BITS` lies inside: 16 spread keys first (a run of every key
+        /// is a run of theirs: no run there, no full read), then the full
+        /// OR of the XORs confirms (cold, Fields 64: see `GAPPED_MIN`; other
+        /// inputs level, no run among the 16 keys). Returns whether it
+        /// sorted.
+        fn sort_gapped<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            layout: &Layout,
+        ) -> bool {
+            let n = keys.len();
+            let first = enc::<RAW>(keys[0]);
+            let mut v16 = 0 as $uint;
+            for i in 0..16 {
+                v16 |= enc::<RAW>(keys[i * (n - 1) / 15]) ^ first;
+            }
+            if !has_gap(v16) {
+                return false;
+            }
+            let var = keys.iter().fold(0 as $uint, |v, &k| v | (enc::<RAW>(k) ^ first));
+            if !has_gap(var) {
+                return false;
+            }
+            let Some((shifts, d, covered)) = gapped_digits(var, layout) else {
+                return false;
+            };
+            trace!("dlsd_gapped");
+            let width = layout.width;
+            let mask = (1 as $uint).wrapping_shl(width).wrapping_sub(1);
+            let r = 1usize << width;
+            let exact = var & !covered == 0;
+            let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, |k: $uint| k, dig, r, d, &mut stack, &mut heap);
+            let pass = move |t: usize| {
+                let sh = shifts[t];
+                move |k: $uint| ((k >> sh) & mask) as usize
+            };
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, dig, pass, r, d, exact);
+            if !exact && !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, |k: $uint| k & covered);
+            }
+            true
+        }
+
+        /// The shifts of the gapped digits (least significant first), their
+        /// count and the bits they cover: from the top varying bit down,
+        /// each digit `layout.width` bits wide starting at the highest
+        /// varying bit left, until the layout's prefix bits are covered.
+        /// `None` beyond 4 digits.
+        fn gapped_digits(var: $uint, layout: &Layout) -> Option<([u32; 4], usize, $uint)> {
+            let width = layout.width;
+            let want = (layout.digits as u32 * width).min(var.count_ones());
+            let low = var.trailing_zeros();
+            let mut shifts = [0u32; 4];
+            let (mut d, mut covered) = (0, 0 as $uint);
+            let mut cur = <$uint>::BITS - var.leading_zeros();
+            while (covered & var).count_ones() < want && cur > low {
+                let below = var & (<$uint>::MAX >> (<$uint>::BITS - cur));
+                if below == 0 {
+                    break;
+                }
+                if d == 4 {
+                    return None;
+                }
+                let hi = <$uint>::BITS - below.leading_zeros();
+                let sh = hi.saturating_sub(width);
+                shifts[d] = sh;
+                d += 1;
+                covered |= (<$uint>::MAX >> (<$uint>::BITS - (hi - sh))) << sh;
+                cur = sh;
+            }
+            if d == 0 {
+                return None;
+            }
+            shifts[..d].reverse();
+            Some((shifts, d, covered))
+        }
+
+        /// `sort_prefix` with byte digits (width 8, mask 255 as constants)
+        /// over `key - min` from bit `base`.
+        #[inline(never)]
+        fn sort_prefix_bytes<const RAW: bool>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            base: u32,
+            digits: usize,
+        ) {
+            let prep = move |k: $uint| k.wrapping_sub(min) >> base;
+            let dig = |t: usize, a: $uint| ((a >> (t as u32 * 8)) & 0xFF) as usize;
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let tables = count_by::<RAW>(keys, prep, dig, 256, digits, &mut stack, &mut heap);
+            let full = move |t: usize, k: $uint| {
+                ((k.wrapping_sub(min) >> (base + t as u32 * 8)) & 0xFF) as usize
+            };
+            let pass = move |t: usize| {
+                let shift = base + t as u32 * 8;
+                move |k: $uint| ((k.wrapping_sub(min) >> shift) & 0xFF) as usize
+            };
+            let exact = base == 0;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, exact);
+            if exact {
+                return;
+            }
+            if !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
+            }
         }
 
         /// The scatter passes of the prefix `layout` (its histograms counted in
@@ -208,11 +439,23 @@ macro_rules! dlsd_stack_parts {
                 let shift = base + t as u32 * width;
                 move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize
             };
+            // A prefix forced to one top digit (an unseen outlier): straight
+            // to the groups, the insertion attempt would fail (Clusters:
+            // 1.06-1.5 with it, 0.91-0.95 without).
+            let skip = super::FORCED_TOP.with(|f| f.replace(false));
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact);
             if layout.exact {
                 return;
             }
-            if !finish_by_insertion(keys) {
+            let done = !skip && finish_by_insertion(keys);
+            #[cfg(feature = "ab")]
+            {
+                static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                if *D.get_or_init(|| std::env::var("DLSD_DEBUG").is_ok()) {
+                    eprintln!("  finish n {} insertion {}", keys.len(), done);
+                }
+            }
+            if !done {
                 let base = layout.base;
                 finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
             }
@@ -448,6 +691,22 @@ macro_rules! dlsd_stack_parts {
         #[inline(always)]
         /// Smallest and largest key (encoded when `RAW`).
         fn min_max<const RAW: bool>(keys: &[$uint]) -> ($uint, $uint) {
+            // 64-bit integer keys (their encoding an XOR, not floats) on an
+            // x86 CPU with AVX2: the vectorised min / max.
+            if <$uint>::BITS == 64
+                && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
+                && w::encode_key(<$uint>::MAX) == <$uint>::MAX ^ w::encode_key(0 as $uint)
+            {
+                // The flip of the encoding (the sign bit for i64; raw keys
+                // only: encoded ones are already flipped).
+                let flip = if RAW { w::encode_key(0 as $uint) as u64 } else { 0 };
+                // SAFETY: `$uint` is a 64-bit integer here.
+                let k64 =
+                    unsafe { std::slice::from_raw_parts(keys.as_ptr() as *const u64, keys.len()) };
+                if let Some((lo, hi)) = super::min_max_u64_simd(k64, flip) {
+                    return (lo as $uint, hi as $uint);
+                }
+            }
             let (mut min, mut max) = (<$uint>::MAX, 0 as $uint);
             for &v in keys.iter() {
                 let k = enc::<RAW>(v);
@@ -655,7 +914,7 @@ macro_rules! dlsd_stack_parts {
     };
 }
 
-#[cfg(feature = "ab")]
+#[cfg(any(feature = "ab", target_arch = "aarch64"))]
 macro_rules! dlsd_sort_stack {
     ($uint:ty, $alias_min:path) => {
         dlsd_stack_parts!($uint, $alias_min, true);
@@ -667,6 +926,36 @@ macro_rules! dlsd_sort_stack {
                 return;
             }
             with_scratch(bits);
+        }
+
+        /// `dlsd`, unless `reject` refuses the sorted spread sample of the
+        /// encoded keys that sizes the prefix (the caller's own decision read
+        /// on the same sample). Returns whether the keys were sorted.
+        #[allow(dead_code)]
+        pub(crate) fn dlsd_unless<F: FnOnce(&[$uint]) -> bool>(
+            bits: &mut [$uint],
+            reject: F,
+        ) -> bool {
+            let n = bits.len();
+            if n > u32::MAX as usize || n <= small_limit() {
+                dlsd(bits);
+                return true;
+            }
+            let mut sst = [0 as $uint; STACK_SAMPLE];
+            let mut sheap: Vec<$uint> = Vec::new();
+            let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
+            for (i, slot) in sample.iter_mut().enumerate() {
+                *slot = w::encode_key(bits[spread_position(i, n)]);
+            }
+            sort_sample(sample);
+            if reject(sample) {
+                return false;
+            }
+            let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
+            let mut heap = Vec::new();
+            let mut scratch = Scratch { stack: &mut stack[..n.min(STACK_KEYS)], heap: &mut heap };
+            dlsd_rec::<true>(bits, &mut scratch, Some(sample), None);
+            true
         }
 
         /// Sorts encoded keys and writes them back decoded, `scratch` (at
@@ -712,6 +1001,9 @@ macro_rules! dlsd_sort_stack {
                 w::lsd(keys);
                 return;
             }
+            #[cfg(feature = "ab")]
+            sort_prefix_dispatch::<RAW>(keys, scratch, min, &layout);
+            #[cfg(not(feature = "ab"))]
             sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };
