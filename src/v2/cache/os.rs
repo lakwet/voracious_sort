@@ -190,21 +190,24 @@ mod imp {
         Some(if len == 4 { v as u32 as usize } else { v as usize })
     }
 
-    /// The smallest L2 (data or unified) and the page size, in bytes.
+    /// The L2 and the page size, in bytes. Apple Silicon reports one value
+    /// per performance level: the performance cores' (`perflevel0`), where
+    /// macOS runs a busy thread, so a sort's thresholds follow them; tuned
+    /// for an idle machine, the whole L2 of their cluster (M2: 16 MiB, not
+    /// the 4 MiB of the efficiency cores that the smallest value gave:
+    /// u32 at 500k-1M lost 12-13 cells of 53 against the rivals with it, 3-4
+    /// with 16 MiB). Intel Macs: the global value.
     pub(crate) fn query() -> (Option<usize>, Option<usize>) {
-        // Apple Silicon: one value per performance level, else the global one.
-        let levels: Vec<usize> =
-            [&b"hw.perflevel0.l2cachesize\0"[..], &b"hw.perflevel1.l2cachesize\0"[..]]
-                .iter()
-                .filter_map(|n| sysctl(n))
-                .collect();
-        let l2 = levels.into_iter().min().or_else(|| sysctl(b"hw.l2cachesize\0"));
+        let l2 = sysctl(b"hw.perflevel0.l2cachesize\0").or_else(|| sysctl(b"hw.l2cachesize\0"));
         (l2, sysctl(b"hw.pagesize\0"))
     }
 
-    /// The smallest L1, L2 and L3 (data or unified), in bytes.
+    /// The L1 data, L2 and L3 sizes, in bytes (the performance cores' on
+    /// Apple Silicon, as `query`: 128 KiB of L1 data, not the 64 KiB the
+    /// global value gives).
     pub(crate) fn levels() -> [Option<usize>; 3] {
-        [sysctl(b"hw.l1dcachesize\0"), query().0, sysctl(b"hw.l3cachesize\0")]
+        let l1 = sysctl(b"hw.perflevel0.l1dcachesize\0").or_else(|| sysctl(b"hw.l1dcachesize\0"));
+        [l1, query().0, sysctl(b"hw.l3cachesize\0")]
     }
 }
 
