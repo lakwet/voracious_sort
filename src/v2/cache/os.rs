@@ -81,7 +81,8 @@ mod imp {
         b.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
     }
     fn u64_at(b: &[u8], o: usize) -> Option<u64> {
-        b.get(o..o + 8).map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+        b.get(o..o + 8)
+            .map(|x| u64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]))
     }
 
     /// The logical processors of the cores of the highest efficiency class
