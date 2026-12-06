@@ -4,9 +4,9 @@
 //! ```text
 //! warm:  batch of arrays, then per sort: copy the batch, sort sort sort ...
 //! cold:  arrays of KEYS keys in all (beyond the caches), then per
-//!        repetition and per sort (order rotating, the copy alone as one
-//!        more slot): for each array, a fresh copy, sorted once;
-//!        time per array = (sorts - copies alone) / arrays
+//!        repetition and per sort (order rotating): for each array, a
+//!        fresh copy (not timed), sorted once (timed);
+//!        time per array = sum of the sorts / arrays
 //! ```
 //!
 //! The same measure as the work benches (`make abench-u16`, `abench-i16`),
@@ -41,30 +41,30 @@ pub(crate) fn buffers<T: Clone>(arrays: &[Vec<T>]) -> Vec<Vec<T>> {
     }
 }
 
-/// ns of copying then sorting every array once (`sort` = None: the copies
-/// alone).
-pub(crate) fn time<T: Clone>(
-    arrays: &[Vec<T>],
-    work: &mut [Vec<T>],
-    sort: Option<&dyn Fn(&mut [T])>,
-) -> f64 {
-    let start = Instant::now();
+/// ns of sorting every array once, each sort timed on its own: the fresh
+/// copy of each array is made just before its sort (same cache state as a
+/// sort called on data just written) but outside the timer, so nothing is
+/// subtracted (subtracting the copies timed apart gave 0.00 on sorts as
+/// fast as a copy, 1-7 cells per published file since 2.1.2). The clock read
+/// costs some tens of ns per sort, the same for every sort.
+pub(crate) fn time<T: Clone>(arrays: &[Vec<T>], work: &mut [Vec<T>], sort: &dyn Fn(&mut [T])) -> f64 {
+    let mut total = std::time::Duration::ZERO;
     if work.is_empty() {
         for a in arrays {
             let mut w = a.clone();
-            if let Some(s) = sort {
-                s(&mut w);
-            }
+            let start = Instant::now();
+            sort(&mut w);
+            total += start.elapsed();
             std::hint::black_box(&w);
         }
     } else {
         for (w, a) in work.iter_mut().zip(arrays) {
             w.clone_from_slice(a);
-            if let Some(s) = sort {
-                s(w);
-            }
+            let start = Instant::now();
+            sort(w);
+            total += start.elapsed();
             std::hint::black_box(&w);
         }
     }
-    start.elapsed().as_nanos() as f64
+    total.as_nanos() as f64
 }

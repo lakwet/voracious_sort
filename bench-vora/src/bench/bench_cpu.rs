@@ -481,17 +481,15 @@ fn measure_cold<T: Clone>(
             ));
             failed[v] = true;
         }
-        // Slot nv: the copies alone.
-        let mut times: Vec<Vec<f64>> = vec![Vec::new(); nv + 1];
+        let mut times: Vec<Vec<f64>> = vec![Vec::new(); nv];
         for rep in 0..cfg.reps {
-            for k in 0..=nv {
-                let v = (k + rep) % (nv + 1);
-                if v < nv && failed[v] {
+            for k in 0..nv {
+                let v = (k + rep) % nv;
+                if failed[v] {
                     continue;
                 }
                 trim_heap();
-                let sort = variants.get(v).map(|x| &*x.sort);
-                times[v].push(super::cold::time(&arrays, &mut work, sort));
+                times[v].push(super::cold::time(&arrays, &mut work, &*variants[v].sort));
             }
         }
         let median = |t: &mut Vec<f64>| {
@@ -506,10 +504,8 @@ fn measure_cold<T: Clone>(
                 t[m]
             }
         };
-        let copy = median(&mut times[nv]);
         let keys = (count * size) as f64;
-        let per_key =
-            times[..nv].iter_mut().map(|t| ((median(t) - copy) / keys).max(0.0)).collect();
+        let per_key = times.iter_mut().map(|t| median(t) / keys).collect();
         rows.push((short_name(name), per_key));
     }
     rows
