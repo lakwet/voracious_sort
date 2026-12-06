@@ -61,9 +61,43 @@ const LARGE_PAGE_BYTES: usize = 16 << 10;
 /// The 11-bit digit bound with large pages: this many times the L2 one.
 const WIDE_LARGE_PAGES: usize = 16;
 
-/// Up to this size 11-bit digits may be used on 32-bit keys: while keys and
-/// buffer fit in half the L2 (beyond, their 2048 write streams leave the
-/// cache).
+/// Up to this size 11-bit digits may be used on 32-bit keys whatever their
+/// passes: while keys and buffer fit in half the L2 (beyond, their 2048
+/// write streams leave the cache).
+fn wide_cache_max_32() -> usize {
+    let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
+    // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
+    // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
+    // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
+    // x86 (env `AB_WIDE_L3` in the dev builds): an eighth of the L3 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
+    // the Ryzen, nothing worse); ARM unchanged.
+    #[cfg(feature = "ab")]
+    #[allow(dead_code)]
+    const PACKAGED: bool = false;
+    trial!(wide_l3_on, "AB_WIDE_L3", cfg!(not(target_arch = "aarch64")));
+    if wide_l3_on() && !ab_old_on() {
+        base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
+    } else {
+        base
+    }
+}
+
+/// Dev only (feature `ab`, `AB_WIDE_SAVE=1`): beyond the cache bound (large
+/// pages), 11-bit digits only when the sample shows they save a pass (23-24
+/// varying bits take 3 passes either way: Timestamps, Int 0..n 2M-10M were
+/// 1.16-1.24 slower on the M2 with 2048 buckets out of the cache).
+#[cfg(feature = "ab")]
+#[allow(dead_code)]
+const PACKAGED: bool = false;
+trial!(pub(crate) wide_save_on, "AB_WIDE_SAVE", false);
+
+/// Whether `n` keys lie beyond the cache bound of the 11-bit digits (taken
+/// there only with large pages, `wide_max_32`).
+#[inline(always)]
+pub(crate) fn beyond_wide_cache_32(n: usize) -> bool { n > wide_cache_max_32() }
+
+/// Up to this size 11-bit digits may be used on 32-bit keys: the cache bound,
+/// further with large pages.
 #[allow(clippy::let_and_return)] // the dev builds read more bounds before returning
 fn wide_max_32() -> usize {
     // Dev only (feature `ab`): `AB_WIDE_MAX` replaces the bound.
@@ -76,21 +110,7 @@ fn wide_max_32() -> usize {
             return w;
         }
     }
-    let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
-    // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
-    // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
-    // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
-    // x86 (env `AB_WIDE_L3` in the dev builds): an eighth of the L3 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
-    // the Ryzen, nothing worse); ARM unchanged.
-    #[cfg(feature = "ab")]
-    #[allow(dead_code)]
-    const PACKAGED: bool = false;
-    trial!(wide_l3_on, "AB_WIDE_L3", cfg!(not(target_arch = "aarch64")));
-    let base = if wide_l3_on() && !ab_old_on() {
-        base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
-    } else {
-        base
-    };
+    let base = wide_cache_max_32();
     // Pages of 16 KiB or more (Apple): 16 times the bound. Each page covers
     // four times the bytes of a 4 KiB page, so the 2048 write streams of an
     // 11-bit digit stay within reach of the TLB far beyond the L2 bound. M2
