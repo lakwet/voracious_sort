@@ -70,6 +70,20 @@ fn raw(r: &mut Rng) -> Vec<u64> {
     v
 }
 
+/// In one case out of three, 1 to 8 keys at random places replaced by edge
+/// values of the type (minimum, maximum and their neighbours, zeros,
+/// infinities, NaN): the random keys reach them almost never, and they are
+/// where a range or a counter overflows.
+fn edges<T: Copy>(r: &mut Rng, a: &mut [T], values: &[T]) {
+    if a.is_empty() || r.below(3) != 0 {
+        return;
+    }
+    for _ in 0..1 + r.below(8) {
+        let i = r.below(a.len() as u64) as usize;
+        a[i] = values[r.below(values.len() as u64) as usize];
+    }
+}
+
 #[allow(unused_assignments)] // the type counter of `ints!`
 fn check_case(seed: u64) {
     let mut r = Rng(seed);
@@ -84,6 +98,9 @@ fn check_case(seed: u64) {
             $(
                 if k == i {
                     let mut a: Vec<$t> = v.iter().map(|&x| x as $t).collect();
+                    edges(&mut r, &mut a, &[
+                        <$t>::MIN, <$t>::MIN + 1, 0, 1, <$t>::MAX - 1, <$t>::MAX,
+                    ]);
                     let mut e = a.clone();
                     e.sort_unstable();
                     a.voracious_sort();
@@ -99,6 +116,18 @@ fn check_case(seed: u64) {
         2 => {
             // f64 from raw bits: every class (NaNs, infinities, subnormals, -0.0).
             let mut a: Vec<f64> = v.iter().map(|&x| f64::from_bits(x)).collect();
+            edges(&mut r, &mut a, &[
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                0.0,
+                -0.0,
+                f64::NAN,
+                -f64::NAN,
+                f64::MIN_POSITIVE,
+                -f64::MIN_POSITIVE,
+                f64::MAX,
+                f64::MIN,
+            ]);
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
             a.voracious_sort();
@@ -110,6 +139,18 @@ fn check_case(seed: u64) {
         },
         3 => {
             let mut a: Vec<f32> = v.iter().map(|&x| f32::from_bits(x as u32)).collect();
+            edges(&mut r, &mut a, &[
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                0.0,
+                -0.0,
+                f32::NAN,
+                -f32::NAN,
+                f32::MIN_POSITIVE,
+                -f32::MIN_POSITIVE,
+                f32::MAX,
+                f32::MIN,
+            ]);
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
             a.voracious_sort();
@@ -121,8 +162,10 @@ fn check_case(seed: u64) {
         },
         _ => {
             // Records: (key, original index), stable and unstable.
+            let mut keys = v.clone();
+            edges(&mut r, &mut keys, &[0, 1, u64::MAX - 1, u64::MAX]);
             let mut a: Vec<(u64, u32)> =
-                v.iter().enumerate().map(|(i, &x)| (x, i as u32)).collect();
+                keys.iter().enumerate().map(|(i, &x)| (x, i as u32)).collect();
             let mut e = a.clone();
             e.sort_by_key(|x| x.0);
             let mut u = a.clone();
