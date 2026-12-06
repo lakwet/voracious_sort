@@ -1,13 +1,15 @@
 //! Generators shared by f32 and f64, appended to each type's own list:
 //! shapes missing from one or both lists (heavy tails, timestamps, values at
-//! both ends, magnitudes spread over many exponents, signed zeros).
+//! both ends, magnitudes spread over many exponents, signed zeros, missing
+//! values (NaN), half precision converted up, random bit patterns, mixed
+//! signs, infinities and subnormals).
 
 use rand::RngExt;
 use rand_distr::{Distribution, Pareto};
 use rayon::prelude::*;
 
 macro_rules! float_extra {
-    ($t:ty, $name:ident, $pareto_set:expr) => {
+    ($t:ty, $bits:ty, $name:ident, $pareto_set:expr) => {
         pub mod $name {
             use super::*;
 
@@ -87,6 +89,98 @@ macro_rules! float_extra {
                     .collect()
             }
 
+            // Bits of the mantissa (23 / 52).
+            const MANTISSA: u32 = <$t>::MANTISSA_DIGITS - 1;
+
+            // Mixed signs, within +-10^6 (the base of the shapes below).
+            fn signed_value(rng: &mut impl RngExt) -> $t { rng.random_range(-1e6..1e6) as $t }
+
+            // Missing values: 5 % NaN (both signs, several payloads), the
+            // rest within +-10^6 (data frames: Polars, Arrow).
+            pub fn nan_5(size: usize) -> Vec<$t> {
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| {
+                        let mut rng = crate::generators::rng();
+                        if rng.random_range(0..20) == 0 {
+                            let nan = <$t>::from_bits(<$t>::NAN.to_bits() | rng.random_range(0..8));
+                            if rng.random::<bool>() {
+                                -nan
+                            } else {
+                                nan
+                            }
+                        } else {
+                            signed_value(&mut rng)
+                        }
+                    })
+                    .collect()
+            }
+
+            // Values within +-1000 kept to `kept` mantissa bits, the low ones
+            // zero: half precision data converted up (ML weights, sensors).
+            fn narrowed(size: usize, kept: u32) -> Vec<$t> {
+                let mask: $bits = !((1 << (MANTISSA - kept)) - 1);
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| {
+                        let v: $t = crate::generators::rng().random_range(-1e3..1e3) as $t;
+                        <$t>::from_bits(v.to_bits() & mask)
+                    })
+                    .collect()
+            }
+
+            // f16 converted up: 10 mantissa bits.
+            pub fn f16_up(size: usize) -> Vec<$t> { narrowed(size, 10) }
+
+            // bfloat16 converted up: 7 mantissa bits.
+            pub fn bf16_up(size: usize) -> Vec<$t> { narrowed(size, 7) }
+
+            // Random bit patterns: every sign, exponent and mantissa (NaN
+            // patterns turned into finite values), every bit varies.
+            pub fn bits(size: usize) -> Vec<$t> {
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| {
+                        let x = <$t>::from_bits(crate::generators::rng().random::<$bits>());
+                        if x.is_nan() {
+                            <$t>::from_bits(x.to_bits() & !(1 << (MANTISSA + 1)))
+                        } else {
+                            x
+                        }
+                    })
+                    .collect()
+            }
+
+            // Uniform over [-1, 1): half the keys negative.
+            pub fn unif_signed(size: usize) -> Vec<$t> {
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| crate::generators::rng().random_range(-1.0..1.0) as $t)
+                    .collect()
+            }
+
+            // Edge values among ordinary ones: 5 % +-infinity, 5 %
+            // subnormals (both signs), the rest within +-10^6.
+            pub fn edges(size: usize) -> Vec<$t> {
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| {
+                        let mut rng = crate::generators::rng();
+                        let negative = rng.random::<bool>();
+                        let v = match rng.random_range(0..20) {
+                            0 => <$t>::INFINITY,
+                            1 => <$t>::from_bits(rng.random_range(1..(1 as $bits) << MANTISSA)),
+                            _ => return signed_value(&mut rng),
+                        };
+                        if negative {
+                            -v
+                        } else {
+                            v
+                        }
+                    })
+                    .collect()
+            }
+
             pub fn generators() -> Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> {
                 let mut v: Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> = Vec::new();
                 // The full Pareto set where the type's own list lacks it.
@@ -102,6 +196,12 @@ macro_rules! float_extra {
                     (&magnitudes, "-- Magnitudes :"),
                     (&sensor, "-- Sensor     :"),
                     (&zeros, "-- Zeros +-   :"),
+                    (&nan_5, "-- NaN 5%     :"),
+                    (&f16_up, "-- F16 up     :"),
+                    (&bf16_up, "-- BF16 up    :"),
+                    (&bits, "-- Unif bits  :"),
+                    (&unif_signed, "-- Unif +-    :"),
+                    (&edges, "-- Inf subn   :"),
                 ]);
                 v
             }
@@ -109,5 +209,5 @@ macro_rules! float_extra {
     };
 }
 
-float_extra!(f32, extra_f32, false);
-float_extra!(f64, extra_f64, true);
+float_extra!(f32, u32, extra_f32, false);
+float_extra!(f64, u64, extra_f64, true);
