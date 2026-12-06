@@ -1,3 +1,18 @@
+# Version **2.1.5** (December 6<sup>th</sup> 2026)
+
+A fix release. No API change.
+
+- Fix: undefined behaviour in the SIMD sorting networks of small arrays of
+  `u32`, `i32` and `char` (up to 512 keys), present since 2.1.3, on ARM and
+  on x86 with AVX2. The address of a padding register past the end of the
+  keys was computed with a pointer offset that Rust only allows inside the
+  array; nothing was read or written there, and no wrong result was ever
+  observed, but a future compiler could have relied on that promise. The
+  offset is now computed without it.
+- Miri now runs on every push to master, on ARM (the NEON networks) and on
+  x86-64 with AVX2 enabled (without it, Miri sees no AVX2 and checks only
+  the scalar paths: this is how the bug stayed hidden).
+
 # Version **2.1.4** (December 2<sup>nd</sup> 2026)
 
 `char` tuned on three machines, and its first benchmark. No API change.
