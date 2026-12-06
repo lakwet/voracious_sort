@@ -506,6 +506,17 @@ fn gens_wanted<T: Key>() -> Gens<T> {
         .collect()
 }
 
+/// The same keys bit for bit (floats: NaN equals itself, -0.0 differs from
+/// +0.0, as the total order sorts them); every key type here is a primitive
+/// without padding.
+fn same_bits<T: Copy>(a: &[T], b: &[T]) -> bool {
+    let bytes = |s: &[T]| {
+        // SAFETY: primitive keys without padding, every byte initialised.
+        unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
+    };
+    a.len() == b.len() && bytes(a) == bytes(b)
+}
+
 fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
     for &n in sizes {
         for (gen, title) in gens_wanted::<T>().iter() {
@@ -515,7 +526,7 @@ fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
             for s in sorts {
                 let mut w = a.clone();
                 run(s, &mut w);
-                assert!(w == r, "n {} {} sort {}", n, title, s);
+                assert!(same_bits(&w, &r), "n {} {} sort {}", n, title, s);
             }
         }
     }
@@ -635,7 +646,7 @@ cols,{},size,gen,{}",
                     if !cold && rep == 0 && v < sorts.len() {
                         let mut r = arrays[0].clone();
                         T::reference(&mut r);
-                        assert!(work[0] == r, "{} {} {}", sorts[v], n, title);
+                        assert!(same_bits(&work[0], &r), "{} {} {}", sorts[v], n, title);
                     }
                 }
             }
