@@ -10,7 +10,7 @@
 //! Output: ns per key, copy subtracted, median of 7, random order per rep.
 
 #[allow(dead_code, unused_imports)]
-#[path = "../src/generators/mod.rs"]
+#[path = "../../src/generators/mod.rs"]
 mod generators;
 
 #[path = "common/fresh_pages.rs"] mod fresh_pages;

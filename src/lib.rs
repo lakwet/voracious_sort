@@ -91,6 +91,31 @@ pub use v2::famished::{famished_sort_by_key, famished_sort_unstable_by_key, Sort
 #[cfg(feature = "argsort")] pub use v2::gluttonous::voracious_argsort;
 pub use v2::ravenous::{ravenous_sort, RavenousSort};
 
+/// Dev only (feature `bench_api`, no dependency): what the benchmarks of
+/// `bench-vora/` read and override, as the unit tests see it: the cache sizes
+/// and the budget of each decision, the switches of the parameter sweeps.
+#[cfg(feature = "bench_api")]
+#[doc(hidden)]
+pub mod bench_api {
+    pub use crate::v2::cache::{
+        l2_bytes, page_bytes, reported_l2, reported_levels, Budget, BUDGETS, BUDGET_OVERRIDE,
+        L2_OVERRIDE,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+    /// The version of this library (the benchmark reports it).
+    pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    /// Records: 11-bit digits in the LSD of `famished` (sweep switch).
+    pub fn lsd11() -> &'static AtomicBool { &crate::v2::famished::LSD11 }
+
+    /// Records: the four-way merge threshold (sweep switch).
+    pub fn four_way_min() -> &'static AtomicUsize { &crate::v2::famished::FOUR_WAY_MIN }
+
+    /// The rule under test of `v2::dev::ab` (column "v2 new").
+    pub fn new_rule() -> &'static AtomicBool { &crate::v2::dev::ab::NEW_RULE }
+}
+
 /// Dev only (feature `ab`, the measuring examples): the cache sizes read on
 /// this machine (L2, largest level), in bytes.
 #[cfg(feature = "ab")]
