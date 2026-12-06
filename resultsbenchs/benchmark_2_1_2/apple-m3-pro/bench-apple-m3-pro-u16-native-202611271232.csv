@@ -1,0 +1,19 @@
+== machine
+cpu,Apple M3 Pro
+cpu details,11 physical cores
+power,lowpowermode         0
+arch,aarch64
+os,macos (macOS 26.7.3)
+threads,11
+ram,36.0 GiB
+l2,4096 KiB used (reported: 4096 KiB)
+caches,L1d 64 KiB, L2 4096 KiB, L3 ?
+page,16384 B
+target features,neon
+rustc,rustc 1.100.0 (0ef1bc386 2026-11-09) (Homebrew)
+commit,v2.1.1-85-gc08a6e2
+settings,sizes 0 to 100000000 reps 11 memory budget 18432 MiB parts int float wide, cold (fresh copies, inputs beyond the caches), fresh pages (every buffer of 128 KiB or more)
+core,not pinned (only on Windows)
+
+== u16 (31 distributions; ns per key; ratios other / v2, > 1: v2 faster)
+cols,u16,size,gen,v2,std,v1,blazing,turbosort

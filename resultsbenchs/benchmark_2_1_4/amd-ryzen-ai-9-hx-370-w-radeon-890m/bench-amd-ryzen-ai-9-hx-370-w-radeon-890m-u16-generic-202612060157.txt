@@ -1,0 +1,625 @@
+voracious_radix_sort 2.1.3: bench-type-u16
+
+How to read this report
+-----------------------
+For each key type and array size, one line per distribution of the keys
+and one column per sort. The title of each table gives the array size, how
+many arrays each sort sorts per measurement (several for small arrays, so
+that a measurement lasts long enough) and how many measurements are made
+(the median is kept). Each cell gives three numbers:
+  - duration: the time to sort one array of that size (ns, us, ms or s):
+              in each measurement, the time of all its arrays divided by
+              their number; then the median of the measurements;
+  - ns/key:   that duration divided by the number of keys;
+  - ratio:    the duration of that sort over the duration of voracious v2
+              (> 1: v2 is faster; < 1: the other sort is faster).
+The last lines of each table summarise each column: its geometric mean and
+median over the distributions, and the number of distributions where v2 is
+faster.
+
+The sorts: voracious v2 (this version), voracious v1 (1.2.2), the sort of
+the Rust standard library (stable or unstable, as the case) and the best
+rivals of each type: the two fastest other crates on that type, and a
+third one where it beats v2 on cases the two others do not (chosen on a
+previous full bench over three machines).
+
+How it is measured, to be close to real use:
+  - every sort sorts the same arrays, made new for each measurement;
+  - each sort is called once per array, as a program would (no buffer kept
+    from one call to the next: each sort pays its own memory, page faults
+    included; freed memory is given back to the system between sorts);
+  - the order of the sorts changes at each measurement;
+  - the crate is compiled as a user compiles it (release, no CPU-specific
+    flags; `NATIVE=1` compiles every sort for this CPU, see the target
+    features in the machine section) and pinned to one fast core, single
+    thread;
+  - every result is checked to be sorted.
+
+Machine
+-------
+  cpu              AMD Ryzen AI 9 HX 370 w/ Radeon 890M
+  cpu details      AuthenticAMD, AMD64 Family 26 Model 36 Stepping 0, 2.00 GHz, 12 physical cores
+  power            27fa6203-3987-4dcc-918d-748559d549ec  (Performance)
+  arch             x86_64
+  os               windows (Microsoft Windows [Version 10.0.26300.9974])
+  threads          24
+  ram              31.1 GiB
+  l2               1024 KiB used (reported: 1024 KiB)
+  caches           L1d 48 KiB, L2 1024 KiB, L3 8192 KiB
+  page             4096 B
+  target features  baseline
+  rustc            rustc 1.96.0 (ac68faa20 2026-05-25)
+  sorts            voracious 2.1.3; voracious 1.2.2 (src/v1); std (rustc 1.96.0); blazing-radix 0.1.0; glidesort 0.1.2; radsort 0.1.1; rdst 0.20.14; turbosort 0.2.2
+  commit           v2.1.3-28-gc3ec1e4
+  settings         sizes 0 to 100000000 reps 11 memory budget 15932 MiB parts int float wide, cold (fresh copies, inputs beyond the caches), fresh pages (every buffer of 128 KiB or more)
+  core             pinned to logical processor 2 (core 2, class 1), now on processor 2; 24 logical processors, 8 of the fastest class 1 (classes 0-1)
+
+u16, arrays of 500 keys: each sort timed on 24000 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    677 ns    1.35   1.00 |   2.88 us    5.76   4.25 |   2.89 us    5.77   4.26 |    677 ns    1.35   1.00 |   2.89 us    5.77   4.26
+Small        |    426 ns    0.85   1.00 |   2.83 us    5.66   6.64 |   2.83 us    5.66   6.64 |    491 ns    0.98   1.15 |   2.83 us    5.66   6.65
+Asc Saw      |   20.9 ns    0.04   1.00 |    113 ns    0.23   5.42 |    114 ns    0.23   5.44 |   27.3 ns    0.05   1.31 |   22.0 ns    0.04   1.05
+Desc Saw     |   34.3 ns    0.07   1.00 |    125 ns    0.25   3.66 |    124 ns    0.25   3.62 |   40.0 ns    0.08   1.17 |   36.4 ns    0.07   1.06
+Equal        |   14.6 ns    0.03   1.00 |    116 ns    0.23   7.95 |    117 ns    0.23   8.01 |   12.8 ns    0.03   0.88 |   24.4 ns    0.05   1.67
+Zipf         |   1.16 us    2.33   1.00 |   2.42 us    4.83   2.08 |   2.41 us    4.83   2.07 |   1.17 us    2.34   1.01 |   2.42 us    4.84   2.08
+FakeZipf     |   1.39 us    2.78   1.00 |    740 ns    1.48   0.53 |    738 ns    1.48   0.53 |   1.42 us    2.83   1.02 |    742 ns    1.48   0.53
+Binary       |    221 ns    0.44   1.00 |    508 ns    1.02   2.30 |    527 ns    1.05   2.38 |    332 ns    0.66   1.50 |    517 ns    1.03   2.34
+Few 16       |    920 ns    1.84   1.00 |   1.61 us    3.22   1.75 |   1.62 us    3.23   1.76 |    910 ns    1.82   0.99 |   1.62 us    3.23   1.76
+Spread 256   |   1.14 us    2.27   1.00 |   2.83 us    5.66   2.49 |   2.83 us    5.66   2.49 |   1.15 us    2.30   1.01 |   2.83 us    5.67   2.49
+Spread 4k    |    685 ns    1.37   1.00 |   2.85 us    5.69   4.16 |   2.84 us    5.69   4.15 |    688 ns    1.38   1.01 |   2.85 us    5.70   4.16
+Normal 8     |   1.28 us    2.57   1.00 |   2.83 us    5.66   2.20 |   2.83 us    5.66   2.20 |   1.51 us    3.02   1.18 |   2.82 us    5.65   2.20
+Normal 13    |    668 ns    1.34   1.00 |   2.83 us    5.66   4.24 |   2.83 us    5.66   4.23 |    662 ns    1.32   0.99 |   2.83 us    5.67   4.24
+RootDup      |    351 ns    0.70   1.00 |   1.68 us    3.37   4.79 |   1.69 us    3.38   4.81 |    516 ns    1.03   1.47 |   1.70 us    3.40   4.83
+Depth        |    835 ns    1.67   1.00 |   2.62 us    5.25   3.14 |   2.64 us    5.28   3.16 |   1.29 us    2.58   1.55 |   2.63 us    5.26   3.15
+Few 4        |    447 ns    0.89   1.00 |    699 ns    1.40   1.56 |    714 ns    1.43   1.60 |    544 ns    1.09   1.22 |    699 ns    1.40   1.56
+Heavy 4      |    892 ns    1.78   1.00 |   1.70 us    3.40   1.91 |   1.70 us    3.39   1.90 |    896 ns    1.79   1.00 |   1.70 us    3.41   1.91
+Clusters     |    993 ns    1.99   1.00 |   2.78 us    5.56   2.80 |   2.78 us    5.56   2.80 |    966 ns    1.93   0.97 |   2.78 us    5.56   2.80
+Range 16     |    453 ns    0.91   1.00 |   1.61 us    3.22   3.55 |   1.61 us    3.22   3.56 |    422 ns    0.84   0.93 |   1.61 us    3.22   3.55
+Sorted       |   24.7 ns    0.05   1.00 |    114 ns    0.23   4.64 |    116 ns    0.23   4.71 |   28.2 ns    0.06   1.14 |   24.6 ns    0.05   1.00
+Sorted desc  |   35.7 ns    0.07   1.00 |   1.66 us    3.32  46.41 |   1.69 us    3.38  47.27 |   76.5 ns    0.15   2.14 |   49.1 ns    0.10   1.37
+Near sorted  |    682 ns    1.36   1.00 |   2.02 us    4.03   2.96 |   2.02 us    4.03   2.95 |   1.07 us    2.13   1.56 |   2.03 us    4.06   2.97
+Sort rnd tl  |    976 ns    1.95   1.00 |   2.73 us    5.45   2.79 |   2.73 us    5.46   2.79 |    714 ns    1.43   0.73 |   2.74 us    5.49   2.81
+Runs 8       |    657 ns    1.31   1.00 |   2.84 us    5.68   4.32 |   2.84 us    5.68   4.32 |    686 ns    1.37   1.04 |   2.84 us    5.69   4.33
+Pipe organ   |    529 ns    1.06   1.00 |   2.66 us    5.32   5.03 |   2.67 us    5.34   5.05 |    543 ns    1.09   1.03 |   2.67 us    5.34   5.05
+Late outl.   |    981 ns    1.96   1.00 |   1.62 us    3.23   1.65 |   1.62 us    3.23   1.65 |   1.55 us    3.11   1.58 |   1.62 us    3.23   1.65
+Sparse 90%   |   1.26 us    2.51   1.00 |    581 ns    1.16   0.46 |    581 ns    1.16   0.46 |   1.71 us    3.42   1.36 |    576 ns    1.15   0.46
+Bimodal      |    285 ns    0.57   1.00 |   2.19 us    4.37   7.66 |   2.21 us    4.41   7.74 |    951 ns    1.90   3.33 |   2.20 us    4.41   7.72
+Gaussian     |    690 ns    1.38   1.00 |   2.84 us    5.67   4.11 |   2.83 us    5.67   4.10 |    686 ns    1.37   0.99 |   2.83 us    5.67   4.10
+Sensor 3/4   |    728 ns    1.46   1.00 |   2.82 us    5.65   3.88 |   2.83 us    5.66   3.89 |    727 ns    1.45   1.00 |   2.83 us    5.66   3.89
+Aligned      |    403 ns    0.81   1.00 |   2.80 us    5.59   6.94 |   2.80 us    5.59   6.94 |    480 ns    0.96   1.19 |   2.80 us    5.60   6.94
+geo. mean    |    401 ns    0.80   1.00 |   1.35 us    2.70   3.36 |   1.35 us    2.71   3.38 |    474 ns    0.95   1.18 |    995 ns    1.99   2.48
+median       |    677 ns    1.35   1.00 |   2.19 us    4.37   3.66 |   2.21 us    4.41   3.62 |    686 ns    1.37   1.04 |   2.20 us    4.41   2.80
+v2 faster    |                           |                   29 / 31 |                   29 / 31 |                   22 / 31 |                   28 / 31
+
+u16, arrays of 1 000 keys: each sort timed on 12000 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   1.28 us    1.28   1.00 |   6.13 us    6.13   4.80 |   6.15 us    6.15   4.81 |   1.27 us    1.27   1.00 |   1.60 us    1.60   1.25
+Small        |    581 ns    0.58   1.00 |   6.00 us    6.00  10.32 |   6.00 us    6.00  10.32 |    713 ns    0.71   1.23 |   1.02 us    1.02   1.75
+Asc Saw      |   44.7 ns    0.04   1.00 |    226 ns    0.23   5.05 |    231 ns    0.23   5.16 |   58.9 ns    0.06   1.32 |   42.2 ns    0.04   0.95
+Desc Saw     |   68.4 ns    0.07   1.00 |    256 ns    0.26   3.74 |    256 ns    0.26   3.74 |   84.5 ns    0.08   1.23 |   75.8 ns    0.08   1.11
+Equal        |   31.7 ns    0.03   1.00 |    240 ns    0.24   7.57 |    239 ns    0.24   7.56 |   22.7 ns    0.02   0.72 |   41.8 ns    0.04   1.32
+Zipf         |   2.10 us    2.10   1.00 |   4.92 us    4.92   2.34 |   4.91 us    4.91   2.33 |   2.12 us    2.12   1.01 |   2.00 us    2.00   0.95
+FakeZipf     |   2.49 us    2.49   1.00 |   1.35 us    1.35   0.54 |   1.35 us    1.35   0.54 |   2.54 us    2.54   1.02 |   2.51 us    2.51   1.01
+Binary       |    376 ns    0.38   1.00 |    975 ns    0.97   2.59 |   1.01 us    1.01   2.69 |    558 ns    0.56   1.48 |   2.48 us    2.48   6.60
+Few 16       |   1.55 us    1.55   1.00 |   2.31 us    2.31   1.49 |   2.32 us    2.32   1.49 |   1.66 us    1.66   1.07 |   1.90 us    1.90   1.22
+Spread 256   |   2.50 us    2.50   1.00 |   6.05 us    6.05   2.42 |   6.06 us    6.06   2.42 |   2.46 us    2.46   0.98 |   1.72 us    1.72   0.69
+Spread 4k    |   1.38 us    1.38   1.00 |   6.21 us    6.21   4.51 |   6.20 us    6.20   4.50 |   1.39 us    1.39   1.01 |   1.62 us    1.62   1.18
+Normal 8     |   2.52 us    2.52   1.00 |   6.16 us    6.16   2.45 |   6.15 us    6.15   2.44 |   3.01 us    3.01   1.19 |   2.82 us    2.82   1.12
+Normal 13    |   1.31 us    1.31   1.00 |   6.22 us    6.22   4.76 |   6.22 us    6.22   4.76 |   1.30 us    1.30   1.00 |   1.62 us    1.62   1.24
+RootDup      |    500 ns    0.50   1.00 |   3.40 us    3.40   6.81 |   3.40 us    3.40   6.80 |    577 ns    0.58   1.15 |    995 ns    1.00   1.99
+Depth        |   2.03 us    2.03   1.00 |   5.76 us    5.76   2.84 |   5.75 us    5.75   2.83 |   2.31 us    2.31   1.14 |   2.63 us    2.63   1.30
+Few 4        |    762 ns    0.76   1.00 |   1.31 us    1.31   1.71 |   1.33 us    1.33   1.74 |    949 ns    0.95   1.25 |   1.99 us    1.99   2.62
+Heavy 4      |   1.63 us    1.63   1.00 |   3.44 us    3.44   2.11 |   3.43 us    3.43   2.11 |   1.66 us    1.66   1.02 |   2.32 us    2.32   1.43
+Clusters     |   1.86 us    1.86   1.00 |   5.87 us    5.87   3.15 |   5.86 us    5.86   3.15 |   1.85 us    1.85   1.00 |   2.10 us    2.10   1.13
+Range 16     |    642 ns    0.64   1.00 |   2.34 us    2.34   3.64 |   2.35 us    2.35   3.65 |    721 ns    0.72   1.12 |   1.17 us    1.17   1.82
+Sorted       |   43.9 ns    0.04   1.00 |    227 ns    0.23   5.17 |    227 ns    0.23   5.18 |   61.9 ns    0.06   1.41 |   42.7 ns    0.04   0.97
+Sorted desc  |   55.8 ns    0.06   1.00 |   4.21 us    4.21  75.44 |   4.25 us    4.25  76.16 |    106 ns    0.11   1.89 |    108 ns    0.11   1.94
+Near sorted  |   1.35 us    1.35   1.00 |   4.83 us    4.83   3.58 |   4.83 us    4.83   3.59 |   1.94 us    1.94   1.44 |   1.65 us    1.65   1.22
+Sort rnd tl  |   1.74 us    1.74   1.00 |   5.98 us    5.98   3.44 |   5.97 us    5.97   3.44 |   1.43 us    1.43   0.82 |   1.66 us    1.66   0.96
+Runs 8       |   1.31 us    1.31   1.00 |   6.18 us    6.18   4.72 |   6.17 us    6.17   4.71 |   1.39 us    1.39   1.07 |   1.64 us    1.64   1.25
+Pipe organ   |   1.10 us    1.10   1.00 |   5.95 us    5.95   5.40 |   5.95 us    5.95   5.40 |   1.11 us    1.11   1.00 |   1.61 us    1.61   1.46
+Late outl.   |   1.75 us    1.75   1.00 |   2.36 us    2.36   1.35 |   2.36 us    2.36   1.35 |   2.30 us    2.30   1.31 |   1.99 us    1.99   1.14
+Sparse 90%   |   2.33 us    2.33   1.00 |   1.19 us    1.19   0.51 |   1.21 us    1.21   0.52 |   3.01 us    3.01   1.29 |   3.64 us    3.64   1.56
+Bimodal      |    496 ns    0.50   1.00 |   3.59 us    3.59   7.24 |   3.60 us    3.60   7.25 |    635 ns    0.64   1.28 |   2.06 us    2.06   4.15
+Gaussian     |   1.36 us    1.36   1.00 |   6.15 us    6.15   4.54 |   6.15 us    6.15   4.53 |   1.37 us    1.37   1.01 |   1.60 us    1.60   1.18
+Sensor 3/4   |   1.42 us    1.42   1.00 |   6.14 us    6.14   4.33 |   6.13 us    6.13   4.33 |   1.42 us    1.42   1.00 |   1.61 us    1.61   1.14
+Aligned      |    599 ns    0.60   1.00 |   6.01 us    6.01  10.03 |   6.01 us    6.01  10.03 |    708 ns    0.71   1.18 |   1.04 us    1.04   1.73
+geo. mean    |    735 ns    0.74   1.00 |   2.72 us    2.72   3.70 |   2.73 us    2.73   3.72 |    831 ns    0.83   1.13 |   1.03 us    1.03   1.40
+median       |   1.31 us    1.31   1.00 |   4.83 us    4.83   3.74 |   4.83 us    4.83   3.74 |   1.37 us    1.37   1.12 |   1.64 us    1.64   1.24
+v2 faster    |                           |                   29 / 31 |                   29 / 31 |                   25 / 31 |                   26 / 31
+
+u16, arrays of 5 000 keys: each sort timed on 2400 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   6.34 us    1.27   1.00 |   34.8 us    6.97   5.49 |   10.4 us    2.07   1.64 |   6.47 us    1.29   1.02 |   7.16 us    1.43   1.13
+Small        |   1.52 us    0.30   1.00 |   26.4 us    5.27  17.38 |   4.79 us    0.96   3.16 |   1.89 us    0.38   1.24 |   4.48 us    0.90   2.96
+Asc Saw      |    273 ns    0.05   1.00 |   1.06 us    0.21   3.90 |    904 ns    0.18   3.32 |    282 ns    0.06   1.04 |    187 ns    0.04   0.68
+Desc Saw     |    322 ns    0.06   1.00 |   1.23 us    0.25   3.82 |   5.30 us    1.06  16.46 |    442 ns    0.09   1.37 |    400 ns    0.08   1.24
+Equal        |    156 ns    0.03   1.00 |   1.10 us    0.22   7.05 |    850 ns    0.17   5.47 |    137 ns    0.03   0.88 |    187 ns    0.04   1.20
+Zipf         |   9.29 us    1.86   1.00 |   25.9 us    5.18   2.79 |   13.4 us    2.68   1.44 |   9.64 us    1.93   1.04 |   9.32 us    1.86   1.00
+FakeZipf     |   3.60 us    0.72   1.00 |   6.02 us    1.20   1.67 |   14.9 us    2.98   4.13 |   15.2 us    3.04   4.23 |   11.3 us    2.26   3.14
+Binary       |    642 ns    0.13   1.00 |   4.46 us    0.89   6.94 |   14.7 us    2.95  22.97 |   2.30 us    0.46   3.58 |   11.0 us    2.20  17.16
+Few 16       |   3.98 us    0.80   1.00 |   9.51 us    1.90   2.39 |   11.9 us    2.37   2.98 |   14.9 us    2.97   3.73 |   7.70 us    1.54   1.93
+Spread 256   |   10.1 us    2.02   1.00 |   26.3 us    5.27   2.60 |   12.1 us    2.41   1.19 |   10.3 us    2.07   1.02 |   8.49 us    1.70   0.84
+Spread 4k    |   6.77 us    1.35   1.00 |   34.7 us    6.94   5.12 |   10.6 us    2.13   1.57 |   6.90 us    1.38   1.02 |   7.69 us    1.54   1.14
+Normal 8     |   4.23 us    0.85   1.00 |   31.4 us    6.27   7.41 |   16.1 us    3.21   3.79 |   14.8 us    2.96   3.49 |   13.6 us    2.71   3.21
+Normal 13    |   6.17 us    1.23   1.00 |   34.7 us    6.94   5.63 |   10.5 us    2.11   1.71 |   6.42 us    1.28   1.04 |   7.20 us    1.44   1.17
+RootDup      |   1.07 us    0.21   1.00 |   14.4 us    2.88  13.49 |   2.35 us    0.47   2.20 |   1.88 us    0.38   1.76 |   4.25 us    0.85   3.98
+Depth        |   11.2 us    2.25   1.00 |   31.8 us    6.36   2.83 |   14.7 us    2.94   1.31 |   11.7 us    2.35   1.05 |   10.4 us    2.09   0.93
+Few 4        |    992 ns    0.20   1.00 |   5.74 us    1.15   5.78 |   12.5 us    2.50  12.60 |   4.09 us    0.82   4.13 |   8.36 us    1.67   8.43
+Heavy 4      |   7.83 us    1.57   1.00 |   17.7 us    3.55   2.26 |   13.1 us    2.62   1.67 |   8.22 us    1.64   1.05 |   9.03 us    1.81   1.15
+Clusters     |   8.21 us    1.64   1.00 |   18.5 us    3.71   2.26 |   12.6 us    2.52   1.54 |   8.61 us    1.72   1.05 |   8.61 us    1.72   1.05
+Range 16     |   1.63 us    0.33   1.00 |   9.45 us    1.89   5.79 |   8.50 us    1.70   5.20 |   2.15 us    0.43   1.31 |   5.28 us    1.06   3.23
+Sorted       |    282 ns    0.06   1.00 |   1.07 us    0.21   3.81 |    907 ns    0.18   3.22 |    296 ns    0.06   1.05 |    191 ns    0.04   0.68
+Sorted desc  |    296 ns    0.06   1.00 |   26.5 us    5.30  89.39 |   6.66 us    1.33  22.46 |    404 ns    0.08   1.36 |    785 ns    0.16   2.65
+Near sorted  |   7.76 us    1.55   1.00 |   33.1 us    6.62   4.27 |   13.5 us    2.70   1.74 |   8.77 us    1.75   1.13 |   8.75 us    1.75   1.13
+Sort rnd tl  |   7.36 us    1.47   1.00 |   34.0 us    6.79   4.61 |   9.67 us    1.93   1.31 |   7.73 us    1.55   1.05 |   10.2 us    2.05   1.39
+Runs 8       |   6.50 us    1.30   1.00 |   34.5 us    6.90   5.30 |   50.3 us   10.07   7.74 |   6.94 us    1.39   1.07 |   7.22 us    1.44   1.11
+Pipe organ   |   5.34 us    1.07   1.00 |   35.1 us    7.02   6.57 |   19.8 us    3.95   3.70 |   5.06 us    1.01   0.95 |   7.66 us    1.53   1.43
+Late outl.   |   5.18 us    1.04   1.00 |   9.69 us    1.94   1.87 |   11.4 us    2.28   2.21 |   22.9 us    4.58   4.42 |   8.22 us    1.64   1.59
+Sparse 90%   |   3.73 us    0.75   1.00 |   6.10 us    1.22   1.63 |   19.4 us    3.88   5.19 |   12.8 us    2.56   3.43 |   16.8 us    3.35   4.49
+Bimodal      |   1.88 us    0.38   1.00 |   11.5 us    2.29   6.09 |   10.9 us    2.17   5.77 |   1.92 us    0.38   1.02 |   8.75 us    1.75   4.64
+Gaussian     |   6.43 us    1.29   1.00 |   34.4 us    6.88   5.35 |   10.7 us    2.14   1.67 |   6.72 us    1.34   1.04 |   7.28 us    1.46   1.13
+Sensor 3/4   |   6.85 us    1.37   1.00 |   34.4 us    6.88   5.02 |   10.9 us    2.17   1.58 |   7.11 us    1.42   1.04 |   7.35 us    1.47   1.07
+Aligned      |   1.52 us    0.30   1.00 |   26.2 us    5.23  17.16 |   7.33 us    1.47   4.81 |   1.94 us    0.39   1.28 |   4.46 us    0.89   2.92
+geo. mean    |   2.63 us    0.53   1.00 |   13.2 us    2.64   5.03 |   8.73 us    1.75   3.32 |   3.85 us    0.77   1.47 |   4.73 us    0.95   1.80
+median       |   4.23 us    0.85   1.00 |   25.9 us    5.18   5.12 |   10.9 us    2.17   3.16 |   6.72 us    1.34   1.05 |   7.69 us    1.54   1.24
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   29 / 31 |                   27 / 31
+
+u16, arrays of 10 000 keys: each sort timed on 1200 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   12.8 us    1.28   1.00 |   72.8 us    7.28   5.70 |   18.9 us    1.89   1.48 |   13.0 us    1.30   1.01 |   14.7 us    1.47   1.15
+Small        |   3.03 us    0.30   1.00 |   40.3 us    4.03  13.30 |   6.90 us    0.69   2.27 |   5.79 us    0.58   1.91 |   9.03 us    0.90   2.98
+Asc Saw      |    372 ns    0.04   1.00 |   2.18 us    0.22   5.88 |   1.78 us    0.18   4.79 |    573 ns    0.06   1.54 |    402 ns    0.04   1.08
+Desc Saw     |    641 ns    0.06   1.00 |   2.46 us    0.25   3.84 |   10.5 us    1.05  16.45 |    860 ns    0.09   1.34 |    792 ns    0.08   1.24
+Equal        |    300 ns    0.03   1.00 |   2.18 us    0.22   7.29 |   1.68 us    0.17   5.61 |    295 ns    0.03   0.98 |    402 ns    0.04   1.34
+Zipf         |   17.9 us    1.79   1.00 |   51.7 us    5.17   2.89 |   24.1 us    2.41   1.35 |   18.1 us    1.81   1.01 |   18.7 us    1.87   1.05
+FakeZipf     |   5.95 us    0.60   1.00 |   11.4 us    1.14   1.91 |   26.5 us    2.65   4.46 |   27.1 us    2.71   4.55 |   18.7 us    1.87   3.15
+Binary       |   1.06 us    0.11   1.00 |   8.93 us    0.89   8.46 |   26.8 us    2.68  25.40 |   4.45 us    0.45   4.21 |   19.0 us    1.90  18.03
+Few 16       |   6.72 us    0.67   1.00 |   18.2 us    1.82   2.71 |   21.1 us    2.11   3.14 |   28.2 us    2.82   4.20 |   14.9 us    1.49   2.22
+Spread 256   |   19.2 us    1.92   1.00 |   40.5 us    4.05   2.11 |   23.6 us    2.36   1.23 |   19.7 us    1.97   1.03 |   17.9 us    1.79   0.93
+Spread 4k    |   13.5 us    1.35   1.00 |   72.5 us    7.25   5.35 |   19.5 us    1.95   1.44 |   13.9 us    1.39   1.02 |   14.6 us    1.46   1.08
+Normal 8     |   6.36 us    0.64   1.00 |   56.3 us    5.63   8.86 |   30.0 us    3.00   4.72 |   29.5 us    2.95   4.64 |   20.9 us    2.09   3.29
+Normal 13    |   12.5 us    1.25   1.00 |   73.2 us    7.32   5.87 |   19.4 us    1.94   1.56 |   12.9 us    1.29   1.03 |   14.3 us    1.43   1.15
+RootDup      |   2.04 us    0.20   1.00 |   29.4 us    2.94  14.40 |   4.29 us    0.43   2.10 |   3.47 us    0.35   1.70 |   8.53 us    0.85   4.18
+Depth        |   23.2 us    2.32   1.00 |   66.8 us    6.68   2.87 |   27.0 us    2.70   1.16 |   23.4 us    2.34   1.01 |   18.6 us    1.86   0.80
+Few 4        |   1.72 us    0.17   1.00 |   11.6 us    1.16   6.73 |   22.9 us    2.29  13.32 |   8.11 us    0.81   4.72 |   15.3 us    1.53   8.91
+Heavy 4      |   16.0 us    1.60   1.00 |   36.9 us    3.69   2.31 |   23.6 us    2.36   1.48 |   16.3 us    1.63   1.02 |   17.1 us    1.71   1.07
+Clusters     |   16.4 us    1.64   1.00 |   32.6 us    3.26   1.99 |   22.8 us    2.28   1.39 |   17.3 us    1.73   1.06 |   16.6 us    1.66   1.02
+Range 16     |   3.05 us    0.31   1.00 |   18.4 us    1.84   6.03 |   15.6 us    1.56   5.12 |   3.94 us    0.39   1.29 |   9.84 us    0.98   3.23
+Sorted       |    369 ns    0.04   1.00 |   2.20 us    0.22   5.97 |   1.77 us    0.18   4.80 |    575 ns    0.06   1.56 |    394 ns    0.04   1.07
+Sorted desc  |    686 ns    0.07   1.00 |   61.7 us    6.17  89.84 |   15.5 us    1.55  22.54 |    874 ns    0.09   1.27 |   1.71 us    0.17   2.49
+Near sorted  |   15.5 us    1.55   1.00 |   71.8 us    7.18   4.65 |   26.4 us    2.64   1.71 |   18.0 us    1.80   1.16 |   14.9 us    1.49   0.96
+Sort rnd tl  |   14.7 us    1.47   1.00 |   74.0 us    7.40   5.04 |   17.0 us    1.70   1.16 |   16.2 us    1.62   1.10 |   15.1 us    1.51   1.03
+Runs 8       |   13.3 us    1.33   1.00 |   73.6 us    7.36   5.52 |    102 us   10.22   7.67 |   14.5 us    1.45   1.09 |   14.2 us    1.42   1.06
+Pipe organ   |   10.9 us    1.09   1.00 |   77.0 us    7.70   7.04 |   40.8 us    4.08   3.73 |   10.2 us    1.02   0.94 |   14.4 us    1.44   1.32
+Late outl.   |   9.52 us    0.95   1.00 |   19.4 us    1.94   2.04 |   21.8 us    2.18   2.29 |   46.9 us    4.69   4.93 |   15.8 us    1.58   1.66
+Sparse 90%   |   7.50 us    0.75   1.00 |   14.3 us    1.43   1.90 |   40.3 us    4.03   5.37 |   25.6 us    2.56   3.42 |   27.7 us    2.77   3.70
+Bimodal      |   3.43 us    0.34   1.00 |   23.5 us    2.35   6.84 |   21.0 us    2.10   6.12 |   3.44 us    0.34   1.00 |   14.0 us    1.40   4.08
+Gaussian     |   13.5 us    1.35   1.00 |   76.3 us    7.63   5.64 |   21.3 us    2.13   1.58 |   14.2 us    1.42   1.05 |   15.0 us    1.50   1.11
+Sensor 3/4   |   11.4 us    1.14   1.00 |   75.7 us    7.57   6.66 |   22.7 us    2.27   2.00 |   14.8 us    1.48   1.30 |   16.1 us    1.61   1.42
+Aligned      |   3.29 us    0.33   1.00 |   43.3 us    4.33  13.14 |   14.5 us    1.45   4.39 |   6.39 us    0.64   1.94 |   9.54 us    0.95   2.90
+geo. mean    |   4.92 us    0.49   1.00 |   26.5 us    2.65   5.38 |   16.5 us    1.65   3.36 |   7.88 us    0.79   1.60 |   9.01 us    0.90   1.83
+median       |   7.50 us    0.75   1.00 |   40.3 us    4.03   5.70 |   21.3 us    2.13   3.14 |   13.9 us    1.39   1.27 |   14.9 us    1.49   1.32
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   29 / 31 |                   28 / 31
+
+u16, arrays of 20 000 keys: each sort timed on 600 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   26.0 us    1.30   1.00 |    159 us    7.97   6.13 |   37.3 us    1.87   1.44 |   26.7 us    1.33   1.03 |   29.7 us    1.49   1.14
+Small        |   5.45 us    0.27   1.00 |   73.1 us    3.65  13.40 |   11.6 us    0.58   2.13 |   9.86 us    0.49   1.81 |   18.4 us    0.92   3.38
+Asc Saw      |    625 ns    0.03   1.00 |   4.30 us    0.21   6.88 |   3.36 us    0.17   5.37 |   1.04 us    0.05   1.66 |    672 ns    0.03   1.07
+Desc Saw     |   1.24 us    0.06   1.00 |   4.87 us    0.24   3.92 |   21.7 us    1.08  17.44 |   1.71 us    0.09   1.37 |   1.61 us    0.08   1.29
+Equal        |    503 ns    0.03   1.00 |   4.30 us    0.21   8.56 |   3.18 us    0.16   6.33 |    462 ns    0.02   0.92 |    661 ns    0.03   1.32
+Zipf         |   36.0 us    1.80   1.00 |    108 us    5.39   3.00 |   48.3 us    2.42   1.34 |   36.5 us    1.83   1.01 |   39.1 us    1.95   1.08
+FakeZipf     |   11.1 us    0.55   1.00 |   22.6 us    1.13   2.04 |   52.0 us    2.60   4.69 |   52.7 us    2.63   4.75 |   38.2 us    1.91   3.45
+Binary       |   1.83 us    0.09   1.00 |   18.4 us    0.92  10.02 |   53.5 us    2.68  29.17 |   8.76 us    0.44   4.77 |   38.9 us    1.95  21.22
+Few 16       |   12.4 us    0.62   1.00 |   36.2 us    1.81   2.91 |   42.3 us    2.11   3.40 |   57.0 us    2.85   4.58 |   31.3 us    1.56   2.51
+Spread 256   |   37.6 us    1.88   1.00 |   72.3 us    3.61   1.92 |   47.6 us    2.38   1.27 |   38.9 us    1.95   1.04 |   37.7 us    1.89   1.00
+Spread 4k    |   27.4 us    1.37   1.00 |    151 us    7.57   5.52 |   37.9 us    1.89   1.38 |   28.0 us    1.40   1.02 |   29.3 us    1.47   1.07
+Normal 8     |   12.0 us    0.60   1.00 |   94.2 us    4.71   7.82 |   59.4 us    2.97   4.93 |   60.2 us    3.01   4.99 |   43.6 us    2.18   3.62
+Normal 13    |   25.4 us    1.27   1.00 |    158 us    7.89   6.21 |   38.6 us    1.93   1.52 |   26.2 us    1.31   1.03 |   29.4 us    1.47   1.16
+RootDup      |   4.11 us    0.21   1.00 |   61.5 us    3.08  14.96 |   8.29 us    0.41   2.02 |   6.78 us    0.34   1.65 |   24.5 us    1.23   5.97
+Depth        |   71.5 us    3.58   1.00 |    140 us    7.00   1.96 |   54.6 us    2.73   0.76 |   47.5 us    2.37   0.66 |   37.2 us    1.86   0.52
+Few 4        |   2.82 us    0.14   1.00 |   23.2 us    1.16   8.22 |   44.7 us    2.24  15.89 |   16.0 us    0.80   5.67 |   32.2 us    1.61  11.44
+Heavy 4      |   32.7 us    1.64   1.00 |   78.5 us    3.93   2.40 |   46.0 us    2.30   1.41 |   33.0 us    1.65   1.01 |   35.1 us    1.75   1.07
+Clusters     |   33.1 us    1.65   1.00 |   61.2 us    3.06   1.85 |   44.2 us    2.21   1.34 |   34.8 us    1.74   1.05 |   33.1 us    1.66   1.00
+Range 16     |   5.63 us    0.28   1.00 |   35.9 us    1.79   6.37 |   30.8 us    1.54   5.46 |   7.75 us    0.39   1.38 |   20.5 us    1.02   3.63
+Sorted       |    698 ns    0.03   1.00 |   4.39 us    0.22   6.28 |   3.44 us    0.17   4.93 |   1.09 us    0.05   1.56 |    724 ns    0.04   1.04
+Sorted desc  |   1.23 us    0.06   1.00 |    141 us    7.03 114.60 |   38.7 us    1.94  31.58 |   1.69 us    0.08   1.38 |   5.98 us    0.30   4.87
+Near sorted  |   31.3 us    1.56   1.00 |    153 us    7.65   4.89 |   53.1 us    2.65   1.70 |   40.5 us    2.02   1.30 |   32.7 us    1.64   1.05
+Sort rnd tl  |   29.1 us    1.45   1.00 |    159 us    7.93   5.46 |   31.3 us    1.57   1.08 |   36.0 us    1.80   1.24 |   33.2 us    1.66   1.14
+Runs 8       |   29.7 us    1.49   1.00 |    155 us    7.73   5.20 |    204 us   10.21   6.87 |   32.0 us    1.60   1.08 |   28.3 us    1.42   0.95
+Pipe organ   |   21.7 us    1.08   1.00 |    164 us    8.20   7.57 |   83.4 us    4.17   3.85 |   20.6 us    1.03   0.95 |   29.9 us    1.49   1.38
+Late outl.   |   16.3 us    0.81   1.00 |   36.8 us    1.84   2.26 |   39.6 us    1.98   2.43 |   89.1 us    4.45   5.47 |   31.9 us    1.59   1.96
+Sparse 90%   |   13.3 us    0.67   1.00 |   25.8 us    1.29   1.94 |   72.3 us    3.61   5.42 |   43.8 us    2.19   3.29 |   52.5 us    2.62   3.94
+Bimodal      |   5.84 us    0.29   1.00 |   43.7 us    2.18   7.47 |   37.4 us    1.87   6.39 |   6.04 us    0.30   1.03 |   26.9 us    1.35   4.61
+Gaussian     |   26.9 us    1.34   1.00 |    153 us    7.65   5.70 |   38.0 us    1.90   1.41 |   27.1 us    1.35   1.01 |   28.9 us    1.44   1.07
+Sensor 3/4   |   15.2 us    0.76   1.00 |    151 us    7.53   9.92 |   38.6 us    1.93   2.54 |   28.8 us    1.44   1.90 |   28.3 us    1.41   1.86
+Aligned      |   5.32 us    0.27   1.00 |   71.8 us    3.59  13.49 |   26.3 us    1.32   4.95 |   9.88 us    0.49   1.86 |   17.8 us    0.89   3.34
+geo. mean    |   9.32 us    0.47   1.00 |   52.8 us    2.64   5.66 |   32.0 us    1.60   3.44 |   15.3 us    0.76   1.64 |   18.5 us    0.92   1.98
+median       |   13.3 us    0.67   1.00 |   72.3 us    3.61   6.13 |   38.7 us    1.94   3.40 |   27.1 us    1.35   1.37 |   29.7 us    1.49   1.32
+v2 faster    |                           |                   31 / 31 |                   30 / 31 |                   28 / 31 |                   29 / 31
+
+u16, arrays of 50 000 keys: each sort timed on 240 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   63.1 us    1.26   1.00 |    412 us    8.25   6.54 |   86.7 us    1.73   1.37 |   64.6 us    1.29   1.02 |   71.1 us    1.42   1.13
+Small        |   15.8 us    0.32   1.00 |    166 us    3.31  10.48 |   24.0 us    0.48   1.52 |   19.9 us    0.40   1.26 |   44.5 us    0.89   2.82
+Asc Saw      |   1.68 us    0.03   1.00 |   10.9 us    0.22   6.46 |   8.19 us    0.16   4.88 |   2.73 us    0.05   1.63 |   1.79 us    0.04   1.07
+Desc Saw     |   3.11 us    0.06   1.00 |   12.3 us    0.25   3.94 |   53.1 us    1.06  17.08 |   4.20 us    0.08   1.35 |   3.90 us    0.08   1.25
+Equal        |   1.41 us    0.03   1.00 |   10.8 us    0.22   7.69 |   7.90 us    0.16   5.61 |   1.32 us    0.03   0.93 |   1.83 us    0.04   1.30
+Zipf         |   84.2 us    1.68   1.00 |    275 us    5.50   3.26 |    112 us    2.24   1.33 |   86.8 us    1.74   1.03 |   92.6 us    1.85   1.10
+FakeZipf     |   26.8 us    0.54   1.00 |   55.6 us    1.11   2.07 |    124 us    2.49   4.63 |    127 us    2.54   4.74 |   93.5 us    1.87   3.49
+Binary       |   4.01 us    0.08   1.00 |   44.5 us    0.89  11.09 |    125 us    2.50  31.08 |   22.3 us    0.45   5.54 |   92.2 us    1.84  22.97
+Few 16       |   28.5 us    0.57   1.00 |   88.3 us    1.77   3.09 |   98.0 us    1.96   3.43 |    135 us    2.70   4.74 |   75.1 us    1.50   2.63
+Spread 256   |   91.2 us    1.82   1.00 |    165 us    3.31   1.81 |    108 us    2.16   1.19 |   95.2 us    1.90   1.04 |   88.4 us    1.77   0.97
+Spread 4k    |   67.5 us    1.35   1.00 |    363 us    7.27   5.38 |   91.0 us    1.82   1.35 |   69.9 us    1.40   1.03 |   73.4 us    1.47   1.09
+Normal 8     |   26.2 us    0.52   1.00 |    201 us    4.01   7.67 |    143 us    2.85   5.45 |    148 us    2.96   5.66 |    105 us    2.10   4.01
+Normal 13    |   64.5 us    1.29   1.00 |    403 us    8.07   6.26 |   88.5 us    1.77   1.37 |   64.1 us    1.28   0.99 |   72.1 us    1.44   1.12
+RootDup      |   9.48 us    0.19   1.00 |    160 us    3.20  16.86 |   19.3 us    0.39   2.03 |   16.3 us    0.33   1.72 |   58.2 us    1.16   6.14
+Depth        |   39.1 us    0.78   1.00 |    350 us    7.01   8.97 |    125 us    2.49   3.19 |    115 us    2.30   2.95 |   90.8 us    1.82   2.32
+Few 4        |   6.35 us    0.13   1.00 |   57.1 us    1.14   8.99 |    105 us    2.10  16.52 |   39.6 us    0.79   6.23 |   75.4 us    1.51  11.87
+Heavy 4      |   78.2 us    1.56   1.00 |    200 us    3.99   2.55 |    106 us    2.12   1.35 |   80.0 us    1.60   1.02 |   83.5 us    1.67   1.07
+Clusters     |   78.8 us    1.58   1.00 |    143 us    2.86   1.81 |   99.1 us    1.98   1.26 |   83.4 us    1.67   1.06 |   79.4 us    1.59   1.01
+Range 16     |   13.7 us    0.27   1.00 |   87.8 us    1.76   6.39 |   73.5 us    1.47   5.35 |   18.1 us    0.36   1.32 |   49.7 us    0.99   3.62
+Sorted       |   1.62 us    0.03   1.00 |   10.8 us    0.22   6.67 |   8.25 us    0.16   5.10 |   2.74 us    0.05   1.70 |   1.80 us    0.04   1.12
+Sorted desc  |   3.11 us    0.06   1.00 |    395 us    7.91 127.17 |    143 us    2.87  46.16 |   4.13 us    0.08   1.33 |   27.0 us    0.54   8.70
+Near sorted  |   82.8 us    1.66   1.00 |    397 us    7.95   4.80 |    130 us    2.60   1.57 |    134 us    2.67   1.61 |   90.1 us    1.80   1.09
+Sort rnd tl  |   70.8 us    1.42   1.00 |    415 us    8.30   5.86 |   72.1 us    1.44   1.02 |    116 us    2.31   1.63 |   80.4 us    1.61   1.14
+Runs 8       |   73.0 us    1.46   1.00 |    405 us    8.10   5.55 |    504 us   10.08   6.91 |   80.1 us    1.60   1.10 |   71.6 us    1.43   0.98
+Pipe organ   |   53.9 us    1.08   1.00 |    439 us    8.79   8.15 |    220 us    4.40   4.08 |   51.2 us    1.02   0.95 |   78.2 us    1.56   1.45
+Late outl.   |   34.5 us    0.69   1.00 |   90.3 us    1.81   2.62 |   93.6 us    1.87   2.71 |    212 us    4.25   6.16 |   76.1 us    1.52   2.21
+Sparse 90%   |   32.3 us    0.65   1.00 |   66.8 us    1.34   2.06 |    176 us    3.52   5.43 |    106 us    2.12   3.28 |    129 us    2.58   3.99
+Bimodal      |   14.0 us    0.28   1.00 |    105 us    2.09   7.46 |   88.0 us    1.76   6.27 |   14.4 us    0.29   1.02 |   66.0 us    1.32   4.71
+Gaussian     |   65.2 us    1.30   1.00 |    388 us    7.76   5.95 |   91.0 us    1.82   1.39 |   67.4 us    1.35   1.03 |   71.9 us    1.44   1.10
+Sensor 3/4   |   28.6 us    0.57   1.00 |    363 us    7.26  12.70 |   91.9 us    1.84   3.22 |   71.3 us    1.43   2.49 |   71.1 us    1.42   2.49
+Aligned      |   15.6 us    0.31   1.00 |    163 us    3.25  10.41 |   61.7 us    1.23   3.95 |   20.0 us    0.40   1.28 |   43.7 us    0.87   2.80
+geo. mean    |   21.5 us    0.43   1.00 |    131 us    2.62   6.08 |   76.7 us    1.53   3.57 |   37.8 us    0.76   1.76 |   46.4 us    0.93   2.15
+median       |   28.6 us    0.57   1.00 |    165 us    3.31   6.39 |   93.6 us    1.87   3.43 |   67.4 us    1.35   1.33 |   73.4 us    1.47   1.45
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   28 / 31 |                   29 / 31
+
+u16, arrays of 80 000 keys: each sort timed on 150 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   75.4 us    0.94   1.00 |    669 us    8.37   8.88 |    168 us    2.10   2.23 |    171 us    2.14   2.27 |    182 us    2.27   2.41
+Small        |   24.0 us    0.30   1.00 |    252 us    3.15  10.51 |   36.6 us    0.46   1.52 |   30.1 us    0.38   1.25 |    187 us    2.34   7.81
+Asc Saw      |   20.1 us    0.25   1.00 |    537 us    6.71  26.75 |   54.5 us    0.68   2.71 |   53.5 us    0.67   2.67 |    204 us    2.55  10.16
+Desc Saw     |   21.9 us    0.27   1.00 |    588 us    7.35  26.82 |    100 us    1.25   4.58 |   45.3 us    0.57   2.07 |    202 us    2.52   9.21
+Equal        |   1.17 us    0.01   1.00 |   16.0 us    0.20  13.66 |   11.7 us    0.15  10.02 |   1.68 us    0.02   1.44 |   2.61 us    0.03   2.23
+Zipf         |   75.9 us    0.95   1.00 |    436 us    5.46   5.75 |    208 us    2.60   2.74 |    226 us    2.82   2.98 |    240 us    3.00   3.16
+FakeZipf     |   61.1 us    0.76   1.00 |   84.6 us    1.06   1.38 |    227 us    2.84   3.72 |    243 us    3.04   3.98 |    201 us    2.51   3.28
+Binary       |   5.22 us    0.07   1.00 |   69.3 us    0.87  13.28 |    230 us    2.87  43.99 |   33.5 us    0.42   6.42 |    197 us    2.46  37.70
+Few 16       |   41.7 us    0.52   1.00 |    136 us    1.70   3.26 |    186 us    2.32   4.45 |    222 us    2.78   5.32 |    159 us    1.99   3.81
+Spread 256   |   31.3 us    0.39   1.00 |    253 us    3.16   8.09 |    199 us    2.48   6.35 |    259 us    3.24   8.29 |    245 us    3.06   7.83
+Spread 4k    |   65.0 us    0.81   1.00 |    525 us    6.56   8.08 |    178 us    2.23   2.74 |    206 us    2.58   3.17 |    207 us    2.59   3.19
+Normal 8     |   43.6 us    0.54   1.00 |    302 us    3.77   6.93 |    264 us    3.30   6.07 |    337 us    4.22   7.74 |    274 us    3.42   6.29
+Normal 13    |    160 us    2.00   1.00 |    650 us    8.13   4.07 |    176 us    2.19   1.10 |    210 us    2.63   1.32 |    224 us    2.80   1.40
+RootDup      |   23.5 us    0.29   1.00 |    258 us    3.23  11.02 |    213 us    2.67   9.10 |    161 us    2.01   6.87 |    170 us    2.12   7.24
+Depth        |   54.8 us    0.69   1.00 |    546 us    6.83   9.96 |    233 us    2.91   4.24 |    279 us    3.49   5.09 |    240 us    3.00   4.38
+Few 4        |   9.14 us    0.11   1.00 |   87.1 us    1.09   9.53 |    197 us    2.46  21.52 |   62.8 us    0.78   6.86 |    173 us    2.16  18.92
+Heavy 4      |   80.9 us    1.01   1.00 |    327 us    4.08   4.04 |    202 us    2.52   2.49 |    197 us    2.46   2.44 |    204 us    2.54   2.52
+Clusters     |   59.9 us    0.75   1.00 |    223 us    2.79   3.72 |    190 us    2.37   3.17 |    233 us    2.92   3.89 |    228 us    2.85   3.80
+Range 16     |   20.4 us    0.26   1.00 |    134 us    1.68   6.58 |    147 us    1.83   7.18 |   27.2 us    0.34   1.33 |    120 us    1.50   5.85
+Sorted       |   2.94 us    0.04   1.00 |   16.7 us    0.21   5.69 |   13.1 us    0.16   4.45 |   4.41 us    0.06   1.50 |   2.78 us    0.03   0.95
+Sorted desc  |   4.61 us    0.06   1.00 |    653 us    8.16 141.81 |    278 us    3.47  60.36 |   9.11 us    0.11   1.98 |   94.9 us    1.19  20.61
+Near sorted  |    135 us    1.69   1.00 |    653 us    8.16   4.82 |    265 us    3.31   1.96 |    303 us    3.79   2.24 |    206 us    2.57   1.52
+Sort rnd tl  |    113 us    1.42   1.00 |    678 us    8.47   5.98 |    115 us    1.44   1.02 |    267 us    3.34   2.36 |    180 us    2.24   1.58
+Runs 8       |   71.8 us    0.90   1.00 |    665 us    8.31   9.26 |    807 us   10.09  11.24 |    203 us    2.54   2.83 |    189 us    2.36   2.63
+Pipe organ   |    119 us    1.49   1.00 |    726 us    9.07   6.10 |    373 us    4.67   3.14 |    127 us    1.58   1.07 |    187 us    2.34   1.57
+Late outl.   |   47.9 us    0.60   1.00 |    142 us    1.77   2.95 |    180 us    2.25   3.76 |    365 us    4.56   7.62 |    165 us    2.06   3.44
+Sparse 90%   |   52.8 us    0.66   1.00 |    107 us    1.34   2.02 |    310 us    3.87   5.87 |    197 us    2.46   3.72 |    237 us    2.96   4.49
+Bimodal      |   20.9 us    0.26   1.00 |    167 us    2.09   7.98 |    178 us    2.23   8.52 |   25.0 us    0.31   1.20 |    152 us    1.90   7.26
+Gaussian     |   86.3 us    1.08   1.00 |    616 us    7.70   7.13 |    179 us    2.23   2.07 |    212 us    2.65   2.46 |    218 us    2.73   2.53
+Sensor 3/4   |   40.6 us    0.51   1.00 |    537 us    6.72  13.24 |    185 us    2.31   4.56 |    220 us    2.76   5.43 |    218 us    2.72   5.36
+Aligned      |   22.4 us    0.28   1.00 |    258 us    3.22  11.50 |    136 us    1.70   6.06 |   30.9 us    0.39   1.38 |    181 us    2.26   8.07
+geo. mean    |   33.0 us    0.41   1.00 |    256 us    3.20   7.77 |    156 us    1.96   4.75 |   95.6 us    1.20   2.90 |    146 us    1.82   4.42
+median       |   43.6 us    0.54   1.00 |    302 us    3.77   7.98 |    186 us    2.32   4.45 |    197 us    2.46   2.67 |    197 us    2.46   3.81
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   31 / 31 |                   30 / 31
+
+u16, arrays of 100 000 keys: each sort timed on 120 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   78.5 us    0.79   1.00 |    862 us    8.62  10.98 |    560 us    5.60   7.13 |    213 us    2.13   2.71 |    234 us    2.34   2.99
+Small        |   30.1 us    0.30   1.00 |    318 us    3.18  10.58 |   46.2 us    0.46   1.54 |   37.1 us    0.37   1.23 |    228 us    2.28   7.58
+Asc Saw      |   63.9 us    0.64   1.00 |    727 us    7.27  11.37 |   72.6 us    0.73   1.14 |   85.6 us    0.86   1.34 |    351 us    3.51   5.49
+Desc Saw     |   69.1 us    0.69   1.00 |    861 us    8.61  12.45 |    144 us    1.44   2.09 |   88.7 us    0.89   1.28 |    341 us    3.41   4.93
+Equal        |    993 ns    0.01   1.00 |   21.1 us    0.21  21.20 |   15.2 us    0.15  15.29 |   3.48 us    0.03   3.51 |   3.99 us    0.04   4.02
+Zipf         |   79.6 us    0.80   1.00 |    555 us    5.55   6.97 |    479 us    4.79   6.02 |    275 us    2.75   3.46 |    297 us    2.97   3.73
+FakeZipf     |   83.7 us    0.84   1.00 |    104 us    1.04   1.25 |    239 us    2.39   2.86 |    303 us    3.03   3.62 |    248 us    2.48   2.96
+Binary       |   6.76 us    0.07   1.00 |   88.8 us    0.89  13.12 |    229 us    2.29  33.80 |   39.2 us    0.39   5.79 |    250 us    2.50  36.91
+Few 16       |   54.6 us    0.55   1.00 |    176 us    1.76   3.22 |    194 us    1.94   3.54 |    276 us    2.76   5.05 |    204 us    2.04   3.74
+Spread 256   |   31.6 us    0.32   1.00 |    319 us    3.19  10.10 |    201 us    2.01   6.37 |    311 us    3.11   9.85 |    302 us    3.02   9.57
+Spread 4k    |   66.9 us    0.67   1.00 |    642 us    6.42   9.60 |    288 us    2.88   4.30 |    255 us    2.55   3.81 |    267 us    2.67   4.00
+Normal 8     |   46.5 us    0.46   1.00 |    377 us    3.77   8.11 |    181 us    1.81   3.89 |    420 us    4.20   9.03 |    347 us    3.47   7.47
+Normal 13    |    195 us    1.95   1.00 |    820 us    8.20   4.20 |    362 us    3.62   1.86 |    251 us    2.51   1.28 |    273 us    2.73   1.40
+RootDup      |   26.5 us    0.27   1.00 |    328 us    3.28  12.37 |    169 us    1.69   6.37 |    210 us    2.10   7.93 |    230 us    2.30   8.69
+Depth        |   62.9 us    0.63   1.00 |    679 us    6.79  10.79 |    252 us    2.52   4.00 |    344 us    3.44   5.47 |    303 us    3.03   4.82
+Few 4        |   12.4 us    0.12   1.00 |    111 us    1.11   8.99 |    200 us    2.00  16.15 |   73.6 us    0.74   5.96 |    225 us    2.25  18.21
+Heavy 4      |   83.1 us    0.83   1.00 |    417 us    4.17   5.01 |    512 us    5.12   6.16 |    243 us    2.43   2.93 |    261 us    2.61   3.14
+Clusters     |   69.2 us    0.69   1.00 |    278 us    2.78   4.02 |    194 us    1.94   2.80 |    289 us    2.89   4.18 |    284 us    2.84   4.11
+Range 16     |   27.5 us    0.27   1.00 |    174 us    1.74   6.33 |    178 us    1.78   6.48 |   32.1 us    0.32   1.17 |    156 us    1.56   5.69
+Sorted       |   2.22 us    0.02   1.00 |   19.7 us    0.20   8.85 |   15.2 us    0.15   6.84 |   4.22 us    0.04   1.90 |   2.83 us    0.03   1.27
+Sorted desc  |   1.81 us    0.02   1.00 |    844 us    8.44 465.21 |    348 us    3.48 191.75 |   9.34 us    0.09   5.15 |    151 us    1.51  83.06
+Near sorted  |    161 us    1.61   1.00 |    834 us    8.34   5.19 |    589 us    5.89   3.67 |    396 us    3.96   2.46 |    260 us    2.60   1.62
+Sort rnd tl  |    138 us    1.38   1.00 |    865 us    8.65   6.28 |    141 us    1.41   1.02 |    356 us    3.56   2.59 |    223 us    2.23   1.62
+Runs 8       |   75.8 us    0.76   1.00 |    847 us    8.47  11.18 |   1.01 ms   10.14  13.38 |    261 us    2.61   3.44 |    240 us    2.40   3.17
+Pipe organ   |    141 us    1.41   1.00 |    927 us    9.27   6.58 |    478 us    4.78   3.39 |    145 us    1.45   1.03 |    230 us    2.30   1.63
+Late outl.   |   57.7 us    0.58   1.00 |    172 us    1.72   2.99 |    182 us    1.82   3.16 |    429 us    4.29   7.44 |    204 us    2.04   3.53
+Sparse 90%   |   68.0 us    0.68   1.00 |    131 us    1.31   1.93 |    403 us    4.03   5.93 |    243 us    2.43   3.57 |    298 us    2.98   4.38
+Bimodal      |   26.2 us    0.26   1.00 |    207 us    2.07   7.90 |    180 us    1.80   6.88 |   24.1 us    0.24   0.92 |    186 us    1.86   7.12
+Gaussian     |    103 us    1.03   1.00 |    746 us    7.46   7.21 |    293 us    2.93   2.83 |    252 us    2.52   2.44 |    268 us    2.68   2.60
+Sensor 3/4   |   39.3 us    0.39   1.00 |    646 us    6.46  16.45 |    204 us    2.04   5.19 |    269 us    2.69   6.84 |    276 us    2.76   7.02
+Aligned      |   31.4 us    0.31   1.00 |    317 us    3.17  10.12 |    449 us    4.49  14.33 |   33.3 us    0.33   1.06 |    229 us    2.29   7.31
+geo. mean    |   38.9 us    0.39   1.00 |    324 us    3.24   8.33 |    209 us    2.09   5.38 |    119 us    1.19   3.06 |    189 us    1.89   4.85
+median       |   62.9 us    0.63   1.00 |    377 us    3.77   8.85 |    204 us    2.04   5.19 |    243 us    2.43   3.46 |    248 us    2.48   4.11
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   30 / 31 |                   31 / 31
+
+u16, arrays of 200 000 keys: each sort timed on 60 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    135 us    0.67   1.00 |   1.77 ms    8.87  13.17 |    697 us    3.49   5.18 |    434 us    2.17   3.22 |    471 us    2.36   3.50
+Small        |   48.3 us    0.24   1.00 |    614 us    3.07  12.71 |    195 us    0.98   4.04 |   60.0 us    0.30   1.24 |    445 us    2.22   9.20
+Asc Saw      |    101 us    0.51   1.00 |   1.64 ms    8.19  16.18 |    235 us    1.17   2.32 |    430 us    2.15   4.25 |    491 us    2.46   4.85
+Desc Saw     |    105 us    0.52   1.00 |   1.69 ms    8.44  16.12 |    271 us    1.36   2.59 |    473 us    2.36   4.51 |    528 us    2.64   5.05
+Equal        |   3.59 us    0.02   1.00 |   42.9 us    0.21  11.97 |    187 us    0.93  52.07 |   3.13 us    0.02   0.87 |   6.17 us    0.03   1.72
+Zipf         |    109 us    0.54   1.00 |   1.06 ms    5.32   9.79 |    623 us    3.12   5.74 |    530 us    2.65   4.88 |    577 us    2.88   5.31
+FakeZipf     |    158 us    0.79   1.00 |    201 us    1.01   1.27 |    304 us    1.52   1.92 |    569 us    2.85   3.60 |    458 us    2.29   2.90
+Binary       |   17.5 us    0.09   1.00 |    174 us    0.87   9.98 |    290 us    1.45  16.59 |   88.7 us    0.44   5.08 |    444 us    2.22  25.42
+Few 16       |   58.4 us    0.29   1.00 |    340 us    1.70   5.82 |    214 us    1.07   3.67 |    563 us    2.82   9.65 |    407 us    2.04   6.97
+Spread 256   |   58.6 us    0.29   1.00 |    621 us    3.11  10.60 |    228 us    1.14   3.88 |    619 us    3.10  10.56 |    593 us    2.97  10.12
+Spread 4k    |   95.5 us    0.48   1.00 |   1.02 ms    5.09  10.66 |    319 us    1.59   3.34 |    522 us    2.61   5.46 |    554 us    2.77   5.80
+Normal 8     |   47.3 us    0.24   1.00 |    715 us    3.57  15.12 |    200 us    1.00   4.23 |    822 us    4.11  17.40 |    679 us    3.40  14.37
+Normal 13    |    117 us    0.59   1.00 |   1.55 ms    7.76  13.23 |    421 us    2.11   3.59 |    486 us    2.43   4.14 |    538 us    2.69   4.59
+RootDup      |   42.4 us    0.21   1.00 |    674 us    3.37  15.93 |    192 us    0.96   4.52 |    439 us    2.19  10.36 |    477 us    2.38  11.26
+Depth        |    100 us    0.50   1.00 |   1.22 ms    6.10  12.19 |    300 us    1.50   3.00 |    668 us    3.34   6.67 |    573 us    2.87   5.73
+Few 4        |   23.3 us    0.12   1.00 |    218 us    1.09   9.36 |    232 us    1.16   9.95 |    149 us    0.74   6.38 |    435 us    2.18  18.66
+Heavy 4      |    115 us    0.58   1.00 |    846 us    4.23   7.33 |    592 us    2.96   5.13 |    485 us    2.42   4.20 |    517 us    2.58   4.48
+Clusters     |   48.3 us    0.24   1.00 |    540 us    2.70  11.19 |    216 us    1.08   4.48 |    578 us    2.89  11.96 |    562 us    2.81  11.64
+Range 16     |   50.2 us    0.25   1.00 |    335 us    1.68   6.68 |    198 us    0.99   3.95 |   60.4 us    0.30   1.20 |    311 us    1.55   6.19
+Sorted       |   7.76 us    0.04   1.00 |   43.8 us    0.22   5.65 |    663 us    3.31  85.41 |   9.56 us    0.05   1.23 |   6.90 us    0.03   0.89
+Sorted desc  |   14.5 us    0.07   1.00 |   1.74 ms    8.71 120.40 |    699 us    3.50  48.33 |   11.7 us    0.06   0.81 |    430 us    2.15  29.75
+Near sorted  |    146 us    0.73   1.00 |   1.74 ms    8.71  11.97 |    762 us    3.81   5.24 |    815 us    4.07   5.60 |    494 us    2.47   3.40
+Sort rnd tl  |    150 us    0.75   1.00 |   1.79 ms    8.93  11.92 |    668 us    3.34   4.46 |    734 us    3.67   4.90 |    401 us    2.00   2.67
+Runs 8       |    133 us    0.67   1.00 |   1.72 ms    8.60  12.92 |    652 us    3.26   4.90 |    539 us    2.69   4.05 |    482 us    2.41   3.62
+Pipe organ   |    151 us    0.76   1.00 |   1.93 ms    9.65  12.74 |    664 us    3.32   4.38 |    272 us    1.36   1.80 |    426 us    2.13   2.81
+Late outl.   |   61.1 us    0.31   1.00 |    347 us    1.74   5.69 |    205 us    1.03   3.36 |    940 us    4.70  15.39 |    406 us    2.03   6.64
+Sparse 90%   |    219 us    1.09   1.00 |    282 us    1.41   1.29 |    592 us    2.96   2.70 |    458 us    2.29   2.09 |    565 us    2.82   2.58
+Bimodal      |   44.9 us    0.22   1.00 |    408 us    2.04   9.10 |    191 us    0.95   4.25 |   41.9 us    0.21   0.93 |    368 us    1.84   8.20
+Gaussian     |   90.0 us    0.45   1.00 |   1.31 ms    6.55  14.56 |    330 us    1.65   3.67 |    510 us    2.55   5.67 |    537 us    2.68   5.97
+Sensor 3/4   |   67.5 us    0.34   1.00 |   1.01 ms    5.06  15.00 |    236 us    1.18   3.49 |    533 us    2.66   7.89 |    546 us    2.73   8.09
+Aligned      |   49.0 us    0.25   1.00 |    609 us    3.05  12.44 |    710 us    3.55  14.49 |   59.7 us    0.30   1.22 |    444 us    2.22   9.07
+geo. mean    |   61.8 us    0.31   1.00 |    636 us    3.18  10.29 |    346 us    1.73   5.60 |    241 us    1.20   3.90 |    365 us    1.83   5.91
+median       |   67.5 us    0.34   1.00 |    715 us    3.57  11.97 |    300 us    1.50   4.25 |    485 us    2.42   4.51 |    477 us    2.38   5.80
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   28 / 31 |                   30 / 31
+
+u16, arrays of 500 000 keys: each sort timed on 24 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    199 us    0.40   1.00 |   4.46 ms    8.91  22.36 |    899 us    1.80   4.51 |    235 us    0.47   1.18 |   1.05 ms    2.10   5.26
+Small        |    131 us    0.26   1.00 |   1.51 ms    3.01  11.47 |    293 us    0.59   2.23 |    165 us    0.33   1.26 |   1.05 ms    2.11   8.03
+Asc Saw      |    145 us    0.29   1.00 |   3.96 ms    7.93  27.26 |    336 us    0.67   2.31 |    190 us    0.38   1.31 |   2.91 ms    5.82  20.02
+Desc Saw     |    167 us    0.33   1.00 |   4.10 ms    8.20  24.55 |    385 us    0.77   2.31 |    188 us    0.38   1.12 |   2.93 ms    5.85  17.52
+Equal        |   11.9 us    0.02   1.00 |    105 us    0.21   8.81 |    272 us    0.54  22.84 |   17.8 us    0.04   1.50 |   20.4 us    0.04   1.72
+Zipf         |    197 us    0.39   1.00 |   2.61 ms    5.23  13.24 |    935 us    1.87   4.74 |    432 us    0.86   2.19 |   1.36 ms    2.73   6.91
+FakeZipf     |    391 us    0.78   1.00 |    508 us    1.02   1.30 |    552 us    1.10   1.41 |    439 us    0.88   1.12 |   1.10 ms    2.21   2.82
+Binary       |   40.6 us    0.08   1.00 |    440 us    0.88  10.83 |    545 us    1.09  13.42 |    250 us    0.50   6.16 |   1.11 ms    2.21  27.20
+Few 16       |    141 us    0.28   1.00 |    859 us    1.72   6.10 |    325 us    0.65   2.31 |   1.07 ms    2.15   7.62 |    973 us    1.95   6.91
+Spread 256   |    129 us    0.26   1.00 |   1.53 ms    3.07  11.88 |    333 us    0.67   2.58 |    171 us    0.34   1.33 |   1.39 ms    2.77  10.74
+Spread 4k    |    176 us    0.35   1.00 |   2.37 ms    4.75  13.46 |    452 us    0.90   2.56 |    221 us    0.44   1.25 |   1.29 ms    2.57   7.30
+Normal 8     |    109 us    0.22   1.00 |   1.74 ms    3.49  15.97 |    312 us    0.62   2.85 |    151 us    0.30   1.39 |   1.55 ms    3.11  14.22
+Normal 13    |    183 us    0.37   1.00 |   3.31 ms    6.63  18.11 |    590 us    1.18   3.22 |    211 us    0.42   1.15 |   1.19 ms    2.38   6.51
+RootDup      |   96.8 us    0.19   1.00 |   1.81 ms    3.62  18.73 |    285 us    0.57   2.95 |    131 us    0.26   1.35 |   1.12 ms    2.24  11.58
+Depth        |    213 us    0.43   1.00 |   2.56 ms    5.12  12.00 |    459 us    0.92   2.15 |    230 us    0.46   1.08 |   1.42 ms    2.84   6.67
+Few 4        |   57.5 us    0.12   1.00 |    555 us    1.11   9.65 |    388 us    0.78   6.75 |    374 us    0.75   6.50 |    960 us    1.92  16.68
+Heavy 4      |    239 us    0.48   1.00 |   2.24 ms    4.48   9.36 |    864 us    1.73   3.61 |    287 us    0.57   1.20 |   1.18 ms    2.35   4.91
+Clusters     |    122 us    0.24   1.00 |   1.37 ms    2.74  11.24 |    326 us    0.65   2.67 |    155 us    0.31   1.27 |   1.35 ms    2.70  11.08
+Range 16     |    133 us    0.27   1.00 |    875 us    1.75   6.59 |    307 us    0.61   2.31 |    165 us    0.33   1.24 |    735 us    1.47   5.53
+Sorted       |   22.0 us    0.04   1.00 |    108 us    0.22   4.93 |    908 us    1.82  41.26 |   31.6 us    0.06   1.44 |   21.7 us    0.04   0.99
+Sorted desc  |   33.6 us    0.07   1.00 |   4.53 ms    9.06 134.76 |    957 us    1.91  28.45 |   47.1 us    0.09   1.40 |   1.26 ms    2.52  37.48
+Near sorted  |    483 us    0.97   1.00 |   4.67 ms    9.35   9.68 |   1.05 ms    2.10   2.17 |    279 us    0.56   0.58 |   1.35 ms    2.70   2.80
+Sort rnd tl  |    395 us    0.79   1.00 |   4.70 ms    9.40  11.89 |    906 us    1.81   2.29 |    279 us    0.56   0.71 |   1.09 ms    2.18   2.76
+Runs 8       |    220 us    0.44   1.00 |   4.44 ms    8.88  20.18 |    877 us    1.75   3.98 |    270 us    0.54   1.23 |   1.13 ms    2.26   5.14
+Pipe organ   |    228 us    0.46   1.00 |   5.12 ms   10.25  22.51 |    893 us    1.79   3.92 |    678 us    1.36   2.98 |   1.04 ms    2.07   4.55
+Late outl.   |    154 us    0.31   1.00 |    886 us    1.77   5.76 |    313 us    0.63   2.04 |   2.20 ms    4.41  14.33 |    987 us    1.97   6.42
+Sparse 90%   |    469 us    0.94   1.00 |    740 us    1.48   1.58 |   1.15 ms    2.30   2.46 |    969 us    1.94   2.07 |   1.41 ms    2.82   3.00
+Bimodal      |    130 us    0.26   1.00 |   1.03 ms    2.05   7.90 |    301 us    0.60   2.31 |    129 us    0.26   0.99 |    891 us    1.78   6.85
+Gaussian     |    163 us    0.33   1.00 |   2.81 ms    5.63  17.23 |    461 us    0.92   2.82 |    197 us    0.39   1.20 |   1.18 ms    2.35   7.20
+Sensor 3/4   |    140 us    0.28   1.00 |   2.37 ms    4.74  16.92 |    333 us    0.67   2.38 |    174 us    0.35   1.24 |   1.21 ms    2.41   8.62
+Aligned      |    124 us    0.25   1.00 |   1.52 ms    3.04  12.31 |   1.56 ms    3.13  12.64 |    161 us    0.32   1.30 |   1.04 ms    2.09   8.45
+geo. mean    |    136 us    0.27   1.00 |   1.58 ms    3.16  11.63 |    522 us    1.04   3.84 |    220 us    0.44   1.62 |    942 us    1.88   6.94
+median       |    145 us    0.29   1.00 |   1.81 ms    3.62  11.89 |    459 us    0.92   2.67 |    211 us    0.42   1.27 |   1.13 ms    2.26   6.91
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   28 / 31 |                   30 / 31
+
+u16, arrays of 1 000 000 keys: each sort timed on 12 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    416 us    0.42   1.00 |   8.47 ms    8.47  20.36 |   1.25 ms    1.25   2.99 |    422 us    0.42   1.01 |   2.24 ms    2.24   5.39
+Small        |    216 us    0.22   1.00 |   3.06 ms    3.06  14.14 |    497 us    0.50   2.30 |    335 us    0.34   1.55 |   1.83 ms    1.83   8.43
+Asc Saw      |    268 us    0.27   1.00 |   8.00 ms    8.00  29.81 |    578 us    0.58   2.15 |    328 us    0.33   1.22 |   3.94 ms    3.94  14.68
+Desc Saw     |    291 us    0.29   1.00 |   8.26 ms    8.26  28.39 |    627 us    0.63   2.15 |    325 us    0.32   1.12 |   3.67 ms    3.67  12.61
+Equal        |   42.5 us    0.04   1.00 |    213 us    0.21   5.00 |    455 us    0.46  10.71 |   60.0 us    0.06   1.41 |   48.0 us    0.05   1.13
+Zipf         |    365 us    0.37   1.00 |   4.88 ms    4.88  13.37 |   1.27 ms    1.27   3.48 |    601 us    0.60   1.65 |   2.63 ms    2.63   7.21
+FakeZipf     |    777 us    0.78   1.00 |   1.08 ms    1.08   1.39 |    984 us    0.98   1.27 |    842 us    0.84   1.08 |   2.21 ms    2.21   2.85
+Binary       |   72.4 us    0.07   1.00 |    907 us    0.91  12.53 |    979 us    0.98  13.53 |    415 us    0.42   5.74 |   2.21 ms    2.21  30.53
+Few 16       |    281 us    0.28   1.00 |   1.76 ms    1.76   6.28 |    537 us    0.54   1.91 |   1.93 ms    1.93   6.86 |   2.02 ms    2.02   7.18
+Spread 256   |    243 us    0.24   1.00 |   3.08 ms    3.08  12.68 |    520 us    0.52   2.14 |    305 us    0.30   1.25 |   2.64 ms    2.64  10.86
+Spread 4k    |    339 us    0.34   1.00 |   4.60 ms    4.60  13.57 |    719 us    0.72   2.12 |    416 us    0.42   1.23 |   2.52 ms    2.52   7.42
+Normal 8     |    209 us    0.21   1.00 |   3.46 ms    3.46  16.55 |    503 us    0.50   2.41 |    273 us    0.27   1.31 |   3.10 ms    3.10  14.84
+Normal 13    |    339 us    0.34   1.00 |   6.00 ms    6.00  17.71 |    884 us    0.88   2.61 |    402 us    0.40   1.19 |   2.52 ms    2.52   7.45
+RootDup      |    181 us    0.18   1.00 |   3.80 ms    3.80  20.99 |    474 us    0.47   2.61 |    232 us    0.23   1.28 |   2.01 ms    2.01  11.11
+Depth        |    394 us    0.39   1.00 |   4.80 ms    4.80  12.20 |    728 us    0.73   1.85 |    418 us    0.42   1.06 |   2.73 ms    2.73   6.93
+Few 4        |    110 us    0.11   1.00 |   1.17 ms    1.17  10.60 |    670 us    0.67   6.08 |    760 us    0.76   6.89 |   1.97 ms    1.97  17.84
+Heavy 4      |    396 us    0.40   1.00 |   4.53 ms    4.53  11.45 |   1.15 ms    1.15   2.91 |    469 us    0.47   1.19 |   2.17 ms    2.17   5.48
+Clusters     |    227 us    0.23   1.00 |   2.75 ms    2.75  12.08 |    531 us    0.53   2.33 |    276 us    0.28   1.21 |   2.56 ms    2.56  11.28
+Range 16     |    270 us    0.27   1.00 |   1.75 ms    1.75   6.49 |    514 us    0.51   1.90 |    341 us    0.34   1.26 |   1.60 ms    1.60   5.91
+Sorted       |   42.8 us    0.04   1.00 |    214 us    0.21   5.01 |   1.57 ms    1.57  36.74 |   71.0 us    0.07   1.66 |   46.0 us    0.05   1.07
+Sorted desc  |   83.5 us    0.08   1.00 |   8.55 ms    8.55 102.37 |   1.64 ms    1.64  19.64 |    101 us    0.10   1.21 |   3.12 ms    3.12  37.34
+Near sorted  |    635 us    0.64   1.00 |   9.12 ms    9.12  14.36 |   1.60 ms    1.60   2.52 |    675 us    0.68   1.06 |   3.17 ms    3.17   4.99
+Sort rnd tl  |    567 us    0.57   1.00 |   9.00 ms    9.00  15.89 |   1.51 ms    1.51   2.66 |    754 us    0.75   1.33 |   2.99 ms    2.99   5.28
+Runs 8       |    413 us    0.41   1.00 |   8.28 ms    8.28  20.04 |   1.21 ms    1.21   2.93 |    451 us    0.45   1.09 |   2.29 ms    2.29   5.54
+Pipe organ   |    875 us    0.88   1.00 |   10.2 ms   10.17  11.62 |   1.26 ms    1.26   1.44 |   1.29 ms    1.29   1.48 |   2.61 ms    2.61   2.98
+Late outl.   |    269 us    0.27   1.00 |   1.78 ms    1.78   6.61 |    514 us    0.51   1.91 |   4.40 ms    4.40  16.33 |   2.01 ms    2.01   7.45
+Sparse 90%   |    773 us    0.77   1.00 |   1.52 ms    1.52   1.96 |   1.93 ms    1.93   2.49 |   1.66 ms    1.66   2.15 |   2.78 ms    2.78   3.59
+Bimodal      |    249 us    0.25   1.00 |   2.08 ms    2.08   8.37 |    504 us    0.50   2.03 |    275 us    0.28   1.11 |   1.88 ms    1.88   7.55
+Gaussian     |    304 us    0.30   1.00 |   5.23 ms    5.23  17.22 |    712 us    0.71   2.34 |    364 us    0.36   1.20 |   2.42 ms    2.42   7.95
+Sensor 3/4   |    251 us    0.25   1.00 |   4.57 ms    4.57  18.19 |    527 us    0.53   2.09 |    309 us    0.31   1.23 |   2.41 ms    2.41   9.60
+Aligned      |    294 us    0.29   1.00 |   3.12 ms    3.12  10.62 |   3.13 ms    3.13  10.63 |    369 us    0.37   1.25 |   2.53 ms    2.53   8.62
+geo. mean    |    263 us    0.26   1.00 |   3.13 ms    3.13  11.89 |    840 us    0.84   3.19 |    425 us    0.42   1.61 |   1.90 ms    1.90   7.24
+median       |    281 us    0.28   1.00 |   3.80 ms    3.80  12.68 |    719 us    0.72   2.41 |    402 us    0.40   1.25 |   2.42 ms    2.42   7.45
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   31 / 31 |                   31 / 31
+
+u16, arrays of 2 000 000 keys: each sort timed on 6 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |    984 us    0.49   1.00 |   15.2 ms    7.60  15.45 |   1.87 ms    0.93   1.90 |    952 us    0.48   0.97 |   5.66 ms    2.83   5.75
+Small        |    425 us    0.21   1.00 |   6.08 ms    3.04  14.30 |    841 us    0.42   1.98 |    683 us    0.34   1.61 |   3.49 ms    1.75   8.22
+Asc Saw      |    465 us    0.23   1.00 |   14.9 ms    7.43  31.98 |    923 us    0.46   1.99 |    594 us    0.30   1.28 |   6.30 ms    3.15  13.56
+Desc Saw     |    498 us    0.25   1.00 |   14.8 ms    7.40  29.72 |    977 us    0.49   1.96 |    589 us    0.29   1.18 |   5.58 ms    2.79  11.21
+Equal        |   79.0 us    0.04   1.00 |    423 us    0.21   5.35 |    738 us    0.37   9.34 |    125 us    0.06   1.59 |   88.8 us    0.04   1.12
+Zipf         |    679 us    0.34   1.00 |   9.18 ms    4.59  13.52 |   1.79 ms    0.89   2.63 |    938 us    0.47   1.38 |   5.37 ms    2.69   7.91
+FakeZipf     |   1.53 ms    0.77   1.00 |   2.12 ms    1.06   1.38 |   1.78 ms    0.89   1.16 |   1.62 ms    0.81   1.06 |   4.35 ms    2.17   2.84
+Binary       |    137 us    0.07   1.00 |   1.64 ms    0.82  12.01 |   1.77 ms    0.88  12.92 |   1.22 ms    0.61   8.89 |   4.39 ms    2.19  32.04
+Few 16       |    554 us    0.28   1.00 |   3.49 ms    1.74   6.30 |    880 us    0.44   1.59 |   6.12 ms    3.06  11.05 |   3.80 ms    1.90   6.86
+Spread 256   |    481 us    0.24   1.00 |   6.08 ms    3.04  12.63 |    893 us    0.45   1.86 |    572 us    0.29   1.19 |   5.21 ms    2.60  10.82
+Spread 4k    |    632 us    0.32   1.00 |   8.96 ms    4.48  14.18 |   1.17 ms    0.59   1.85 |    745 us    0.37   1.18 |   4.74 ms    2.37   7.50
+Normal 8     |    407 us    0.20   1.00 |   6.81 ms    3.41  16.75 |    841 us    0.42   2.07 |    510 us    0.26   1.25 |   6.03 ms    3.01  14.81
+Normal 13    |    591 us    0.30   1.00 |   11.1 ms    5.57  18.84 |   1.34 ms    0.67   2.27 |    728 us    0.36   1.23 |   4.73 ms    2.36   8.00
+RootDup      |    358 us    0.18   1.00 |   7.84 ms    3.92  21.90 |    796 us    0.40   2.22 |    449 us    0.22   1.25 |   4.83 ms    2.42  13.49
+Depth        |    760 us    0.38   1.00 |   9.22 ms    4.61  12.14 |   1.22 ms    0.61   1.61 |    792 us    0.40   1.04 |   5.43 ms    2.72   7.15
+Few 4        |    214 us    0.11   1.00 |   2.25 ms    1.13  10.54 |   1.16 ms    0.58   5.42 |   1.53 ms    0.76   7.15 |   3.98 ms    1.99  18.63
+Heavy 4      |    733 us    0.37   1.00 |   8.85 ms    4.43  12.07 |   1.67 ms    0.83   2.28 |    818 us    0.41   1.12 |   4.56 ms    2.28   6.22
+Clusters     |    461 us    0.23   1.00 |   5.45 ms    2.73  11.83 |    853 us    0.43   1.85 |    516 us    0.26   1.12 |   5.04 ms    2.52  10.94
+Range 16     |    544 us    0.27   1.00 |   3.46 ms    1.73   6.37 |    863 us    0.43   1.59 |    712 us    0.36   1.31 |   2.75 ms    1.37   5.06
+Sorted       |   82.8 us    0.04   1.00 |    424 us    0.21   5.12 |   2.16 ms    1.08  26.10 |    125 us    0.06   1.51 |   85.6 us    0.04   1.03
+Sorted desc  |    145 us    0.07   1.00 |   15.5 ms    7.76 107.02 |   2.28 ms    1.14  15.76 |    183 us    0.09   1.26 |   5.22 ms    2.61  36.01
+Near sorted  |   1.06 ms    0.53   1.00 |   16.7 ms    8.36  15.75 |   2.86 ms    1.43   2.70 |   2.07 ms    1.03   1.95 |   7.01 ms    3.51   6.61
+Sort rnd tl  |    997 us    0.50   1.00 |   16.3 ms    8.13  16.32 |   2.27 ms    1.14   2.28 |   1.58 ms    0.79   1.59 |   5.28 ms    2.64   5.30
+Runs 8       |    850 us    0.43   1.00 |   14.6 ms    7.30  17.16 |   1.73 ms    0.86   2.03 |    933 us    0.47   1.10 |   4.74 ms    2.37   5.58
+Pipe organ   |   1.16 ms    0.58   1.00 |   18.9 ms    9.44  16.25 |   2.53 ms    1.26   2.17 |   2.14 ms    1.07   1.84 |   6.25 ms    3.12   5.38
+Late outl.   |    534 us    0.27   1.00 |   3.57 ms    1.78   6.68 |    836 us    0.42   1.57 |   10.2 ms    5.11  19.15 |   3.76 ms    1.88   7.03
+Sparse 90%   |   1.61 ms    0.81   1.00 |   3.07 ms    1.54   1.91 |   3.45 ms    1.73   2.14 |   3.61 ms    1.80   2.24 |   5.61 ms    2.80   3.48
+Bimodal      |    486 us    0.24   1.00 |   4.10 ms    2.05   8.44 |    821 us    0.41   1.69 |    557 us    0.28   1.15 |   3.72 ms    1.86   7.66
+Gaussian     |    554 us    0.28   1.00 |   9.98 ms    4.99  18.00 |   1.09 ms    0.55   1.97 |    675 us    0.34   1.22 |   4.54 ms    2.27   8.18
+Sensor 3/4   |    485 us    0.24   1.00 |   8.92 ms    4.46  18.39 |    842 us    0.42   1.74 |    594 us    0.30   1.22 |   4.48 ms    2.24   9.23
+Aligned      |    516 us    0.26   1.00 |   6.06 ms    3.03  11.73 |   5.84 ms    2.92  11.32 |    666 us    0.33   1.29 |   3.37 ms    1.69   6.53
+geo. mean    |    495 us    0.25   1.00 |   5.99 ms    3.00  12.11 |   1.36 ms    0.68   2.75 |    852 us    0.43   1.72 |   3.66 ms    1.83   7.39
+median       |    534 us    0.27   1.00 |   7.84 ms    3.92  13.52 |   1.17 ms    0.59   2.03 |    728 us    0.36   1.26 |   4.74 ms    2.37   7.50
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   30 / 31 |                   31 / 31
+
+u16, arrays of 5 000 000 keys: each sort timed on 2 arrays per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   1.87 ms    0.37   1.00 |   31.3 ms    6.26  16.78 |   3.04 ms    0.61   1.63 |   1.94 ms    0.39   1.04 |   11.9 ms    2.38   6.38
+Small        |   1.12 ms    0.22   1.00 |   15.1 ms    3.01  13.50 |   1.89 ms    0.38   1.69 |   1.87 ms    0.37   1.67 |   9.18 ms    1.84   8.23
+Asc Saw      |   1.06 ms    0.21   1.00 |   30.9 ms    6.18  29.09 |   1.92 ms    0.38   1.81 |   1.50 ms    0.30   1.42 |   13.5 ms    2.70  12.73
+Desc Saw     |   1.19 ms    0.24   1.00 |   30.7 ms    6.15  25.91 |   1.98 ms    0.40   1.67 |   1.46 ms    0.29   1.23 |   16.6 ms    3.32  14.00
+Equal        |    202 us    0.04   1.00 |   1.06 ms    0.21   5.24 |   1.59 ms    0.32   7.84 |    289 us    0.06   1.43 |    211 us    0.04   1.04
+Zipf         |   1.58 ms    0.32   1.00 |   21.4 ms    4.28  13.59 |   3.11 ms    0.62   1.98 |   2.01 ms    0.40   1.28 |   13.2 ms    2.64   8.39
+FakeZipf     |   3.81 ms    0.76   1.00 |   5.18 ms    1.04   1.36 |   4.12 ms    0.82   1.08 |   3.95 ms    0.79   1.03 |   10.7 ms    2.15   2.81
+Binary       |    322 us    0.06   1.00 |   4.32 ms    0.86  13.41 |   4.15 ms    0.83  12.88 |   2.08 ms    0.42   6.45 |   11.1 ms    2.21  34.31
+Few 16       |   1.33 ms    0.27   1.00 |   8.67 ms    1.73   6.54 |   1.92 ms    0.38   1.44 |   15.3 ms    3.06  11.52 |   9.17 ms    1.83   6.92
+Spread 256   |   1.18 ms    0.24   1.00 |   15.1 ms    3.02  12.84 |   1.85 ms    0.37   1.57 |   1.47 ms    0.29   1.25 |   13.2 ms    2.64  11.23
+Spread 4k    |   1.45 ms    0.29   1.00 |   22.1 ms    4.41  15.27 |   2.39 ms    0.48   1.65 |   1.82 ms    0.36   1.26 |   11.6 ms    2.32   8.03
+Normal 8     |    968 us    0.19   1.00 |   16.8 ms    3.37  17.37 |   1.79 ms    0.36   1.85 |   1.26 ms    0.25   1.31 |   15.4 ms    3.07  15.85
+Normal 13    |   1.35 ms    0.27   1.00 |   26.5 ms    5.30  19.55 |   2.54 ms    0.51   1.87 |   1.76 ms    0.35   1.30 |   12.9 ms    2.58   9.54
+RootDup      |    866 us    0.17   1.00 |   20.5 ms    4.10  23.69 |   1.70 ms    0.34   1.96 |   1.06 ms    0.21   1.22 |   13.5 ms    2.69  15.56
+Depth        |   1.83 ms    0.37   1.00 |   22.5 ms    4.50  12.32 |   2.61 ms    0.52   1.43 |   1.97 ms    0.39   1.08 |   13.4 ms    2.68   7.35
+Few 4        |    509 us    0.10   1.00 |   5.53 ms    1.11  10.86 |   2.63 ms    0.53   5.16 |   3.84 ms    0.77   7.55 |   9.61 ms    1.92  18.88
+Heavy 4      |   1.82 ms    0.36   1.00 |   19.3 ms    3.87  10.63 |   3.09 ms    0.62   1.70 |   2.11 ms    0.42   1.16 |   11.6 ms    2.31   6.35
+Clusters     |   1.10 ms    0.22   1.00 |   13.6 ms    2.73  12.37 |   1.95 ms    0.39   1.76 |   1.35 ms    0.27   1.22 |   12.8 ms    2.57  11.63
+Range 16     |   1.35 ms    0.27   1.00 |   8.75 ms    1.75   6.46 |   1.92 ms    0.38   1.42 |   1.82 ms    0.36   1.35 |   6.87 ms    1.37   5.07
+Sorted       |    206 us    0.04   1.00 |   1.08 ms    0.22   5.21 |   2.96 ms    0.59  14.34 |    317 us    0.06   1.54 |    212 us    0.04   1.03
+Sorted desc  |    341 us    0.07   1.00 |   34.1 ms    6.82 100.02 |   3.22 ms    0.64   9.43 |    607 us    0.12   1.78 |   11.9 ms    2.39  34.98
+Near sorted  |   2.00 ms    0.40   1.00 |   36.6 ms    7.32  18.30 |   6.11 ms    1.22   3.06 |   5.88 ms    1.18   2.94 |   18.0 ms    3.60   8.99
+Sort rnd tl  |   1.82 ms    0.36   1.00 |   35.4 ms    7.09  19.52 |   3.24 ms    0.65   1.79 |   2.39 ms    0.48   1.31 |   12.6 ms    2.52   6.94
+Runs 8       |   3.26 ms    0.65   1.00 |   31.6 ms    6.31   9.69 |   3.69 ms    0.74   1.13 |   2.68 ms    0.54   0.82 |   14.4 ms    2.88   4.42
+Pipe organ   |   2.15 ms    0.43   1.00 |   42.1 ms    8.43  19.59 |   4.00 ms    0.80   1.86 |   3.94 ms    0.79   1.83 |   12.7 ms    2.54   5.90
+Late outl.   |   1.37 ms    0.27   1.00 |   9.14 ms    1.83   6.68 |   1.90 ms    0.38   1.39 |   21.6 ms    4.32  15.78 |   9.82 ms    1.96   7.18
+Sparse 90%   |   3.57 ms    0.71   1.00 |   7.79 ms    1.56   2.19 |   7.79 ms    1.56   2.19 |   6.96 ms    1.39   1.95 |   14.2 ms    2.85   3.99
+Bimodal      |   1.24 ms    0.25   1.00 |   10.6 ms    2.12   8.55 |   1.86 ms    0.37   1.50 |   1.48 ms    0.30   1.19 |   8.82 ms    1.76   7.11
+Gaussian     |   1.32 ms    0.26   1.00 |   24.8 ms    4.96  18.72 |   2.18 ms    0.44   1.65 |   1.69 ms    0.34   1.28 |   11.7 ms    2.33   8.80
+Sensor 3/4   |   1.20 ms    0.24   1.00 |   22.5 ms    4.50  18.74 |   1.79 ms    0.36   1.49 |   1.51 ms    0.30   1.26 |   12.0 ms    2.40   9.98
+Aligned      |   1.31 ms    0.26   1.00 |   15.5 ms    3.11  11.88 |   14.7 ms    2.94  11.24 |   1.75 ms    0.35   1.34 |   9.02 ms    1.80   6.90
+geo. mean    |   1.18 ms    0.24   1.00 |   14.3 ms    2.87  12.20 |   2.75 ms    0.55   2.34 |   2.04 ms    0.41   1.74 |   9.16 ms    1.83   7.79
+median       |   1.32 ms    0.26   1.00 |   19.3 ms    3.87  13.41 |   2.54 ms    0.51   1.76 |   1.82 ms    0.36   1.31 |   11.9 ms    2.39   8.03
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   30 / 31 |                   31 / 31
+
+u16, arrays of 10 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   3.75 ms    0.38   1.00 |   62.4 ms    6.24  16.64 |   5.18 ms    0.52   1.38 |   3.86 ms    0.39   1.03 |   34.4 ms    3.44   9.17
+Small        |   2.21 ms    0.22   1.00 |   31.0 ms    3.10  14.02 |   3.75 ms    0.37   1.69 |   4.01 ms    0.40   1.81 |   25.0 ms    2.50  11.30
+Asc Saw      |   2.13 ms    0.21   1.00 |   62.0 ms    6.20  29.12 |   3.83 ms    0.38   1.80 |   2.84 ms    0.28   1.33 |   33.8 ms    3.38  15.86
+Desc Saw     |   2.72 ms    0.27   1.00 |   61.9 ms    6.19  22.73 |   3.90 ms    0.39   1.43 |   2.67 ms    0.27   0.98 |   28.1 ms    2.81  10.33
+Equal        |    408 us    0.04   1.00 |   2.16 ms    0.22   5.28 |   3.12 ms    0.31   7.65 |    487 us    0.05   1.19 |    432 us    0.04   1.06
+Zipf         |   3.15 ms    0.32   1.00 |   41.9 ms    4.19  13.30 |   5.39 ms    0.54   1.71 |   3.95 ms    0.39   1.25 |   25.8 ms    2.58   8.20
+FakeZipf     |   7.79 ms    0.78   1.00 |   11.7 ms    1.17   1.51 |   8.58 ms    0.86   1.10 |   8.14 ms    0.81   1.04 |   21.6 ms    2.16   2.77
+Binary       |    797 us    0.08   1.00 |   7.93 ms    0.79   9.95 |   8.46 ms    0.85  10.62 |   4.36 ms    0.44   5.47 |   22.3 ms    2.23  27.98
+Few 16       |   2.83 ms    0.28   1.00 |   17.5 ms    1.75   6.17 |   3.89 ms    0.39   1.38 |   31.3 ms    3.13  11.05 |   18.8 ms    1.88   6.63
+Spread 256   |   2.42 ms    0.24   1.00 |   31.1 ms    3.11  12.84 |   3.77 ms    0.38   1.55 |   3.05 ms    0.31   1.26 |   23.7 ms    2.37   9.77
+Spread 4k    |   2.97 ms    0.30   1.00 |   44.7 ms    4.47  15.05 |   4.77 ms    0.48   1.61 |   4.00 ms    0.40   1.34 |   23.3 ms    2.33   7.84
+Normal 8     |   2.12 ms    0.21   1.00 |   34.1 ms    3.41  16.07 |   3.60 ms    0.36   1.70 |   2.68 ms    0.27   1.26 |   30.1 ms    3.01  14.19
+Normal 13    |   2.66 ms    0.27   1.00 |   52.4 ms    5.24  19.68 |   4.59 ms    0.46   1.73 |   3.61 ms    0.36   1.36 |   29.3 ms    2.93  11.01
+RootDup      |   1.90 ms    0.19   1.00 |   42.8 ms    4.28  22.51 |   3.44 ms    0.34   1.81 |   2.28 ms    0.23   1.20 |   28.9 ms    2.89  15.23
+Depth        |   3.72 ms    0.37   1.00 |   44.8 ms    4.48  12.04 |   5.24 ms    0.52   1.41 |   4.13 ms    0.41   1.11 |   27.6 ms    2.76   7.42
+Few 4        |   1.27 ms    0.13   1.00 |   11.8 ms    1.18   9.29 |   5.24 ms    0.52   4.14 |   7.89 ms    0.79   6.23 |   19.3 ms    1.93  15.29
+Heavy 4      |   3.56 ms    0.36   1.00 |   35.5 ms    3.55   9.96 |   5.47 ms    0.55   1.54 |   4.27 ms    0.43   1.20 |   23.5 ms    2.35   6.59
+Clusters     |   2.34 ms    0.23   1.00 |   27.5 ms    2.75  11.76 |   3.81 ms    0.38   1.63 |   2.79 ms    0.28   1.19 |   21.8 ms    2.18   9.34
+Range 16     |   2.69 ms    0.27   1.00 |   17.7 ms    1.77   6.57 |   3.89 ms    0.39   1.45 |   3.12 ms    0.31   1.16 |   18.6 ms    1.86   6.94
+Sorted       |    395 us    0.04   1.00 |   2.14 ms    0.21   5.43 |   4.25 ms    0.43  10.77 |    634 us    0.06   1.60 |    402 us    0.04   1.02
+Sorted desc  |    986 us    0.10   1.00 |   66.2 ms    6.62  67.09 |   4.81 ms    0.48   4.88 |   1.34 ms    0.13   1.36 |   39.5 ms    3.95  40.07
+Near sorted  |   3.89 ms    0.39   1.00 |   70.6 ms    7.06  18.12 |   11.3 ms    1.13   2.91 |   12.8 ms    1.28   3.27 |   44.2 ms    4.42  11.36
+Sort rnd tl  |   2.91 ms    0.29   1.00 |   68.3 ms    6.83  23.50 |   4.84 ms    0.48   1.67 |   4.23 ms    0.42   1.45 |   32.3 ms    3.23  11.12
+Runs 8       |   4.23 ms    0.42   1.00 |   60.6 ms    6.06  14.31 |   9.69 ms    0.97   2.29 |   8.77 ms    0.88   2.07 |   42.8 ms    4.28  10.10
+Pipe organ   |   3.27 ms    0.33   1.00 |   80.8 ms    8.08  24.68 |   5.55 ms    0.56   1.70 |   6.82 ms    0.68   2.08 |   45.3 ms    4.53  13.85
+Late outl.   |   2.72 ms    0.27   1.00 |   18.2 ms    1.82   6.69 |   3.77 ms    0.38   1.38 |   52.0 ms    5.20  19.09 |   18.8 ms    1.88   6.91
+Sparse 90%   |   6.90 ms    0.69   1.00 |   14.6 ms    1.46   2.12 |   15.0 ms    1.50   2.17 |   13.9 ms    1.39   2.01 |   28.1 ms    2.81   4.07
+Bimodal      |   2.53 ms    0.25   1.00 |   21.1 ms    2.11   8.34 |   3.85 ms    0.38   1.52 |   3.20 ms    0.32   1.27 |   17.2 ms    1.72   6.81
+Gaussian     |   2.70 ms    0.27   1.00 |   49.5 ms    4.95  18.34 |   4.00 ms    0.40   1.48 |   3.46 ms    0.35   1.28 |   30.6 ms    3.06  11.33
+Sensor 3/4   |   2.47 ms    0.25   1.00 |   45.4 ms    4.54  18.39 |   3.29 ms    0.33   1.33 |   2.88 ms    0.29   1.17 |   29.7 ms    2.97  12.03
+Aligned      |   2.79 ms    0.28   1.00 |   30.7 ms    3.07  11.00 |   28.9 ms    2.89  10.35 |   3.59 ms    0.36   1.29 |   18.2 ms    1.82   6.54
+geo. mean    |   2.38 ms    0.24   1.00 |   28.6 ms    2.86  12.00 |   5.20 ms    0.52   2.18 |   4.18 ms    0.42   1.76 |   20.4 ms    2.04   8.57
+median       |   2.70 ms    0.27   1.00 |   35.5 ms    3.55  13.30 |   4.59 ms    0.46   1.69 |   3.86 ms    0.39   1.29 |   25.8 ms    2.58   9.77
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   30 / 31 |                   31 / 31
+
+u16, arrays of 30 000 000 keys: each sort timed on 1 array per measurement, 11 measurements, median kept
+distribution | v2                        | std                       | v1                        | blazing                   | turbosort                
+             |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif         |   10.5 ms    0.35   1.00 |    177 ms    5.92  16.91 |   14.2 ms    0.47   1.35 |   11.3 ms    0.38   1.08 |   91.0 ms    3.03   8.67
+Small        |   6.62 ms    0.22   1.00 |   92.6 ms    3.09  13.98 |   10.9 ms    0.36   1.65 |   11.9 ms    0.40   1.80 |   60.0 ms    2.00   9.06
+Asc Saw      |   6.22 ms    0.21   1.00 |    176 ms    5.85  28.23 |   11.1 ms    0.37   1.79 |   7.38 ms    0.25   1.19 |   79.8 ms    2.66  12.84
+Desc Saw     |   8.27 ms    0.28   1.00 |    175 ms    5.84  21.19 |   11.2 ms    0.37   1.35 |   7.42 ms    0.25   0.90 |   88.0 ms    2.93  10.64
+Equal        |   1.24 ms    0.04   1.00 |   6.48 ms    0.22   5.23 |   9.21 ms    0.31   7.43 |   1.40 ms    0.05   1.13 |   1.29 ms    0.04   1.04
+Zipf         |   8.71 ms    0.29   1.00 |    121 ms    4.04  13.92 |   14.3 ms    0.48   1.65 |   10.8 ms    0.36   1.24 |   74.6 ms    2.49   8.57
+FakeZipf     |   24.0 ms    0.80   1.00 |   31.8 ms    1.06   1.33 |   25.2 ms    0.84   1.05 |   25.2 ms    0.84   1.05 |   65.5 ms    2.18   2.73
+Binary       |   3.00 ms    0.10   1.00 |   25.0 ms    0.83   8.32 |   26.0 ms    0.87   8.67 |   14.5 ms    0.48   4.83 |   67.5 ms    2.25  22.50
+Few 16       |   8.21 ms    0.27   1.00 |   52.1 ms    1.74   6.34 |   12.2 ms    0.41   1.49 |   93.6 ms    3.12  11.40 |   54.2 ms    1.81   6.60
+Spread 256   |   7.24 ms    0.24   1.00 |   92.3 ms    3.08  12.76 |   11.5 ms    0.38   1.59 |   9.36 ms    0.31   1.29 |   63.3 ms    2.11   8.75
+Spread 4k    |   8.73 ms    0.29   1.00 |    132 ms    4.40  15.10 |   13.9 ms    0.46   1.59 |   10.9 ms    0.36   1.24 |   61.2 ms    2.04   7.00
+Normal 8     |   6.15 ms    0.21   1.00 |    102 ms    3.40  16.58 |   10.9 ms    0.36   1.77 |   8.09 ms    0.27   1.32 |   80.5 ms    2.68  13.09
+Normal 13    |   7.94 ms    0.26   1.00 |    153 ms    5.11  19.29 |   12.7 ms    0.42   1.60 |   9.83 ms    0.33   1.24 |   81.7 ms    2.72  10.29
+RootDup      |   5.99 ms    0.20   1.00 |    136 ms    4.52  22.64 |   10.6 ms    0.35   1.77 |   6.73 ms    0.22   1.12 |   70.5 ms    2.35  11.75
+Depth        |   11.0 ms    0.37   1.00 |    132 ms    4.40  11.97 |   15.2 ms    0.51   1.38 |   12.2 ms    0.41   1.11 |   77.0 ms    2.57   6.98
+Few 4        |   4.32 ms    0.14   1.00 |   35.1 ms    1.17   8.13 |   16.1 ms    0.54   3.74 |   24.9 ms    0.83   5.78 |   59.0 ms    1.97  13.66
+Heavy 4      |   10.2 ms    0.34   1.00 |   96.5 ms    3.22   9.43 |   14.6 ms    0.49   1.42 |   12.1 ms    0.40   1.18 |   71.0 ms    2.37   6.93
+Clusters     |   6.94 ms    0.23   1.00 |   80.9 ms    2.70  11.65 |   11.7 ms    0.39   1.68 |   8.60 ms    0.29   1.24 |   58.2 ms    1.94   8.39
+Range 16     |   8.26 ms    0.28   1.00 |   52.2 ms    1.74   6.32 |   12.1 ms    0.40   1.46 |   11.9 ms    0.40   1.44 |   41.0 ms    1.37   4.96
+Sorted       |   1.28 ms    0.04   1.00 |   6.46 ms    0.22   5.06 |   10.1 ms    0.34   7.90 |   1.81 ms    0.06   1.42 |   1.24 ms    0.04   0.97
+Sorted desc  |   3.08 ms    0.10   1.00 |    192 ms    6.39  62.30 |   11.3 ms    0.38   3.67 |   4.38 ms    0.15   1.42 |   99.9 ms    3.33  32.47
+Near sorted  |   10.9 ms    0.36   1.00 |    201 ms    6.70  18.41 |   32.2 ms    1.07   2.95 |   39.9 ms    1.33   3.65 |    118 ms    3.94  10.83
+Sort rnd tl  |   6.83 ms    0.23   1.00 |    196 ms    6.54  28.71 |   11.6 ms    0.39   1.70 |   11.3 ms    0.38   1.66 |    102 ms    3.39  14.87
+Runs 8       |   10.1 ms    0.34   1.00 |    175 ms    5.85  17.44 |   16.8 ms    0.56   1.67 |   16.3 ms    0.54   1.62 |    142 ms    4.72  14.09
+Pipe organ   |   6.37 ms    0.21   1.00 |    239 ms    7.98  37.56 |   12.1 ms    0.40   1.89 |   15.5 ms    0.52   2.44 |    104 ms    3.48  16.37
+Late outl.   |   8.04 ms    0.27   1.00 |   54.0 ms    1.80   6.72 |   11.7 ms    0.39   1.46 |    156 ms    5.18  19.34 |   55.6 ms    1.85   6.92
+Sparse 90%   |   32.8 ms    1.09   1.00 |   40.1 ms    1.34   1.22 |   43.2 ms    1.44   1.32 |   49.8 ms    1.66   1.52 |   84.2 ms    2.81   2.57
+Bimodal      |   7.47 ms    0.25   1.00 |   63.5 ms    2.12   8.50 |   11.8 ms    0.39   1.58 |   10.1 ms    0.34   1.36 |   49.6 ms    1.65   6.65
+Gaussian     |   7.80 ms    0.26   1.00 |    145 ms    4.84  18.62 |   11.4 ms    0.38   1.47 |   9.39 ms    0.31   1.20 |   77.8 ms    2.59   9.97
+Sensor 3/4   |   7.13 ms    0.24   1.00 |    133 ms    4.45  18.71 |   10.7 ms    0.36   1.49 |   9.18 ms    0.31   1.29 |   75.9 ms    2.53  10.64
+Aligned      |   8.48 ms    0.28   1.00 |   93.5 ms    3.12  11.03 |   85.7 ms    2.86  10.11 |   11.6 ms    0.39   1.37 |   58.6 ms    1.95   6.91
+geo. mean    |   7.06 ms    0.24   1.00 |   83.8 ms    2.79  11.86 |   14.6 ms    0.49   2.07 |   12.3 ms    0.41   1.74 |   56.6 ms    1.89   8.02
+median       |   7.80 ms    0.26   1.00 |    102 ms    3.40  13.92 |   12.1 ms    0.40   1.65 |   11.3 ms    0.38   1.32 |   71.0 ms    2.37   8.75
+v2 faster    |                           |                   31 / 31 |                   31 / 31 |                   30 / 31 |                   30 / 31
