@@ -4,6 +4,7 @@
 #[cfg(all(windows, not(miri)))]
 mod imp {
     // Layouts from the Windows SDK (winnt.h, sysinfoapi.h).
+    const RELATION_PROCESSOR_CORE: u32 = 0;
     const RELATION_CACHE: u32 = 2;
     const CACHE_UNIFIED: u32 = 0;
     const CACHE_DATA: u32 = 2;
@@ -32,11 +33,12 @@ mod imp {
         fn GetSystemInfo(info: *mut SystemInfo);
     }
 
-    /// The smallest L2 (data or unified) and the page size, in bytes.
-    pub(crate) fn query() -> (Option<usize>, Option<usize>) { (smallest(2), page()) }
+    /// The L2 of the fastest cores (data or unified) and the page size, in
+    /// bytes.
+    pub(crate) fn query() -> (Option<usize>, Option<usize>) { (fastest(2), page()) }
 
-    /// The smallest L1, L2 and L3 (data or unified), in bytes.
-    pub(crate) fn levels() -> [Option<usize>; 3] { [smallest(1), smallest(2), smallest(3)] }
+    /// The L1 data, L2 and L3 of the fastest cores, in bytes.
+    pub(crate) fn levels() -> [Option<usize>; 3] { [fastest(1), fastest(2), fastest(3)] }
 
     fn page() -> Option<usize> {
         let mut info = std::mem::MaybeUninit::<SystemInfo>::zeroed();
@@ -49,11 +51,12 @@ mod imp {
         Some(info.page_size as usize)
     }
 
-    /// Smallest data or unified cache of `wanted` level.
-    fn smallest(wanted: u8) -> Option<usize> {
+    /// The entries of one relationship, as returned by
+    /// GetLogicalProcessorInformationEx.
+    fn entries(relationship: u32) -> Option<Vec<u8>> {
         let mut len: u32 = 0;
         // SAFETY: a null buffer with length 0 only asks for the needed size.
-        unsafe { GetLogicalProcessorInformationEx(RELATION_CACHE, std::ptr::null_mut(), &mut len) };
+        unsafe { GetLogicalProcessorInformationEx(relationship, std::ptr::null_mut(), &mut len) };
         if len == 0 {
             return None;
         }
@@ -61,35 +64,91 @@ mod imp {
         let mut buf = vec![0u64; (len as usize).div_ceil(8)];
         // SAFETY: the buffer holds at least `len` bytes.
         let ok = unsafe {
-            GetLogicalProcessorInformationEx(RELATION_CACHE, buf.as_mut_ptr() as *mut u8, &mut len)
+            GetLogicalProcessorInformationEx(relationship, buf.as_mut_ptr() as *mut u8, &mut len)
         };
         if ok == 0 {
             return None;
         }
         // SAFETY: `len <= 8 * buf.len()` bytes were written by the call.
         let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, len as usize) };
-        let u32_at =
-            |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-        let mut smallest: Option<usize> = None;
+        Some(bytes.to_vec())
+    }
+
+    fn u16_at(b: &[u8], o: usize) -> Option<u16> {
+        b.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]]))
+    }
+    fn u32_at(b: &[u8], o: usize) -> Option<u32> {
+        b.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
+    }
+    fn u64_at(b: &[u8], o: usize) -> Option<u64> {
+        b.get(o..o + 8).map(|x| u64::from_le_bytes(x.try_into().unwrap()))
+    }
+
+    /// The logical processors of the cores of the highest efficiency class
+    /// (the performance cores of a hybrid CPU; every core when they are all
+    /// alike), as (group, mask) pairs. Entries: Relationship u32, Size u32,
+    /// then PROCESSOR_RELATIONSHIP: Flags u8, EfficiencyClass u8, Reserved
+    /// [20], GroupCount u16, GroupMask (Mask u64, Group u16, Reserved u16[3]).
+    fn fastest_cores() -> Vec<(u16, u64)> {
+        let Some(b) = entries(RELATION_PROCESSOR_CORE) else { return Vec::new() };
+        let mut cores: Vec<(u8, u16, u64)> = Vec::new();
         let mut off = 0;
-        // Entries: Relationship u32, Size u32, then CACHE_RELATIONSHIP:
-        // Level u8, Associativity u8, LineSize u16, CacheSize u32, Type u32.
-        while off + 20 <= bytes.len() {
-            let (relationship, size) = (u32_at(off)?, u32_at(off + 4)? as usize);
+        while off + 48 <= b.len() {
+            let (Some(rel), Some(size)) = (u32_at(&b, off), u32_at(&b, off + 4)) else { break };
             if size == 0 {
                 break;
             }
-            if relationship == RELATION_CACHE {
-                let level = bytes[off + 8];
-                let cache_size = u32_at(off + 12)? as usize;
-                let kind = u32_at(off + 16)?;
+            if rel == RELATION_PROCESSOR_CORE {
+                if let (Some(mask), Some(group)) = (u64_at(&b, off + 32), u16_at(&b, off + 40)) {
+                    cores.push((b[off + 9], group, mask));
+                }
+            }
+            off += size as usize;
+        }
+        let top = cores.iter().map(|c| c.0).max();
+        cores.into_iter().filter(|c| Some(c.0) == top).map(|c| (c.1, c.2)).collect()
+    }
+
+    /// The data or unified cache of `wanted` level that serves the fastest
+    /// cores (the smallest such, in bytes); without core classes, the
+    /// smallest of that level. Hybrid CPUs report a cache per core type: the
+    /// smallest is the efficiency cores' (Core Ultra 185H: L1 data 32 KiB of
+    /// the E cores, the P cores have 48 KiB; Ryzen AI 9 HX 370: L3 8 MiB of the
+    /// Zen 5c cores, the Zen 5 cores have 16 MiB), and a sort runs on a fast
+    /// core. Entries: Relationship u32, Size u32, then CACHE_RELATIONSHIP:
+    /// Level u8, Associativity u8, LineSize u16, CacheSize u32, Type u32,
+    /// Reserved [18], GroupCount u16, GroupMask (Mask u64, Group u16, ...).
+    fn fastest(wanted: u8) -> Option<usize> {
+        let b = entries(RELATION_CACHE)?;
+        let fast = fastest_cores();
+        let mut any: Option<usize> = None;
+        let mut of_fast: Option<usize> = None;
+        let mut off = 0;
+        while off + 20 <= b.len() {
+            let (rel, size) = (u32_at(&b, off)?, u32_at(&b, off + 4)? as usize);
+            if size == 0 {
+                break;
+            }
+            if rel == RELATION_CACHE {
+                let level = b[off + 8];
+                let cache_size = u32_at(&b, off + 12)? as usize;
+                let kind = u32_at(&b, off + 16)?;
                 if level == wanted && (kind == CACHE_DATA || kind == CACHE_UNIFIED) {
-                    smallest = Some(smallest.map_or(cache_size, |s| s.min(cache_size)));
+                    any = Some(any.map_or(cache_size, |s| s.min(cache_size)));
+                    let serves_fast = match (u64_at(&b, off + 40), u16_at(&b, off + 48)) {
+                        (Some(mask), Some(group)) => {
+                            fast.iter().any(|&(g, m)| g == group && m & mask != 0)
+                        },
+                        _ => false,
+                    };
+                    if serves_fast {
+                        of_fast = Some(of_fast.map_or(cache_size, |s| s.min(cache_size)));
+                    }
                 }
             }
             off += size;
         }
-        smallest
+        of_fast.or(any)
     }
 }
 
