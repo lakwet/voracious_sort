@@ -56,6 +56,11 @@ pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool =
 pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Pages from this size count as large for the 11-bit digit bound.
+const LARGE_PAGE_BYTES: usize = 16 << 10;
+/// The 11-bit digit bound with large pages: this many times the L2 one.
+const WIDE_LARGE_PAGES: usize = 16;
+
 /// Up to this size 11-bit digits may be used on 32-bit keys: while keys and
 /// buffer fit in half the L2 (beyond, their 2048 write streams leave the
 /// cache).
@@ -83,6 +88,17 @@ fn wide_max_32() -> usize {
     trial!(wide_l3_on, "AB_WIDE_L3", cfg!(not(target_arch = "aarch64")));
     let base = if wide_l3_on() && !ab_old_on() {
         base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
+    } else {
+        base
+    };
+    // Pages of 16 KiB or more (Apple): 16 times the bound. Each page covers
+    // four times the bytes of a 4 KiB page, so the 2048 write streams of an
+    // 11-bit digit stay within reach of the TLB far beyond the L2 bound. M2
+    // (its 16 MiB L2 read), cold, against the rivals, u32 / i32 lost cells at
+    // 2M / 5M / 10M keys: 12-15 -> 2-5 (x4 only fixed 2M); on the 4 KiB pages
+    // of the Snapdragon X the same x16 lost at 5M-10M (Unif 0.76 -> 0.96).
+    let base = if crate::v2::cache::page_bytes() >= LARGE_PAGE_BYTES {
+        base * WIDE_LARGE_PAGES
     } else {
         base
     };
