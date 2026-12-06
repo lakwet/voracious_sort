@@ -214,7 +214,9 @@ mod avx2 {
     }
 
     /// The keys `k ^ flip` of up to 8 values at `p` (`m` of them), the
-    /// lanes past them `u32::MAX`.
+    /// lanes past them `u32::MAX`. Only the `m` values are read: callers
+    /// pass a padded register's address by `wrapping_add` (it may lie past
+    /// the end of the keys, where `add` would be undefined behaviour).
     #[target_feature(enable = "avx2")]
     #[inline]
     unsafe fn load(p: *const u32, m: usize, f: V) -> V {
@@ -251,8 +253,9 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     unsafe fn sort_direct<const R: usize>(p: *mut u32, n: usize, f: V) {
-        let mut r: [V; R] =
-            std::array::from_fn(|i| unsafe { load(p.add(8 * i), n.saturating_sub(8 * i), f) });
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(8 * i), n.saturating_sub(8 * i), f)
+        });
         sort_regs::<R>(&mut r);
         for (i, &v) in r.iter().enumerate() {
             if 8 * i < n {
@@ -270,8 +273,9 @@ mod avx2 {
         f: V,
         narrow: usize,
     ) -> Option<(u32, u32)> {
-        let mut r: [V; R] =
-            std::array::from_fn(|i| unsafe { load(p.add(8 * i), n.saturating_sub(8 * i), f) });
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(8 * i), n.saturating_sub(8 * i), f)
+        });
         let mut mn = r[0];
         let mut mx = _mm256_setzero_si256();
         for (i, &v) in r.iter().enumerate() {
@@ -421,7 +425,7 @@ mod avx2 {
             while b < n {
                 if n - b <= 64 {
                     let mut r: [V; 8] = std::array::from_fn(|i| {
-                        load(p.add(b + 8 * i), n.saturating_sub(b + 8 * i), f)
+                        load(p.wrapping_add(b + 8 * i), n.saturating_sub(b + 8 * i), f)
                     });
                     sort_regs::<8>(&mut r);
                     for (i, &v) in r.iter().enumerate() {
@@ -430,7 +434,7 @@ mod avx2 {
                     b += 64;
                 } else {
                     let mut r: [V; 16] = std::array::from_fn(|i| {
-                        load(p.add(b + 8 * i), n.saturating_sub(b + 8 * i), f)
+                        load(p.wrapping_add(b + 8 * i), n.saturating_sub(b + 8 * i), f)
                     });
                     sort_regs::<16>(&mut r);
                     for (i, &v) in r.iter().enumerate() {
@@ -586,7 +590,9 @@ mod neon {
     }
 
     /// The keys `k ^ flip` of up to 4 values at `p` (`m` of them), the
-    /// lanes past them `u32::MAX`.
+    /// lanes past them `u32::MAX`. Only the `m` values are read: callers
+    /// pass a padded register's address by `wrapping_add` (it may lie past
+    /// the end of the keys, where `add` would be undefined behaviour).
     #[inline(always)]
     unsafe fn load(p: *const u32, m: usize, f: V) -> V {
         unsafe {
@@ -619,8 +625,9 @@ mod neon {
     /// Sorts the `n` keys at `p` (at most `4 * R`) in `R` registers.
     #[inline(always)]
     unsafe fn sort_direct<const R: usize>(p: *mut u32, n: usize, f: V) {
-        let mut r: [V; R] =
-            std::array::from_fn(|i| unsafe { load(p.add(4 * i), n.saturating_sub(4 * i), f) });
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(4 * i), n.saturating_sub(4 * i), f)
+        });
         sort_regs::<R>(&mut r);
         for (i, &v) in r.iter().enumerate() {
             if 4 * i < n {
@@ -637,8 +644,9 @@ mod neon {
         f: V,
         narrow: usize,
     ) -> Option<(u32, u32)> {
-        let mut r: [V; R] =
-            std::array::from_fn(|i| unsafe { load(p.add(4 * i), n.saturating_sub(4 * i), f) });
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(4 * i), n.saturating_sub(4 * i), f)
+        });
         let (mut lo, mut hi) = (u32::MAX, 0u32);
         unsafe {
             for (i, &v) in r.iter().enumerate() {
@@ -741,7 +749,7 @@ mod neon {
             while b < n {
                 if n - b <= 64 {
                     let mut r: [V; 16] = std::array::from_fn(|i| {
-                        load(p.add(b + 4 * i), n.saturating_sub(b + 4 * i), f)
+                        load(p.wrapping_add(b + 4 * i), n.saturating_sub(b + 4 * i), f)
                     });
                     sort_regs::<16>(&mut r);
                     for (i, &v) in r.iter().enumerate() {
@@ -750,7 +758,7 @@ mod neon {
                     b += 64;
                 } else {
                     let mut r: [V; 32] = std::array::from_fn(|i| {
-                        load(p.add(b + 4 * i), n.saturating_sub(b + 4 * i), f)
+                        load(p.wrapping_add(b + 4 * i), n.saturating_sub(b + 4 * i), f)
                     });
                     sort_regs::<32>(&mut r);
                     for (i, &v) in r.iter().enumerate() {

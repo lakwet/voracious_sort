@@ -21,7 +21,8 @@ reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
 at a time: each family has its own code path, so improving one cannot slow
 down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
 2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`),
-2.1.4 one for `char`; the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
+2.1.4 one for `char`; 2.1.5 fixes an undefined behaviour in the SIMD code of
+small arrays (2.1.3 and 2.1.4); the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 Benchmark results are published family by family as they are reworked, in
 `resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
