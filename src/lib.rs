@@ -229,6 +229,33 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         "dlsd" => d32::dlsd(b),
         "dlsd_ia" => v2::engines::dlsd::d32_int_alias::dlsd(b),
         "roller" => r32::roller(b),
+        // The u32 chain on the raw bits, no encoding (raw order: positives
+        // right, negatives reversed): `raw_split` sorts each sign apart
+        // (negatives first, then reversed), `raw_whole` sorts all then moves
+        // the reversed negative block to the front.
+        "raw_split" | "raw_whole" => {
+            let neg = b.iter().filter(|&&k| k >> 31 == 1).count();
+            let pos = b.len() - neg;
+            if neg == 0 {
+                devour_sort(b);
+            } else if name == "raw_split" {
+                let mut i = 0;
+                for j in 0..b.len() {
+                    if b[j] >> 31 == 1 {
+                        b.swap(i, j);
+                        i += 1;
+                    }
+                }
+                let (n, p) = b.split_at_mut(neg);
+                devour_sort(n);
+                n.reverse();
+                devour_sort(p);
+            } else {
+                devour_sort(b);
+                b[pos..].reverse();
+                b.rotate_left(pos);
+            }
+        },
         u if u.starts_with("u_") => {
             b.iter_mut().for_each(|k| *k = encode(*k));
             if u == "u_chain" {
