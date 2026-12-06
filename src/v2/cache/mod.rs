@@ -204,6 +204,15 @@ pub fn reported_levels() -> [Option<usize>; 3] { os::levels() }
 #[inline]
 pub fn page_bytes() -> usize { sizes().page }
 
+/// Pages from this size count as large (Apple Silicon: 16 KiB).
+const LARGE_PAGE_BYTES: usize = 16 << 10;
+
+/// Whether the pages are large: each covers four times the bytes of a 4 KiB
+/// page, so wide digits (2048-4096 write streams) stay within reach of the
+/// TLB far beyond the cache.
+#[inline]
+pub(crate) fn large_pages() -> bool { page_bytes() >= LARGE_PAGE_BYTES }
+
 fn sizes() -> CacheSizes { *SIZES.get_or_init(detect) }
 
 fn detect() -> CacheSizes {

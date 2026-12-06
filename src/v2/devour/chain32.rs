@@ -95,9 +95,15 @@ macro_rules! chain32 {
             /// 0.62-0.70; Haswell: Prefix 20b, Int 0..n 1.12-1.21).
             const BIG_BITS: u32 = 22;
 
-            /// `BIG_BITS`, or in the dev builds (feature `ab`) the env var
-            /// `AB_BIG_BITS` (large pages: two 12-bit exact digits for spans
-            /// of 23-24 bits, Timestamps 1M on the M2).
+            /// With large pages (Apple), spans up to 24 bits: two exact 12-bit
+            /// digits, their 4096 write streams within reach of the TLB. M2,
+            /// cold, against the rivals: Timestamps 1M 0.84-0.90 of the time,
+            /// Int 0..n 5M-10M 0.54-0.60; u32 / i32 lost cells at 5M-10M
+            /// 3-5 -> 2-4.
+            const BIG_BITS_LARGE_PAGES: u32 = 25;
+
+            /// The span limit of `big_to_dlsd` (dev builds, feature `ab`: the
+            /// env var `AB_BIG_BITS` replaces it).
             #[inline(always)]
             fn big_bits() -> u32 {
                 #[cfg(feature = "ab")]
@@ -107,11 +113,21 @@ macro_rules! chain32 {
                         std::env::var("AB_BIG_BITS")
                             .ok()
                             .and_then(|v| v.parse().ok())
-                            .unwrap_or(BIG_BITS)
+                            .unwrap_or_else(big_bits_packaged)
                     });
                 }
                 #[allow(unreachable_code)]
-                BIG_BITS
+                big_bits_packaged()
+            }
+
+            /// `BIG_BITS_LARGE_PAGES` with large pages, else `BIG_BITS`.
+            #[inline(always)]
+            fn big_bits_packaged() -> u32 {
+                if crate::v2::cache::large_pages() {
+                    BIG_BITS_LARGE_PAGES
+                } else {
+                    BIG_BITS
+                }
             }
 
             /// Tails of at most this many keys after a sorted head are

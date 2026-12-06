@@ -56,8 +56,6 @@ pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool =
 pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Pages from this size count as large for the 11-bit digit bound.
-const LARGE_PAGE_BYTES: usize = 16 << 10;
 /// The 11-bit digit bound with large pages: this many times the L2 one.
 const WIDE_LARGE_PAGES: usize = 16;
 
@@ -82,20 +80,6 @@ fn wide_cache_max_32() -> usize {
     }
 }
 
-/// Dev only (feature `ab`, `AB_WIDE_SAVE=1`): beyond the cache bound (large
-/// pages), 11-bit digits only when the sample shows they save a pass (23-24
-/// varying bits take 3 passes either way: Timestamps, Int 0..n 2M-10M were
-/// 1.16-1.24 slower on the M2 with 2048 buckets out of the cache).
-#[cfg(feature = "ab")]
-#[allow(dead_code)]
-const PACKAGED: bool = false;
-trial!(pub(crate) wide_save_on, "AB_WIDE_SAVE", false);
-
-/// Whether `n` keys lie beyond the cache bound of the 11-bit digits (taken
-/// there only with large pages, `wide_max_32`).
-#[inline(always)]
-pub(crate) fn beyond_wide_cache_32(n: usize) -> bool { n > wide_cache_max_32() }
-
 /// Up to this size 11-bit digits may be used on 32-bit keys: the cache bound,
 /// further with large pages.
 #[allow(clippy::let_and_return)] // the dev builds read more bounds before returning
@@ -117,11 +101,7 @@ fn wide_max_32() -> usize {
     // (its 16 MiB L2 read), cold, against the rivals, u32 / i32 lost cells at
     // 2M / 5M / 10M keys: 12-15 -> 2-5 (x4 only fixed 2M); on the 4 KiB pages
     // of the Snapdragon X the same x16 lost at 5M-10M (Unif 0.76 -> 0.96).
-    let base = if crate::v2::cache::page_bytes() >= LARGE_PAGE_BYTES {
-        base * WIDE_LARGE_PAGES
-    } else {
-        base
-    };
+    let base = if crate::v2::cache::large_pages() { base * WIDE_LARGE_PAGES } else { base };
     // Dev only (feature `ab`): `AB_WIDE_MUL` multiplies the bound.
     #[cfg(feature = "ab")]
     {

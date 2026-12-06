@@ -252,26 +252,8 @@ macro_rules! lsd_passes {
                         passes_of(diff, 11) < passes_of(diff, 8)
                     }
                 },
-                () => fits && variation(bits) >= WIDE_BITS && saves_beyond_cache(bits),
+                () => fits && variation(bits) >= WIDE_BITS,
             }
-        }
-
-        /// Beyond the cache bound (large pages, 32-bit keys, `AB_WIDE_SAVE`):
-        /// whether 11-bit digits save a pass, from the top varying bit of
-        /// the sample (`true` elsewhere).
-        #[inline(always)]
-        fn saves_beyond_cache(bits: &[$uint]) -> bool {
-            if BITS == 64 || !super::wide_save_on() || !super::beyond_wide_cache_32(bits.len()) {
-                return true;
-            }
-            let first = encode(bits[0]);
-            let diff = bits
-                .iter()
-                .step_by((bits.len() / 16).max(1))
-                .take(16)
-                .fold(0, |acc, &v| acc | (encode(v) ^ first));
-            let top = BITS - diff.leading_zeros();
-            top.div_ceil(11) < top.div_ceil(8)
         }
 
         /// Windows of `step` bits from bit 0 holding varying bits of `diff`.
