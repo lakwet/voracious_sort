@@ -95,6 +95,25 @@ macro_rules! chain32 {
             /// 0.62-0.70; Haswell: Prefix 20b, Int 0..n 1.12-1.21).
             const BIG_BITS: u32 = 22;
 
+            /// `BIG_BITS`, or in the dev builds (feature `ab`) the env var
+            /// `AB_BIG_BITS` (large pages: two 12-bit exact digits for spans
+            /// of 23-24 bits, Timestamps 1M on the M2).
+            #[inline(always)]
+            fn big_bits() -> u32 {
+                #[cfg(feature = "ab")]
+                {
+                    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+                    return *B.get_or_init(|| {
+                        std::env::var("AB_BIG_BITS")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(BIG_BITS)
+                    });
+                }
+                #[allow(unreachable_code)]
+                BIG_BITS
+            }
+
             /// Tails of at most this many keys after a sorted head are
             /// inserted key by key (Front / Middle move one key; a tail of 30
             /// at 300 keys, Asc rnd tail, was 1.43-1.51x slower inserted).
@@ -224,7 +243,7 @@ macro_rules! chain32 {
                     let e = $c(bits[i * step]);
                     (l.min(e), h.max(e))
                 });
-                if 32 - (hi - lo).leading_zeros() + 1 > BIG_BITS {
+                if 32 - (hi - lo).leading_zeros() + 1 > big_bits() {
                     return false;
                 }
                 $st::dlsd(bits);
