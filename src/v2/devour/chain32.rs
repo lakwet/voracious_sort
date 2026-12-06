@@ -102,27 +102,10 @@ macro_rules! chain32 {
             /// 3-5 -> 2-4.
             const BIG_BITS_LARGE_PAGES: u32 = 25;
 
-            /// The span limit of `big_to_dlsd` (dev builds, feature `ab`: the
-            /// env var `AB_BIG_BITS` replaces it).
+            /// The span limit of `big_to_dlsd`: `BIG_BITS_LARGE_PAGES` with
+            /// large pages, else `BIG_BITS`.
             #[inline(always)]
             fn big_bits() -> u32 {
-                #[cfg(feature = "ab")]
-                {
-                    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-                    return *B.get_or_init(|| {
-                        std::env::var("AB_BIG_BITS")
-                            .ok()
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or_else(big_bits_packaged)
-                    });
-                }
-                #[allow(unreachable_code)]
-                big_bits_packaged()
-            }
-
-            /// `BIG_BITS_LARGE_PAGES` with large pages, else `BIG_BITS`.
-            #[inline(always)]
-            fn big_bits_packaged() -> u32 {
                 if crate::v2::cache::large_pages() {
                     BIG_BITS_LARGE_PAGES
                 } else {

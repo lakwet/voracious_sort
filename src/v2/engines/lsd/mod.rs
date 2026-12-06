@@ -61,19 +61,12 @@ const WIDE_LARGE_PAGES: usize = 16;
 
 /// Up to this size 11-bit digits may be used on 32-bit keys whatever their
 /// passes: while keys and buffer fit in half the L2 (beyond, their 2048
-/// write streams leave the cache).
+/// write streams leave the cache). On x86, an eighth of the L3 when larger
+/// (Ryzen: Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91, nothing
+/// worse); ARM keeps the L2 bound.
 fn wide_cache_max_32() -> usize {
     let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
-    // Dev only (feature `ab`, `AB_WIDE_L3=1`): keys and buffer within an
-    // eighth of the L3 when one is reported (Ryzen: 8x the L2 bound, Haswell
-    // 6x; measured best 8x and 4x); without an L3 the L2 bound stays.
-    // x86 (env `AB_WIDE_L3` in the dev builds): an eighth of the L3 (Timestamps 50k-100k 0.72-0.78, Clusters 0.87-0.91 on
-    // the Ryzen, nothing worse); ARM unchanged.
-    #[cfg(feature = "ab")]
-    #[allow(dead_code)]
-    const PACKAGED: bool = false;
-    trial!(wide_l3_on, "AB_WIDE_L3", cfg!(not(target_arch = "aarch64")));
-    if wide_l3_on() && !ab_old_on() {
+    if cfg!(not(target_arch = "aarch64")) && !ab_old_on() {
         base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
     } else {
         base
@@ -81,38 +74,19 @@ fn wide_cache_max_32() -> usize {
 }
 
 /// Up to this size 11-bit digits may be used on 32-bit keys: the cache bound,
-/// further with large pages.
-#[allow(clippy::let_and_return)] // the dev builds read more bounds before returning
+/// 16 times further with large pages. Each 16 KiB page covers four times the
+/// bytes of a 4 KiB one, so the 2048 write streams of an 11-bit digit stay
+/// within reach of the TLB far beyond the L2 bound. M2 (its 16 MiB L2 read),
+/// cold, against the rivals, u32 / i32 lost cells at 2M / 5M / 10M keys:
+/// 12-15 -> 2-5 (x4 only fixed 2M); on the 4 KiB pages of the Snapdragon X
+/// the same x16 lost at 5M-10M (Unif 0.76 -> 0.96).
 fn wide_max_32() -> usize {
-    // Dev only (feature `ab`): `AB_WIDE_MAX` replaces the bound.
-    #[cfg(feature = "ab")]
-    {
-        static W: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-        if let Some(w) =
-            *W.get_or_init(|| std::env::var("AB_WIDE_MAX").ok().and_then(|v| v.parse().ok()))
-        {
-            return w;
-        }
-    }
     let base = wide_cache_max_32();
-    // Pages of 16 KiB or more (Apple): 16 times the bound. Each page covers
-    // four times the bytes of a 4 KiB page, so the 2048 write streams of an
-    // 11-bit digit stay within reach of the TLB far beyond the L2 bound. M2
-    // (its 16 MiB L2 read), cold, against the rivals, u32 / i32 lost cells at
-    // 2M / 5M / 10M keys: 12-15 -> 2-5 (x4 only fixed 2M); on the 4 KiB pages
-    // of the Snapdragon X the same x16 lost at 5M-10M (Unif 0.76 -> 0.96).
-    let base = if crate::v2::cache::large_pages() { base * WIDE_LARGE_PAGES } else { base };
-    // Dev only (feature `ab`): `AB_WIDE_MUL` multiplies the bound.
-    #[cfg(feature = "ab")]
-    {
-        static M: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        return base
-            * *M.get_or_init(|| {
-                std::env::var("AB_WIDE_MUL").ok().and_then(|v| v.parse().ok()).unwrap_or(1)
-            });
+    if crate::v2::cache::large_pages() {
+        base * WIDE_LARGE_PAGES
+    } else {
+        base
     }
-    #[allow(unreachable_code)]
-    base
 }
 
 /// Dev only (feature `ab`, `AB_OLD=1`): the old-CPU profile of the copy, on
