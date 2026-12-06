@@ -60,7 +60,7 @@ pub enum Budget {
 }
 
 /// Every budget with its name (benchmarks).
-#[cfg(any(test, feature = "bench_api"))]
+#[cfg(feature = "bench_api")]
 pub const BUDGETS: [(Budget, &str); 13] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),

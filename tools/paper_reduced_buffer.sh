@@ -1,5 +1,5 @@
 #!/bin/bash
-# Measurement campaign of the reduced-buffer paper (examples/reduced_buffer.rs).
+# Measurement campaign of the reduced-buffer paper (bench-vora/examples/reduced_buffer.rs).
 #
 # 8 builds: LLVM auto-vectorisation on / off x loop alignment 16 / 32 bytes x
 # codegen units 1 / 16 (code placement moves timings by 5-35 %: a result counts
@@ -51,7 +51,7 @@ for vec in vec novec; do
     fi
     [ $vec = novec ] && flags="$flags -C llvm-args=-vectorize-loops=false -C llvm-args=-vectorize-slp=false"
     if [ "$PHASE" != run ] && ! CARGO_TARGET_DIR=$T CARGO_PROFILE_RELEASE_CODEGEN_UNITS=$u \
-        RUSTFLAGS="$flags" $CARGO build -q --release --example reduced_buffer \
+        RUSTFLAGS="$flags" $CARGO build -q --release --manifest-path bench-vora/Cargo.toml --example reduced_buffer \
         > "$O/build-$name.log" 2>&1; then
       echo "build failed: $name" > "$O/campaign.done"; exit 1
     fi
