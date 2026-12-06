@@ -742,7 +742,7 @@ fn all<T>(mut a: Gens<T>, b: Gens<T>) -> Gens<T> {
 /// The operating system and its version (Windows: `ver`; Linux: the
 /// distribution and the kernel; macOS: `sw_vers`).
 /// The version of each sort compared: voracious (this crate, and its 1.x code
-/// kept in `src/v1`), the standard library (the compiler's), the rival crates
+/// from crates.io), the standard library (the compiler's), the rival crates
 /// (read from `Cargo.lock`, built into the bench).
 fn sort_versions() -> String {
     const LOCK: &str = include_str!("../../../Cargo.lock");
@@ -755,7 +755,7 @@ fn sort_versions() -> String {
     let rustc = command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into());
     let mut parts = vec![
         format!("voracious {}", VERSION),
-        "voracious 1.2.2 (src/v1)".to_string(),
+        "voracious 1.2.2 (crates.io)".to_string(),
         format!("std ({})", rustc.split(" (").next().unwrap_or(&rustc)),
     ];
     for name in ["blazing-radix", "glidesort", "radsort", "rdst", "turbosort"] {
