@@ -240,6 +240,8 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
+        // rollercoaster2 (Axelle's MSD by cache-sized pieces, prototype).
+        "roller2" => roller2(keys),
         // The light LSD (up to 4096 keys; beyond, the library).
         "lsdlight" => {
             if keys.len() <= LIGHT_LSD_KEYS {
@@ -1232,6 +1234,96 @@ fn sign_stats(keys: impl Iterator<Item = u32>) -> SignStats {
         neg += (n & 1) as usize;
     }
     SignStats { neg, lo: [lo0, lo1], hi: [hi0, hi1], or: [or0, or1], and: [and0, and1] }
+}
+
+/// Dev only (feature `ab`): rollercoaster2, Axelle's MSD by cache-sized
+/// pieces (first prototype, u32): the global histogram of the first digit
+/// (8 bits or more, so that each bucket fits the largest cache); the bucket
+/// regions handled in order: the unplaced keys at the head of the current
+/// region, at most half the largest cache, are sorted in the cache on the
+/// first digit (counting into a buffer); the current bucket's run then
+/// leads the piece (no key of an earlier, complete bucket remains) and stays;
+/// every other run is swapped with the block under its bucket's head, the
+/// displaced keys coming back into the piece, which starts again; then each
+/// bucket (now within the cache) is sorted by the DLSD.
+#[cfg(feature = "ab")]
+fn roller2(keys: &mut [u32]) {
+    let n = keys.len();
+    let cache = v2::cache::largest_bytes();
+    let piece = (cache / 2 / 4).max(1024);
+    if n <= 2 * piece {
+        devour_sort(keys);
+        return;
+    }
+    let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
+    if lo == hi {
+        return;
+    }
+    let span_bits = 32 - (hi - lo).leading_zeros();
+    // Buckets enough for each to fit the cache, 256 at least, 2048 at most.
+    let need = (n * 4).div_ceil(cache).next_power_of_two().trailing_zeros();
+    let d_bits = need.clamp(8, 11).min(span_bits);
+    let shift = span_bits - d_bits;
+    let nb = 1usize << d_bits;
+    let digit = |k: u32| ((k - lo) >> shift) as usize;
+    let mut counts = vec![0usize; nb];
+    for &k in keys.iter() {
+        counts[digit(k)] += 1;
+    }
+    let mut start = vec![0usize; nb + 1];
+    for b in 0..nb {
+        start[b + 1] = start[b] + counts[b];
+    }
+    let mut head = start[..nb].to_vec();
+    let mut buf: Vec<u32> = vec![0; piece];
+    let mut local = vec![0usize; nb + 1];
+    for b in 0..nb {
+        let end = start[b + 1];
+        while head[b] < end {
+            let p0 = head[b];
+            let p1 = (p0 + piece).min(end);
+            let len = p1 - p0;
+            // The piece sorted on the first digit, in the cache.
+            local.iter_mut().for_each(|c| *c = 0);
+            for &k in &keys[p0..p1] {
+                local[digit(k) + 1] += 1;
+            }
+            for d in 0..nb {
+                local[d + 1] += local[d];
+            }
+            let mut pos = local.clone();
+            for &k in &keys[p0..p1] {
+                let d = digit(k);
+                buf[pos[d]] = k;
+                pos[d] += 1;
+            }
+            keys[p0..p1].copy_from_slice(&buf[..len]);
+            // Runs: [local[d], local[d + 1]) within the piece; digits below
+            // `b` cannot occur (their buckets are complete).
+            let own = local[b + 1] - local[b];
+            debug_assert_eq!(local[b], 0);
+            head[b] += own;
+            for d in b + 1..nb {
+                let (r0, r1) = (local[d], local[d + 1]);
+                if r0 == r1 {
+                    continue;
+                }
+                let l = r1 - r0;
+                let h = head[d];
+                // The run and the block under the head swapped (disjoint:
+                // bucket d's region lies after bucket b's).
+                let (left, right) = keys.split_at_mut(h);
+                left[p0 + r0..p0 + r1].swap_with_slice(&mut right[..l]);
+                head[d] += l;
+            }
+        }
+    }
+    for b in 0..nb {
+        let r = &mut keys[start[b]..start[b + 1]];
+        if r.len() > 1 {
+            v2::engines::dlsd::s32u::dlsd(r);
+        }
+    }
 }
 
 /// Dev only (feature `ab`): keys of the light LSD on the stack.

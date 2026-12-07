@@ -471,7 +471,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
         | "roller" | "sr" | "srd" | "srm" | "srx" | "merge" | "msn3" | "msn4" | "msn5"
-        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsd32p" | "lsdlight" | "pack" | "narrow" | "reduced" | "rdst" => {
+        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsd32p" | "lsdlight" | "roller2" | "pack" | "narrow" | "reduced" | "rdst" => {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
