@@ -455,10 +455,10 @@ fn raw_split_known(b: &mut [u32], neg: usize) {
 }
 
 /// Dev only (feature `ab`): `int_valued_sort` below this many keys only
-/// (from 100k the chain's own paths on the raw bits sort these keys
-/// faster: Int 0..100 0.44 against 0.62 ns per key, Surface).
+/// (from 30k the chain's own paths on the raw bits sort these keys
+/// faster: Int 0..100 30k 1.27 times the time, 10k 0.39, Surface cold).
 #[cfg(feature = "ab")]
-const INT_VALUED_MAX_KEYS: usize = 1 << 16;
+const INT_VALUED_MAX_KEYS: usize = 1 << 14;
 
 /// Dev only (feature `ab`): largest scale tried by `int_valued_sort`
 /// (keys multiple of 2^-GRID_MAX_SHIFT).
@@ -485,19 +485,27 @@ fn int_valued_sort(b: &mut [u32]) -> bool {
         return false;
     }
     let step = b.len() / 64;
+    // First the order (Axelle's rule: equal / ascending / descending before
+    // anything else): the first keys and a monotone sample mean sorted or
+    // nearly sorted keys, left to the chain's run detection (the
+    // conversions would cost more than the sort); a wrong guess only
+    // misses this path. Compared in the float total order.
+    let ord = |k: u32| k ^ ((((k as i32) >> 31) as u32) | 0x8000_0000);
+    let r = |i: usize| ord(b[i]);
+    let head = b.len().min(16);
+    if (1..head).all(|i| r(i - 1) <= r(i)) || (1..head).all(|i| r(i - 1) >= r(i)) {
+        return false;
+    }
+    let v = |i: usize| ord(b[i * step]);
+    if (1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i)) {
+        return false;
+    }
     let Some(shift) = (0..=GRID_MAX_SHIFT).find(|&sh| {
         let scale = (sh as f32).exp2();
         (0..64).all(|i| scaled_int(b[i * step], scale).is_some())
     }) else {
         return false;
     };
-    // A monotone sample: likely sorted keys, left to the chain's run
-    // detection (the conversions would cost more than the sort); a wrong
-    // guess only misses this path.
-    let v = |i: usize| f32::from_bits(b[i * step]);
-    if (1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i)) {
-        return false;
-    }
     let scale = (shift as f32).exp2();
     let inv = 1.0 / scale;
     // Blocks of 64 keys converted without a branch (vectorised) and checked

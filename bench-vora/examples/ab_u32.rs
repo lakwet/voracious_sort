@@ -42,6 +42,8 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     /// voracious 1.2.2 (the last v1 release, bug fixes only; external crate).
     fn v1(w: &mut [Self]);
     fn turbo(w: &mut [Self]);
+    /// radsort (LSD radix sort crate; wired for u32, i32 and f32 only).
+    fn rads(_w: &mut [Self]) { unimplemented!("radsort column: u32, i32 and f32 only") }
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
     fn enc(k: Self) -> u32;
@@ -61,6 +63,7 @@ impl Key for u32 {
     fn blz(w: &mut [u32]) { blazing_radix::radix_sort::<u32>(w) }
     fn v1(w: &mut [u32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
+    fn rads(w: &mut [u32]) { radsort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
     fn copy(w: &mut [u32]) { ab_u32_copy(w) }
     fn enc(k: u32) -> u32 { k }
@@ -78,6 +81,7 @@ impl Key for i32 {
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
     fn blz(w: &mut [i32]) { blazing_radix::radix_sort::<i32>(w) }
+    fn rads(w: &mut [i32]) { radsort::sort(w) }
     fn v1(w: &mut [i32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
@@ -262,6 +266,7 @@ impl Key for f32 {
     fn blz(w: &mut [f32]) { blazing_radix::radix_sort::<f32>(w) }
     fn v1(w: &mut [f32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn rads(w: &mut [f32]) { radsort::sort(w) }
     fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
     // The whole u32 chain on the encoded keys.
     fn copy(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("u_chain", w) }
@@ -431,6 +436,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
+        "rads" => T::rads(w),
         "v1" => T::v1(w),
         "turbo" => T::turbo(w),
         "glide" => T::glide(w),
@@ -599,6 +605,7 @@ settings,ab_u32 example: median of {} interleaved, random order, copy subtracted
                 "v2" => "voracious",
                 "std" => "std",
                 "blz" => "blazing",
+                "rads" => "radsort",
                 "v1" => "voracious v1",
                 "turbo" => "turbosort",
                 "glide" => "glidesort",
