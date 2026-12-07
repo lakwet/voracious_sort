@@ -375,6 +375,10 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // negative block reversed unless a hook step sorted in the float
         // order itself.
         "raw_hook" => raw_hooked(b, 0, false),
+        // The f32 chain instance (the inspection compiled in, no copy
+        // called through a pointer); `raw_chain_eq`: raw_eq's check first.
+        "raw_chain" => raw_chain(b, false),
+        "raw_chain_eq" => raw_chain(b, true),
         // The hook doing nothing: the cost of the hooked copy of the chain.
         "raw_hook0" => raw_hooked(b, usize::MAX, false),
         // raw_hook with raw_eq's all-equal check first and raw_int from
@@ -483,6 +487,65 @@ fn split_if_narrow(b: &mut [u32], cut: u32) -> bool {
     n.reverse();
     devour_sort(p);
     true
+}
+
+#[cfg(feature = "ab")]
+thread_local! {
+    /// Dev only (feature `ab`): set by `ab_f32_hook` when it sorted the keys
+    /// in the float total order (nothing left to reverse).
+    static F32_FLOAT_ORDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Dev only (feature `ab`): the float inspection of the f32 chain instance
+/// (`chain32::cf32`), called after its order steps on the raw bits read as
+/// i32: integer-valued keys (`raw_int`, its order checks left to the
+/// chain), then narrow sides by sign from 2^16 keys; true when it sorted.
+#[cfg(feature = "ab")]
+pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
+    // SAFETY: i32 and u32 have the same size and alignment.
+    let u = unsafe { std::slice::from_raw_parts_mut(a.as_mut_ptr().cast::<u32>(), a.len()) };
+    if int_valued_sort_with(u, false) {
+        F32_FLOAT_ORDER.with(|f| f.set(true));
+        return true;
+    }
+    if u.len() < SPLIT_MIN_KEYS {
+        return false;
+    }
+    let step = u.len() / 64;
+    if !sign_stats((0..64).map(|i| u[i * step])).narrow_sides(16) {
+        return false;
+    }
+    // The partition changes the order the chain's steps learnt: the keys
+    // are sorted here whatever the exact statistics say.
+    let st = partition_stats(u);
+    if st.narrow_sides(16) {
+        let (n, p) = u.split_at_mut(st.neg);
+        devour_sort(n);
+        n.reverse();
+        devour_sort(p);
+    } else {
+        raw_i32_sorted(u);
+    }
+    F32_FLOAT_ORDER.with(|f| f.set(true));
+    true
+}
+
+/// Dev only (feature `ab`): f32 raw bits through the f32 chain instance
+/// (`raw_chain`), the negative block reversed unless the inspection sorted
+/// in the float order; `eq_first`: raw_eq's all-equal check before it.
+#[cfg(feature = "ab")]
+fn raw_chain(b: &mut [u32], eq_first: bool) {
+    if eq_first && all_equal(b) {
+        return;
+    }
+    F32_FLOAT_ORDER.with(|f| f.set(false));
+    // SAFETY: u32 and i32 have the same size and alignment.
+    let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+    v2::devour::chain32::cf32::sort(s);
+    if !F32_FLOAT_ORDER.with(|f| f.get()) {
+        let neg = s.partition_point(|&x| x < 0);
+        s[..neg].reverse();
+    }
 }
 
 /// Dev only (feature `ab`): see "raw_hook".
@@ -668,6 +731,11 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
     if check_order && ((1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i))) {
         return false;
     }
+    // The scale first: on floats that are not integers it fails at the
+    // first key read (the cheapest test that settles most arrays).
+    let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
+        return false;
+    };
     // Few changes of direction along the sample (nearly sorted, pipe
     // organ, saw): ordered keys the chain's runs path sorts faster than the
     // two conversions (random keys: about half the 62 pairs change).
@@ -675,9 +743,6 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
     if changes <= INT_VALUED_MAX_TURNS {
         return false;
     }
-    let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
-        return false;
-    };
     let scale = (shift as f32).exp2();
     // Integers of a narrow span only (counts, ratings, grids: the chain's
     // range paths): wide floats of few mantissa bits also read as a grid

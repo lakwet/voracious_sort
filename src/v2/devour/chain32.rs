@@ -19,6 +19,12 @@
 
 macro_rules! chain32 {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
+        chain32!(@chain $name, $t, $c, $ls, $st, $ro,);
+    };
+    // `$hook` (dev only, feature `ab`: the f32 instance on raw bits): called
+    // right after the order steps found the keys unsorted; true when it
+    // sorted them. Without it the code is the library's, unchanged.
+    (@chain $name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident, $($hook:path)?) => {
         pub(crate) mod $name {
             use crate::v2::cache::{budget, Budget};
             use crate::v2::decide::path::{
@@ -304,6 +310,11 @@ macro_rules! chain32 {
                 let Some(known) = order_steps(arr) else {
                     return;
                 };
+                $(
+                    if $hook(arr) {
+                        return;
+                    }
+                )?
                 // A sorted head of half the array: its tail first, then one
                 // merge (the whole path).
                 let head = known.ascending_prefix >= n / 2;
@@ -1329,3 +1340,7 @@ pub(crate) static AB_RB32: std::sync::atomic::AtomicU32 = std::sync::atomic::Ato
 
 chain32!(cu32, u32, id32, wu32, s32u, ru32);
 chain32!(ci32, i32, flip32, wi32, s32i, ri32);
+// Dev only (feature `ab`): the i32 chain for f32 raw bits, with the float
+// inspection compiled in after the order steps (`ab_f32_hook`).
+#[cfg(feature = "ab")]
+chain32!(@chain cf32, i32, flip32, wi32, s32i, ri32, crate::ab_f32_hook);
