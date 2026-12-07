@@ -81,8 +81,25 @@ macro_rules! lsd_passes {
                 debug_assert_eq!(start, size);
                 return;
             }
+            // Dev only (feature `ab`): the prefix sums of all the tables in
+            // one sweep, independent running sums (`AB_PREFIX_ILP`).
+            #[cfg(feature = "ab")]
+            let interleaved = passes.len() <= 16
+                && crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ab"))]
+            let interleaved = false;
+            if interleaved {
+                let mut sums = [C::ZERO; 16];
+                for b in 0..R {
+                    for (j, &(_, t)) in passes.iter().enumerate() {
+                        let v = tables[t][b];
+                        tables[t][b] = sums[j];
+                        sums[j] += v;
+                    }
+                }
+            }
             // Exclusive prefix sums (of the digits sorted only).
-            for &(_, t) in passes.iter() {
+            for &(_, t) in passes.iter().filter(|_| !interleaved) {
                 let table = &mut tables[t];
                 let mut sum = C::ZERO;
                 for count in table.iter_mut() {

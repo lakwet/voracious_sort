@@ -771,13 +771,32 @@ macro_rules! dlsd_stack_parts {
             let check_alias =
                 n >= $alias_min() / std::mem::size_of::<$uint>() && n >= ALIAS_KEYS_MIN;
             let mut staged = [false; 64];
+            // Dev only (feature `ab`): the prefix sums of all the varying
+            // tables in one sweep, independent running sums (`AB_PREFIX_ILP`).
+            #[cfg(feature = "ab")]
+            let interleaved = varying.len() <= 16
+                && crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ab"))]
+            let interleaved = false;
+            if interleaved {
+                let mut sums = [0u32; 16];
+                for b in 0..r {
+                    for (j, &t) in varying.iter().enumerate() {
+                        let v = tables[t * r + b];
+                        tables[t * r + b] = sums[j];
+                        sums[j] += v;
+                    }
+                }
+            }
             for (i, &t) in varying.iter().enumerate() {
                 let table = &mut tables[t * r..(t + 1) * r];
-                let mut sum = 0u32;
-                for c in table.iter_mut() {
-                    let v = *c;
-                    *c = sum;
-                    sum += v;
+                if !interleaved {
+                    let mut sum = 0u32;
+                    for c in table.iter_mut() {
+                        let v = *c;
+                        *c = sum;
+                        sum += v;
+                    }
                 }
                 staged[i] = check_alias && aliased(table, n);
             }

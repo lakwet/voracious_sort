@@ -67,6 +67,13 @@ pub(crate) static AB_FEW_GATE: std::sync::atomic::AtomicBool =
 pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the LSD and the DLSD compute the exclusive
+/// prefix sums of all their digit tables together (one sweep of the buckets,
+/// one independent running sum per table) instead of table after table.
+#[cfg(feature = "ab")]
+pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;
