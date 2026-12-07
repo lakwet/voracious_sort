@@ -256,6 +256,21 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                 b.rotate_left(pos);
             }
         },
+        // raw_split with a branchless partition (always swap, advance on a
+        // negative key), each side through the u32 chain.
+        "raw_split2" => {
+            let mut i = 0;
+            for j in 0..b.len() {
+                let x = b[j];
+                b[j] = b[i];
+                b[i] = x;
+                i += (x >> 31) as usize;
+            }
+            let (n, p) = b.split_at_mut(i);
+            devour_sort(n);
+            n.reverse();
+            devour_sort(p);
+        },
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
