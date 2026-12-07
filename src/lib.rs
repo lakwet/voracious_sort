@@ -313,15 +313,24 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
 /// bits).
 #[cfg(feature = "ab")]
 fn raw_split_pays(b: &[u32], gain: u32) -> bool {
-    let (mut lo, mut hi) = ([u32::MAX; 2], [0u32; 2]);
-    let (mut or, mut and) = ([0u32; 2], [u32::MAX; 2]);
+    // Branchless and in registers (an array indexed by the sign made a
+    // store-to-load chain per key: 2 ns per key): each key enters both
+    // signs' folds, masked to a neutral value on the other sign.
+    let (mut lo0, mut hi0, mut or0, mut and0) = (u32::MAX, 0u32, 0u32, u32::MAX);
+    let (mut lo1, mut hi1, mut or1, mut and1) = (u32::MAX, 0u32, 0u32, u32::MAX);
     for &k in b {
-        let s = (k >> 31) as usize;
-        lo[s] = lo[s].min(k);
-        hi[s] = hi[s].max(k);
-        or[s] |= k;
-        and[s] &= k;
+        let n = ((k as i32) >> 31) as u32; // all ones on a negative key
+        let p = !n;
+        lo0 = lo0.min(k | n);
+        hi0 = hi0.max(k & p);
+        or0 |= k & p;
+        and0 &= k | n;
+        lo1 = lo1.min(k | p);
+        hi1 = hi1.max(k & n);
+        or1 |= k & n;
+        and1 &= k | p;
     }
+    let (lo, hi, or, and) = ([lo0, lo1], [hi0, hi1], [or0, or1], [and0, and1]);
     if hi[0] < lo[0] || hi[1] < lo[1] {
         return false;
     }
