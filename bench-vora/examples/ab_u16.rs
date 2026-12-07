@@ -7,7 +7,7 @@
 //! is read as the names), DOM_SIZES="200,500,...", TOTAL (keys per measure,
 //! default 2M), CHECK=1 (shape test first: every size 33..1100, then every
 //! 997 keys up to 70 000).
-//! Output: ns per key, copy subtracted, median of 7, random order per rep.
+//! Output: ns per key, each sort timed alone (its copy outside the timer), median of 7, random order per rep.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -252,7 +252,7 @@ fn main() {
         .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
         .unwrap_or(vec![70, 100, 150, 200, 300, 500, 700, 1000]);
     // COLD=1: below 1M keys every sort on a fresh copy (allocated, page
-    // faults paid, the copy subtracted as usual), 32M keys per measure by
+    // faults paid, outside the timer), 32M keys per measure by
     // default (inputs far beyond the last cache, so each array is cold when
     // sorted); from 1M keys the work arrays are reused (already out of cache).
     let cold = std::env::var("COLD").is_ok();
@@ -265,7 +265,7 @@ fn main() {
     gens.extend(generators::narrow_extra::extra_u16::generators());
     let head: String = masks.iter().map(|m| format!(" {:>8}", m.1)).collect();
     // CSV=path: also a bench file the bench viewer reads (label u16, ns per
-    // key, copy subtracted; CPU=name for its machine line).
+    // key, each sort timed alone; CPU=name for its machine line).
     let mut csv = std::env::var("CSV").ok().map(|p| std::fs::File::create(p).unwrap());
     if let Some(f) = csv.as_mut() {
         use std::io::Write;
@@ -274,7 +274,7 @@ fn main() {
             f,
             "== machine
 cpu,{}
-settings,ab_u16 example: median of {} interleaved, random order, copy subtracted, {} keys per \
+settings,ab_u16 example: median of {} interleaved, random order, each sort timed alone, {} keys per \
              measure{}",
             cpu,
             reps,
@@ -322,23 +322,47 @@ cols,u16,size,gen,{},blazing",
                         // SAFETY: glibc's malloc_trim, no precondition.
                         unsafe { malloc_trim(0) };
                     }
-                    let t = Instant::now();
-                    // Cold below 1M keys only: beyond, the arrays are out of
-                    // the caches anyway, and a fresh copy of tens of MiB (its
-                    // page faults) would outweigh the sort being measured.
+                    // Each sort timed on its own, its fresh copy made just
+                    // before it, outside the timer (as the official bench
+                    // since 2.1.7: subtracting a copy timed apart read 0.00 or
+                    // less on sorts as fast as a copy); the last column times
+                    // the copy alone, for reference.
+                    let copy_only = v == k - 1;
+                    let mut ns = 0u128;
                     if cold && n < 1_000_000 {
                         for a in arrays.iter() {
-                            let mut w = a.clone();
-                            sort_one(&mut w);
-                            std::hint::black_box(&w);
+                            if copy_only {
+                                let t = Instant::now();
+                                let w = a.clone();
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let mut w = a.clone();
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                sort_one(w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            }
                         }
                     } else {
                         for (w, a) in work.iter_mut().zip(arrays.iter()) {
-                            w.copy_from_slice(a);
-                            sort_one(w);
+                            if copy_only {
+                                let t = Instant::now();
+                                w.copy_from_slice(a);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                w.copy_from_slice(a);
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                sort_one(w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            }
                         }
                     }
-                    times[v].push(t.elapsed().as_nanos() as f64 / (count * n) as f64);
+                    times[v].push(ns as f64 / (count * n) as f64);
                     if !cold
                         && rep == 0
                         && v <= masks.len()
@@ -357,12 +381,12 @@ cols,u16,size,gen,{},blazing",
             };
             let copy = med(&times[k - 1]);
             let cells: String =
-                (0..=masks.len()).map(|v| format!(" {:8.3}", med(&times[v]) - copy)).collect();
+                (0..=masks.len()).map(|v| format!(" {:8.3}", med(&times[v]))).collect();
             println!("{:>9} {:12}{} {:8.3}", n, name, cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
                 let vals: Vec<String> = (0..=masks.len())
-                    .map(|v| format!("{:.4}", (med(&times[v]) - copy).max(0.001)))
+                    .map(|v| format!("{:.4}", med(&times[v])))
                     .collect();
                 let gen_name = title.trim_start_matches("--").trim_end_matches(':').trim();
                 writeln!(f, "row,u16,{},{},{}", n, gen_name, vals.join(",")).unwrap();

@@ -11,7 +11,8 @@
 //! against `sort_unstable` first); FRESH=1 (new pages for every allocation
 //! of 128 KiB or more: `common/fresh_pages.rs`).
 //! TRACE build (feature `v2_trace`): the decision labels of v2 per cell.
-//! Output: ns per key, copy subtracted, median of REPS (7), random order.
+//! Output: ns per key, each sort timed alone (its fresh copy outside the
+//! timer), median of REPS (7), random order; the last column: the copy alone.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -48,6 +49,9 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     /// one pass, sorted as integers, decoded (f32 only).
     fn std_enc(_w: &mut [Self]) { unimplemented!("std_enc column: f32 only") }
     fn glide_enc(_w: &mut [Self]) { unimplemented!("glide_enc column: f32 only") }
+    /// std unstable by `partial_cmp` (the float comparison itself; panics
+    /// on NaN, generators without NaN only; f32 only).
+    fn std_pcmp(_w: &mut [Self]) { unimplemented!("std_pcmp column: f32 only") }
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
     fn enc(k: Self) -> u32;
@@ -286,6 +290,7 @@ impl Key for f32 {
     fn rads(w: &mut [f32]) { radsort::sort(w) }
     fn std_enc(w: &mut [f32]) { f32_as_u32(w, |u| u.sort_unstable()) }
     fn glide_enc(w: &mut [f32]) { f32_as_u32(w, |u| glidesort::sort(u)) }
+    fn std_pcmp(w: &mut [f32]) { w.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap()) }
     fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
     // The whole u32 chain on the encoded keys.
     fn copy(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("u_chain", w) }
@@ -458,6 +463,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "rads" => T::rads(w),
         "std_enc" => T::std_enc(w),
         "glide_enc" => T::glide_enc(w),
+        "std_pcmp" => T::std_pcmp(w),
         "v1" => T::v1(w),
         "turbo" => T::turbo(w),
         "glide" => T::glide(w),
@@ -591,7 +597,7 @@ fn trace<T: Key>(sizes: &[usize]) {
 
 fn bench<T: Key>(sorts: &[String], sizes: &[usize]) {
     // COLD=1: below 1M keys every sort on a fresh copy (allocated, page
-    // faults paid, the copy subtracted), 32M keys per measure by default
+    // faults paid, outside the timer), 32M keys per measure by default
     // (inputs far beyond the last cache); from 1M keys the work arrays are
     // reused (already out of cache). As `ab_u16`.
     let cold = std::env::var("COLD").is_ok();
@@ -611,7 +617,7 @@ fn bench<T: Key>(sorts: &[String], sizes: &[usize]) {
             f,
             "== machine
 cpu,{}
-settings,ab_u32 example: median of {} interleaved, random order, copy subtracted, {} keys per \
+settings,ab_u32 example: median of {} interleaved, random order, each sort timed alone, {} keys per \
              measure{}",
             cpu,
             reps,
@@ -629,6 +635,7 @@ settings,ab_u32 example: median of {} interleaved, random order, copy subtracted
                 "rads" => "radsort",
                 "std_enc" => "std on encoded u32",
                 "glide_enc" => "glidesort on encoded u32",
+                "std_pcmp" => "std unstable by partial_cmp",
                 "v1" => "voracious v1",
                 "turbo" => "turbosort",
                 "glide" => "glidesort",
@@ -651,30 +658,51 @@ cols,{},size,gen,{}",
             let count = (total / n).max(1);
             let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
             let mut work = arrays.clone();
-            // The sorts, then the copy alone (subtracted).
+            // Each sort timed on its own, the fresh copy of its array made
+            // just before it, outside the timer (as the official bench since
+            // 2.1.7: subtracting a copy timed apart read 0.00 or less on
+            // sorts as fast as a copy). The last column times the copy
+            // alone, for reference.
             let k = sorts.len() + 1;
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
                     let v = order(rep, j, k);
-                    let t = Instant::now();
+                    let mut ns = 0u128;
                     if cold && n < 1_000_000 {
                         for a in arrays.iter() {
-                            let mut w = a.clone();
                             if v < sorts.len() {
-                                run(&sorts[v], &mut w);
+                                let mut w = a.clone();
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                run(&sorts[v], w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let t = Instant::now();
+                                let w = a.clone();
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
                             }
-                            std::hint::black_box(&w);
                         }
                     } else {
                         for (w, a) in work.iter_mut().zip(arrays.iter()) {
-                            w.copy_from_slice(a);
                             if v < sorts.len() {
+                                w.copy_from_slice(a);
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
                                 run(&sorts[v], w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let t = Instant::now();
+                                w.copy_from_slice(a);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
                             }
                         }
                     }
-                    times[v].push(t.elapsed().as_nanos() as f64 / (count * n) as f64);
+                    times[v].push(ns as f64 / (count * n) as f64);
                     if !cold && rep == 0 && v < sorts.len() {
                         let mut r = arrays[0].clone();
                         T::reference(&mut r);
@@ -689,12 +717,12 @@ cols,{},size,gen,{}",
             };
             let copy = med(&times[k - 1]);
             let cells: String =
-                (0..sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]) - copy)).collect();
+                (0..sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]))).collect();
             println!("{:>9} {:14}{} {:8.3}", n, name_of(title), cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
                 let vals: Vec<String> = (0..sorts.len())
-                    .map(|v| format!("{:.4}", (med(&times[v]) - copy).max(0.001)))
+                    .map(|v| format!("{:.4}", med(&times[v])))
                     .collect();
                 let gen_name = title.trim_start_matches("--").trim_end_matches(':').trim();
                 writeln!(f, "row,{},{},{},{}", label, n, gen_name, vals.join(",")).unwrap();

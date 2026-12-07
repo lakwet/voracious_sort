@@ -440,8 +440,8 @@ fn measure<T: Clone>(
 }
 
 /// `measure` cold (see `cold.rs`): `cfg.reps` repetitions over arrays that
-/// do not fit in the caches, each sorted once on a fresh copy, the copies'
-/// time subtracted; the median per key.
+/// do not fit in the caches, each sorted once on a fresh copy made outside
+/// the timer (each sort timed alone, nothing subtracted); the median per key.
 fn measure_cold<T: Clone>(
     report: &mut Report,
     cfg: &Config,

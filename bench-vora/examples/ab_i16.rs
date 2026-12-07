@@ -4,7 +4,7 @@
 //! Env: SORTS="v2,copy,std,turbo" (v2: the library; copy: the A/B copy of
 //! `src/v2/devour/ab_copy.rs`; blazing is always the last column),
 //! DOM_SIZES, TOTAL, REPS (default 7), COLD=1, CSV=path + CPU=name.
-//! Output: ns per key, copy subtracted, median of the reps, random order.
+//! Output: ns per key, each sort timed alone (its copy outside the timer), median of the reps, random order.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -186,7 +186,7 @@ fn main() {
         writeln!(
             f,
             "== machine\ncpu,{}\nsettings,ab_i16 example: median of {} interleaved, random order, \
-             copy subtracted, {} keys per measure{}",
+             each sort timed alone, {} keys per measure{}",
             cpu,
             reps,
             total,
@@ -283,20 +283,47 @@ fn main() {
                             blazing_radix::radix_sort::<i16>(w);
                         }
                     };
-                    let t = Instant::now();
+                    // Each sort timed on its own, its fresh copy made just
+                    // before it, outside the timer (as the official bench
+                    // since 2.1.7: subtracting a copy timed apart read 0.00 or
+                    // less on sorts as fast as a copy); the last column times
+                    // the copy alone, for reference.
+                    let copy_only = v == k - 1;
+                    let mut ns = 0u128;
                     if cold && n < 1_000_000 {
                         for a in arrays.iter() {
-                            let mut w = a.clone();
-                            sort_one(&mut w);
-                            std::hint::black_box(&w);
+                            if copy_only {
+                                let t = Instant::now();
+                                let w = a.clone();
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let mut w = a.clone();
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                sort_one(w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            }
                         }
                     } else {
                         for (w, a) in work.iter_mut().zip(arrays.iter()) {
-                            w.copy_from_slice(a);
-                            sort_one(w);
+                            if copy_only {
+                                let t = Instant::now();
+                                w.copy_from_slice(a);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                w.copy_from_slice(a);
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                sort_one(w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            }
                         }
                     }
-                    times[v].push(t.elapsed().as_nanos() as f64 / (count * n) as f64);
+                    times[v].push(ns as f64 / (count * n) as f64);
                     if !cold && rep == 0 && v <= sorts.len() {
                         let mut r = arrays[0].clone();
                         r.sort_unstable();
@@ -311,12 +338,12 @@ fn main() {
             };
             let copy = med(&times[k - 1]);
             let cells: String =
-                (0..=sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]) - copy)).collect();
+                (0..=sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]))).collect();
             println!("{:>9} {:12}{} {:8.3}", n, name.replace(' ', "_"), cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
                 let vals: Vec<String> = (0..=sorts.len())
-                    .map(|v| format!("{:.4}", (med(&times[v]) - copy).max(0.001)))
+                    .map(|v| format!("{:.4}", med(&times[v])))
                     .collect();
                 writeln!(f, "row,i16,{},{},{}", n, name, vals.join(",")).unwrap();
             }

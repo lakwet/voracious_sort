@@ -138,24 +138,34 @@ fn main() {
                 // Rotated order per round, the copy alone last.
                 for j in 0..=sorts.len() {
                     let v = (j + rep) % (sorts.len() + 1);
-                    let t = Instant::now();
+                    // Each sort timed on its own, its fresh copy outside the
+                    // timer (no copy subtracted, as the official bench since
+                    // 2.1.7); the last column times the copy alone.
+                    let mut ns = 0u128;
                     for a in &data {
-                        let mut w = a.clone();
                         if v < sorts.len() {
-                            sorts[v].run(&mut w);
+                            let mut w = a.clone();
+                            let w = black_box(&mut w[..]);
+                            let t = Instant::now();
+                            sorts[v].run(w);
+                            ns += t.elapsed().as_nanos();
+                            black_box(&w);
+                        } else {
+                            let t = Instant::now();
+                            let w = a.clone();
+                            ns += t.elapsed().as_nanos();
+                            black_box(&w);
                         }
-                        black_box(&w);
                     }
-                    times[v].push(t.elapsed().as_nanos() as f64 / (m * n) as f64);
+                    times[v].push(ns as f64 / (m * n) as f64);
                 }
             }
             let med = |v: &mut Vec<f64>| {
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 v[v.len() / 2]
             };
-            let copy = med(&mut times[sorts.len()]);
             for (v, s) in sorts.iter().enumerate() {
-                let ns = (med(&mut times[v]) - copy).max(0.001);
+                let ns = med(&mut times[v]);
                 println!("{:>3} {:>8} {:>12} {:8.3}", b, n, s.name(), ns);
                 if let Some(f) = csv.as_mut() {
                     writeln!(f, "{},{},{},{:.4}", b, n, s.name(), ns).unwrap();
