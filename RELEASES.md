@@ -1,4 +1,4 @@
-# Version **2.1.7** (December <sup>th</sup> 2026)
+# Version **2.1.7** (December 7<sup>th</sup> 2026)
 
 Cache sizes read right on Apple Silicon and on hybrid Intel processors;
 faster near-sorted arrays on Windows x86. No API change.
