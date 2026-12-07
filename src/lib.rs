@@ -379,6 +379,13 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // called through a pointer); `raw_chain_eq`: raw_eq's check first.
         "raw_chain" => raw_chain(b, false),
         "raw_chain_eq" => raw_chain(b, true),
+        // raw_chain_eq with the signed zeros and NaNs set aside in the hook.
+        "raw_chain_sp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            SPECIALS_ON.store(true, Relaxed);
+            raw_chain(b, true);
+            SPECIALS_ON.store(false, Relaxed);
+        },
         // The hook doing nothing: the cost of the hooked copy of the chain.
         "raw_hook0" => raw_hooked(b, usize::MAX, false),
         // raw_hook with raw_eq's all-equal check first and raw_int from
@@ -504,6 +511,10 @@ thread_local! {
 pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     // SAFETY: i32 and u32 have the same size and alignment.
     let u = unsafe { std::slice::from_raw_parts_mut(a.as_mut_ptr().cast::<u32>(), a.len()) };
+    if SPECIALS_ON.load(std::sync::atomic::Ordering::Relaxed) && specials_aside_sort(u) {
+        F32_FLOAT_ORDER.with(|f| f.set(true));
+        return true;
+    }
     if int_valued_sort_with(u, false) {
         F32_FLOAT_ORDER.with(|f| f.set(true));
         return true;
@@ -529,6 +540,84 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     F32_FLOAT_ORDER.with(|f| f.set(true));
     true
 }
+
+/// Dev only (feature `ab`): `specials_aside_sort` in the f32 hook
+/// (`raw_chain_sp`).
+#[cfg(feature = "ab")]
+static SPECIALS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): keys whose sample (64 spread keys) holds at
+/// least `SPECIAL_ZEROS` signed zeros or any NaN: one pass sets the zeros
+/// aside (counted) and the NaNs aside (kept), the rest is sorted (the f32
+/// chain again), then everything is put in the total order: negative NaNs,
+/// negatives, -0, +0, positives, positive NaNs. True when it sorted. A
+/// sample wrong about them costs that pass, the sort stays right.
+#[cfg(feature = "ab")]
+fn specials_aside_sort(u: &mut [u32]) -> bool {
+    let n = u.len();
+    // From 4096 keys the chain's heavy path does better (Zeros +- 10k:
+    // 1.09, Sparse 90 %: 1.31); below, the chain has none.
+    if !(64..ZEROS_ASIDE_MAX).contains(&n) {
+        return false;
+    }
+    let step = n / 64;
+    let is_zero = |k: u32| k << 1 == 0;
+    // NaNs stay with the keys (setting 5 % of them aside cost 1.23 times:
+    // the sort puts them in the total order anyway).
+    let is_nan = |_: u32| false;
+    let zeros = (0..64).filter(|&i| is_zero(u[i * step])).count();
+    if zeros < SPECIAL_ZEROS {
+        return false;
+    }
+    // One pass: the other keys compacted to the front, zeros counted,
+    // NaNs kept apart (their bits differ: payload and sign).
+    let (mut neg_zeros, mut pos_zeros) = (0usize, 0usize);
+    let mut nan_keys: Vec<u32> = Vec::new();
+    let mut r = 0;
+    for j in 0..n {
+        let k = u[j];
+        if is_zero(k) {
+            neg_zeros += (k >> 31) as usize;
+            pos_zeros += 1 - (k >> 31) as usize;
+        } else if is_nan(k) {
+            nan_keys.push(k);
+        } else {
+            u[r] = k;
+            r += 1;
+        }
+    }
+    // The rest in the float order (negatives first).
+    raw_chain(&mut u[..r], false);
+    let negs = u[..r].partition_point(|&k| k >> 31 == 1);
+    // NaNs in the total order: negative ones (larger magnitude first),
+    // then positive ones (smaller first).
+    let ord = |k: u32| k ^ ((((k as i32) >> 31) as u32) | 0x8000_0000);
+    nan_keys.sort_unstable_by_key(|&k| ord(k));
+    let neg_nans = nan_keys.partition_point(|&k| k >> 31 == 1);
+    let pos_nans = nan_keys.len() - neg_nans;
+    // Final layout, filled from the end so that nothing is overwritten
+    // before it moved: positives shifted right, negatives shifted right by
+    // the negative NaNs, then the zeros and the NaNs written.
+    let pos_len = r - negs;
+    let pos_at = n - pos_nans - pos_len;
+    u.copy_within(negs..r, pos_at);
+    u.copy_within(0..negs, neg_nans);
+    u[..neg_nans].copy_from_slice(&nan_keys[..neg_nans]);
+    let z = neg_nans + negs;
+    u[z..z + neg_zeros].fill(0x8000_0000);
+    u[z + neg_zeros..z + neg_zeros + pos_zeros].fill(0);
+    u[n - pos_nans..].copy_from_slice(&nan_keys[neg_nans..]);
+    true
+}
+
+/// Dev only (feature `ab`): `specials_aside_sort` below this many keys.
+#[cfg(feature = "ab")]
+const ZEROS_ASIDE_MAX: usize = 4096;
+
+/// Dev only (feature `ab`): signed zeros in the 64-key sample from which
+/// `specials_aside_sort` sets them aside (one in 8).
+#[cfg(feature = "ab")]
+const SPECIAL_ZEROS: usize = 8;
 
 /// Dev only (feature `ab`): f32 raw bits through the f32 chain instance
 /// (`raw_chain`), the negative block reversed unless the inspection sorted

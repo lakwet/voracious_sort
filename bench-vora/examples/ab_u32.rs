@@ -480,7 +480,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
         a if a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
         "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0" | "raw_hook2"
-        | "raw_chain" | "raw_chain_eq" => {
+        | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" => {
             T::engine(name, w)
         },
         d if d.starts_with("lsdv") || d.starts_with("dlsdw") || d.starts_with("lsdnt") => {
