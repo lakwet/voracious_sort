@@ -74,6 +74,13 @@ pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
 pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): one dominant value (Sparse) set aside in one
+/// pass, the other keys sorted alone, the value's block put back between
+/// them, instead of `sort_unstable` on the whole array.
+#[cfg(feature = "ab")]
+pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;

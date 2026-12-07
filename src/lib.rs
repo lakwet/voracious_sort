@@ -202,8 +202,9 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
-        | "v2netc" | "v2netp" | "v2netlp" => {
+        | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);
             v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
@@ -221,6 +222,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
             v2::devour::AB_COMP_SMALL.store(false, Relaxed);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // `short32` alone with both fixes (wide-probes skip, low bound at 0).
         "step_short32fix" => {
@@ -252,6 +254,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
             ab_u32_engine("lsd8s", keys);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // The stack DLSD of the chain alone, interleaved prefix sums or not.
         "dlsd32" => v2::engines::dlsd::s32u::dlsd(keys),
@@ -260,6 +263,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
             v2::engines::dlsd::s32u::dlsd(keys);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // The byte LSD with its buffer on the stack (up to 1024 keys).
         "lsd8s" => {
@@ -481,6 +485,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             ab_f32_engine("raw_chain_x", keys);
             v2::devour::AB_COMP_SMALL.store(false, Relaxed);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // raw_chain_x with the integer-valued keys counted directly.
         "raw_chain_xc" => {
@@ -1298,8 +1303,9 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     let bits = v2::devour::keys::bits_of(keys);
     match name {
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
-        | "v2netc" | "v2netp" | "v2netlp" => {
+        | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);
             v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
@@ -1317,6 +1323,7 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
             v2::devour::AB_COMP_SMALL.store(false, Relaxed);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         d if d.starts_with("lsdv") => {
             use std::sync::atomic::Ordering::Relaxed;

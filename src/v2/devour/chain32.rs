@@ -717,6 +717,11 @@ macro_rules! chain32 {
                 // One dominant value (Sparse): the std partition (as `detect`).
                 if dominant16(&sample[..16]) {
                     trace!("light_dominant");
+                    #[cfg(feature = "ab")]
+                    if crate::v2::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+                        dominant_aside(arr, vote16(&sample[..16]));
+                        return;
+                    }
                     arr.sort_unstable();
                     return;
                 }
@@ -771,6 +776,40 @@ macro_rules! chain32 {
                     return distinct <= 14;
                 }
                 distinct <= 6 || n >= 512
+            }
+
+            /// Dev only (feature `ab`): the majority vote of 16 sample keys.
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn vote16(s16: &[$t]) -> $t {
+                let (mut v, mut votes) = (s16[0], 0usize);
+                for &x in s16 {
+                    if votes == 0 {
+                        v = x;
+                    }
+                    votes = if x == v { votes + 1 } else { votes - 1 };
+                }
+                v
+            }
+
+            /// Dev only (feature `ab`): `v` set aside (one branchless pass:
+            /// the other keys compacted to the front), the others sorted by
+            /// the chain, then `v`'s block put back between the smaller and
+            /// the larger ones.
+            #[cfg(feature = "ab")]
+            fn dominant_aside(arr: &mut [$t], v: $t) {
+                let n = arr.len();
+                let mut r = 0;
+                for j in 0..n {
+                    let x = arr[j];
+                    arr[r] = x;
+                    r += usize::from(x != v);
+                }
+                sort(&mut arr[..r]);
+                let lt = arr[..r].partition_point(|&x| x < v);
+                let c = n - r;
+                arr.copy_within(lt..r, lt + c);
+                arr[lt..lt + c].fill(v);
             }
 
             /// Distinct values among the first 16 sample keys.
@@ -1108,6 +1147,12 @@ macro_rules! chain32 {
                 let top = *cnt[..k].iter().max().unwrap();
                 if top >= 5 && top + (k - 1) == 8 {
                     trace!("short32_dominant");
+                    #[cfg(feature = "ab")]
+                    if crate::v2::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+                        let j = (0..k).max_by_key(|&j| cnt[j]).unwrap();
+                        dominant_aside(arr, vals[j]);
+                        return true;
+                    }
                     arr.sort_unstable();
                     return true;
                 }
