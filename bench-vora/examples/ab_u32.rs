@@ -44,6 +44,10 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     fn turbo(w: &mut [Self]);
     /// radsort (LSD radix sort crate; wired for u32, i32 and f32 only).
     fn rads(_w: &mut [Self]) { unimplemented!("radsort column: u32, i32 and f32 only") }
+    /// std / glidesort at their best on floats: the keys encoded to u32 in
+    /// one pass, sorted as integers, decoded (f32 only).
+    fn std_enc(_w: &mut [Self]) { unimplemented!("std_enc column: f32 only") }
+    fn glide_enc(_w: &mut [Self]) { unimplemented!("glide_enc column: f32 only") }
     fn engine(name: &str, w: &mut [Self]);
     fn copy(w: &mut [Self]);
     fn enc(k: Self) -> u32;
@@ -257,16 +261,31 @@ other_key!(
 other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
 // f32: the library against its rivals (blazing sorts f32 natively; glidesort
 // with the total order), unlike the other keys of `other_key`.
+/// f32 keys encoded in place to u32 in the float total order, sorted by
+/// `sort` as integers, decoded: how a user who knows the trick calls a
+/// comparison sort on floats.
+fn f32_as_u32(w: &mut [f32], sort: impl Fn(&mut [u32])) {
+    // SAFETY: f32 and u32 have the same size and alignment.
+    let u = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<u32>(), w.len()) };
+    u.iter_mut().for_each(|k| *k ^= (((*k as i32) >> 31) as u32) | 0x8000_0000);
+    sort(u);
+    u.iter_mut().for_each(|k| *k ^= ((!*k as i32 >> 31) as u32) | 0x8000_0000);
+}
+
 impl Key for f32 {
     fn v2(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn reference(w: &mut [f32]) { w.sort_by(f32::total_cmp) }
+    // std as the official bench calls it (unstable, total_cmp); same
+    // output as the stable sort (total_cmp is a total order on the bits).
+    fn reference(w: &mut [f32]) { w.sort_unstable_by(f32::total_cmp) }
     fn glide(w: &mut [f32]) { glidesort::sort_by(w, f32::total_cmp) }
     fn gens() -> Gens<f32> { generators::float_32::generators_f32() }
     fn lsd(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("lsd", w) }
     fn blz(w: &mut [f32]) { blazing_radix::radix_sort::<f32>(w) }
     fn v1(w: &mut [f32]) { voracious_v1::RadixSort::voracious_sort(w) }
-    fn turbo(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn turbo(w: &mut [f32]) { turbosort::sort(w) }
     fn rads(w: &mut [f32]) { radsort::sort(w) }
+    fn std_enc(w: &mut [f32]) { f32_as_u32(w, |u| u.sort_unstable()) }
+    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, |u| glidesort::sort(u)) }
     fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
     // The whole u32 chain on the encoded keys.
     fn copy(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("u_chain", w) }
@@ -437,6 +456,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "std" => T::reference(w),
         "blz" => T::blz(w),
         "rads" => T::rads(w),
+        "std_enc" => T::std_enc(w),
+        "glide_enc" => T::glide_enc(w),
         "v1" => T::v1(w),
         "turbo" => T::turbo(w),
         "glide" => T::glide(w),
@@ -606,6 +627,8 @@ settings,ab_u32 example: median of {} interleaved, random order, copy subtracted
                 "std" => "std",
                 "blz" => "blazing",
                 "rads" => "radsort",
+                "std_enc" => "std on encoded u32",
+                "glide_enc" => "glidesort on encoded u32",
                 "v1" => "voracious v1",
                 "turbo" => "turbosort",
                 "glide" => "glidesort",
