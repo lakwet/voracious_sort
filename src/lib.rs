@@ -284,6 +284,40 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                 ab_f32_engine("raw_i32", keys);
             }
         },
+        // raw_i32 without the counting pass: once sorted the negatives
+        // lead, their count is found by a binary search.
+        "raw_i32b" => raw_i32_sorted(b),
+        // raw_auto with the sign statistics read 8 keys per round in lanes
+        // (negatives counted in the same pass), raw_i32b when not split.
+        a if a.starts_with("rawb_auto") => {
+            let gain = a[9..].parse().unwrap_or(4);
+            let st = sign_stats(b.iter().copied());
+            if st.split_pays(gain) {
+                raw_split_known(b, st.neg);
+            } else {
+                raw_i32_sorted(b);
+            }
+        },
+        // rawc_cut<cut>: split by sign when each side spans at most <cut>
+        // bits (F16 / BF16 upcasts, Bimodal, grids; not the wide sides of
+        // uniform or normal keys). A spread sample can only see sides
+        // narrower than they are: when it finds them narrow, the exact pass
+        // confirms before the split (no work lost on a wrong sample).
+        c if c.starts_with("rawc_cut") => {
+            let cut = c[8..].parse().unwrap_or(16);
+            if b.len() >= 64 {
+                let step = b.len() / 64;
+                let sample = sign_stats((0..64).map(|i| b[i * step]));
+                if sample.narrow_sides(cut) {
+                    let st = sign_stats(b.iter().copied());
+                    if st.narrow_sides(cut) {
+                        raw_split_known(b, st.neg);
+                        return;
+                    }
+                }
+            }
+            raw_i32_sorted(b);
+        },
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
@@ -344,6 +378,138 @@ fn raw_split_pays(b: &[u32], gain: u32) -> bool {
     let whole_span = (hi[0] as i32).wrapping_sub(lo[1] as i32) as u32;
     let whole = bits(whole_span, (or[0] | or[1]) ^ (and[0] & and[1]));
     side(0).max(side(1)) + gain <= whole
+}
+
+/// Dev only (feature `ab`): the raw bits of f32 keys sorted by the i32
+/// chain, then the negative block (first, in reverse order) reversed; its
+/// length found by a binary search.
+#[cfg(feature = "ab")]
+fn raw_i32_sorted(b: &mut [u32]) {
+    // SAFETY: u32 and i32 have the same size and alignment.
+    let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+    devour_sort(s);
+    let neg = s.partition_point(|&x| x < 0);
+    s[..neg].reverse();
+}
+
+/// Dev only (feature `ab`): each sign sorted apart by the u32 chain, the
+/// number of negatives known (negatives moved to the front, sorted, then
+/// reversed).
+#[cfg(feature = "ab")]
+fn raw_split_known(b: &mut [u32], neg: usize) {
+    if neg == 0 || neg == b.len() {
+        devour_sort(b);
+        if neg != 0 {
+            b.reverse();
+        }
+        return;
+    }
+    // Branchless (always swap, advance on a negative key): the sign of
+    // mixed keys is unpredictable, the branch cost 2 ns per key (Surface,
+    // F16 upcasts 1M: 3.35 against 1.10).
+    let mut i = 0;
+    for j in 0..b.len() {
+        let x = b[j];
+        b[j] = b[i];
+        b[i] = x;
+        i += (x >> 31) as usize;
+    }
+    debug_assert_eq!(i, neg);
+    let (n, p) = b.split_at_mut(neg);
+    devour_sort(n);
+    n.reverse();
+    devour_sort(p);
+}
+
+/// Dev only (feature `ab`): bits of the whole's span (constant low bits
+/// dropped) at or below which the split by sign does not pay.
+#[cfg(feature = "ab")]
+const WHOLE_NARROW: u32 = 16;
+
+/// Dev only (feature `ab`): per sign (0 positive, 1 negative) the smallest
+/// and largest raw key, the OR and AND of the keys; the negatives' count.
+#[cfg(feature = "ab")]
+struct SignStats {
+    neg: usize,
+    lo: [u32; 2],
+    hi: [u32; 2],
+    or: [u32; 2],
+    and: [u32; 2],
+}
+
+#[cfg(feature = "ab")]
+impl SignStats {
+    /// Both signs present, each side's span (constant low bits dropped)
+    /// at most `cut` bits and narrower than the whole.
+    fn narrow_sides(&self, cut: u32) -> bool {
+        if self.neg == 0 || self.hi[0] < self.lo[0] || self.hi[1] < self.lo[1] {
+            return false;
+        }
+        let (s0, s1, whole) = self.widths();
+        let side = s0.max(s1);
+        // A whole of at most 16 bits is sorted well already (BF16 upcasts,
+        // grids: 0.6-0.7 ns per key at 1M, the split 1.0).
+        side <= cut && side < whole && whole > WHOLE_NARROW
+    }
+
+    /// Bits of each side's span and of the whole's (i32 order), constant
+    /// low bits dropped.
+    fn widths(&self) -> (u32, u32, u32) {
+        let bits = |span: u32, varying: u32| {
+            let tz = varying.trailing_zeros().min(31);
+            32 - (span >> tz).leading_zeros()
+        };
+        let side = |s: usize| bits(self.hi[s] - self.lo[s], self.or[s] ^ self.and[s]);
+        let whole_span = (self.hi[0] as i32).wrapping_sub(self.lo[1] as i32) as u32;
+        let whole = bits(whole_span, (self.or[0] | self.or[1]) ^ (self.and[0] & self.and[1]));
+        (side(0), side(1), whole)
+    }
+
+    /// Whether each sign apart needs `gain` bits fewer than the whole.
+    fn split_pays(&self, gain: u32) -> bool {
+        if self.neg == 0 || self.hi[0] < self.lo[0] {
+            return false;
+        }
+        let bits = |span: u32, varying: u32| {
+            let tz = varying.trailing_zeros().min(31);
+            32 - (span >> tz).leading_zeros()
+        };
+        let side = |s: usize| bits(self.hi[s] - self.lo[s], self.or[s] ^ self.and[s]);
+        let whole_span = (self.hi[0] as i32).wrapping_sub(self.lo[1] as i32) as u32;
+        let whole = bits(whole_span, (self.or[0] | self.or[1]) ^ (self.and[0] & self.and[1]));
+        if std::env::var("SIGN_DEBUG").is_ok() {
+            let tz = |s: usize| (self.or[s] ^ self.and[s]).trailing_zeros();
+            eprintln!(
+                "sides {} {} (tz {} {}) whole {} neg {}",
+                side(0), side(1), tz(0), tz(1), whole, self.neg
+            );
+        }
+        side(0).max(side(1)) + gain <= whole
+    }
+}
+
+/// Dev only (feature `ab`): `SignStats` in one pass, branchless and in
+/// registers (each key folded into both signs, a neutral value on the
+/// other sign; the lane version of 8 keys per round was twice slower).
+#[cfg(feature = "ab")]
+fn sign_stats(keys: impl Iterator<Item = u32>) -> SignStats {
+    let (mut lo0, mut hi0, mut or0, mut and0) = (u32::MAX, 0u32, 0u32, u32::MAX);
+    let (mut lo1, mut hi1, mut or1, mut and1) = (u32::MAX, 0u32, 0u32, u32::MAX);
+    let mut neg = 0usize;
+    for k in keys {
+        let n = ((k as i32) >> 31) as u32;
+        let p = !n;
+        lo0 = lo0.min(k | n);
+        hi0 = hi0.max(k & p);
+        or0 |= k & p;
+        and0 &= k | n;
+        lo1 = lo1.min(k | p);
+        hi1 = hi1.max(k & n);
+        or1 |= k & n;
+        and1 &= k | p;
+        neg += (n & 1) as usize;
+    }
+    SignStats { neg, lo: [lo0, lo1], hi: [hi0, hi1], or: [or0, or1], and: [and0, and1] }
 }
 
 /// Dev only (feature `ab`): i32 engines alone (see `ab_u32_engine`).
