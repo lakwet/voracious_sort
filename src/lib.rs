@@ -346,19 +346,25 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // itself (no pass of their own); a sample wrong about narrow sides
         // costs the partition pass, the i32 chain then sorts the whole.
         c if c.starts_with("rawd_cut") => {
-            let cut = c[8..].parse().unwrap_or(16);
-            if b.len() >= SPLIT_MIN_KEYS {
-                let step = b.len() / 64;
-                if sign_stats((0..64).map(|i| b[i * step])).narrow_sides(cut) {
-                    let st = partition_stats(b);
-                    if st.narrow_sides(cut) {
-                        let (n, p) = b.split_at_mut(st.neg);
-                        devour_sort(n);
-                        n.reverse();
-                        devour_sort(p);
-                        return;
-                    }
-                }
+            if !split_if_narrow(b, c[8..].parse().unwrap_or(16)) {
+                raw_i32_sorted(b);
+            }
+        },
+        // raw_eq: all keys equal (one tight pass that stops at the first
+        // difference, before anything else: Axelle's rule) -> done; else
+        // raw_i32b.
+        "raw_eq" => {
+            if !all_equal(b) {
+                raw_i32_sorted(b);
+            }
+        },
+        // raw_combo: the f32 inspection assembled, in this order: all equal
+        // (done); integer-valued keys below 2^14 (`raw_int`, its order
+        // check first); sides narrow by sign from 2^16 (`rawd_cut16`);
+        // else raw_i32b.
+        "raw_combo" => {
+            if all_equal(b) || int_valued_sort(b) || split_if_narrow(b, 16) {
+                return;
             }
             raw_i32_sorted(b);
         },
@@ -424,6 +430,45 @@ fn raw_split_pays(b: &[u32], gain: u32) -> bool {
     side(0).max(side(1)) + gain <= whole
 }
 
+/// Dev only (feature `ab`): whether every key equals the first, read by
+/// blocks of 16 (vectorised) and stopped at the first block that differs.
+#[cfg(feature = "ab")]
+fn all_equal(b: &[u32]) -> bool {
+    let Some(&first) = b.first() else { return true };
+    let (blocks, rest) = b.as_chunks::<16>();
+    for block in blocks {
+        if block.iter().fold(0, |acc, &k| acc | (k ^ first)) != 0 {
+            return false;
+        }
+    }
+    rest.iter().all(|&k| k == first)
+}
+
+/// Dev only (feature `ab`): `rawd_cut<cut>` (from `SPLIT_MIN_KEYS` keys, a
+/// spread sample of narrow sides, then the partition with the exact
+/// statistics); true when it sorted the keys. When the exact statistics
+/// say no, the keys are left partitioned by sign (any order is fine for
+/// the i32 chain that sorts them next).
+#[cfg(feature = "ab")]
+fn split_if_narrow(b: &mut [u32], cut: u32) -> bool {
+    if b.len() < SPLIT_MIN_KEYS {
+        return false;
+    }
+    let step = b.len() / 64;
+    if !sign_stats((0..64).map(|i| b[i * step])).narrow_sides(cut) {
+        return false;
+    }
+    let st = partition_stats(b);
+    if !st.narrow_sides(cut) {
+        return false;
+    }
+    let (n, p) = b.split_at_mut(st.neg);
+    devour_sort(n);
+    n.reverse();
+    devour_sort(p);
+    true
+}
+
 /// Dev only (feature `ab`): the raw bits of f32 keys sorted by the i32
 /// chain, then the negative block (first, in reverse order) reversed; its
 /// length found by a binary search.
@@ -471,6 +516,11 @@ fn raw_split_known(b: &mut [u32], neg: usize) {
 #[cfg(feature = "ab")]
 const INT_VALUED_MAX_KEYS: usize = 1 << 14;
 
+/// Dev only (feature `ab`): span of the scaled integers (sample) that
+/// `int_valued_sort` always accepts (beyond: at most 4 per key).
+#[cfg(feature = "ab")]
+const INT_VALUED_MAX_SPAN: usize = 1 << 16;
+
 /// Dev only (feature `ab`): largest scale tried by `int_valued_sort`
 /// (keys multiple of 2^-GRID_MAX_SHIFT).
 #[cfg(feature = "ab")]
@@ -485,6 +535,37 @@ fn scaled_int(k: u32, scale: f32) -> Option<i32> {
     let i = y as i32;
     let fits = k != 0x8000_0000 && i as f32 == y && i.unsigned_abs() <= 1 << 30;
     fits.then_some(i)
+}
+
+/// Dev only (feature `ab`): the smallest power of two (at most
+/// 2^GRID_MAX_SHIFT) that makes every key of `keys` (f32 raw bits) an
+/// integer within +-2^30, read from the bits in one pass (exponent and
+/// trailing zeros of the mantissa: the bits after the binary point), or
+/// None (a -0.0, NaN, infinity, subnormal, too many fraction bits or too
+/// large).
+#[cfg(feature = "ab")]
+fn sample_shift(keys: impl Iterator<Item = u32>) -> Option<i32> {
+    let mut shift = 0;
+    for k in keys {
+        if k << 1 == 0 {
+            if k != 0 {
+                return None; // -0.0
+            }
+            continue;
+        }
+        let e = ((k >> 23) & 0xFF) as i32;
+        if e == 0 || e == 0xFF {
+            return None;
+        }
+        let m = (k & 0x7F_FFFF) | 0x80_0000;
+        // Value = m * 2^(e - 150): fraction bits = 150 - e - tz(m).
+        let frac = 150 - e - m.trailing_zeros() as i32;
+        shift = shift.max(frac);
+        if shift > GRID_MAX_SHIFT || e - 127 + shift > 29 {
+            return None;
+        }
+    }
+    Some(shift)
 }
 
 /// Dev only (feature `ab`): sorts f32 raw bits that are all integers once
@@ -511,13 +592,20 @@ fn int_valued_sort(b: &mut [u32]) -> bool {
     if (1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i)) {
         return false;
     }
-    let Some(shift) = (0..=GRID_MAX_SHIFT).find(|&sh| {
-        let scale = (sh as f32).exp2();
-        (0..64).all(|i| scaled_int(b[i * step], scale).is_some())
-    }) else {
+    let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
         return false;
     };
     let scale = (shift as f32).exp2();
+    // Integers of a narrow span only (counts, ratings, grids: the chain's
+    // range paths): wide floats of few mantissa bits also read as a grid
+    // (Bimodal near 1e6: multiples of 1/16, integers over +-16 M), sorted
+    // better on their raw bits. From the sample: a wrong guess (an outlier
+    // it missed) only loses speed, the i32 chain sorts any integers.
+    let ints = (0..64).map(|i| scaled_int(b[i * step], scale).unwrap_or(0));
+    let (lo, hi) = ints.fold((i32::MAX, i32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+    if (hi as i64 - lo as i64) as usize > (4 * b.len()).max(INT_VALUED_MAX_SPAN) {
+        return false;
+    }
     let inv = 1.0 / scale;
     // Blocks of 64 keys converted without a branch (vectorised) and checked
     // together, from a copy of the block: a block that does not fit is
