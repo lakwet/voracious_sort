@@ -33,6 +33,13 @@ pub(crate) static AB_SKIP_SCAN: std::sync::atomic::AtomicBool =
 pub(crate) static AB_BOUNDS_FIX: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): `short32` hands arrays whose 8 spread probes
+/// span fewer than 1024 values to the direct SIMD networks (up to their 512
+/// keys): narrow, near-sorted and duplicate shapes sort faster there.
+#[cfg(feature = "ab")]
+pub(crate) static AB_NET_NARROW: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;

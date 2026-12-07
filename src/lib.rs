@@ -201,13 +201,15 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
-        "v2skip" | "v2bound" | "v2both" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
+            v2::devour::AB_NET_NARROW.store(name == "v2net", Relaxed);
             devour_sort(keys);
             v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
         // `short32` alone with both fixes (wide-probes skip, low bound at 0).
         "step_short32fix" => {
@@ -424,6 +426,27 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // called through a pointer); `raw_chain_eq`: raw_eq's check first.
         "raw_chain" => raw_chain(b, false),
         "raw_chain_eq" => raw_chain(b, true),
+        // raw_chain_sp with short32's fixes on (wide-probes scan skip, low
+        // bound at 0, narrow probes to the networks): `raw_chain_x`.
+        "raw_chain_x" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            SPECIALS_ON.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            raw_chain(b, true);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            SPECIALS_ON.store(false, Relaxed);
+        },
+        // raw_chain_x with the integer-valued keys counted directly.
+        "raw_chain_xc" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            INT_COUNT_ON.store(true, Relaxed);
+            ab_f32_engine("raw_chain_x", keys);
+            INT_COUNT_ON.store(false, Relaxed);
+        },
         // raw_chain_sp with the small arrays' engine chosen in the hook.
         m if m.starts_with("raw_chain_s") && m[11..].parse::<u8>().is_ok() => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -892,6 +915,59 @@ fn sample_shift(keys: impl Iterator<Item = u32>) -> Option<i32> {
     Some(shift)
 }
 
+/// Dev only (feature `ab`): `int_count_sort` inside `int_valued_sort`
+/// (`raw_chain_xc`).
+#[cfg(feature = "ab")]
+static INT_COUNT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): span of the scaled integers counted directly by
+/// `int_count_sort` (a table of this many counters on the stack).
+#[cfg(feature = "ab")]
+const INT_COUNT_MAX: usize = 4096;
+
+/// Dev only (feature `ab`): f32 raw bits that are integers once multiplied
+/// by `scale` counted directly: one read checks every key and finds the
+/// integers' min / max (nothing written: a key that does not fit returns
+/// None, the keys untouched), a second read counts them in a table on the
+/// stack when their span is at most `INT_COUNT_MAX`, then the floats are
+/// written back from the counts (the same integer is the same float, bit for
+/// bit; -0.0 never counted). Some(false): span too wide, keys untouched.
+#[cfg(feature = "ab")]
+fn int_count_sort(b: &mut [u32], scale: f32, inv: f32) -> Option<bool> {
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    let mut fit = true;
+    for block in b.chunks(64) {
+        for &k in block {
+            let y = f32::from_bits(k) * scale;
+            let i = y as i32;
+            fit &= (k != 0x8000_0000) & (i as f32 == y) & (i.unsigned_abs() <= 1 << 30);
+            lo = lo.min(i);
+            hi = hi.max(i);
+        }
+        if !fit {
+            return None;
+        }
+    }
+    let span = (hi as i64 - lo as i64) as usize + 1;
+    if span > INT_COUNT_MAX {
+        return Some(false);
+    }
+    let mut counts = [0u32; INT_COUNT_MAX];
+    for &k in b.iter() {
+        let i = (f32::from_bits(k) * scale) as i32;
+        counts[(i - lo) as usize] += 1;
+    }
+    let mut at = 0;
+    for (v, &c) in counts[..span].iter().enumerate() {
+        if c != 0 {
+            let bits = (((lo + v as i32) as f32) * inv).to_bits();
+            b[at..at + c as usize].fill(bits);
+            at += c as usize;
+        }
+    }
+    Some(true)
+}
+
 /// Dev only (feature `ab`): sorts f32 raw bits that are all integers once
 /// scaled by a power of two (see "raw_int"); false (keys unchanged) when
 /// they are not.
@@ -945,6 +1021,15 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
         return false;
     }
     let inv = 1.0 / scale;
+    if INT_COUNT_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        match int_count_sort(b, scale, inv) {
+            Some(true) => return true,
+            Some(false) => {},
+            // A key that is not an integer at this scale: nothing was
+            // written, the keys are left to the caller.
+            None => return false,
+        }
+    }
     // Blocks of 64 keys converted without a branch (vectorised) and checked
     // together, from a copy of the block: a block that does not fit is
     // restored from its copy and the blocks before it converted back
@@ -1109,13 +1194,15 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
-        "v2skip" | "v2bound" | "v2both" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
+            v2::devour::AB_NET_NARROW.store(name == "v2net", Relaxed);
             devour_sort(keys);
             v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
         d if d.starts_with("lsdv") => {
             use std::sync::atomic::Ordering::Relaxed;

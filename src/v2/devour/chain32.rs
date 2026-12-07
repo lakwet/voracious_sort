@@ -391,6 +391,37 @@ macro_rules! chain32 {
                         let sample = spread(arr);
                         black_box(dominant16(&sample[..16]));
                     },
+                    // The spread sample's statistics, printed (choosing the
+                    // network / DLSD switch from data): distinct values, distinct
+                    // high halves, distinct top bytes, span bits, sorted-sample
+                    // gaps above the mean span.
+                    "sstat" => {
+                        let s = spread(arr);
+                        // SAFETY: the 32-bit key types are plain 32-bit integers.
+                        let raw = unsafe {
+                            std::slice::from_raw_parts(s.as_ptr().cast::<u32>(), s.len())
+                        };
+                        let mut e: Vec<u32> = raw.iter().map(|&b| $c(b)).collect();
+                        e.sort_unstable();
+                        let distinct = |f: &dyn Fn(u32) -> u32| {
+                            let mut v: Vec<u32> = e.iter().map(|&x| f(x)).collect();
+                            v.dedup();
+                            v.len()
+                        };
+                        let span = e[e.len() - 1] - e[0];
+                        let mean = span / (e.len() as u32 - 1).max(1);
+                        let big_gaps = e.windows(2).filter(|w| w[1] - w[0] > 4 * mean.max(1)).count();
+                        eprintln!(
+                            "SSTAT {} distinct {} hi16 {} top8 {} spanbits {} biggaps {}",
+                            arr.len(),
+                            distinct(&|x| x),
+                            distinct(&|x| x >> 16),
+                            distinct(&|x| x >> 24),
+                            32 - span.leading_zeros(),
+                            big_gaps
+                        );
+                        black_box(&e);
+                    },
                     // The two small-array engines alone (they sort): the
                     // direct SIMD networks, and `short32` (its switches as
                     // set: AB_SKIP_SCAN, AB_BOUNDS_FIX).
@@ -792,6 +823,16 @@ macro_rules! chain32 {
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
                 #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_NET_NARROW.load(std::sync::atomic::Ordering::Relaxed)
+                    && n <= simd::SIMD_MAX
+                    && simd::available()
+                    && probes_span(bits_of(arr)) < 1024
+                {
+                    trace!("short32_net");
+                    direct(arr);
+                    return;
+                }
+                #[cfg(feature = "ab")]
                 if cfg!(target_arch = "aarch64")
                     && crate::v2::devour::AB_SKIP_SCAN.load(std::sync::atomic::Ordering::Relaxed)
                     && probes_wide(bits_of(arr))
@@ -849,6 +890,20 @@ macro_rules! chain32 {
                 }
                 trace!("short32_dlsd");
                 $st::dlsd(bits_of(arr));
+            }
+
+            /// Dev only (feature `ab`): span of 8 spread keys (encoded).
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn probes_span(bits: &[u32]) -> u32 {
+                let step = bits.len() / 8;
+                let (mut lo, mut hi) = ($c(bits[0]), $c(bits[0]));
+                for i in 1..8 {
+                    let e = $c(bits[i * step]);
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+                hi - lo
             }
 
             /// Dev only (feature `ab`): 8 spread keys (encoded) spanning at
