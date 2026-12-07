@@ -213,6 +213,14 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
+        // The byte LSD with its buffer kept between calls: the upper bound of
+        // what a buffer on the stack could save (measure only).
+        "lsd8r" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            SCRATCH32.with(|s| v2::engines::lsd::wu32::lsd_encoded(keys, &mut s.borrow_mut()));
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
         d if d.starts_with("dv") => {
