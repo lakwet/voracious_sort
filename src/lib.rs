@@ -201,8 +201,10 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
+        | "v2netc" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
             v2::devour::AB_SHORT_LSD.store(name == "v2netl", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
@@ -216,6 +218,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_NET_MODE.store(0, Relaxed);
             v2::devour::AB_SHORT_LSD.store(false, Relaxed);
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
+            v2::devour::AB_COMP_SMALL.store(false, Relaxed);
         },
         // `short32` alone with both fixes (wide-probes skip, low bound at 0).
         "step_short32fix" => {
@@ -453,6 +456,13 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             SPECIALS_ON.store(false, Relaxed);
+        },
+        // raw_chain_x with the composite test of the DLSD from 257 keys.
+        "raw_chain_xk" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_COMP_SMALL.store(true, Relaxed);
+            ab_f32_engine("raw_chain_x", keys);
+            v2::devour::AB_COMP_SMALL.store(false, Relaxed);
         },
         // raw_chain_x with the integer-valued keys counted directly.
         "raw_chain_xc" => {
@@ -1269,8 +1279,10 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
+        | "v2netc" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
             v2::devour::AB_SHORT_LSD.store(name == "v2netl", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
@@ -1284,6 +1296,7 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_NET_MODE.store(0, Relaxed);
             v2::devour::AB_SHORT_LSD.store(false, Relaxed);
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
+            v2::devour::AB_COMP_SMALL.store(false, Relaxed);
         },
         d if d.starts_with("lsdv") => {
             use std::sync::atomic::Ordering::Relaxed;

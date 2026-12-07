@@ -60,6 +60,13 @@ pub(crate) static AB_SHORT_LSD: std::sync::atomic::AtomicBool =
 pub(crate) static AB_FEW_GATE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the 32-bit DLSD samples on ARM from small sizes
+/// too and looks for composite keys (`composite_sample` -> LSD) from 257
+/// keys instead of 16 384.
+#[cfg(feature = "ab")]
+pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;

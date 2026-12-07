@@ -58,7 +58,11 @@ macro_rules! dlsd_sort_stack32 {
                 return;
             }
             let n = bits.len();
-            let sampled = cfg!(not(target_arch = "aarch64")) || n >= SAMPLE_ARM_MIN;
+            #[cfg(feature = "ab")]
+            let comp_small = crate::v2::devour::AB_COMP_SMALL.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ab"))]
+            let comp_small = false;
+            let sampled = cfg!(not(target_arch = "aarch64")) || n >= SAMPLE_ARM_MIN || comp_small;
             if !sampled || n <= small_limit() {
                 with_scratch(bits);
                 return;
@@ -69,7 +73,7 @@ macro_rules! dlsd_sort_stack32 {
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
             let sample = sorted_sample(bits, &mut sst, &mut sheap);
-            if gap_split(bits, &mut scratch, sample) || sample_to_lsd(bits, sample) {
+            if gap_split(bits, &mut scratch, sample) || sample_to_lsd(bits, sample, comp_small) {
                 return;
             }
             dlsd_rec::<true>(bits, &mut scratch, Some(sample), None);
@@ -137,9 +141,10 @@ macro_rules! dlsd_sort_stack32 {
         /// composite keys (seen on this sample, taken anyway: the DLSD sizes
         /// its prefix for the tenants, 1.1-1.25x slower), an exact prefix
         /// over nearly the whole key.
-        fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint]) -> bool {
+        fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint], comp_small: bool) -> bool {
             let n = bits.len();
-            if COMPOSITE.contains(&n) && composite_sample(sample) {
+            let comp = COMPOSITE.contains(&n) || (comp_small && (257..COMPOSITE.start).contains(&n));
+            if comp && composite_sample(sample) {
                 trace!("lsd_composite_s");
                 w::lsd(bits);
                 return true;
