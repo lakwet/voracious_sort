@@ -723,7 +723,7 @@ macro_rules! chain32 {
                 // Below 512 keys `few` only when the first 16 sample keys hold
                 // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
                 // values at 300 keys, 1.5x slower than the DLSD).
-                if (distinct16(&sample) <= 6 || n >= 512) && few_sampled(arr, &sample) {
+                if few_gate(n, distinct16(&sample)) && few_sampled(arr, &sample) {
                     trace!("light_few");
                     return;
                 }
@@ -757,6 +757,20 @@ macro_rules! chain32 {
                 }
                 let count = |u: $t| s16.iter().filter(|&&x| x == u).count();
                 count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
+            }
+
+            /// Whether the light chain tries `few`: below 512 keys when the
+            /// first 16 sample keys hold at most 6 values, from 512 always (in
+            /// the dev builds with `AB_FEW_GATE`: at most 14 values).
+            #[inline(always)]
+            fn few_gate(n: usize, distinct: usize) -> bool {
+                #[cfg(feature = "ab")]
+                if n >= 512
+                    && crate::v2::devour::AB_FEW_GATE.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return distinct <= 14;
+                }
+                distinct <= 6 || n >= 512
             }
 
             /// Distinct values among the first 16 sample keys.
@@ -826,7 +840,7 @@ macro_rules! chain32 {
                 if crate::v2::devour::AB_NET_NARROW.load(std::sync::atomic::Ordering::Relaxed)
                     && n <= simd::SIMD_MAX
                     && simd::available()
-                    && probes_span(bits_of(arr)) < 1024
+                    && net_narrow(bits_of(arr))
                 {
                     trace!("short32_net");
                     direct(arr);
@@ -841,7 +855,7 @@ macro_rules! chain32 {
                         return;
                     }
                     trace!("short32_dlsd");
-                    $st::dlsd(bits_of(arr));
+                    small_dlsd(bits_of(arr));
                     return;
                 }
                 let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
@@ -889,7 +903,46 @@ macro_rules! chain32 {
                     }
                 }
                 trace!("short32_dlsd");
-                $st::dlsd(bits_of(arr));
+                small_dlsd(bits_of(arr));
+            }
+
+            /// The DLSD of the small arrays, or in the dev builds with
+            /// `AB_SHORT_LSD` the plain byte LSD on the stack.
+            #[inline(always)]
+            fn small_dlsd(bits: &mut [u32]) {
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_SHORT_LSD.load(std::sync::atomic::Ordering::Relaxed) {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+                    $ls::lsd_stack(bits);
+                    crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+                    return;
+                }
+                $st::dlsd(bits);
+            }
+
+            /// Dev only (feature `ab`): rule A in its form `AB_NET_MODE` (see
+            /// there) on 8 spread probes.
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn net_narrow(bits: &[u32]) -> bool {
+                let mode = crate::v2::devour::AB_NET_MODE.load(std::sync::atomic::Ordering::Relaxed);
+                let n = bits.len();
+                let step = n / 8;
+                let p: [u32; 8] = std::array::from_fn(|i| $c(bits[i * step]));
+                let span = probes_span(bits) as usize;
+                let limit = if mode >= 2 { 2 * n } else { 1024 };
+                if span >= limit || (mode == 3 && span < 256) {
+                    return false;
+                }
+                if mode >= 1 {
+                    // A value on 4 probes or more (a dominant value: Sparse).
+                    let most = (0..8).map(|i| p.iter().filter(|&&x| x == p[i]).count()).max();
+                    if most.unwrap_or(0) >= 4 {
+                        return false;
+                    }
+                }
+                true
             }
 
             /// Dev only (feature `ab`): span of 8 spread keys (encoded).
@@ -1338,7 +1391,11 @@ macro_rules! chain32 {
                     $ls::lsd(bits);
                 } else if n < DLSD_MAX {
                     trace!("dlsd");
-                    $st::dlsd(bits);
+                    if n <= 2048 {
+                        small_dlsd(bits);
+                    } else {
+                        $st::dlsd(bits);
+                    }
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);

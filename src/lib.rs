@@ -201,15 +201,21 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
-        "v2skip" | "v2bound" | "v2both" | "v2net" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
+            v2::devour::AB_SHORT_LSD.store(name == "v2netl", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
-            v2::devour::AB_NET_NARROW.store(name == "v2net", Relaxed);
+            v2::devour::AB_NET_NARROW.store(name.starts_with("v2net"), Relaxed);
+            v2::devour::AB_NET_MODE.store(name[5..].parse().unwrap_or(0), Relaxed);
             devour_sort(keys);
             v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_MODE.store(0, Relaxed);
+            v2::devour::AB_SHORT_LSD.store(false, Relaxed);
+            v2::devour::AB_FEW_GATE.store(false, Relaxed);
         },
         // `short32` alone with both fixes (wide-probes skip, low bound at 0).
         "step_short32fix" => {
@@ -227,6 +233,14 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
+        // The light LSD (up to 4096 keys; beyond, the library).
+        "lsdlight" => {
+            if keys.len() <= LIGHT_LSD_KEYS {
+                lsd_light(keys, 0);
+            } else {
+                devour_sort(keys);
+            }
+        },
         // The byte LSD with its buffer on the stack (up to 1024 keys).
         "lsd8s" => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -1187,6 +1201,67 @@ fn sign_stats(keys: impl Iterator<Item = u32>) -> SignStats {
     SignStats { neg, lo: [lo0, lo1], hi: [hi0, hi1], or: [or0, or1], and: [and0, and1] }
 }
 
+/// Dev only (feature `ab`): keys of the light LSD on the stack.
+#[cfg(feature = "ab")]
+const LIGHT_LSD_KEYS: usize = 4096;
+
+/// Dev only (feature `ab`): a light LSD for small arrays (as blazing's
+/// kernel: no digit planning): the 4 bytes of every key counted in one read
+/// (tables on the stack), the constant bytes skipped, then straight passes
+/// between the keys and a buffer on the stack. `flip` is xored into the sort
+/// key only (0 for u32, the sign bit for i32), the stored values unchanged.
+#[cfg(feature = "ab")]
+fn lsd_light(keys: &mut [u32], flip: u32) {
+    let n = keys.len();
+    assert!(n <= LIGHT_LSD_KEYS);
+    if n < 2 {
+        return;
+    }
+    let mut counts = [[0u32; 256]; 4];
+    for &k in keys.iter() {
+        let x = k ^ flip;
+        counts[0][(x & 255) as usize] += 1;
+        counts[1][((x >> 8) & 255) as usize] += 1;
+        counts[2][((x >> 16) & 255) as usize] += 1;
+        counts[3][(x >> 24) as usize] += 1;
+    }
+    let first = keys[0] ^ flip;
+    let mut buf = [0u32; LIGHT_LSD_KEYS];
+    let mut in_keys = true;
+    for d in 0..4 {
+        let shift = 8 * d as u32;
+        let table = &mut counts[d];
+        if table[((first >> shift) & 255) as usize] as usize == n {
+            continue;
+        }
+        let mut sum = 0u32;
+        for c in table.iter_mut() {
+            let v = *c;
+            *c = sum;
+            sum += v;
+        }
+        let (src, dst): (&[u32], &mut [u32]) = if in_keys {
+            (&*keys, &mut buf[..n])
+        } else {
+            // SAFETY: `buf` and `keys` are distinct; the reborrow ends with
+            // this pass.
+            let b = unsafe { std::slice::from_raw_parts(buf.as_ptr(), n) };
+            (b, &mut *keys)
+        };
+        for &k in src {
+            let b = (((k ^ flip) >> shift) & 255) as usize;
+            let at = table[b] as usize;
+            table[b] += 1;
+            // SAFETY: `at` < n: the prefix sums of this digit over the n keys.
+            unsafe { *dst.get_unchecked_mut(at) = k };
+        }
+        in_keys = !in_keys;
+    }
+    if !in_keys {
+        keys.copy_from_slice(&buf[..n]);
+    }
+}
+
 /// Dev only (feature `ab`): i32 engines alone (see `ab_u32_engine`).
 #[cfg(feature = "ab")]
 #[doc(hidden)]
@@ -1194,21 +1269,34 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
-        "v2skip" | "v2bound" | "v2both" | "v2net" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf" => {
             use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
+            v2::devour::AB_SHORT_LSD.store(name == "v2netl", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
-            v2::devour::AB_NET_NARROW.store(name == "v2net", Relaxed);
+            v2::devour::AB_NET_NARROW.store(name.starts_with("v2net"), Relaxed);
+            v2::devour::AB_NET_MODE.store(name[5..].parse().unwrap_or(0), Relaxed);
             devour_sort(keys);
             v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_MODE.store(0, Relaxed);
+            v2::devour::AB_SHORT_LSD.store(false, Relaxed);
+            v2::devour::AB_FEW_GATE.store(false, Relaxed);
         },
         d if d.starts_with("lsdv") => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
             v2::engines::lsd::wi32::lsd(bits);
             v2::engines::lsd::LV.store(0, Relaxed);
+        },
+        "lsdlight" => {
+            if bits.len() <= LIGHT_LSD_KEYS {
+                lsd_light(bits, 0x8000_0000);
+            } else {
+                devour_sort(keys);
+            }
         },
         "lsd8s" => {
             use std::sync::atomic::Ordering::Relaxed;

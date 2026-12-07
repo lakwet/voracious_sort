@@ -40,6 +40,26 @@ pub(crate) static AB_BOUNDS_FIX: std::sync::atomic::AtomicBool =
 pub(crate) static AB_NET_NARROW: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the form of rule A when `AB_NET_NARROW` is on:
+/// 0 = span < 1024; 1 (A1) = and no value on 4 probes or more; 2 (A2) = A1
+/// with span < 2n; 3 (A3) = A2 and span at least 256.
+#[cfg(feature = "ab")]
+pub(crate) static AB_NET_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`): small arrays (short32, and the engine of the
+/// light chain up to 2048 keys) sorted by the plain byte LSD with its buffer
+/// on the stack instead of the DLSD.
+#[cfg(feature = "ab")]
+pub(crate) static AB_SHORT_LSD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): from 512 keys the light chain's `few` only when
+/// the first 16 sample keys hold at most 14 values (random keys show 16;
+/// FakeZipf, Few 16, Few 16 late about 7-11).
+#[cfg(feature = "ab")]
+pub(crate) static AB_FEW_GATE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;
