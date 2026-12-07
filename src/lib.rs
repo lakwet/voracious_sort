@@ -318,6 +318,27 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             }
             raw_i32_sorted(b);
         },
+        // rawd_cut<cut>: rawc_cut from 2^16 keys only (below, the split
+        // never paid), the exact statistics read during the partition
+        // itself (no pass of their own); a sample wrong about narrow sides
+        // costs the partition pass, the i32 chain then sorts the whole.
+        c if c.starts_with("rawd_cut") => {
+            let cut = c[8..].parse().unwrap_or(16);
+            if b.len() >= SPLIT_MIN_KEYS {
+                let step = b.len() / 64;
+                if sign_stats((0..64).map(|i| b[i * step])).narrow_sides(cut) {
+                    let st = partition_stats(b);
+                    if st.narrow_sides(cut) {
+                        let (n, p) = b.split_at_mut(st.neg);
+                        devour_sort(n);
+                        n.reverse();
+                        devour_sort(p);
+                        return;
+                    }
+                }
+            }
+            raw_i32_sorted(b);
+        },
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
@@ -419,6 +440,37 @@ fn raw_split_known(b: &mut [u32], neg: usize) {
     devour_sort(n);
     n.reverse();
     devour_sort(p);
+}
+
+/// Dev only (feature `ab`): keys from which the split by sign is tried.
+#[cfg(feature = "ab")]
+const SPLIT_MIN_KEYS: usize = 1 << 16;
+
+/// Dev only (feature `ab`): negatives moved to the front (branchless:
+/// always swap, advance on a negative key) and `SignStats` of the keys
+/// read in the same pass.
+#[cfg(feature = "ab")]
+fn partition_stats(b: &mut [u32]) -> SignStats {
+    let (mut lo0, mut hi0, mut or0, mut and0) = (u32::MAX, 0u32, 0u32, u32::MAX);
+    let (mut lo1, mut hi1, mut or1, mut and1) = (u32::MAX, 0u32, 0u32, u32::MAX);
+    let mut i = 0;
+    for j in 0..b.len() {
+        let k = b[j];
+        let n = ((k as i32) >> 31) as u32;
+        let p = !n;
+        lo0 = lo0.min(k | n);
+        hi0 = hi0.max(k & p);
+        or0 |= k & p;
+        and0 &= k | n;
+        lo1 = lo1.min(k | p);
+        hi1 = hi1.max(k & n);
+        or1 |= k & n;
+        and1 &= k | p;
+        b[j] = b[i];
+        b[i] = k;
+        i += (n & 1) as usize;
+    }
+    SignStats { neg: i, lo: [lo0, lo1], hi: [hi0, hi1], or: [or0, or1], and: [and0, and1] }
 }
 
 /// Dev only (feature `ab`): bits of the whole's span (constant low bits
