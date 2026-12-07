@@ -287,6 +287,18 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // raw_i32 without the counting pass: once sorted the negatives
         // lead, their count is found by a binary search.
         "raw_i32b" => raw_i32_sorted(b),
+        // raw_int: keys that are integers once scaled by 2^s (s from 0 to
+        // GRID_MAX_SHIFT: counts, ratings, grids of 0.5 / 0.25...) sorted as
+        // i32 integers (the chain's range paths), converted back exactly;
+        // else raw_i32b. Idea of blazing-radix (integer-valued floats),
+        // written our own way: a sample picks the scale, the full pass
+        // converts in place and undoes what it converted on the first key
+        // that does not fit (no work lost but that pass).
+        "raw_int" => {
+            if !int_valued_sort(b) {
+                raw_i32_sorted(b);
+            }
+        },
         // raw_auto with the sign statistics read 8 keys per round in lanes
         // (negatives counted in the same pass), raw_i32b when not split.
         a if a.starts_with("rawb_auto") => {
@@ -440,6 +452,87 @@ fn raw_split_known(b: &mut [u32], neg: usize) {
     devour_sort(n);
     n.reverse();
     devour_sort(p);
+}
+
+/// Dev only (feature `ab`): `int_valued_sort` below this many keys only
+/// (from 100k the chain's own paths on the raw bits sort these keys
+/// faster: Int 0..100 0.44 against 0.62 ns per key, Surface).
+#[cfg(feature = "ab")]
+const INT_VALUED_MAX_KEYS: usize = 1 << 16;
+
+/// Dev only (feature `ab`): largest scale tried by `int_valued_sort`
+/// (keys multiple of 2^-GRID_MAX_SHIFT).
+#[cfg(feature = "ab")]
+const GRID_MAX_SHIFT: i32 = 4;
+
+/// Dev only (feature `ab`): the integer of raw f32 bits `k` scaled by
+/// `scale`, when exact and within +-2^30 (no -0.0, NaN or infinity).
+#[cfg(feature = "ab")]
+#[inline(always)]
+fn scaled_int(k: u32, scale: f32) -> Option<i32> {
+    let y = f32::from_bits(k) * scale;
+    let i = y as i32;
+    let fits = k != 0x8000_0000 && i as f32 == y && i.unsigned_abs() <= 1 << 30;
+    fits.then_some(i)
+}
+
+/// Dev only (feature `ab`): sorts f32 raw bits that are all integers once
+/// scaled by a power of two (see "raw_int"); false (keys unchanged) when
+/// they are not.
+#[cfg(feature = "ab")]
+fn int_valued_sort(b: &mut [u32]) -> bool {
+    if b.len() < 64 || b.len() >= INT_VALUED_MAX_KEYS {
+        return false;
+    }
+    let step = b.len() / 64;
+    let Some(shift) = (0..=GRID_MAX_SHIFT).find(|&sh| {
+        let scale = (sh as f32).exp2();
+        (0..64).all(|i| scaled_int(b[i * step], scale).is_some())
+    }) else {
+        return false;
+    };
+    // A monotone sample: likely sorted keys, left to the chain's run
+    // detection (the conversions would cost more than the sort); a wrong
+    // guess only misses this path.
+    let v = |i: usize| f32::from_bits(b[i * step]);
+    if (1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i)) {
+        return false;
+    }
+    let scale = (shift as f32).exp2();
+    let inv = 1.0 / scale;
+    // Blocks of 64 keys converted without a branch (vectorised) and checked
+    // together, from a copy of the block: a block that does not fit is
+    // restored from its copy and the blocks before it converted back
+    // (exact both ways).
+    let mut done = 0;
+    while done < b.len() {
+        let end = (done + 64).min(b.len());
+        let block = &mut b[done..end];
+        let mut copy = [0u32; 64];
+        copy[..block.len()].copy_from_slice(block);
+        let mut fit = true;
+        for k in block.iter_mut() {
+            let y = f32::from_bits(*k) * scale;
+            let i = y as i32;
+            fit &= (*k != 0x8000_0000) & (i as f32 == y) & (i.unsigned_abs() <= 1 << 30);
+            *k = i as u32;
+        }
+        if !fit {
+            block.copy_from_slice(&copy[..block.len()]);
+            for k in &mut b[..done] {
+                *k = ((*k as i32) as f32 * inv).to_bits();
+            }
+            return false;
+        }
+        done = end;
+    }
+    // SAFETY: u32 and i32 have the same size and alignment.
+    let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+    devour_sort(s);
+    for k in s.iter_mut() {
+        *k = ((*k as f32) * inv).to_bits() as i32;
+    }
+    true
 }
 
 /// Dev only (feature `ab`): keys from which the split by sign is tried.
