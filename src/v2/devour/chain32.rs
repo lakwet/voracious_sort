@@ -330,6 +330,61 @@ macro_rules! chain32 {
                 path(arr, known, &detect, &sort_chunk);
             }
 
+            /// Dev only (feature `ab`): `sort` with `hook` called once, right
+            /// after the order steps found the keys unsorted (the float
+            /// inspection of f32 on its raw bits: the order tested once, by
+            /// the chain); `hook` returns true when it sorted the keys itself,
+            /// false with the keys unchanged.
+            #[cfg(feature = "ab")]
+            pub(crate) fn sort_hooked(arr: &mut [$t], hook: &dyn Fn(&mut [$t]) -> bool) {
+                if arr.len() <= NETWORK_MAX {
+                    trace!("network");
+                    network_sort(bits_of(arr), $c, $c);
+                } else {
+                    sort_large_hooked(arr, hook);
+                }
+            }
+
+            /// Dev only (feature `ab`): `sort_large` with the hook of
+            /// `sort_hooked` after the order steps (a copy: the library's
+            /// `sort_large` is unchanged).
+            #[cfg(feature = "ab")]
+            #[inline(never)]
+            fn sort_large_hooked(arr: &mut [$t], hook: &dyn Fn(&mut [$t]) -> bool) {
+                let n = arr.len();
+                chain! {
+                    "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
+                }
+                let Some(known) = order_steps(arr) else {
+                    return;
+                };
+                if hook(arr) {
+                    return;
+                }
+                let head = known.ascending_prefix >= n / 2;
+                if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
+                    direct(arr);
+                    return;
+                }
+                chain! {
+                    "std_small" if n <= SMALL => do { arr.sort_unstable() };
+                }
+                if n <= LIGHT_MAX && !head {
+                    if n <= SHORT32_MAX {
+                        short32(arr);
+                        return;
+                    }
+                    if let Some(known) = light_known(arr, known) {
+                        light(arr, known);
+                        return;
+                    }
+                }
+                let buffer = std::cell::RefCell::new(Vec::new());
+                let sort_chunk =
+                    |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
+                path(arr, known, &detect, &sort_chunk);
+            }
+
             /// The order steps of the head, in one place: constant (ARM),
             /// reversed, sorted, a sorted head with a short tail, few values
             /// on the spread probes. `None`: the keys are sorted; else what

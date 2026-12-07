@@ -368,6 +368,13 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             }
             raw_i32_sorted(b);
         },
+        // raw_hook: the f32 inspection inside the i32 chain (Axelle's order,
+        // 2026-12-07): the chain's order steps first (constant, reversed,
+        // sorted, short tail: tested once), then raw_int below 2^14 and the
+        // narrow-sides split from 2^16, then the rest of the chain; the
+        // negative block reversed unless a hook step sorted in the float
+        // order itself.
+        "raw_hook" => raw_hooked(b),
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
@@ -469,6 +476,53 @@ fn split_if_narrow(b: &mut [u32], cut: u32) -> bool {
     true
 }
 
+/// Dev only (feature `ab`): see "raw_hook".
+#[cfg(feature = "ab")]
+fn raw_hooked(b: &mut [u32]) {
+    use std::cell::Cell;
+    // Sorted by a hook step in the float total order (nothing to reverse).
+    let float_order = Cell::new(false);
+    let as_u32 = |a: &mut [i32]| -> &mut [u32] {
+        // SAFETY: i32 and u32 have the same size and alignment.
+        unsafe { std::slice::from_raw_parts_mut(a.as_mut_ptr().cast::<u32>(), a.len()) }
+    };
+    let hook = |a: &mut [i32]| -> bool {
+        let u = as_u32(a);
+        if int_valued_sort_with(u, false) {
+            float_order.set(true);
+            return true;
+        }
+        if u.len() < SPLIT_MIN_KEYS {
+            return false;
+        }
+        let step = u.len() / 64;
+        if !sign_stats((0..64).map(|i| u[i * step])).narrow_sides(16) {
+            return false;
+        }
+        // The partition changes the order the chain's steps learnt: from
+        // here the keys are sorted here, whatever the exact statistics say.
+        let st = partition_stats(u);
+        if st.narrow_sides(16) {
+            let (n, p) = u.split_at_mut(st.neg);
+            devour_sort(n);
+            n.reverse();
+            devour_sort(p);
+            float_order.set(true);
+        } else {
+            raw_i32_sorted(u);
+            float_order.set(true);
+        }
+        true
+    };
+    // SAFETY: u32 and i32 have the same size and alignment.
+    let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+    v2::devour::chain32::ci32::sort_hooked(s, &hook);
+    if !float_order.get() {
+        let neg = s.partition_point(|&x| x < 0);
+        s[..neg].reverse();
+    }
+}
+
 /// Dev only (feature `ab`): the raw bits of f32 keys sorted by the i32
 /// chain, then the negative block (first, in reverse order) reversed; its
 /// length found by a binary search.
@@ -521,6 +575,11 @@ const INT_VALUED_MAX_KEYS: usize = 1 << 14;
 #[cfg(feature = "ab")]
 const INT_VALUED_MAX_SPAN: usize = 1 << 16;
 
+/// Dev only (feature `ab`): changes of direction along the 64-key sample
+/// at or below which `int_valued_sort` leaves the keys to the chain.
+#[cfg(feature = "ab")]
+const INT_VALUED_MAX_TURNS: usize = 12;
+
 /// Dev only (feature `ab`): largest scale tried by `int_valued_sort`
 /// (keys multiple of 2^-GRID_MAX_SHIFT).
 #[cfg(feature = "ab")]
@@ -572,7 +631,12 @@ fn sample_shift(keys: impl Iterator<Item = u32>) -> Option<i32> {
 /// scaled by a power of two (see "raw_int"); false (keys unchanged) when
 /// they are not.
 #[cfg(feature = "ab")]
-fn int_valued_sort(b: &mut [u32]) -> bool {
+fn int_valued_sort(b: &mut [u32]) -> bool { int_valued_sort_with(b, true) }
+
+/// Dev only (feature `ab`): `int_valued_sort`, its order checks only when
+/// `check_order` (false when the chain's order steps already ran).
+#[cfg(feature = "ab")]
+fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
     if b.len() < 64 || b.len() >= INT_VALUED_MAX_KEYS {
         return false;
     }
@@ -585,11 +649,18 @@ fn int_valued_sort(b: &mut [u32]) -> bool {
     let ord = |k: u32| k ^ ((((k as i32) >> 31) as u32) | 0x8000_0000);
     let r = |i: usize| ord(b[i]);
     let head = b.len().min(16);
-    if (1..head).all(|i| r(i - 1) <= r(i)) || (1..head).all(|i| r(i - 1) >= r(i)) {
+    if check_order && ((1..head).all(|i| r(i - 1) <= r(i)) || (1..head).all(|i| r(i - 1) >= r(i))) {
         return false;
     }
     let v = |i: usize| ord(b[i * step]);
-    if (1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i)) {
+    if check_order && ((1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i))) {
+        return false;
+    }
+    // Few changes of direction along the sample (nearly sorted, pipe
+    // organ, saw): ordered keys the chain's runs path sorts faster than the
+    // two conversions (random keys: about half the 62 pairs change).
+    let changes = (2..64).filter(|&i| (v(i - 2) < v(i - 1)) != (v(i - 1) < v(i))).count();
+    if changes <= INT_VALUED_MAX_TURNS {
         return false;
     }
     let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
