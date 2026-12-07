@@ -391,6 +391,11 @@ macro_rules! chain32 {
                         let sample = spread(arr);
                         black_box(dominant16(&sample[..16]));
                     },
+                    // The two small-array engines alone (they sort): the
+                    // direct SIMD networks, and `short32` (its switches as
+                    // set: AB_SKIP_SCAN, AB_BOUNDS_FIX).
+                    "direct" => direct(arr),
+                    "short32" => short32(arr),
                     // Proposed step 0: equal, ascending and descending in one
                     // read by blocks of 16, stopped once all three are settled.
                     "order0" => {
