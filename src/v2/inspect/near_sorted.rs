@@ -17,6 +17,52 @@
 
 use crate::v2::runs::verge::explore_forward_asc;
 
+/// Close moves of long blocks by our own loop on Windows x86 only: the
+/// `memmove` of Windows on x86 (`rep movsb`) is several times slower when
+/// source and destination are under 64 bytes apart, the case of the repair
+/// (Core Ultra 185H, 5 rounds: i64 Desc1pm 5000 keys 2.03 -> 0.86 ns per key,
+/// u32 Almost Asc / Desc 100k 0.41-0.45 of the time, 1M 0.60-0.63, u64 / i64
+/// 10k-1M 0.55-0.93; Linux x86 and Windows ARM were already at 0.48-0.59 on
+/// Desc1pm). Short blocks keep `memmove`, fast there (u32 Almost 1000-10000:
+/// 1.04-1.06 with our loop on every block).
+const OWN_SHIFT: bool = cfg!(all(windows, target_arch = "x86_64"));
+/// Source and destination closer than this many bytes: our loop.
+const OWN_SHIFT_DISTANCE: usize = 64;
+/// Blocks of at least this many bytes: our loop (shorter: `memmove`).
+const OWN_SHIFT_MIN_BYTES: usize = 4096;
+
+/// Moves `arr[from..from + len]` to start at `to` (the ranges may overlap):
+/// `copy_within`, or on Windows x86 a loop of our own for a long block moved
+/// by a few elements (`OWN_SHIFT`).
+#[inline]
+fn shift<T: Copy>(arr: &mut [T], from: usize, len: usize, to: usize) {
+    let size = std::mem::size_of::<T>();
+    if OWN_SHIFT
+        && from != to
+        && from.abs_diff(to) * size < OWN_SHIFT_DISTANCE
+        && len * size >= OWN_SHIFT_MIN_BYTES
+    {
+        assert!(from + len <= arr.len() && to + len <= arr.len());
+        let p = arr.as_mut_ptr();
+        // SAFETY: both ranges are inside `arr` (checked above); front to
+        // back when moving down and back to front when moving up, so each
+        // element is read before it is overwritten.
+        unsafe {
+            if to < from {
+                for k in 0..len {
+                    p.add(to + k).write(p.add(from + k).read());
+                }
+            } else {
+                for k in (0..len).rev() {
+                    p.add(to + k).write(p.add(from + k).read());
+                }
+            }
+        }
+    } else {
+        arr.copy_within(from..from + len, to);
+    }
+}
+
 /// Most kept elements set aside at once by `misplaced_tail`.
 const TAIL_MAX: usize = 8;
 
@@ -102,7 +148,7 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
             let end = explore_forward_asc(arr, i - 1);
             if end > i {
                 if kept != i {
-                    arr.copy_within(i..end, kept);
+                    shift(arr, i, end - i, kept);
                 }
                 kept += end - i;
                 i = end;
@@ -132,7 +178,7 @@ fn insert_from_end<T: Copy + PartialOrd>(arr: &mut [T], kept: usize, aside: &[T]
     for &x in aside.iter().rev() {
         let p = arr[..end].partition_point(|y| *y <= x);
         let len = end - p;
-        arr.copy_within(p..end, write - len);
+        shift(arr, p, len, write - len);
         write -= len + 1;
         arr[write] = x;
         end = p;

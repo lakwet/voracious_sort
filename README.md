@@ -335,10 +335,11 @@ NATIVE=1 make bench         # any of them, compiled for this CPU (see below)
 **Your results are welcome.** If you run a benchmark on your machine, please
 send us the files it writes: see [Contributing](#contributing).
 
-The rival sorts are optional dependencies behind the `bench` feature, which
-the `make bench...` targets turn on: `make test` and the CI do not build them.
-By hand: `cargo test --release --lib --features "voracious_multithread bench"
-bench_cpu -- --ignored --nocapture --test-threads=1`.
+The benchmarks live in their own crate, `bench-vora/` (not published), with
+the rival sorts as its dependencies: the library itself depends on nothing but
+`rayon` (optional), and `make test` and the CI do not build them. By hand:
+`cargo run --release --manifest-path bench-vora/Cargo.toml --bin bench_cpu`
+(with the `BENCH_*` variables the `make` targets set).
 
 ### How they are built
 

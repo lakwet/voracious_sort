@@ -69,14 +69,12 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use crate::generators as g;
 use crate::generators::records::*;
-use crate::v1::RadixSort;
-use crate::v2::cache::{
+use voracious_radix_sort::bench_api::{
     l2_bytes, page_bytes, reported_l2, reported_levels, Budget, BUDGETS, BUDGET_OVERRIDE,
-    L2_OVERRIDE,
+    L2_OVERRIDE, VERSION,
 };
-use crate::v2::devour::devour_sort;
-use crate::v2::famished;
-use crate::v2::ravenous::ravenous_sort;
+use voracious_radix_sort::{devour_sort, ravenous_sort};
+use voracious_v1::RadixSort;
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
@@ -318,9 +316,9 @@ fn keep_sorts<'a, T>(label: &str, v: Vec<Variant<'a, T>>) -> Vec<Variant<'a, T>>
 
 /// Runs `f` with the rule under test on (`v2::dev::ab`).
 fn ab_new(f: impl FnOnce()) {
-    crate::v2::dev::ab::NEW_RULE.store(true, Relaxed);
+    voracious_radix_sort::bench_api::new_rule().store(true, Relaxed);
     f();
-    crate::v2::dev::ab::NEW_RULE.store(false, Relaxed);
+    voracious_radix_sort::bench_api::new_rule().store(false, Relaxed);
 }
 
 fn variant<'a, T>(name: &'a str, sort: impl Fn(&mut [T]) + 'a) -> Variant<'a, T> {
@@ -483,17 +481,15 @@ fn measure_cold<T: Clone>(
             ));
             failed[v] = true;
         }
-        // Slot nv: the copies alone.
-        let mut times: Vec<Vec<f64>> = vec![Vec::new(); nv + 1];
+        let mut times: Vec<Vec<f64>> = vec![Vec::new(); nv];
         for rep in 0..cfg.reps {
-            for k in 0..=nv {
-                let v = (k + rep) % (nv + 1);
-                if v < nv && failed[v] {
+            for k in 0..nv {
+                let v = (k + rep) % nv;
+                if failed[v] {
                     continue;
                 }
                 trim_heap();
-                let sort = variants.get(v).map(|x| &*x.sort);
-                times[v].push(super::cold::time(&arrays, &mut work, sort));
+                times[v].push(super::cold::time(&arrays, &mut work, &*variants[v].sort));
             }
         }
         let median = |t: &mut Vec<f64>| {
@@ -508,10 +504,8 @@ fn measure_cold<T: Clone>(
                 t[m]
             }
         };
-        let copy = median(&mut times[nv]);
         let keys = (count * size) as f64;
-        let per_key =
-            times[..nv].iter_mut().map(|t| ((median(t) - copy) / keys).max(0.0)).collect();
+        let per_key = times.iter_mut().map(|t| median(t) / keys).collect();
         rows.push((short_name(name), per_key));
     }
     rows
@@ -744,7 +738,7 @@ fn all<T>(mut a: Gens<T>, b: Gens<T>) -> Gens<T> {
 /// The operating system and its version (Windows: `ver`; Linux: the
 /// distribution and the kernel; macOS: `sw_vers`).
 /// The version of each sort compared: voracious (this crate, and its 1.x code
-/// kept in `src/v1`), the standard library (the compiler's), the rival crates
+/// from crates.io), the standard library (the compiler's), the rival crates
 /// (read from `Cargo.lock`, built into the bench).
 fn sort_versions() -> String {
     const LOCK: &str = include_str!("../../../Cargo.lock");
@@ -756,8 +750,8 @@ fn sort_versions() -> String {
     };
     let rustc = command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into());
     let mut parts = vec![
-        format!("voracious {}", env!("CARGO_PKG_VERSION")),
-        "voracious 1.2.2 (src/v1)".to_string(),
+        format!("voracious {}", VERSION),
+        "voracious 1.2.2 (crates.io)".to_string(),
         format!("std ({})", rustc.split(" (").next().unwrap_or(&rustc)),
     ];
     for name in ["blazing-radix", "glidesort", "radsort", "rdst", "turbosort"] {
@@ -1103,15 +1097,17 @@ macro_rules! ordered_by_key {
     };
 }
 
-#[test]
-#[ignore]
-fn bench_cpu() {
+/// The benchmark run (settings by environment variables, see the top).
+pub fn run() {
     let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
     let cfg = Config::from_env();
     // `BENCH_OUT`, else resultsbenchs/<cpu>/; `BENCH_NAME`: the bench
     // (bench, bench-type-u32, bench-big...).
     let dir: std::path::PathBuf = std::env::var("BENCH_OUT").map(Into::into).unwrap_or_else(|_| {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resultsbenchs").join(cpu_slug())
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("resultsbenchs")
+            .join(cpu_slug())
     });
     std::fs::create_dir_all(&dir).unwrap();
     let name = std::env::var("BENCH_NAME").unwrap_or_else(|_| "bench-cpu".into());
@@ -1125,7 +1121,7 @@ fn bench_cpu() {
         file: std::fs::File::create(&path).unwrap(),
         human: std::fs::File::create(&human).unwrap(),
     };
-    report.text(&format!("voracious_radix_sort {}: {}", env!("CARGO_PKG_VERSION"), name));
+    report.text(&format!("voracious_radix_sort {}: {}", VERSION, name));
     report.text("");
     report.text(EXPLAINED);
     // A panic (a sort failing, out of memory...) is written to the file too.
@@ -1376,7 +1372,9 @@ fn bench_cpu() {
             ($label:expr, $ty:ty, $gens:expr) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| famished::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| {
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                        }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("std cached", |a: &mut [$ty]| a.sort_by_cached_key(|x| x.key)),
@@ -1387,7 +1385,7 @@ fn bench_cpu() {
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         // Like for like: unstable against unstable, stable against stable.
                         variant("v2 unstable", |a: &mut [$ty]| {
-                            famished::famished_sort_unstable_by_key(a, |x| x.key)
+                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
                         }),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
@@ -1408,14 +1406,16 @@ fn bench_cpu() {
             ($label:expr, $ty:ty) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| famished::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| {
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                        }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("glidesort", |a: &mut [$ty]| glidesort::sort_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         variant("v2 unstable", |a: &mut [$ty]| {
-                            famished::famished_sort_unstable_by_key(a, |x| x.key)
+                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
                         }),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
@@ -1443,10 +1443,10 @@ fn bench_cpu() {
             ($label:expr, $ty:ty, $gens:expr, $ordered:expr, [$($extra:expr),* $(,)?]) => {
                 if cfg.wants("records", $label) {
                     let mut variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| famished::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
-                        variant("v2 unstable", |a: &mut [$ty]| famished::famished_sort_unstable_by_key(a, |x| x.key)),
+                        variant("v2 unstable", |a: &mut [$ty]| voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     variants.extend(vec![$($extra),*]);
@@ -1546,7 +1546,8 @@ fn bench_cpu() {
     // merges go 4-way (one move per two levels) instead of 2-way (cheaper
     // steps): the default 32 was measured on the Snapdragon X.
     if cfg.part("rparams") {
-        use crate::v2::famished::FOUR_WAY_MIN;
+        #[allow(non_snake_case)]
+        let FOUR_WAY_MIN = voracious_radix_sort::bench_api::four_way_min();
         let with = |b: usize| move || FOUR_WAY_MIN.store(b, Relaxed);
         macro_rules! rparams {
             ($label:expr, $ty:ty, $gens:expr) => {
@@ -1563,21 +1564,21 @@ fn bench_cpu() {
                     let variants: Vec<Variant<$ty>> = vec![
                         variant("4-way from 32B", move |a: &mut [$ty]| {
                             w32();
-                            famished::famished_sort_by_key(a, |x| x.key);
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                         }),
                         variant("4-way from 16B", move |a: &mut [$ty]| {
                             w16();
-                            famished::famished_sort_by_key(a, |x| x.key);
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("4-way from 64B", move |a: &mut [$ty]| {
                             w64();
-                            famished::famished_sort_by_key(a, |x| x.key);
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("2-way only", move |a: &mut [$ty]| {
                             wnever();
-                            famished::famished_sort_by_key(a, |x| x.key);
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                     ];
@@ -1602,7 +1603,8 @@ fn bench_cpu() {
         // bytes (256 buckets, eight passes). 2048 write streams need more
         // L1 lines and TLB entries than some cores have (Zen 2: 32 KiB L1).
         if cfg.types.as_ref().is_none_or(|t| t.iter().any(|x| x == "records")) {
-            use crate::v2::famished::LSD11;
+            #[allow(non_snake_case)]
+            let LSD11 = voracious_radix_sort::bench_api::lsd11();
             type R = Rec<u64, 2>;
             let disorder: Gens<R> = wrap(keys_u64(), rec::<u64, 2>)
                 .into_iter()
@@ -1626,11 +1628,11 @@ fn bench_cpu() {
             let variants: Vec<Variant<R>> = vec![
                 variant("LSD 11 bits", |a: &mut [R]| {
                     LSD11.store(true, Relaxed);
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                 }),
                 variant("LSD 8 bits", |a: &mut [R]| {
                     LSD11.store(false, Relaxed);
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                     LSD11.store(true, Relaxed);
                 }),
             ];
@@ -1769,7 +1771,7 @@ fn bench_cpu() {
                         type R16 = Rec<u64, 2>;
                         type R32 = Rec<u64, 6>;
                         let v8: Vec<Variant<R8>> = tune_variants(b, |a: &mut [R8]| {
-                            famished::famished_sort_by_key(a, |x| x.key)
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1781,7 +1783,7 @@ fn bench_cpu() {
                             10_000,
                         );
                         let v16: Vec<Variant<R16>> = tune_variants(b, |a: &mut [R16]| {
-                            famished::famished_sort_by_key(a, |x| x.key)
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1793,7 +1795,7 @@ fn bench_cpu() {
                             10_000,
                         );
                         let v32: Vec<Variant<R32>> = tune_variants(b, |a: &mut [R32]| {
-                            famished::famished_sort_by_key(a, |x| x.key)
+                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1816,7 +1818,7 @@ fn bench_cpu() {
     // faster at 10M+ on an Intel Core Ultra, the MSD on an AMD Ryzen). One
     // array per measurement.
     if cfg.part("big") {
-        use crate::v2::cache::Budget as B;
+        use voracious_radix_sort::bench_api::Budget as B;
         // Three arrays live (batch, working copy, buffer): up to 3/4 of the
         // RAM unless BENCH_MEM_MB says otherwise.
         let memory = if std::env::var("BENCH_MEM_MB").is_ok() {
@@ -1961,25 +1963,27 @@ fn bench_cpu() {
                 (with_l2(l2 / 2), with_l2(l2 * 2), with_l2(l2 * 4), with_l2(ARM_L2));
             type R = Rec<u64, 6>;
             let variants: Vec<Variant<R>> = vec![
-                variant("detected L2", |a: &mut [R]| famished::famished_sort_by_key(a, |x| x.key)),
+                variant("detected L2", |a: &mut [R]| {
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                }),
                 variant("L2 / 2", move |a: &mut [R]| {
                     half();
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 2", move |a: &mut [R]| {
                     double();
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 4", move |a: &mut [R]| {
                     quad();
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 12 MiB", move |a: &mut [R]| {
                     arm();
-                    famished::famished_sort_by_key(a, |x| x.key);
+                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
             ];
@@ -2018,6 +2022,7 @@ mod pin {
             flags: u32,
         ) -> i32;
         fn SetThreadSelectedCpuSets(thread: isize, ids: *const u32, count: u32) -> i32;
+        fn SetThreadAffinityMask(thread: isize, mask: usize) -> usize;
         fn GetCurrentThread() -> isize;
         fn GetCurrentProcessorNumber() -> u32;
     }
@@ -2089,13 +2094,25 @@ mod pin {
         // A core of that class other than core 0 (interrupts) when there is one.
         let chosen: Vec<_> = sets.iter().filter(|s| s.3 == class).collect();
         let pick = chosen.iter().find(|s| s.2 != 0).unwrap_or(&chosen[0]);
-        // SAFETY: GetCurrentThread returns a pseudo handle; one valid id.
-        if unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), &pick.0, 1) } == 0 {
-            return format!("not pinned (SetThreadSelectedCpuSets failed); {}", kinds);
+        // A hard affinity to that one logical processor (group 0): CPU sets
+        // alone are a preference, and the scheduler moved the bench thread
+        // across cores during a run (Core Ultra 185H: pinned to processor 10,
+        // seen on 12, ended on 18). The CPU set is kept as well.
+        if (pick.1 as u32) >= usize::BITS {
+            return format!("not pinned (processor {} beyond the mask); {}", pick.1, kinds);
+        }
+        // SAFETY: GetCurrentThread returns a pseudo handle; one valid id, a
+        // mask of one logical processor of the current group.
+        unsafe {
+            SetThreadSelectedCpuSets(GetCurrentThread(), &pick.0, 1);
+            if SetThreadAffinityMask(GetCurrentThread(), 1usize << pick.1) == 0 {
+                return format!("not pinned (SetThreadAffinityMask failed); {}", kinds);
+            }
         }
         std::thread::yield_now();
         format!(
-            "pinned to logical processor {} (core {}, class {}), now on processor {}; {}",
+            "pinned (hard affinity) to logical processor {} (core {}, class {}), now on processor \
+             {}; {}",
             pick.1,
             pick.2,
             class,
@@ -2113,4 +2130,23 @@ mod pin {
 #[cfg(not(windows))]
 mod pin {
     pub(super) fn pin_fastest() -> String { "not pinned (only on Windows)".into() }
+}
+
+// voracious 1.x sorts records through its trait on the record (`Radixable`),
+// rdst through `RadixKey`: both implemented here for the generators' records.
+macro_rules! v1_rec {
+    ($($k:ty),*) => {$(
+        impl<const W: usize> voracious_v1::Radixable<$k> for Rec<$k, W> {
+            type Key = $k;
+            #[inline]
+            fn key(&self) -> $k { self.key }
+        }
+    )*};
+}
+v1_rec!(bool, u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, f32, f64, char);
+
+impl<K: rdst::RadixKey, const W: usize> rdst::RadixKey for Rec<K, W> {
+    const LEVELS: usize = K::LEVELS;
+    #[inline]
+    fn get_level(&self, level: usize) -> u8 { self.key.get_level(level) }
 }

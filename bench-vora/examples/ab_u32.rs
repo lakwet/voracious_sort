@@ -14,7 +14,7 @@
 //! Output: ns per key, copy subtracted, median of REPS (7), random order.
 
 #[allow(dead_code, unused_imports)]
-#[path = "../src/generators/mod.rs"]
+#[path = "../../src/generators/mod.rs"]
 mod generators;
 
 #[path = "common/fresh_pages.rs"] mod fresh_pages;
@@ -251,12 +251,21 @@ other_key!(
     <[u128]>::sort_unstable
 );
 other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
-other_key!(
-    f32,
-    generators::float_32::generators_f32(),
-    voracious_radix_sort::ravenous_sort,
-    |w: &mut [f32]| w.sort_by(f32::total_cmp)
-);
+// f32: the library against its rivals (blazing sorts f32 natively; glidesort
+// with the total order), unlike the other keys of `other_key`.
+impl Key for f32 {
+    fn v2(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn reference(w: &mut [f32]) { w.sort_by(f32::total_cmp) }
+    fn glide(w: &mut [f32]) { glidesort::sort_by(w, f32::total_cmp) }
+    fn gens() -> Gens<f32> { generators::float_32::generators_f32() }
+    fn lsd(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn blz(w: &mut [f32]) { blazing_radix::radix_sort::<f32>(w) }
+    fn v1(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn turbo(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn engine(_: &str, w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn copy(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn enc(_: f32) -> u32 { 0 }
+}
 other_key!(
     f64,
     generators::float_64::generators_f64(),

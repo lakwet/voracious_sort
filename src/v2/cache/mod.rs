@@ -30,7 +30,7 @@ struct CacheSizes {
 /// Every budget is the L2 for now; the call sites keep their own fractions
 /// of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Budget {
+pub enum Budget {
     /// 11-bit digits for 32-bit keys while keys and buffer fit (`engines/lsd`).
     Lsd11,
     /// 32-bit integers: rollercoaster instead of the fused LSD (`integers`).
@@ -59,9 +59,9 @@ pub(crate) enum Budget {
     Records,
 }
 
-/// Every budget with its name (benchmarks).
-#[cfg(test)]
-pub(crate) const BUDGETS: [(Budget, &str); 13] = [
+/// Every budget with its name (benchmarks and the threshold test).
+#[cfg(any(test, feature = "bench_api"))]
+pub const BUDGETS: [(Budget, &str); 13] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),
     (Budget::Roller64, "roller64"),
@@ -80,7 +80,7 @@ pub(crate) const BUDGETS: [(Budget, &str); 13] = [
 /// Cache bytes a decision is taken from (see [`Budget`]).
 #[inline]
 pub(crate) fn budget(b: Budget) -> usize {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = BUDGET_OVERRIDE[b as usize].load(std::sync::atomic::Ordering::Relaxed);
         if forced != 0 {
@@ -98,15 +98,15 @@ pub(crate) fn budget(b: Budget) -> usize {
 
 /// Benchmarks: one decision's budget forced (0: the default), the others
 /// untouched, to find which cache level each decision should follow.
-#[cfg(test)]
-pub(crate) static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 13] =
+#[cfg(any(test, feature = "bench_api"))]
+pub static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 13] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 13];
 
 static SIZES: OnceLock<CacheSizes> = OnceLock::new();
 
 /// L2 size in bytes.
 #[inline]
-pub(crate) fn l2_bytes() -> usize {
+pub fn l2_bytes() -> usize {
     #[cfg(feature = "ab")]
     {
         let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
@@ -114,7 +114,7 @@ pub(crate) fn l2_bytes() -> usize {
             return forced;
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
         if forced != 0 {
@@ -135,7 +135,7 @@ pub(crate) fn largest_bytes() -> usize {
             return forced;
         }
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
         if forced != 0 {
@@ -154,7 +154,7 @@ pub(crate) fn largest_bytes() -> usize {
 /// that force a small L2 (`L2_OVERRIDE`) take these paths on any CPU.
 #[inline]
 pub(crate) fn old_intel() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
         if forced != 0 {
@@ -188,22 +188,30 @@ pub(crate) static AB_L2: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 
 /// Benchmarks: L2 size forced (0: the detected one), to check on a machine
 /// that the thresholds derived from it hold.
-#[cfg(test)]
-pub(crate) static L2_OVERRIDE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(any(test, feature = "bench_api"))]
+pub static L2_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The L2 size as the OS reports it (`None`: not read, the default is used).
-#[cfg(all(test, feature = "bench"))]
-pub(crate) fn reported_l2() -> Option<usize> { os::query().0 }
+#[cfg(feature = "bench_api")]
+pub fn reported_l2() -> Option<usize> { os::query().0 }
 
 /// L1 data, L2 and L3 sizes as the OS reports them (smallest of each level;
 /// for reports: the sorts read the L2 alone).
-#[cfg(all(test, feature = "bench"))]
-pub(crate) fn reported_levels() -> [Option<usize>; 3] { os::levels() }
+#[cfg(feature = "bench_api")]
+pub fn reported_levels() -> [Option<usize>; 3] { os::levels() }
 
 /// Page size in bytes.
 #[inline]
-pub(crate) fn page_bytes() -> usize { sizes().page }
+pub fn page_bytes() -> usize { sizes().page }
+
+/// Pages from this size count as large (Apple Silicon: 16 KiB).
+const LARGE_PAGE_BYTES: usize = 16 << 10;
+
+/// Whether the pages are large: each covers four times the bytes of a 4 KiB
+/// page, so wide digits (2048-4096 write streams) stay within reach of the
+/// TLB far beyond the cache.
+#[inline]
+pub(crate) fn large_pages() -> bool { page_bytes() >= LARGE_PAGE_BYTES }
 
 fn sizes() -> CacheSizes { *SIZES.get_or_init(detect) }
 

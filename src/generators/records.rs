@@ -43,15 +43,6 @@ pub struct RecPair {
     pub index: u64,
 }
 
-/// rdst sorts records through a trait on the record (`RadixKey`); the one
-/// of voracious 1.x (`Radixable`): `src/tests/v1_records.rs`.
-#[cfg(feature = "bench")]
-impl<K: rdst::RadixKey, const W: usize> rdst::RadixKey for Rec<K, W> {
-    const LEVELS: usize = K::LEVELS;
-    #[inline]
-    fn get_level(&self, level: usize) -> u8 { self.key.get_level(level) }
-}
-
 impl RecPair {
     pub fn key(&self) -> u64 { ((self.hi as u64) << 32) | self.lo as u64 }
 }

@@ -1,3 +1,33 @@
+# Version **2.1.7** (December <sup>th</sup> 2026)
+
+Cache sizes read right on Apple Silicon and on hybrid Intel processors;
+faster near-sorted arrays on Windows x86. No API change.
+
+- Apple Silicon: the cache sizes are those of the performance cores
+  (`hw.perflevel0`: on the M2, 16 MiB of L2 and 128 KiB of L1 data, where
+  the efficiency cores' 4 MiB and 64 KiB were read before). Every key type
+  sized its tables and thresholds from the smaller caches.
+- Pages of 16 KiB or more (Apple): the LSD of 32-bit keys keeps 11-bit
+  digits up to 16 times further (each page covers four times the bytes, so
+  the 2048 write streams stay within reach of the TLB), and keys whose span
+  fits 24 bits beyond 262 144 keys take the diverting LSD with two exact
+  12-bit digits (22 bits elsewhere). The rules follow the page size read at
+  run time; 4 KiB pages are unchanged.
+- Windows on hybrid processors (Intel Core Ultra and later): the cache
+  sizes are those of the fastest cores (highest efficiency class), not the
+  smallest found (Core Ultra 185H: 48 KiB of L1 data, 32 before).
+- Windows x86: the near-sorted repair moves long blocks shifted by a few
+  elements with its own loop (the system copy is several times slower when
+  source and destination are less than 64 bytes apart): Core Ultra 185H,
+  almost sorted `u32` arrays of 100k keys in 0.41-0.45 of the time, `u64`
+  / `i64` 10k-1M in 0.55-0.93. Other systems unchanged.
+- Benchmarks and A/B tools moved to their own crate (`bench-vora/`, not
+  published): the library's only optional dependency is `rayon`. Each sort
+  is timed on its own (the fresh copy made just before it, outside the
+  timer) instead of subtracting a copy timed apart, which read 0.00 on
+  sorts as fast as a copy; the bench thread is pinned with a hard affinity
+  on Windows.
+
 # Version **2.1.6** (December 6<sup>th</sup> 2026)
 
 `u64` and `i64` reworked on four machines, and their first benchmark; a

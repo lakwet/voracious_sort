@@ -1,0 +1,56 @@
+[package]
+name = "bench-vora"
+version = "0.1.0"
+edition = "2018"
+publish = false
+description = "Benchmarks of voracious_radix_sort against the rival sorts (not published)"
+
+# Its own workspace: never part of the library's package or of its CI.
+[workspace]
+
+[[bin]]
+name = "bench_cpu"
+path = "src/main.rs"
+
+[dependencies]
+voracious_radix_sort = { path = "..", features = ["voracious_multithread", "bench_api"] }
+# The rival sorts: dependencies of the benchmarks only, never of the library.
+voracious_v1 = { package = "voracious_radix_sort", version = "=1.2.2", default-features = false }
+blazing-radix = "0.1.0"
+radsort = "0.1.1"
+rdst = { version = "0.20.14", default-features = false }
+turbosort = "0.2.2"
+glidesort = "0.1.2"
+# The input generators (src/generators of the library, included by path).
+rayon = "1.12.0"
+rand = "0.10.3"
+rand_distr = "0.6.0"
+
+[features]
+# The A/B copies and trial switches of the library (examples ab_*).
+ab = ["voracious_radix_sort/ab"]
+# Decision traces (ab_u32 built with it prints the labels of each cell).
+v2_trace = ["voracious_radix_sort/v2_trace"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("rdrand"))', 'cfg(target_pointer_width, values("8", "128"))'] }
+
+[[example]]
+name = "ab_u16"
+required-features = ["ab"]
+
+[[example]]
+name = "ab_i16"
+required-features = ["ab"]
+
+[[example]]
+name = "ab_u32"
+required-features = ["ab"]
+
+[[example]]
+name = "ab_radix"
+required-features = ["ab"]
+
+[[example]]
+name = "small_prof"
+required-features = ["ab"]
