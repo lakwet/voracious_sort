@@ -381,6 +381,16 @@ macro_rules! chain32 {
                         let sample = spread(arr);
                         black_box(distinct16(&sample) <= 6 && few_sampled(arr, &sample));
                     },
+                    // Proposed step 0: equal, ascending and descending in one
+                    // read by blocks of 16, stopped once all three are settled.
+                    "order0" => {
+                        black_box(order_once(bits_of(arr)));
+                    },
+                    // Proposed step 1: one 64-key sample read once for every
+                    // later test.
+                    "sample1" => {
+                        black_box(sample_once(arr));
+                    },
                     "lightall" => {
                         // The light chain's tests without the sort at the end.
                         let sample = spread(arr);
@@ -392,6 +402,68 @@ macro_rules! chain32 {
                     },
                     _ => {},
                 }
+            }
+
+            /// Dev only (feature `ab`, proposal): (all equal, ascending
+            /// prefix, descending prefix) in one read by blocks of 16 (encoded
+            /// order), stopped as soon as none of the three can grow.
+            #[cfg(feature = "ab")]
+            fn order_once(b: &[u32]) -> (bool, usize, usize) {
+                let n = b.len();
+                let first = b[0];
+                let (mut eq, mut asc, mut desc) = (true, 1usize, 1usize);
+                let (mut asc_on, mut desc_on) = (true, true);
+                let mut i = 1;
+                while i + 16 <= n && (eq || asc_on || desc_on) {
+                    let blk = &b[i - 1..i + 16];
+                    let mut e = 0u32;
+                    let (mut up, mut down) = (true, true);
+                    for p in 0..16 {
+                        let (x, y) = ($c(blk[p]), $c(blk[p + 1]));
+                        e |= blk[p + 1] ^ first;
+                        up &= x <= y;
+                        down &= x >= y;
+                    }
+                    eq &= e == 0;
+                    if asc_on {
+                        if up { asc += 16 } else { asc_on = false }
+                    }
+                    if desc_on {
+                        if down { desc += 16 } else { desc_on = false }
+                    }
+                    i += 16;
+                }
+                (eq && i >= n, asc, desc)
+            }
+
+            /// Dev only (feature `ab`, proposal): one 64-key spread sample and,
+            /// in the same read, its min / max (a lower bound of the span), the
+            /// OR / AND of the keys (constant bits), ascending / descending
+            /// neighbour pairs and the distinct values among the first 16.
+            #[cfg(feature = "ab")]
+            fn sample_once(arr: &[$t]) -> (u32, u32, u32, u32, usize, usize, usize) {
+                const S: usize = crate::v2::special::SAMPLE;
+                let s = spread(arr);
+                // SAFETY: the 32-bit key types are plain 32-bit integers.
+                let raw = unsafe { std::slice::from_raw_parts(s.as_ptr().cast::<u32>(), S) };
+                let b: [u32; S] = std::array::from_fn(|i| $c(raw[i]));
+                let (mut lo, mut hi, mut or, mut and) = (u32::MAX, 0u32, 0u32, u32::MAX);
+                let (mut up, mut down) = (0usize, 0usize);
+                for i in 0..S {
+                    lo = lo.min(b[i]);
+                    hi = hi.max(b[i]);
+                    or |= b[i];
+                    and &= b[i];
+                    if i > 0 {
+                        up += usize::from(b[i - 1] < b[i]);
+                        down += usize::from(b[i - 1] > b[i]);
+                    }
+                }
+                let mut distinct = 0;
+                for i in 0..16 {
+                    distinct += usize::from(!b[..i].contains(&b[i]));
+                }
+                (lo, hi, or, and, up, down, distinct)
             }
 
             /// Dev only (feature `ab`): `sort` with `hook` called once, right
