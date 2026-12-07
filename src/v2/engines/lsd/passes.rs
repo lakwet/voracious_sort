@@ -102,8 +102,62 @@ macro_rules! lsd_passes {
             let last = passes.len() - 1;
             let mut staging: Vec<$uint> = Vec::new();
             let mut starts: Vec<usize> = Vec::new();
+            #[cfg(feature = "ab")]
+            let nt = match super::NT.load(std::sync::atomic::Ordering::Relaxed) {
+                m @ 1..=2
+                    if R == 256
+                        && size * std::mem::size_of::<$uint>()
+                            > crate::v2::cache::largest_bytes() =>
+                {
+                    m
+                },
+                _ => 0,
+            };
             for (pass, &(shift, t)) in passes.iter().enumerate() {
                 let heads = &mut tables[t];
+                #[cfg(feature = "ab")]
+                if nt != 0 {
+                    if staging.is_empty() {
+                        staging = vec![0; R * WB];
+                        starts = vec![0; R];
+                    }
+                    // SAFETY: same as below.
+                    unsafe {
+                        let (src, dst): (&[$uint], *mut $uint) = if pass % 2 == 0 {
+                            (&*bits, buffer_ptr)
+                        } else {
+                            (std::slice::from_raw_parts(buffer_ptr, size), bits.as_mut_ptr())
+                        };
+                        let (st, sb) = (&mut staging[..], &mut starts[..]);
+                        match (ENC && pass == 0, pass == last, nt == 1) {
+                            (true, true, true) => {
+                                scatter_nt::<C, R, true, true, true>(src, dst, heads, shift, st, sb)
+                            },
+                            (true, false, true) => {
+                                scatter_nt::<C, R, true, false, true>(src, dst, heads, shift, st, sb)
+                            },
+                            (false, true, true) => {
+                                scatter_nt::<C, R, false, true, true>(src, dst, heads, shift, st, sb)
+                            },
+                            (false, false, true) => {
+                                scatter_nt::<C, R, false, false, true>(src, dst, heads, shift, st, sb)
+                            },
+                            (true, true, false) => {
+                                scatter_nt::<C, R, true, true, false>(src, dst, heads, shift, st, sb)
+                            },
+                            (true, false, false) => {
+                                scatter_nt::<C, R, true, false, false>(src, dst, heads, shift, st, sb)
+                            },
+                            (false, true, false) => {
+                                scatter_nt::<C, R, false, true, false>(src, dst, heads, shift, st, sb)
+                            },
+                            (false, false, false) => {
+                                scatter_nt::<C, R, false, false, false>(src, dst, heads, shift, st, sb)
+                            },
+                        }
+                    }
+                    continue;
+                }
                 if R == 256 && size >= ALIAS_MIN && aliased::<C, R>(heads, size) {
                     if staging.is_empty() {
                         staging = vec![0; R * WB];

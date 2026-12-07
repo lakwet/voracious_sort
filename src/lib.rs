@@ -188,6 +188,17 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::wu32::lsd(keys);
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
+        // The byte-digit LSD with its passes beyond the largest cache
+        // through per-bucket lines: `lsdnt1` non-temporal stores, `lsdnt2`
+        // ordinary stores (`NT`).
+        d if d.starts_with("lsdnt") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+            v2::engines::lsd::NT.store(d[5..].parse().unwrap_or(0), Relaxed);
+            v2::engines::lsd::wu32::lsd(keys);
+            v2::engines::lsd::NT.store(0, Relaxed);
+            v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+        },
         "dlsd" => du32::dlsd(keys),
         "dlsd_fa" => v2::engines::dlsd::du32_float_alias::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per

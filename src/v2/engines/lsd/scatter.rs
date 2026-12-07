@@ -208,6 +208,96 @@ macro_rules! lsd_scatters {
             }
         }
 
+        /// Dev only (feature `ab`, `NT`): `scatter_staged` with the staging
+        /// lines aligned on the destination's 64-byte lines (offset of its
+        /// base), whole lines flushed by non-temporal stores (`STREAM`) or
+        /// ordinary ones; partial lines (bucket ends) by ordinary copies.
+        ///
+        /// # Safety
+        /// Same contract as `scatter`.
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        unsafe fn scatter_nt<
+            C: Counter,
+            const R: usize,
+            const FIRST: bool,
+            const LAST: bool,
+            const STREAM: bool,
+        >(
+            src: &[$uint],
+            dst: *mut $uint,
+            heads: &mut [C; R],
+            dig: impl Digit<$uint>,
+            staging: &mut [$uint],
+            starts: &mut [usize],
+        ) {
+            assert!(staging.len() >= R * WB && starts.len() >= R);
+            let key = |v: $uint| if FIRST { encode(v) } else { v };
+            let out = |k: $uint| if LAST { decode(k) } else { k };
+            for b in 0..R {
+                starts[b] = heads[b].get();
+            }
+            // Elements from the previous 64-byte boundary to `dst`.
+            let off = (dst as usize % 64) / std::mem::size_of::<$uint>();
+            let stage = staging.as_mut_ptr();
+            // SAFETY (all accesses): as `scatter_staged`; a whole line
+            // starts at an index `line` with `(line + off) % WB == 0`, so
+            // `dst.add(line)` is 64-byte aligned.
+            for &v in src.iter() {
+                let k = key(v);
+                let b = dig.get::<R>(k);
+                let p = heads[b].get();
+                heads[b] += C::ONE;
+                let slot = (p + off) & (WB - 1);
+                unsafe { stage.add(b * WB + slot).write(out(k)) };
+                if slot == WB - 1 {
+                    if p + 1 >= WB && p + 1 - WB >= starts[b] {
+                        let line = p + 1 - WB;
+                        unsafe {
+                            if STREAM {
+                                crate::v2::engines::lsd::stream_line(
+                                    stage.add(b * WB) as *const u8,
+                                    dst.add(line) as *mut u8,
+                                )
+                            } else {
+                                std::ptr::copy_nonoverlapping(
+                                    stage.add(b * WB) as *const [$uint; WB],
+                                    dst.add(line) as *mut [$uint; WB],
+                                    1,
+                                )
+                            }
+                        };
+                    } else {
+                        let from = starts[b];
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(
+                                stage.add(b * WB + ((from + off) & (WB - 1))),
+                                dst.add(from),
+                                p + 1 - from,
+                            )
+                        };
+                    }
+                }
+            }
+            for b in 0..R {
+                let end = heads[b].get();
+                let aligned = (end + off) & !(WB - 1);
+                let from = aligned.saturating_sub(off).max(starts[b]);
+                if end > from {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            stage.add(b * WB + ((from + off) & (WB - 1))),
+                            dst.add(from),
+                            end - from,
+                        )
+                    };
+                }
+            }
+            if STREAM {
+                crate::v2::engines::lsd::stream_fence();
+            }
+        }
+
         /// Whether one of the passes of the 11-bit histograms `tables`
         /// (counts) would scatter to aliased bucket starts.
         pub(crate) fn wide_aliased<C: Counter>(tables: &[[C; 2048]], size: usize) -> bool {
