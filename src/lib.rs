@@ -374,7 +374,16 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // narrow-sides split from 2^16, then the rest of the chain; the
         // negative block reversed unless a hook step sorted in the float
         // order itself.
-        "raw_hook" => raw_hooked(b),
+        "raw_hook" => raw_hooked(b, 0, false),
+        // The hook doing nothing: the cost of the hooked copy of the chain.
+        "raw_hook0" => raw_hooked(b, usize::MAX, false),
+        // raw_hook with raw_eq's all-equal check first and raw_int from
+        // 2048 keys only.
+        "raw_hook2" => {
+            if !all_equal(b) {
+                raw_hooked(b, 2048, false);
+            }
+        },
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
@@ -478,7 +487,7 @@ fn split_if_narrow(b: &mut [u32], cut: u32) -> bool {
 
 /// Dev only (feature `ab`): see "raw_hook".
 #[cfg(feature = "ab")]
-fn raw_hooked(b: &mut [u32]) {
+fn raw_hooked(b: &mut [u32], int_min: usize, _unused: bool) {
     use std::cell::Cell;
     // Sorted by a hook step in the float total order (nothing to reverse).
     let float_order = Cell::new(false);
@@ -488,7 +497,10 @@ fn raw_hooked(b: &mut [u32]) {
     };
     let hook = |a: &mut [i32]| -> bool {
         let u = as_u32(a);
-        if int_valued_sort_with(u, false) {
+        if int_min == usize::MAX {
+            return false;
+        }
+        if u.len() >= int_min && int_valued_sort_with(u, false) {
             float_order.set(true);
             return true;
         }
