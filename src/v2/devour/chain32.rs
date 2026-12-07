@@ -381,6 +381,16 @@ macro_rules! chain32 {
                         let sample = spread(arr);
                         black_box(distinct16(&sample) <= 6 && few_sampled(arr, &sample));
                     },
+                    // `few_sampled` as the light chain calls it from 512 keys
+                    // (no distinct16 gate).
+                    "fewalways" => {
+                        let sample = spread(arr);
+                        black_box(few_sampled(arr, &sample));
+                    },
+                    "dominant16" => {
+                        let sample = spread(arr);
+                        black_box(dominant16(&sample[..16]));
+                    },
                     // Proposed step 0: equal, ascending and descending in one
                     // read by blocks of 16, stopped once all three are settled.
                     "order0" => {
