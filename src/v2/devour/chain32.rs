@@ -341,6 +341,59 @@ macro_rules! chain32 {
                 path(arr, known, &detect, &sort_chunk);
             }
 
+            /// Dev only (feature `ab`): one test of the chain alone on `arr`
+            /// (the cost inventory of the detectors: each timed on inputs
+            /// where it does not fire); a test that fires may sort `arr`.
+            #[cfg(feature = "ab")]
+            pub(crate) fn ab_step(step: &str, arr: &mut [$t]) {
+                use std::hint::black_box;
+                match step {
+                    "eqxor" => {
+                        black_box(all_equal_xor(bits_of(arr)));
+                    },
+                    "presorted" => {
+                        black_box(presorted(arr).is_ok());
+                    },
+                    "order" => {
+                        black_box(order_steps(arr).is_some());
+                    },
+                    "scan" => {
+                        black_box(short_scan(bits_of(arr)));
+                    },
+                    "probe8" => {
+                        black_box(probe8(arr));
+                    },
+                    "pairs" => {
+                        black_box(probe_pairs(arr).ascending);
+                    },
+                    "spread" => {
+                        black_box(spread(arr));
+                    },
+                    "few4" => {
+                        let sample = spread(arr);
+                        black_box(few4(arr, &sample));
+                    },
+                    "range" => {
+                        let sample = spread(arr);
+                        black_box(detectors::range(arr, &sample));
+                    },
+                    "few" => {
+                        let sample = spread(arr);
+                        black_box(distinct16(&sample) <= 6 && few_sampled(arr, &sample));
+                    },
+                    "lightall" => {
+                        // The light chain's tests without the sort at the end.
+                        let sample = spread(arr);
+                        black_box(probe_pairs(arr).ascending);
+                        black_box(few4(arr, &sample));
+                        black_box(detectors::range(arr, &sample));
+                        black_box(dominant16(&sample[..16]));
+                        black_box(few_sampled(arr, &sample));
+                    },
+                    _ => {},
+                }
+            }
+
             /// Dev only (feature `ab`): `sort` with `hook` called once, right
             /// after the order steps found the keys unsorted (the float
             /// inspection of f32 on its raw bits: the order tested once, by
@@ -651,6 +704,18 @@ macro_rules! chain32 {
             /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
+                #[cfg(feature = "ab")]
+                if cfg!(target_arch = "aarch64")
+                    && crate::v2::devour::AB_SKIP_SCAN.load(std::sync::atomic::Ordering::Relaxed)
+                    && probes_wide(bits_of(arr))
+                {
+                    if probe8(arr) {
+                        return;
+                    }
+                    trace!("short32_dlsd");
+                    $st::dlsd(bits_of(arr));
+                    return;
+                }
                 let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
                 if desc == 0 {
                     trace!("short32_sorted");
@@ -697,6 +762,23 @@ macro_rules! chain32 {
                 }
                 trace!("short32_dlsd");
                 $st::dlsd(bits_of(arr));
+            }
+
+            /// Dev only (feature `ab`): 8 spread keys (encoded) spanning at
+            /// least n values: the whole array does too (the sample's span is
+            /// a lower bound), so no count path of `short32` can apply.
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn probes_wide(bits: &[u32]) -> bool {
+                let n = bits.len();
+                let step = n / 8;
+                let (mut lo, mut hi) = ($c(bits[0]), $c(bits[0]));
+                for i in 1..8 {
+                    let e = $c(bits[i * step]);
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+                (hi - lo) as usize >= n
             }
 
             /// The one pass of `short32` on raw bits: the ORs of the distances

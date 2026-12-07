@@ -199,6 +199,15 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::NT.store(0, Relaxed);
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
+        // The library chain with `short32`'s scan skipped on wide probes.
+        "v2skip" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+        },
+        // One test of the chain alone (`step_<test>`, `chain32::ab_step`).
+        st if st.starts_with("step_") => v2::devour::chain32::cu32::ab_step(&st[5..], keys),
         "dlsd" => du32::dlsd(keys),
         "dlsd_fa" => v2::engines::dlsd::du32_float_alias::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per

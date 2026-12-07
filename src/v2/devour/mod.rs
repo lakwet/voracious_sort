@@ -19,6 +19,13 @@ pub(crate) mod i64;
 pub(crate) mod i8;
 #[macro_use]
 pub(crate) mod narrow16;
+/// Dev only (feature `ab`): `short32` skips its full scan when 8 spread
+/// probes already span at least n values (the count paths cannot apply;
+/// the order was settled by the order steps before). ARM only for now.
+#[cfg(feature = "ab")]
+pub(crate) static AB_SKIP_SCAN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;
