@@ -242,6 +242,31 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
         // rollercoaster2 (Axelle's MSD by cache-sized pieces, prototype).
         "roller2" => roller2(keys),
+        // First passes alone, `bits`-bit digit: `p_flag<bits>` the current
+        // rollercoaster's (key by key), `p_r2a<bits>` / `p_r2s<bits>`
+        // rollercoaster2's (buffer without copy back / ska in place).
+        p if p.starts_with("p_scat") => one_scatter_pass(keys, p[6..].parse().unwrap_or(8)),
+        p if p.starts_with("p_flag") => {
+            let bits = p[6..].parse().unwrap_or(8);
+            first_pass_flag(keys, bits);
+            check_first_pass(keys, bits);
+        },
+        p if p.starts_with("p_r2") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let bits: u32 = p[5..].parse().unwrap_or(8);
+            R2_BITS.store(bits, Relaxed);
+            R2_PASS_ONLY.store(true, Relaxed);
+            roller2_w(keys, &p[4..5] == "a", false, false, &p[4..5] == "s");
+            R2_PASS_ONLY.store(false, Relaxed);
+            R2_BITS.store(0, Relaxed);
+            check_first_pass(keys, bits);
+        },
+        // rollercoaster2 reshaped: a = no copy back, b = 11-bit digit,
+        // c = oversize buckets split again (`roller2_<letters>`).
+        r if r.starts_with("roller2_") => {
+            let m = &r[8..];
+            roller2_w(keys, m.contains('a'), m.contains('b'), m.contains('c'), m.contains('s'));
+        },
         // The light LSD (up to 4096 keys; beyond, the library).
         "lsdlight" => {
             if keys.len() <= LIGHT_LSD_KEYS {
@@ -1321,6 +1346,243 @@ fn roller2(keys: &mut [u32]) {
     for b in 0..nb {
         let r = &mut keys[start[b]..start[b + 1]];
         if r.len() > 1 {
+            v2::engines::dlsd::s32u::dlsd(r);
+        }
+    }
+}
+
+/// Dev only (feature `ab`): rollercoaster2 reshaped (`roller2_v`): `no_copy`
+/// (a): the piece sorted into the buffer, the current bucket's run written to
+/// its place, each other run written to its bucket's head after the block
+/// under that head has been moved into the piece area (the next piece); no
+/// copy back, no swap. `wide` (b): 11-bit first digit. `split` (c): a bucket
+/// beyond twice the piece sorted again by `roller2_v` (its own min / max).
+#[cfg(feature = "ab")]
+fn roller2_v(keys: &mut [u32], no_copy: bool, wide: bool, split: bool) {
+    roller2_w(keys, no_copy, wide, split, false);
+}
+
+/// Dev only (feature `ab`): one digit partition in place, as the loop of
+/// ska_sort's in-place MSD (the idea, written our own way): for every bucket
+/// not yet complete, each key of its remaining zone swapped to its digit's
+/// head; repeated over the buckets left incomplete. `starts`: the exclusive
+/// prefix sums of the digit over `a` (length nb + 1).
+#[cfg(feature = "ab")]
+fn ska_partition(a: &mut [u32], starts: &[usize], digit: &dyn Fn(u32) -> usize) {
+    let nb = starts.len() - 1;
+    let mut offs: Vec<usize> = starts[..nb].to_vec();
+    let mut left: Vec<usize> = (0..nb).filter(|&b| starts[b] < starts[b + 1]).collect();
+    while !left.is_empty() {
+        for &b in &left {
+            let (s, e) = (offs[b], starts[b + 1]);
+            for i in s..e {
+                let d = digit(a[i]);
+                let t = offs[d];
+                offs[d] += 1;
+                a.swap(i, t);
+            }
+        }
+        left.retain(|&b| offs[b] < starts[b + 1]);
+    }
+}
+
+/// Dev only (feature `ab`): `roller2_v` with `in_place` (s): the piece
+/// partitioned in place (`ska_partition`, no buffer), then its runs swapped
+/// with the blocks under the heads.
+#[cfg(feature = "ab")]
+static R2_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(feature = "ab")]
+static R2_PASS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): the current rollercoaster's first pass alone
+/// with a `bits`-bit digit: min / max, histogram, the in-place key-by-key
+/// permutation (`msd::permute`).
+#[cfg(feature = "ab")]
+fn first_pass_flag(keys: &mut [u32], bits: u32) {
+    let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
+    if lo == hi {
+        return;
+    }
+    let span_bits = 32 - (hi - lo).leading_zeros();
+    let d_bits = bits.min(span_bits);
+    let shift = span_bits - d_bits;
+    let nb = 1usize << d_bits;
+    let digit = |k: &u32| ((k - lo) >> shift) as usize;
+    let mut counts = vec![0usize; nb];
+    for k in keys.iter() {
+        counts[digit(k)] += 1;
+    }
+    let mut heads = vec![0usize; nb];
+    let mut ends = vec![0usize; nb];
+    let mut sum = 0;
+    for b in 0..nb {
+        heads[b] = sum;
+        sum += counts[b];
+        ends[b] = sum;
+    }
+    v2::engines::msd::permute(keys, &mut heads, &ends, digit);
+}
+
+/// Dev only (feature `ab`): one out-of-place scatter pass alone on the low
+/// `bits` bits (an LSD / DLSD pass): count, prefix sums, each key written to
+/// a fresh buffer (allocated per call, as the library). Measure only: the
+/// keys are left unchanged.
+#[cfg(feature = "ab")]
+fn one_scatter_pass(keys: &mut [u32], bits: u32) {
+    let n = keys.len();
+    let nb = 1usize << bits;
+    let mask = (nb - 1) as u32;
+    let mut counts = vec![0usize; nb];
+    for &k in keys.iter() {
+        counts[(k & mask) as usize] += 1;
+    }
+    let mut sum = 0;
+    for c in counts.iter_mut() {
+        let v = *c;
+        *c = sum;
+        sum += v;
+    }
+    let mut buf: Vec<std::mem::MaybeUninit<u32>> = Vec::with_capacity(n);
+    // SAFETY: `MaybeUninit` needs no initialization.
+    unsafe { buf.set_len(n) };
+    for &k in keys.iter() {
+        let d = (k & mask) as usize;
+        // SAFETY: counts[d] < n (prefix sums over the n keys).
+        unsafe { buf.get_unchecked_mut(counts[d]).write(k) };
+        counts[d] += 1;
+    }
+    std::hint::black_box(&buf);
+}
+
+/// Dev only (feature `ab`): with `AB_CHECK_PASS` set, panics unless the keys
+/// are grouped by their `bits`-bit first digit (digits non-decreasing).
+#[cfg(feature = "ab")]
+fn check_first_pass(keys: &[u32], bits: u32) {
+    if std::env::var("AB_CHECK_PASS").is_err() {
+        return;
+    }
+    let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
+    if lo == hi {
+        return;
+    }
+    let span_bits = 32 - (hi - lo).leading_zeros();
+    let shift = span_bits - bits.min(span_bits);
+    assert!(keys.windows(2).all(|w| (w[0] - lo) >> shift <= (w[1] - lo) >> shift), "first pass");
+}
+
+#[cfg(feature = "ab")]
+fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place: bool) {
+    let n = keys.len();
+    let cache = v2::cache::largest_bytes();
+    let piece = (cache / 2 / 4).max(1024);
+    if n <= 2 * piece {
+        devour_sort(keys);
+        return;
+    }
+    let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
+    if lo == hi {
+        return;
+    }
+    let span_bits = 32 - (hi - lo).leading_zeros();
+    let need = (n * 4).div_ceil(cache).next_power_of_two().trailing_zeros();
+    let forced = R2_BITS.load(std::sync::atomic::Ordering::Relaxed);
+    let d_bits = if forced != 0 { forced } else if wide { 11 } else { need.clamp(8, 11) }.min(span_bits);
+    let shift = span_bits - d_bits;
+    let nb = 1usize << d_bits;
+    let digit = |k: u32| ((k - lo) >> shift) as usize;
+    let mut counts = vec![0usize; nb];
+    for &k in keys.iter() {
+        counts[digit(k)] += 1;
+    }
+    let mut start = vec![0usize; nb + 1];
+    for b in 0..nb {
+        start[b + 1] = start[b] + counts[b];
+    }
+    let mut head = start[..nb].to_vec();
+    let mut buf: Vec<u32> = if in_place { Vec::new() } else { vec![0; piece] };
+    let mut local = vec![0usize; nb + 1];
+    let mut pos = vec![0usize; nb + 1];
+    for b in 0..nb {
+        let end = start[b + 1];
+        while head[b] < end {
+            let p0 = head[b];
+            let p1 = (p0 + piece).min(end);
+            let len = p1 - p0;
+            local.iter_mut().for_each(|c| *c = 0);
+            for &k in &keys[p0..p1] {
+                local[digit(k) + 1] += 1;
+            }
+            for d in 0..nb {
+                local[d + 1] += local[d];
+            }
+            if in_place {
+                ska_partition(&mut keys[p0..p1], &local, &digit);
+                let own = local[b + 1] - local[b];
+                head[b] += own;
+                for d in b + 1..nb {
+                    let (r0, r1) = (local[d], local[d + 1]);
+                    if r0 == r1 {
+                        continue;
+                    }
+                    let l = r1 - r0;
+                    let h = head[d];
+                    let (left, right) = keys.split_at_mut(h);
+                    left[p0 + r0..p0 + r1].swap_with_slice(&mut right[..l]);
+                    head[d] += l;
+                }
+                continue;
+            }
+            pos.copy_from_slice(&local);
+            for &k in &keys[p0..p1] {
+                let d = digit(k);
+                buf[pos[d]] = k;
+                pos[d] += 1;
+            }
+            let own = local[b + 1] - local[b];
+            if no_copy {
+                // The own run to its place; the displaced blocks gathered
+                // right after it (the next piece), the runs to the heads.
+                keys[p0..p0 + own].copy_from_slice(&buf[local[b]..local[b + 1]]);
+                head[b] += own;
+                let mut free = p0 + own;
+                for d in b + 1..nb {
+                    let (r0, r1) = (local[d], local[d + 1]);
+                    if r0 == r1 {
+                        continue;
+                    }
+                    let l = r1 - r0;
+                    let h = head[d];
+                    keys.copy_within(h..h + l, free);
+                    free += l;
+                    keys[h..h + l].copy_from_slice(&buf[r0..r1]);
+                    head[d] += l;
+                }
+                debug_assert_eq!(free, p1);
+            } else {
+                keys[p0..p1].copy_from_slice(&buf[..len]);
+                head[b] += own;
+                for d in b + 1..nb {
+                    let (r0, r1) = (local[d], local[d + 1]);
+                    if r0 == r1 {
+                        continue;
+                    }
+                    let l = r1 - r0;
+                    let h = head[d];
+                    let (left, right) = keys.split_at_mut(h);
+                    left[p0 + r0..p0 + r1].swap_with_slice(&mut right[..l]);
+                    head[d] += l;
+                }
+            }
+        }
+    }
+    if R2_PASS_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    for b in 0..nb {
+        let r = &mut keys[start[b]..start[b + 1]];
+        if split && r.len() > 2 * piece {
+            roller2_w(r, no_copy, wide, split, in_place);
+        } else if r.len() > 1 {
             v2::engines::dlsd::s32u::dlsd(r);
         }
     }
