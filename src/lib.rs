@@ -295,6 +295,15 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                 ab_f32_engine("raw_i32", keys);
             }
         },
+        // An i32 engine alone on the raw bits (no chain, no encoding), the
+        // negative block reversed after: `raw_e_<engine>` (ab_i32_engine).
+        e if e.starts_with("raw_e_") => {
+            // SAFETY: u32 and i32 have the same size and alignment.
+            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            ab_i32_engine(&e[6..], s);
+            let neg = s.partition_point(|&x| x < 0);
+            s[..neg].reverse();
+        },
         // raw_i32 without the counting pass: once sorted the negatives
         // lead, their count is found by a binary search.
         "raw_i32b" => raw_i32_sorted(b),
@@ -379,6 +388,15 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // called through a pointer); `raw_chain_eq`: raw_eq's check first.
         "raw_chain" => raw_chain(b, false),
         "raw_chain_eq" => raw_chain(b, true),
+        // raw_chain_sp with the small arrays' engine chosen in the hook.
+        m if m.starts_with("raw_chain_s") && m[11..].parse::<u8>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            SPECIALS_ON.store(true, Relaxed);
+            SMALL_ENGINE.store(m[11..].parse().unwrap_or(1), Relaxed);
+            raw_chain(b, true);
+            SMALL_ENGINE.store(0, Relaxed);
+            SPECIALS_ON.store(false, Relaxed);
+        },
         // raw_chain_eq with the signed zeros and NaNs set aside in the hook.
         "raw_chain_sp" => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -519,6 +537,11 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
         F32_FLOAT_ORDER.with(|f| f.set(true));
         return true;
     }
+    let mode = SMALL_ENGINE.load(std::sync::atomic::Ordering::Relaxed);
+    if mode != 0 && u.len() <= SMALL_ENGINE_MAX {
+        small_engine(a, mode);
+        return true;
+    }
     if u.len() < SPLIT_MIN_KEYS {
         return false;
     }
@@ -539,6 +562,48 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     }
     F32_FLOAT_ORDER.with(|f| f.set(true));
     true
+}
+
+/// Dev only (feature `ab`): small arrays in the f32 hook sorted by an
+/// engine chosen at once instead of the rest of the chain (`raw_chain_s1`:
+/// LSD on bytes when the sample's top bytes (sign + exponent) take at most
+/// `TOP_FEW` values, else the stack DLSD; 2: always the LSD; 3: always the
+/// DLSD).
+#[cfg(feature = "ab")]
+static SMALL_ENGINE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`): `SMALL_ENGINE` up to this many keys.
+#[cfg(feature = "ab")]
+const SMALL_ENGINE_MAX: usize = 2048;
+
+/// Dev only (feature `ab`): distinct top bytes of the 64-key sample at or
+/// below which the LSD on bytes sorts small f32 arrays (concentrated
+/// exponents: the DLSD's first split leaves few large buckets).
+#[cfg(feature = "ab")]
+const TOP_FEW: u32 = 8;
+
+/// Dev only (feature `ab`): see `SMALL_ENGINE`; keys left in the i32 order
+/// of the raw bits (the caller reverses the negative block).
+#[cfg(feature = "ab")]
+fn small_engine(a: &mut [i32], mode: u8) {
+    let lsd = match mode {
+        2 => true,
+        3 => false,
+        _ => {
+            let step = (a.len() / 64).max(1);
+            let mut seen = [0u64; 4];
+            for i in (0..a.len()).step_by(step).take(64) {
+                let top = (a[i] as u32 >> 24) as usize;
+                seen[top >> 6] |= 1 << (top & 63);
+            }
+            seen.iter().map(|w| w.count_ones()).sum::<u32>() <= TOP_FEW
+        },
+    };
+    if lsd {
+        ab_i32_engine("lsd8", a);
+    } else {
+        ab_i32_engine("dlsds", a);
+    }
 }
 
 /// Dev only (feature `ab`): `specials_aside_sort` in the f32 hook
