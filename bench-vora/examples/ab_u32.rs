@@ -476,7 +476,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d == "v2skip" => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d == "v2skip" || d == "v2bound" || d == "v2both" => {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),

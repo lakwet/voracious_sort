@@ -892,7 +892,17 @@ macro_rules! chain32 {
                 // 0..n starting at their minimum).
                 let below = if !any_below { 0 } else { 1u32 << tn };
                 if tp < 31 && tn < 31 {
-                    match (e0.checked_sub(below), e0.checked_add((1u32 << tp) - 1)) {
+                    #[cfg(feature = "ab")]
+                    let low = if crate::v2::devour::AB_BOUNDS_FIX
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        Some(e0.saturating_sub(below))
+                    } else {
+                        e0.checked_sub(below)
+                    };
+                    #[cfg(not(feature = "ab"))]
+                    let low = e0.checked_sub(below);
+                    match (low, e0.checked_add((1u32 << tp) - 1)) {
                         (Some(l), Some(h)) => Some((l, h)),
                         _ => None,
                     }

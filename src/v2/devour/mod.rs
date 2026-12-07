@@ -26,6 +26,13 @@ pub(crate) mod narrow16;
 pub(crate) static AB_SKIP_SCAN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): `short_bounds` clamps a low bound below 0 to 0
+/// instead of dropping the bounds (u32 keys near 0: Int 0..100, Small1, Alt16
+/// never reached the count paths).
+#[cfg(feature = "ab")]
+pub(crate) static AB_BOUNDS_FIX: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;

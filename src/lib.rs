@@ -199,12 +199,15 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::NT.store(0, Relaxed);
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
-        // The library chain with `short32`'s scan skipped on wide probes.
-        "v2skip" => {
+        // The library chain with `short32`'s scan skipped on wide probes
+        // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
+        "v2skip" | "v2bound" | "v2both" => {
             use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
             devour_sort(keys);
             v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
         },
         // One test of the chain alone (`step_<test>`, `chain32::ab_step`).
         st if st.starts_with("step_") => v2::devour::chain32::cu32::ab_step(&st[5..], keys),
@@ -1097,6 +1100,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        "v2skip" | "v2bound" | "v2both" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+        },
         d if d.starts_with("lsdv") => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
