@@ -9,8 +9,10 @@ faster near-sorted arrays on Windows x86. No API change.
   sized its tables and thresholds from the smaller caches.
 - Pages of 16 KiB or more (Apple): the LSD of 32-bit keys keeps 11-bit
   digits up to 16 times further (each page covers four times the bytes, so
-  the 2048 write streams stay within reach of the TLB). The rule follows the
-  page size read at run time; 4 KiB pages are unchanged.
+  the 2048 write streams stay within reach of the TLB), and keys whose span
+  fits 24 bits beyond 262 144 keys take the diverting LSD with two exact
+  12-bit digits (22 bits elsewhere). The rules follow the page size read at
+  run time; 4 KiB pages are unchanged.
 - Windows on hybrid processors (Intel Core Ultra and later): the cache
   sizes are those of the fastest cores (highest efficiency class), not the
   smallest found (Core Ultra 185H: 48 KiB of L1 data, 32 before).

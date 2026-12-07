@@ -63,24 +63,6 @@ const SPREAD_BITS: u32 = 10;
 const SPREAD_SAMPLE: usize = 1024;
 const SPREAD_BLOCK: usize = 256;
 
-/// `SPREAD_CACHES`, or in the dev builds (feature `ab`) the env var
-/// `AB_SPREAD_CACHES`.
-#[inline(always)]
-fn spread_caches() -> usize {
-    #[cfg(feature = "ab")]
-    {
-        static C: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        return *C.get_or_init(|| {
-            std::env::var("AB_SPREAD_CACHES")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(SPREAD_CACHES)
-        });
-    }
-    #[allow(unreachable_code)]
-    SPREAD_CACHES
-}
-
 /// Dev only (feature `ab`): no spread pass in the next sorts
 /// (`ab_set_no_spread`).
 #[cfg(feature = "ab")]
@@ -263,7 +245,7 @@ macro_rules! roller_width {
             ) -> bool {
                 let n = keys.len();
                 if n * std::mem::size_of::<$uint>()
-                    < spread_caches() * crate::v2::cache::largest_bytes()
+                    < SPREAD_CACHES * crate::v2::cache::largest_bytes()
                 {
                     return false;
                 }
