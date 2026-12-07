@@ -256,6 +256,16 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                 b.rotate_left(pos);
             }
         },
+        // The i32 chain on the raw bits (its sign flip fused in its passes):
+        // negatives first in reverse order (-0 first), positives in order;
+        // only the negative block is reversed, no rotation.
+        "raw_i32" => {
+            let neg = b.iter().filter(|&&k| k >> 31 == 1).count();
+            // SAFETY: u32 and i32 have the same size and alignment.
+            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            devour_sort(s);
+            s[..neg].reverse();
+        },
         u if u.starts_with("u_") => {
             b.iter_mut().for_each(|k| *k = encode(*k));
             if u == "u_chain" {
