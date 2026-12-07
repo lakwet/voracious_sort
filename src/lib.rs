@@ -271,6 +271,19 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             n.reverse();
             devour_sort(p);
         },
+        // raw_auto: one pass for the negatives' count and each sign's
+        // span (min, max, varying low bits); split by sign when each side
+        // needs at least <gain> bits fewer than the whole (`raw_auto<gain>`,
+        // 4 by default; the sign makes the middle gap: F16 / BF16 upcasts,
+        // Bimodal), else raw_i32.
+        a if a.starts_with("raw_auto") => {
+            let gain = a[8..].parse().unwrap_or(4);
+            if raw_split_pays(b, gain) {
+                ab_f32_engine("raw_split", keys);
+            } else {
+                ab_f32_engine("raw_i32", keys);
+            }
+        },
         // The i32 chain on the raw bits (its sign flip fused in its passes):
         // negatives first in reverse order (-0 first), positives in order;
         // only the negative block is reversed, no rotation.
@@ -292,6 +305,36 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         },
         _ => ravenous_sort(keys),
     }
+}
+
+/// Dev only (feature `ab`): whether sorting each sign apart narrows the
+/// keys by `gain` bits or more: bits of a span once its constant low bits
+/// are dropped, each sign against the whole (in the i32 order of the raw
+/// bits).
+#[cfg(feature = "ab")]
+fn raw_split_pays(b: &[u32], gain: u32) -> bool {
+    let (mut lo, mut hi) = ([u32::MAX; 2], [0u32; 2]);
+    let (mut or, mut and) = ([0u32; 2], [u32::MAX; 2]);
+    for &k in b {
+        let s = (k >> 31) as usize;
+        lo[s] = lo[s].min(k);
+        hi[s] = hi[s].max(k);
+        or[s] |= k;
+        and[s] &= k;
+    }
+    if hi[0] < lo[0] || hi[1] < lo[1] {
+        return false;
+    }
+    let bits = |span: u32, varying: u32| {
+        let tz = varying.trailing_zeros().min(31);
+        32 - (span >> tz).leading_zeros()
+    };
+    let side = |s: usize| bits(hi[s] - lo[s], or[s] ^ and[s]);
+    // The whole in the i32 order: from the most negative raw key (largest
+    // negative as i32 is lo[1] as i32) to the largest positive.
+    let whole_span = (hi[0] as i32).wrapping_sub(lo[1] as i32) as u32;
+    let whole = bits(whole_span, (or[0] | or[1]) ^ (and[0] & and[1]));
+    side(0).max(side(1)) + gain <= whole
 }
 
 /// Dev only (feature `ab`): i32 engines alone (see `ab_u32_engine`).
