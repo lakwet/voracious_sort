@@ -11,7 +11,7 @@ macro_rules! lsd_passes {
             bits: &mut [$uint],
             all_shifts: &[D],
             tables: &mut [[C; R]],
-            buffer: &mut Vec<MaybeUninit<$uint>>,
+            buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
         ) {
             let size = bits.len();
             // Skip the digits equal in every key: then the bucket of the
@@ -93,12 +93,7 @@ macro_rules! lsd_passes {
                 }
                 assert_eq!(sum.get(), size);
             }
-            if buffer.len() < size {
-                buffer.reserve(size - buffer.len());
-                // SAFETY: `MaybeUninit` needs no initialization.
-                unsafe { buffer.set_len(size) };
-            }
-            let buffer_ptr = buffer.as_mut_ptr() as *mut $uint;
+            let buffer_ptr = buffer.slots(size);
             let last = passes.len() - 1;
             let mut staging: Vec<$uint> = Vec::new();
             let mut starts: Vec<usize> = Vec::new();
@@ -223,7 +218,7 @@ macro_rules! lsd_passes {
             bits: &mut [$uint],
             (d, t): (D, usize),
             tables: &mut [[C; R]],
-            buffer: &mut Vec<MaybeUninit<$uint>>,
+            buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
         ) -> bool {
             let cap = match super::LV.load(std::sync::atomic::Ordering::Relaxed) {
                 0 => return false,
@@ -243,12 +238,7 @@ macro_rules! lsd_passes {
                 *count = sum;
                 sum = next;
             }
-            if buffer.len() < size {
-                buffer.reserve(size - buffer.len());
-                // SAFETY: `MaybeUninit` needs no initialization.
-                unsafe { buffer.set_len(size) };
-            }
-            let dst = buffer.as_mut_ptr() as *mut $uint;
+            let dst = buffer.slots(size);
             // SAFETY: one scatter writes each of the `size` slots of the
             // buffer once (heads: prefix sums of this digit over the keys).
             unsafe {
@@ -323,7 +313,7 @@ macro_rules! lsd_passes {
         /// cache (and their passes are not aliased), else bytes.
         fn sort_with<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
-            buffer: &mut Vec<MaybeUninit<$uint>>,
+            buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
         ) {
             if wide_pays::<ENC>(bits) && sort_wide::<C, ENC>(bits, buffer) {
                 return;
@@ -336,7 +326,7 @@ macro_rules! lsd_passes {
         #[inline(always)]
         fn sort_wide<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
-            buffer: &mut Vec<MaybeUninit<$uint>>,
+            buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
         ) -> bool {
             const P: usize = BITS.div_ceil(11) as usize;
             let digits: [Shift; P] = std::array::from_fn(|t| Shift(11 * t as u32));
@@ -352,7 +342,7 @@ macro_rules! lsd_passes {
         #[inline(always)]
         fn sort_bytes<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
-            buffer: &mut Vec<MaybeUninit<$uint>>,
+            buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
         ) {
             const P: usize = (BITS / 8) as usize;
             let digits: [Shift; P] = std::array::from_fn(|t| Shift(8 * t as u32));
@@ -379,6 +369,20 @@ macro_rules! lsd_passes {
             } else {
                 sort_with::<usize, true>(bits, &mut Vec::new());
             }
+        }
+
+        /// Dev only (feature `ab`): `lsd` with its buffer on the stack up to
+        /// `STACK_LSD_KEYS` keys (beyond: `lsd`).
+        #[cfg(feature = "ab")]
+        pub(crate) fn lsd_stack(bits: &mut [$uint]) {
+            const STACK_LSD_KEYS: usize = 1024;
+            if bits.len() <= LSD_MIN || bits.len() > STACK_LSD_KEYS {
+                lsd(bits);
+                return;
+            }
+            let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_LSD_KEYS];
+            let mut slots = crate::v2::engines::lsd::StackSlots(&mut stack[..]);
+            sort_with::<u32, true>(bits, &mut slots);
         }
 
         /// Sorts already encoded keys and writes them back decoded,

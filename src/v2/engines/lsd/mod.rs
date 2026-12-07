@@ -26,6 +26,38 @@ pub(crate) mod short16;
 pub(crate) use super::counter::Counter;
 use std::mem::MaybeUninit;
 
+/// Scratch space of the LSD passes: `n` writable slots. The library passes a
+/// `Vec` (grown when needed, kept by the caller); the dev builds can pass a
+/// buffer on the stack (`StackSlots`).
+pub(crate) trait Slots<T> {
+    fn slots(&mut self, n: usize) -> *mut T;
+}
+
+impl<T> Slots<T> for Vec<MaybeUninit<T>> {
+    #[inline(always)]
+    fn slots(&mut self, n: usize) -> *mut T {
+        if self.len() < n {
+            self.reserve(n - self.len());
+            // SAFETY: `MaybeUninit` needs no initialization.
+            unsafe { self.set_len(n) };
+        }
+        self.as_mut_ptr() as *mut T
+    }
+}
+
+/// Dev only (feature `ab`): a scratch buffer on the stack.
+#[cfg(feature = "ab")]
+pub(crate) struct StackSlots<'a, T>(pub(crate) &'a mut [MaybeUninit<T>]);
+
+#[cfg(feature = "ab")]
+impl<T> Slots<T> for StackSlots<'_, T> {
+    #[inline(always)]
+    fn slots(&mut self, n: usize) -> *mut T {
+        assert!(n <= self.0.len());
+        self.0.as_mut_ptr() as *mut T
+    }
+}
+
 /// Up to this size: `sort_unstable` on the encoded keys.
 const LSD_MIN: usize = 128;
 /// Below this size the byte histograms take one lane on the stack.
