@@ -81,6 +81,13 @@ macro_rules! chain32 {
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
 
+            /// Dev only (feature `ab`): the f32 signed-shape LSD gate at the
+            /// large-array engine point from this many keys (Surface: 10k-30k
+            /// Normale / Small / Unif +- 1.04-1.10 slower through the LSD;
+            /// 100k-200k NaN 5 % 0.71, Unif +- 0.91).
+            #[cfg(feature = "ab")]
+            const CHUNK_LSD_MIN: usize = if cfg!(target_arch = "aarch64") { 65_536 } else { 0 };
+
             /// The reduced-buffer LSD in this size range (cold, two code
             /// placements, against the best rival, spans of 17-22 bits:
             /// Ryzen 50k 14/1/3 -> 17/0/1, Core Ultra 185H 50k Prefix 20b /
@@ -1643,6 +1650,9 @@ macro_rules! chain32 {
                 }
                 #[cfg(feature = "ab")]
                 if crate::v2::devour::AB_CHUNK_LSD.load(std::sync::atomic::Ordering::Relaxed)
+                    && (n >= CHUNK_LSD_MIN
+                        || (crate::v2::devour::AB_CHUNK_NAN.load(std::sync::atomic::Ordering::Relaxed)
+                            && crate::ab_f32_sample_has_nan(bits)))
                     && engine_lsd(bits)
                 {
                     return;

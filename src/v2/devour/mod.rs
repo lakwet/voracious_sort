@@ -108,6 +108,11 @@ pub(crate) static AB_REPAIR_INPLACE: std::sync::atomic::AtomicBool = std::sync::
 /// also at the engine point of the large arrays (`sort_chunk`).
 #[cfg(feature = "ab")]
 pub(crate) static AB_CHUNK_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`): with `AB_CHUNK_LSD`, the gate also below
+/// `CHUNK_LSD_MIN` when the 64-key sample holds a NaN (NaN 5 %: the NaN
+/// stretch the raw span, the DLSD's prefix saves nothing).
+#[cfg(feature = "ab")]
+pub(crate) static AB_CHUNK_NAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "ab")]
 pub(crate) static AB_LSD_FAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[cfg(feature = "ab")]

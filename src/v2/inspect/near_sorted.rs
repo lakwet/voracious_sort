@@ -167,10 +167,10 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
 }
 
 /// Dev only (feature `ab`, `AB_REPAIR_INPLACE`): `repair_ascending_from`
-/// where a key smaller than the last kept one is first inserted in place
-/// within `REACH` keys (no hole: the later runs stay where they are), and
-/// the last kept key is set aside only when the next key confirms it is the
-/// misplaced one. Moves bounded (`32 + i / 4`), else gives up.
+/// where a local inversion (the key below the last kept one but above the
+/// one before, the next key not below the last kept) is swapped in place
+/// instead of setting the last kept key aside: no hole, the later runs
+/// stay where they are. The rest as `repair_ascending_from`.
 /// Dev only (feature `ab`): repair counters (keys handled one by one, run
 /// extensions, keys covered by them, keys set aside).
 #[cfg(feature = "ab")]
@@ -180,15 +180,12 @@ pub static AB_REPAIR_COUNTS: [std::sync::atomic::AtomicU64; 4] =
 #[cfg(feature = "ab")]
 fn repair_ascending_inplace<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
-    const REACH: usize = 32;
-    const OUTLIER_REACH: usize = 16;
     let n = arr.len();
     let mut aside: Vec<T> = Vec::new();
     let mut kept = explore_forward_asc(arr, sorted.saturating_sub(1));
     let mut i = kept;
     let mut recent = [0usize; 8];
     let mut recent_count = 0;
-    let mut moves = 0usize;
     while i < n {
         AB_REPAIR_COUNTS[0].fetch_add(1, Relaxed);
         let x = arr[i];
@@ -196,44 +193,38 @@ fn repair_ascending_inplace<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) 
             arr[kept] = x;
             kept += 1;
             true
-        } else if kept >= 2
-            && arr[kept - 2] <= x
-            && i + OUTLIER_REACH < n
-            && (i + 1..=i + OUTLIER_REACH).all(|j| arr[j] < arr[kept - 1])
-        {
-            // The last kept key is above this one and the next
-            // `OUTLIER_REACH`: a far outlier, set aside (closer, the keys
-            // are inserted before it: no hole, Timestamps f32).
-            aside.push(arr[kept - 1]);
-            arr[kept - 1] = x;
-            true
-        } else {
-            let lo = kept.saturating_sub(REACH);
-            let mut j = kept - 1;
-            while j > lo && arr[j - 1] > x {
-                j -= 1;
-            }
-            if j == 0 || arr[j - 1] <= x {
-                arr.copy_within(j..kept, j + 1);
-                arr[j] = x;
-                moves += kept - j;
-                kept += 1;
-                if moves > 32 + i / 4 {
-                    return give_up(arr, kept, &aside);
-                }
-                // The kept part now ends above `x`: the run after `x` is not
-                // known to follow it (no block extension).
-                false
-            } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
-                aside.extend_from_slice(&arr[kept - k..kept]);
-                kept -= k;
-                arr[kept] = x;
-                kept += 1;
+        } else if kept >= 2 && arr[kept - 2] <= x {
+            if far_outlier(arr, kept, i) {
+                // The last kept key is above this one and the next: it is
+                // the misplaced one (as `repair_ascending_from`).
+                aside.push(arr[kept - 1]);
+                arr[kept - 1] = x;
                 true
             } else {
-                aside.push(x);
+                // A local inversion (the next key is not below the last
+                // kept one): `x` goes before it, no hole left (Timestamps
+                // f32: noise at each step of the values).
+                arr[kept] = arr[kept - 1];
+                arr[kept - 1] = x;
+                kept += 1;
                 false
             }
+        } else if let Some(j) = local_slot(arr, kept, i, x) {
+            // Local noise (the next key is not below the last kept one and
+            // `x` fits within `REACH` keys back): inserted there, no hole.
+            arr.copy_within(j..kept, j + 1);
+            arr[j] = x;
+            kept += 1;
+            false
+        } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
+            aside.extend_from_slice(&arr[kept - k..kept]);
+            kept -= k;
+            arr[kept] = x;
+            kept += 1;
+            true
+        } else {
+            aside.push(x);
+            false
         };
         if aside.len() > recent_count {
             recent[recent_count % 8] = i;
@@ -265,6 +256,41 @@ fn repair_ascending_inplace<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) 
         insert_from_end(arr, kept, &aside);
     }
     true
+}
+
+/// Dev only (feature `ab`): the last kept key is a far outlier when the next
+/// `OUTLIER_REACH` keys all stay below it (Almost Asc: a large key swapped
+/// far ahead): set aside as `repair_ascending_from` does; otherwise the keys
+/// below it are local noise (Timestamps f32), handled in place.
+#[cfg(feature = "ab")]
+fn far_outlier<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize) -> bool {
+    const OUTLIER_REACH: usize = 16;
+    let last = arr[kept - 1];
+    let end = (i + 1 + OUTLIER_REACH).min(arr.len());
+    end > i + 1 && arr[i + 1..end].iter().all(|&y| y < last)
+}
+
+/// Dev only (feature `ab`): where `x = arr[i]`, below the last two kept keys,
+/// goes when it is local noise: some of the next `REACH` keys come back to the
+/// last kept one (not a far outlier) and a kept key `<= x` lies within
+/// `REACH` keys back; the slot after it.
+#[cfg(feature = "ab")]
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn local_slot<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) -> Option<usize> {
+    const REACH: usize = 16;
+    if far_outlier(arr, kept, i) {
+        return None;
+    }
+    let lo = kept.saturating_sub(REACH);
+    let mut j = kept - 1;
+    while j > lo && arr[j - 1] > x {
+        j -= 1;
+    }
+    if j == 0 || arr[j - 1] <= x {
+        Some(j)
+    } else {
+        None
+    }
 }
 
 /// The repair gives up: the elements set aside go back behind the kept ones

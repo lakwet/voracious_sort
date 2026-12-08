@@ -749,6 +749,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             F32_SPLIT_OFF.store(k & 32 != 0, Relaxed);
             F32_INT_MAX_BIG.store(k & 128 != 0, Relaxed);
             v2::devour::AB_CHUNK_LSD.store(k & 256 != 0, Relaxed);
+            v2::devour::AB_CHUNK_NAN.store(k & 1024 != 0, Relaxed);
             F32_EQ_WIDE.store(k & 512 != 0, Relaxed);
             // raw_chain_xs, its LSD gate up to 32768 keys with bit 64, to
             // 262144 with bit 256 alone.
@@ -768,7 +769,18 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             F32_SPLIT_OFF.store(false, Relaxed);
             F32_INT_MAX_BIG.store(false, Relaxed);
             v2::devour::AB_CHUNK_LSD.store(false, Relaxed);
+            v2::devour::AB_CHUNK_NAN.store(false, Relaxed);
             F32_EQ_WIDE.store(false, Relaxed);
+        },
+        // The 2.1.8 candidate, per architecture (`raw_chain_cand`): ARM =
+        // rollercoaster from 2^21 + repair + grids as integers + signed LSD
+        // gate from 64k (NaN rule below) ; x86 = rollercoaster + repair +
+        // signed LSD gate (from the light chain's end).
+        "raw_chain_cand" => {
+            // ARM: 1 + 4 + 128 + 256 + 512 + 1024; x86: 4 + 256, no rollercoaster (gros intel 10M 42/3/1 -> 34/4/8 with it: TLB) (a
+            // fixed name: no allocation per call).
+            let name = if cfg!(target_arch = "aarch64") { "raw_chain_xz1925" } else { "raw_chain_xz260" };
+            ab_f32_engine(name, keys);
         },
         // raw_chain_xz<bits> with its phases timed (`f32prof<bits>`; sums
         // printed every 64 calls: m3 all-equal, m4 chain, m5 reversal from
@@ -785,6 +797,13 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                     v2::inspect::near_sorted::AB_REPAIR_COUNTS.iter().map(|a| a.swap(0, Relaxed) / 64).collect();
                 eprintln!("PROF n {}{} repair {:?}", keys.len(), v2::devour::ab_prof_dump(), c);
             }
+        },
+        // The all-equal check alone, wide form, no switch stores (`raw_eqw`):
+        // the floor of the Equal cells without the harness.
+        "raw_eqw" => {
+            F32_EQ_WIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+            std::hint::black_box(all_equal(b));
+            F32_EQ_WIDE.store(false, std::sync::atomic::Ordering::Relaxed);
         },
         m @ ("raw_chain_xs" | "raw_chain_xt") => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -1094,6 +1113,12 @@ fn f32_x_switches(x: bool, fast: bool, top: u32, max: usize) {
 /// over the whole i32 range (the DLSD saves no bit); a narrow exponent
 /// range leaves the low bytes random. Bimodal (one exponent per side) and
 /// Magnitudes (40 exponents) stay with the DLSD.
+/// Dev only (feature `ab`): a NaN among the first 64 keys (raw f32 bits).
+#[cfg(feature = "ab")]
+pub(crate) fn ab_f32_sample_has_nan(bits: &[u32]) -> bool {
+    bits.len() >= 64 && bits[..64].iter().any(|&x| x & 0x7FFF_FFFF > 0x7F80_0000)
+}
+
 #[cfg(feature = "ab")]
 pub(crate) fn ab_f32_lsd_gate(bits: &[u32]) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
@@ -2795,6 +2820,14 @@ pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
         },
         _ => ab_bits64_engine(name, bits, true),
     }
+}
+
+/// Dev only (feature `ab`): the nearly sorted repair without holes
+/// (`AB_REPAIR_INPLACE`) for every key type (columns `v2rep0` / `v2rep1`).
+#[cfg(feature = "ab")]
+#[doc(hidden)]
+pub fn ab_set_repair(on: bool) {
+    v2::devour::AB_REPAIR_INPLACE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): the DLSD variant (`DV`) of the 32-bit A/B copies,
