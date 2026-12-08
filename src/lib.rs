@@ -254,9 +254,16 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         p if p.starts_with("p_r2") => {
             use std::sync::atomic::Ordering::Relaxed;
             let bits: u32 = p[5..].parse().unwrap_or(8);
+            let m = &p[4..5];
             R2_BITS.store(bits, Relaxed);
             R2_PASS_ONLY.store(true, Relaxed);
-            roller2_w(keys, &p[4..5] == "a", false, false, &p[4..5] == "s");
+            // n: buffer + non-temporal; t: ska in place + non-temporal.
+            R2_NT.store(m == "n" || m == "t", Relaxed);
+            roller2_w(keys, m == "a" || m == "n", false, false, m == "s" || m == "t");
+            if m == "n" || m == "t" {
+                v2::engines::lsd::stream_fence();
+            }
+            R2_NT.store(false, Relaxed);
             R2_PASS_ONLY.store(false, Relaxed);
             R2_BITS.store(0, Relaxed);
             check_first_pass(keys, bits);
@@ -1393,6 +1400,57 @@ fn ska_partition(a: &mut [u32], starts: &[usize], digit: &dyn Fn(u32) -> usize) 
 static R2_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(feature = "ab")]
 static R2_PASS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`): rollercoaster2's runs written from the buffer to
+/// the heads by non-temporal stores (whole 64-byte lines; the ends of a run
+/// by ordinary stores).
+#[cfg(feature = "ab")]
+static R2_NT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): `run` (in the piece, in the cache) and `head`
+/// (at a bucket's head, in memory) swapped line by line: 16 keys of `head`
+/// read aside, the run's line written there by non-temporal stores, the 16
+/// keys put in the run's place; the partial lines at the ends by ordinary
+/// swaps. In place (64 bytes aside).
+#[cfg(feature = "ab")]
+fn swap_streamed(run: &mut [u32], head: &mut [u32]) {
+    let l = head.len();
+    let addr = head.as_ptr() as usize;
+    let lead = ((64 - addr % 64) % 64 / 4).min(l);
+    run[..lead].swap_with_slice(&mut head[..lead]);
+    let mut i = lead;
+    while i + 16 <= l {
+        let mut aside = [0u32; 16];
+        aside.copy_from_slice(&head[i..i + 16]);
+        // SAFETY: head[i..i + 16] is in bounds and 64-byte aligned.
+        unsafe {
+            v2::engines::lsd::stream_line(run.as_ptr().add(i) as *const u8, head.as_mut_ptr().add(i) as *mut u8)
+        };
+        run[i..i + 16].copy_from_slice(&aside);
+        i += 16;
+    }
+    run[i..].swap_with_slice(&mut head[i..]);
+}
+
+/// Dev only (feature `ab`): `src` copied to `dst`, the whole 64-byte lines
+/// of `dst` by non-temporal stores (`stream_line`), the partial lines at the
+/// ends by ordinary copies.
+#[cfg(feature = "ab")]
+fn copy_streamed(dst: &mut [u32], src: &[u32]) {
+    let l = dst.len();
+    let addr = dst.as_ptr() as usize;
+    let lead = ((64 - addr % 64) % 64 / 4).min(l);
+    dst[..lead].copy_from_slice(&src[..lead]);
+    let mut i = lead;
+    while i + 16 <= l {
+        // SAFETY: dst[i..i + 16] is in bounds and 64-byte aligned (lead
+        // brought it to a line start), src[i..i + 16] readable.
+        unsafe {
+            v2::engines::lsd::stream_line(src.as_ptr().add(i) as *const u8, dst.as_mut_ptr().add(i) as *mut u8)
+        };
+        i += 16;
+    }
+    dst[i..].copy_from_slice(&src[i..]);
+}
 
 /// Dev only (feature `ab`): the current rollercoaster's first pass alone
 /// with a `bits`-bit digit: min / max, histogram, the in-place key-by-key
@@ -1527,7 +1585,11 @@ fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place:
                     let l = r1 - r0;
                     let h = head[d];
                     let (left, right) = keys.split_at_mut(h);
-                    left[p0 + r0..p0 + r1].swap_with_slice(&mut right[..l]);
+                    if R2_NT.load(std::sync::atomic::Ordering::Relaxed) {
+                        swap_streamed(&mut left[p0 + r0..p0 + r1], &mut right[..l]);
+                    } else {
+                        left[p0 + r0..p0 + r1].swap_with_slice(&mut right[..l]);
+                    }
                     head[d] += l;
                 }
                 continue;
@@ -1554,7 +1616,11 @@ fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place:
                     let h = head[d];
                     keys.copy_within(h..h + l, free);
                     free += l;
-                    keys[h..h + l].copy_from_slice(&buf[r0..r1]);
+                    if R2_NT.load(std::sync::atomic::Ordering::Relaxed) {
+                        copy_streamed(&mut keys[h..h + l], &buf[r0..r1]);
+                    } else {
+                        keys[h..h + l].copy_from_slice(&buf[r0..r1]);
+                    }
                     head[d] += l;
                 }
                 debug_assert_eq!(free, p1);
