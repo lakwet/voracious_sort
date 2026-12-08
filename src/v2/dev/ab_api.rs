@@ -403,17 +403,6 @@ fn roller2(keys: &mut [u32]) {
     }
 }
 
-/// Dev only (feature `ab`): rollercoaster2 reshaped (`roller2_v`): `no_copy`
-/// (a): the piece sorted into the buffer, the current bucket's run written to
-/// its place, each other run written to its bucket's head after the block
-/// under that head has been moved into the piece area (the next piece); no
-/// copy back, no swap. `wide` (b): 11-bit first digit. `split` (c): a bucket
-/// beyond twice the piece sorted again by `roller2_v` (its own min / max).
-#[allow(dead_code)]
-fn roller2_v(keys: &mut [u32], no_copy: bool, wide: bool, split: bool) {
-    roller2_w(keys, no_copy, wide, split, false);
-}
-
 /// Dev only (feature `ab`): one digit partition in place, as the loop of
 /// ska_sort's in-place MSD (the idea, written our own way): for every bucket
 /// not yet complete, each key of its remaining zone swapped to its digit's
@@ -437,11 +426,11 @@ fn ska_partition(a: &mut [u32], starts: &[usize], digit: &dyn Fn(u32) -> usize) 
     }
 }
 
-/// Dev only (feature `ab`): `roller2_v` with `in_place` (s): the piece
-/// partitioned in place (`ska_partition`, no buffer), then its runs swapped
-/// with the blocks under the heads.
+/// Dev only (feature `ab`): rollercoaster2's first digit forced to this many
+/// bits (`p_r2<m><bits>`; 0: from the cache).
 static R2_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Dev only (feature `ab`): rollercoaster2's first pass only (`p_r2*`).
 static R2_PASS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): rollercoaster2's runs written from the buffer to
@@ -684,6 +673,14 @@ fn check_first_pass(keys: &[u32], bits: u32) {
     assert!(keys.windows(2).all(|w| (w[0] - lo) >> shift <= (w[1] - lo) >> shift), "first pass");
 }
 
+/// Dev only (feature `ab`): rollercoaster2 reshaped (`roller2_<letters>`):
+/// `no_copy` (a): the piece sorted into the buffer, the current bucket's run
+/// written to its place, each other run written to its bucket's head after
+/// the block under that head has been moved into the piece area (the next
+/// piece); no copy back, no swap. `wide` (b): 11-bit first digit. `split`
+/// (c): a bucket beyond twice the piece sorted again (its own min / max).
+/// `in_place` (s): the piece partitioned in place (`ska_partition`, no
+/// buffer), then its runs swapped with the blocks under the heads.
 fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place: bool) {
     let n = keys.len();
     let cache = v2::cache::largest_bytes();
@@ -1028,7 +1025,7 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         // The chain's candidate: the stack DLSD with the packed bits only.
         ("dlsdk", false) => dlsd::k64u::dlsd(bits),
         ("dlsdk", true) => dlsd::k64i::dlsd(bits),
-        // The separate small sort's engine (`ab_set_small`).
+        // The separate small sort's engine (`dlsd::mu64` / `mi64`).
         ("sm", false) => dlsd::mu64::dlsd(bits),
         ("sm", true) => dlsd::mi64::dlsd(bits),
         ("dlsds", false) => dlsd::su64::dlsd(bits),
