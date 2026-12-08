@@ -512,6 +512,108 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             SPECIALS_ON.store(false, Relaxed);
         },
+        // raw_chain_x without the wide-probes scan skip (`_y`), with the
+        // hook doing nothing (`_xh`), both (`_yh`).
+        m @ ("raw_chain_y" | "raw_chain_xh" | "raw_chain_yh") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            SPECIALS_ON.store(true, Relaxed);
+            HOOK_OFF.store(m.ends_with('h'), Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(!m.contains('y'), Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            raw_chain(b, true);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            HOOK_OFF.store(false, Relaxed);
+            SPECIALS_ON.store(false, Relaxed);
+        },
+        // The f32 hook alone (its cost when it does not sort; measure only,
+        // run cold without CHECK): `hk_all` the whole hook, `hk_sp` the
+        // specials test, `hk_int` the integer test.
+        m @ ("hk_allf" | "hk_alll") => {
+            f32_x_switches(true, true, if m == "hk_alll" { 1000 } else { 0 }, 4096);
+            // SAFETY: u32 and i32 have the same size and alignment.
+            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            std::hint::black_box(ab_f32_hook(s));
+            f32_x_switches(false, false, 0, 4096);
+        },
+        "hk_stat" => {
+            let v = &b[..64];
+            let neg = v.iter().filter(|&&x| x >> 31 == 1).count();
+            let mut tops: Vec<u32> = v.iter().map(|&x| x >> 24).collect();
+            tops.sort_unstable();
+            tops.dedup();
+            let mut d: Vec<u32> = v.to_vec();
+            d.sort_unstable();
+            d.dedup();
+            let mut e: Vec<u32> = v.iter().map(|&x| (x >> 23) & 0xFF).collect();
+            e.sort_unstable();
+            e.dedup();
+            let emin = v.iter().map(|&x| (x >> 23) & 0xFF).min().unwrap();
+            let emax = v.iter().map(|&x| (x >> 23) & 0xFF).max().unwrap();
+            let eqn = (1..64).filter(|&i| v[i] == v[i - 1]).count();
+            eprintln!("STAT n {} neg {} tops {} exps {} distinct {} erange {} eqn {}", b.len(), neg, tops.len(), e.len(), d.len(), emax - emin, eqn);
+        },
+        "hk_tops" => {
+            // SAFETY: u32 and i32 have the same size and alignment.
+            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            std::hint::black_box((few_tops_unordered(s, 1000), few_tops_unordered(s, 2000)));
+        },
+        m @ ("hk_all" | "hk_sp" | "hk_int") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            SPECIALS_ON.store(true, Relaxed);
+            // SAFETY: u32 and i32 have the same size and alignment.
+            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            let r = match m {
+                "hk_all" => ab_f32_hook(s),
+                "hk_sp" => specials_aside_sort(b),
+                _ => int_valued_sort_with(b, false),
+            };
+            std::hint::black_box(r);
+            SPECIALS_ON.store(false, Relaxed);
+        },
+        // raw_chain_x with int_gate (`_xf`); `hk_intf`: int_gate's test alone.
+        "raw_chain_xf" => {
+            f32_x_switches(true, true, 0, 4096);
+            raw_chain(b, true);
+            f32_x_switches(false, false, 0, 4096);
+        },
+        // raw_chain_xf with the small LSD in the hook: `raw_chain_xl<top>`
+        // (`_xl8`: at most 8 top bytes), up to 4096 keys; `_xm<top>`: up to
+        // 1024 keys.
+        m if (m.starts_with("raw_chain_xl") || m.starts_with("raw_chain_xm")) && m[12..].parse::<u32>().is_ok() => {
+            let max = if m.starts_with("raw_chain_xm") { 1024 } else { 4096 };
+            f32_x_switches(true, true, m[12..].parse().unwrap(), max);
+            raw_chain(b, true);
+            f32_x_switches(false, false, 0, 4096);
+        },
+        // raw_chain_xf with the byte LSD chosen at the engine point of the
+        // chain (`raw_chain_xe<span>`: exponent span limit).
+        // `raw_chain_xr`: exponent span 24, from 601 to 4096 keys only.
+        "raw_chain_xr" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            LSD_MIN.store(601, Relaxed);
+            LSD_MAX.store(4096, Relaxed);
+            ab_f32_engine("raw_chain_xe24", keys);
+            LSD_MIN.store(64, Relaxed);
+            LSD_MAX.store(usize::MAX, Relaxed);
+        },
+        m if m.starts_with("raw_chain_xe") && m[12..].parse::<u32>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            LSD_EXP_SPAN.store(m[12..].parse().unwrap(), Relaxed);
+            f32_x_switches(true, true, 0, 4096);
+            v2::devour::AB_ENGINE_LSD.store(true, Relaxed);
+            raw_chain(b, true);
+            v2::devour::AB_ENGINE_LSD.store(false, Relaxed);
+            f32_x_switches(false, false, 0, 4096);
+        },
+        "hk_intf" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            INT_FAST.store(true, Relaxed);
+            std::hint::black_box(int_valued_sort_with(b, false));
+            INT_FAST.store(false, Relaxed);
+        },
         // raw_chain_x with the composite test of the DLSD from 257 keys.
         "raw_chain_xk" => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -667,6 +769,9 @@ thread_local! {
 /// chain), then narrow sides by sign from 2^16 keys; true when it sorted.
 #[cfg(feature = "ab")]
 pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
+    if HOOK_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     // SAFETY: i32 and u32 have the same size and alignment.
     let u = unsafe { std::slice::from_raw_parts_mut(a.as_mut_ptr().cast::<u32>(), a.len()) };
     if SPECIALS_ON.load(std::sync::atomic::Ordering::Relaxed) && specials_aside_sort(u) {
@@ -675,6 +780,11 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     }
     if int_valued_sort_with(u, false) {
         F32_FLOAT_ORDER.with(|f| f.set(true));
+        return true;
+    }
+    let top = SMALL_LSD_TOP.load(std::sync::atomic::Ordering::Relaxed);
+    if top != 0 && u.len() <= SMALL_LSD_MAX.load(std::sync::atomic::Ordering::Relaxed) && few_tops_unordered(a, top) {
+        small_lsd(a);
         return true;
     }
     let mode = SMALL_ENGINE.load(std::sync::atomic::Ordering::Relaxed);
@@ -703,6 +813,129 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     F32_FLOAT_ORDER.with(|f| f.set(true));
     true
 }
+
+/// Dev only (feature `ab`): small f32 arrays whose sample takes at most this
+/// many top bytes (sign + exponent) and is not ordered sorted by the LSD on
+/// bytes in the hook (0: off). Concentrated exponents leave the DLSD's first
+/// split few large buckets: the LSD 0.89-0.93 of the rival at 1k where the
+/// DLSD is 0.96-1.07 (Normale, Small, Unif +-, NaN 5 %).
+#[cfg(feature = "ab")]
+static SMALL_LSD_TOP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Dev only (feature `ab`): `SMALL_LSD_TOP` up to this many keys.
+#[cfg(feature = "ab")]
+static SMALL_LSD_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(4096);
+
+/// Dev only (feature `ab`): the switches of `raw_chain_x` (specials aside,
+/// short32's fixes), `int_gate`, the small LSD, set or cleared together
+/// (flat: the variants calling one another through `ab_f32_engine` cost
+/// per level).
+#[cfg(feature = "ab")]
+fn f32_x_switches(x: bool, fast: bool, top: u32, max: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SPECIALS_ON.store(x, Relaxed);
+    v2::devour::AB_SKIP_SCAN.store(x, Relaxed);
+    v2::devour::AB_BOUNDS_FIX.store(x, Relaxed);
+    v2::devour::AB_NET_NARROW.store(x, Relaxed);
+    INT_FAST.store(fast, Relaxed);
+    SMALL_LSD_TOP.store(top, Relaxed);
+    SMALL_LSD_MAX.store(max, Relaxed);
+}
+
+/// Dev only (feature `ab`): the engine choice of the f32 chain (raw bits as
+/// i32): the byte LSD when the first 64 keys hold both signs, their
+/// exponents (zeros, subnormals, infinities and NaNs left out) span 2 to
+/// `LSD_EXP_SPAN`, and they are not ordered. Both signs spread the raw bits
+/// over the whole i32 range (the DLSD saves no bit); a narrow exponent
+/// range leaves the low bytes random. Bimodal (one exponent per side) and
+/// Magnitudes (40 exponents) stay with the DLSD.
+#[cfg(feature = "ab")]
+pub(crate) fn ab_f32_lsd_gate(bits: &[u32]) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if bits.len() < LSD_MIN.load(Relaxed) || bits.len() > LSD_MAX.load(Relaxed) {
+        return false;
+    }
+    let v: &[u32] = &bits[..64];
+    let neg: u32 = v.iter().map(|&x| x >> 31).sum();
+    if neg == 0 || neg == 64 {
+        return false;
+    }
+    let (mut lo, mut hi) = (255u32, 0u32);
+    for &x in v {
+        let e = (x >> 23) & 0xFF;
+        let special = (e == 0) | (e == 0xFF);
+        lo = lo.min(if special { 255 } else { e });
+        hi = hi.max(if special { 0 } else { e });
+    }
+    if hi < lo + 2 || hi > lo + LSD_EXP_SPAN.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let o = |x: u32| x as i32;
+    let mut turns = 0u32;
+    for i in 2..64 {
+        turns += ((o(v[i - 2]) < o(v[i - 1])) != (o(v[i - 1]) < o(v[i]))) as u32;
+    }
+    turns as usize > INT_VALUED_MAX_TURNS
+}
+
+/// Dev only (feature `ab`): sizes of `ab_f32_lsd_gate` (Few 16 / Heavy 4 at
+/// 500 reach short32's DLSD: the LSD 1.16 there; Normale at 8000: the heap
+/// LSD 1.07).
+#[cfg(feature = "ab")]
+static LSD_MIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64);
+#[cfg(feature = "ab")]
+static LSD_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Dev only (feature `ab`): see `ab_f32_lsd_gate`.
+#[cfg(feature = "ab")]
+static LSD_EXP_SPAN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(24);
+
+/// Dev only (feature `ab`): the LSD on bytes for `SMALL_LSD_TOP`, out of
+/// line: inlined, its stack buffer enlarged the hook's frame on every call
+/// (Unif 500, where it never runs: +230 ns).
+#[cfg(feature = "ab")]
+#[inline(never)]
+fn small_lsd(a: &mut [i32]) {
+    ab_i32_engine(if a.len() <= 1024 { "lsd8s" } else { "lsd8" }, a);
+}
+
+/// Dev only (feature `ab`): a 64-key sample of at most `top` distinct top
+/// bytes and more than `INT_VALUED_MAX_TURNS` changes of direction.
+#[cfg(feature = "ab")]
+fn few_tops_unordered(a: &[i32], top: u32) -> bool {
+    // top >= 2000: the first 64 keys, contiguous (cold keys: 64 keys spread
+    // over the whole array touch every line in an order the prefetcher does
+    // not follow; the first 64 keys are 4 lines).
+    let step = if top >= 2000 { 1 } else { a.len() / 64 };
+    let mut v = [0i32; 64];
+    for (i, x) in v.iter_mut().enumerate() {
+        *x = a[i * step];
+    }
+    let mut turns = 0u32;
+    for i in 2..64 {
+        turns += ((v[i - 2] < v[i - 1]) != (v[i - 1] < v[i])) as u32;
+    }
+    if turns as usize <= INT_VALUED_MAX_TURNS {
+        return false;
+    }
+    // top >= 1000: both signs in the sample instead of few top bytes (the
+    // raw bits of the negatives spread over the whole i32 range: the DLSD
+    // saves no bit). Counted without a branch (a bitset of the top bytes
+    // read and written per key is a dependency chain: ~100 ns).
+    if top >= 1000 {
+        let neg: u32 = v.iter().map(|&x| (x < 0) as u32).sum();
+        return neg != 0 && neg != 64;
+    }
+    let mut seen = [0u64; 4];
+    for &x in &v {
+        let t = (x as u32 >> 24) as usize;
+        seen[t >> 6] |= 1 << (t & 63);
+    }
+    seen.iter().map(|w| w.count_ones()).sum::<u32>() <= top
+}
+
+/// Dev only (feature `ab`): the f32 hook does nothing (its cost measured).
+#[cfg(feature = "ab")]
+static HOOK_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): small arrays in the f32 hook sorted by an
 /// engine chosen at once instead of the rest of the chain (`raw_chain_s1`:
@@ -965,6 +1198,58 @@ fn scaled_int(k: u32, scale: f32) -> Option<i32> {
     fits.then_some(i)
 }
 
+/// Dev only (feature `ab`): `int_valued_sort`'s sample tests without a
+/// branch per key (`raw_chain_xf`).
+#[cfg(feature = "ab")]
+static INT_FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): `int_valued_sort`'s tests on a 64-key sample
+/// copied once, each a loop without early exit (vectorised): the turns
+/// first (ordered keys: the chain's runs path), then the scale read from
+/// the bits, then the span from the floats' min / max. The scale, or None.
+#[cfg(feature = "ab")]
+fn int_gate(b: &[u32]) -> Option<f32> {
+    let step = b.len() / 64;
+    // Floats that are not integers fail at the first keys: tested alone
+    // before the sample is copied.
+    sample_shift((0..4).map(|i| b[i * step]))?;
+    let mut v = [0u32; 64];
+    for (i, x) in v.iter_mut().enumerate() {
+        let k = b[i * step];
+        *x = k ^ ((((k as i32) >> 31) as u32) | 0x8000_0000);
+    }
+    let mut turns = 0u32;
+    for i in 2..64 {
+        turns += ((v[i - 2] < v[i - 1]) != (v[i - 1] < v[i])) as u32;
+    }
+    if turns as usize <= INT_VALUED_MAX_TURNS {
+        return None;
+    }
+    let (mut bad, mut shift, mut emax) = (0u32, 0i32, 0i32);
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for i in 0..64 {
+        let k = b[i * step];
+        let zero = k << 1 == 0;
+        let e = ((k >> 23) & 0xFF) as i32;
+        let m = (k & 0x7F_FFFF) | 0x80_0000;
+        let frac = 150 - e - m.trailing_zeros() as i32;
+        bad |= ((k == 0x8000_0000) | (!zero & ((e == 0) | (e == 0xFF)))) as u32;
+        shift = shift.max(if zero { 0 } else { frac });
+        emax = emax.max(if zero { 0 } else { e });
+        let f = f32::from_bits(k);
+        lo = lo.min(f);
+        hi = hi.max(f);
+    }
+    if bad != 0 || shift > GRID_MAX_SHIFT || emax - 127 + shift > 29 {
+        return None;
+    }
+    let scale = (shift as f32).exp2();
+    if (hi - lo) * scale > (4 * b.len()).max(INT_VALUED_MAX_SPAN) as f32 {
+        return None;
+    }
+    Some(scale)
+}
+
 /// Dev only (feature `ab`): the smallest power of two (at most
 /// 2^GRID_MAX_SHIFT) that makes every key of `keys` (f32 raw bits) an
 /// integer within +-2^30, read from the bits in one pass (exponent and
@@ -1117,36 +1402,40 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
     if check_order && ((1..64).all(|i| v(i - 1) <= v(i)) || (1..64).all(|i| v(i - 1) >= v(i))) {
         return false;
     }
-    // The scale first: on floats that are not integers it fails at the
-    // first key read (the cheapest test that settles most arrays).
-    let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
-        return false;
+    let scale = if INT_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+        match int_gate(b) {
+            Some(scale) => scale,
+            None => return false,
+        }
+    } else {
+        // The scale first: on floats that are not integers it fails at the
+        // first key read (the cheapest test that settles most arrays).
+        let Some(shift) = sample_shift((0..64).map(|i| b[i * step])) else {
+            return false;
+        };
+        // Few changes of direction along the sample (nearly sorted, pipe
+        // organ, saw): ordered keys the chain's runs path sorts faster than the
+        // two conversions (random keys: about half the 62 pairs change).
+        let changes = (2..64).filter(|&i| (v(i - 2) < v(i - 1)) != (v(i - 1) < v(i))).count();
+        if changes <= INT_VALUED_MAX_TURNS {
+            return false;
+        }
+        let scale = (shift as f32).exp2();
+        // Integers of a narrow span only (counts, ratings, grids: the chain's
+        // range paths): wide floats of few mantissa bits also read as a grid
+        // (Bimodal near 1e6: multiples of 1/16, integers over +-16 M), sorted
+        // better on their raw bits. From the sample: a wrong guess (an outlier
+        // it missed) only loses speed, the i32 chain sorts any integers.
+        let ints = (0..64).map(|i| scaled_int(b[i * step], scale).unwrap_or(0));
+        let (lo, hi) = ints.fold((i32::MAX, i32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+        if (hi as i64 - lo as i64) as usize > (4 * b.len()).max(INT_VALUED_MAX_SPAN) {
+            return false;
+        }
+        scale
     };
-    // Few changes of direction along the sample (nearly sorted, pipe
-    // organ, saw): ordered keys the chain's runs path sorts faster than the
-    // two conversions (random keys: about half the 62 pairs change).
-    let changes = (2..64).filter(|&i| (v(i - 2) < v(i - 1)) != (v(i - 1) < v(i))).count();
-    if changes <= INT_VALUED_MAX_TURNS {
-        return false;
-    }
-    let scale = (shift as f32).exp2();
-    // Integers of a narrow span only (counts, ratings, grids: the chain's
-    // range paths): wide floats of few mantissa bits also read as a grid
-    // (Bimodal near 1e6: multiples of 1/16, integers over +-16 M), sorted
-    // better on their raw bits. From the sample: a wrong guess (an outlier
-    // it missed) only loses speed, the i32 chain sorts any integers.
-    let ints = (0..64).map(|i| scaled_int(b[i * step], scale).unwrap_or(0));
-    let (lo, hi) = ints.fold((i32::MAX, i32::MIN), |(l, h), x| (l.min(x), h.max(x)));
-    if (hi as i64 - lo as i64) as usize > (4 * b.len()).max(INT_VALUED_MAX_SPAN) {
-        return false;
-    }
     let inv = 1.0 / scale;
     if INT_COUNT_ON.load(std::sync::atomic::Ordering::Relaxed) {
-        let r = int_count_sort(b, scale, inv);
-        if std::env::var("INT_DEBUG").is_ok() {
-            eprintln!("INTCOUNT n {} shift {} -> {:?}", b.len(), shift, r);
-        }
-        match r {
+        match int_count_sort(b, scale, inv) {
             Some(true) => return true,
             Some(false) => {},
             // A key that is not an integer at this scale: nothing was

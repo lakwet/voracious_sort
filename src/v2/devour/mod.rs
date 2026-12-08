@@ -77,6 +77,11 @@ pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
 /// Dev only (feature `ab`): one dominant value (Sparse) set aside in one
 /// pass, the other keys sorted alone, the value's block put back between
 /// them, instead of `sort_unstable` on the whole array.
+/// Dev only (feature `ab`): the f32 variants' engine choice in chain32 (the
+/// byte LSD where `crate::ab_f32_lsd_gate` says so; never set by u32 / i32).
+#[cfg(feature = "ab")]
+pub(crate) static AB_ENGINE_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")]
 pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

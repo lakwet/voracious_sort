@@ -743,6 +743,10 @@ macro_rules! chain32 {
                         return;
                     }
                 }
+                #[cfg(feature = "ab")]
+                if engine_lsd(bits_of(arr)) {
+                    return;
+                }
                 sort_chunk(bits_of(arr), &mut Vec::new());
             }
 
@@ -950,6 +954,10 @@ macro_rules! chain32 {
             #[inline(always)]
             fn small_dlsd(bits: &mut [u32]) {
                 #[cfg(feature = "ab")]
+                if engine_lsd(bits) {
+                    return;
+                }
+                #[cfg(feature = "ab")]
                 if crate::v2::devour::AB_SHORT_LSD.load(std::sync::atomic::Ordering::Relaxed) {
                     use std::sync::atomic::Ordering::Relaxed;
                     crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -958,6 +966,28 @@ macro_rules! chain32 {
                     return;
                 }
                 $st::dlsd(bits);
+            }
+
+            /// Dev only (feature `ab`): with `AB_ENGINE_LSD` (set by the f32
+            /// variants only), keys the gate `crate::ab_f32_lsd_gate` picks
+            /// sorted by the byte LSD instead of the DLSD (stack up to 1024
+            /// keys); true when sorted.
+            #[cfg(feature = "ab")]
+            #[inline(never)]
+            fn engine_lsd(bits: &mut [u32]) -> bool {
+                use std::sync::atomic::Ordering::Relaxed;
+                if !crate::v2::devour::AB_ENGINE_LSD.load(Relaxed) || !crate::ab_f32_lsd_gate(bits) {
+                    return false;
+                }
+                trace!("engine_lsd");
+                crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+                if bits.len() <= 1024 {
+                    $ls::lsd_stack(bits);
+                } else {
+                    $ls::lsd(bits);
+                }
+                crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+                true
             }
 
             /// Dev only (feature `ab`): rule A in its form `AB_NET_MODE` (see
