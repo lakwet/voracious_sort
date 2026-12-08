@@ -40,6 +40,7 @@ pub enum Budget {
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
     /// f32: rollercoaster instead of the fused LSD (`floats`).
+    #[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
     RollerF32,
     /// f64: rollercoaster instead of the DLSD (`floats`).
     RollerF64,

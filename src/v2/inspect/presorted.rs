@@ -2,7 +2,7 @@
 //! scan (idea from turbosort's presorted check), then the repair of nearly
 //! sorted ones. What a failed scan learned is passed on.
 
-use super::near_sorted::{repair_ascending, repair_ascending_from};
+use super::near_sorted::repair_ascending_from_with;
 use crate::v2::runs::verge::{explore_forward_asc, explore_forward_desc};
 
 /// From this size the direction of a descending-ended array is first
@@ -841,6 +841,15 @@ pub(crate) fn repair_nearly_sorted<T: Copy + PartialOrd>(
     arr: &mut [T],
     known: Unsorted,
 ) -> (bool, usize) {
+    repair_nearly_sorted_with::<T, false>(arr, known)
+}
+
+/// `repair_nearly_sorted`; `LOCAL`: local noise repaired in place
+/// (`near_sorted::repair_ascending_from_with`).
+pub(crate) fn repair_nearly_sorted_with<T: Copy + PartialOrd, const LOCAL: bool>(
+    arr: &mut [T],
+    known: Unsorted,
+) -> (bool, usize) {
     let n = arr.len();
     if n < 64 {
         return (false, 0);
@@ -852,12 +861,12 @@ pub(crate) fn repair_nearly_sorted<T: Copy + PartialOrd>(
         && (descending > ascending || (descending == ascending && arr[0] > arr[n - 1]));
     if mostly_descending {
         arr.reverse();
-        return (repair_ascending(arr), probes.equal());
+        return (repair_ascending_from_with::<T, LOCAL>(arr, 0), probes.equal());
     }
     if descending > AGAINST_MAX {
         return (false, probes.equal());
     }
-    (repair_ascending_from(arr, known.ascending_prefix), probes.equal())
+    (repair_ascending_from_with::<T, LOCAL>(arr, known.ascending_prefix), probes.equal())
 }
 
 #[cfg(test)] mod tests;

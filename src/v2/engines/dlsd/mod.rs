@@ -222,6 +222,9 @@ macro_rules! dlsd_width {
 }
 
 dlsd_width!(u64, w64, d64, alias_min_bytes);
+// The f32 encoded-key DLSD: tests and dev measures only (f32 sorts its raw bits
+// through the i32 engines).
+#[cfg(any(test, feature = "ab"))]
 dlsd_width!(u32, w32, d32, alias_min_bytes);
 dlsd_width!(u64, wu64, du64, alias_min_bytes_int);
 dlsd_width!(u32, wu32, du32, alias_min_bytes_int);

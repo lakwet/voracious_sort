@@ -328,6 +328,9 @@ macro_rules! lsd_passes {
             (0..BITS).step_by(step as usize).filter(|s| (diff >> s) & mask != 0).count()
         }
 
+        /// Keys whose LSD buffer goes on the stack (`lsd_bytes`).
+        const STACK_LSD_KEYS: usize = 1024;
+
         /// Sorts with 11-bit digits when they save a pass and stay in the
         /// cache (and their passes are not aliased), else bytes.
         fn sort_with<C: Counter, const ENC: bool>(
@@ -403,7 +406,6 @@ macro_rules! lsd_passes {
         /// `STACK_LSD_KEYS` keys (beyond: `lsd`).
         #[cfg(feature = "ab")]
         pub(crate) fn lsd_stack(bits: &mut [$uint]) {
-            const STACK_LSD_KEYS: usize = 1024;
             if bits.len() <= LSD_MIN || bits.len() > STACK_LSD_KEYS {
                 lsd(bits);
                 return;
@@ -411,6 +413,24 @@ macro_rules! lsd_passes {
             let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_LSD_KEYS];
             let mut slots = crate::v2::engines::lsd::StackSlots(&mut stack[..]);
             sort_with::<u32, true>(bits, &mut slots);
+        }
+
+        /// Raw bits sorted by byte digits (never the 11-bit ones), the buffer
+        /// on the stack up to `STACK_LSD_KEYS` keys (a heap buffer cost 2-4 %
+        /// at 500-1k: Surface, u32 500 0.964 of the time on the stack).
+        #[allow(dead_code)]
+        pub(crate) fn lsd_bytes(bits: &mut [$uint]) {
+            if bits.len() <= LSD_MIN {
+                lsd(bits);
+            } else if bits.len() <= STACK_LSD_KEYS {
+                let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_LSD_KEYS];
+                let mut slots = crate::v2::engines::lsd::StackSlots(&mut stack[..]);
+                sort_bytes::<u32, true>(bits, &mut slots);
+            } else if bits.len() <= u32::MAX as usize {
+                sort_bytes::<u32, true>(bits, &mut Vec::new());
+            } else {
+                sort_bytes::<usize, true>(bits, &mut Vec::new());
+            }
         }
 
         /// Sorts already encoded keys and writes them back decoded,

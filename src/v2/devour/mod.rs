@@ -74,13 +74,6 @@ pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
 pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): one dominant value (Sparse) set aside in one
-/// pass, the other keys sorted alone, the value's block put back between
-/// them, instead of `sort_unstable` on the whole array.
-/// Dev only (feature `ab`): the f32 variants' engine choice in chain32 (the
-/// byte LSD where `crate::ab_f32_lsd_gate` says so; never set by u32 / i32).
-#[cfg(feature = "ab")]
-pub(crate) static AB_ENGINE_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): the 32-bit stack DLSD's whole-key handover to
 /// the byte LSD on every CPU up to this many keys (0: off).
@@ -90,29 +83,6 @@ pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize = std::sync::atom
 /// any prefix of two passes or more) and its layout print.
 #[cfg(feature = "ab")]
 pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
-/// Dev only (feature `ab`): the short LSD made faster: bit 0 = the prefix
-/// sums of all its tables interleaved, bit 1 = one histogram lane up to 1024
-/// keys (4 keys per round).
-/// Dev only (feature `ab`): the f32 chain sends every chunk of at least
-/// this many keys to the rollercoaster (0: off). Surface f32 3M-10M:
-/// rollercoaster 3.65-4.16 ns/key, the LSD 4.3-6.8, blazing 4.7-6.5.
-#[cfg(feature = "ab")]
-pub(crate) static AB_F32_ROLLER_MIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Dev only (feature `ab`): the nearly sorted repair inserts a key smaller
-/// than the last kept one in place, within a short reach, instead of
-/// setting it aside (a key set aside shifts every later run: Timestamps f32
-/// 2.5x blazing).
-#[cfg(feature = "ab")]
-pub(crate) static AB_REPAIR_INPLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Dev only (feature `ab`): the f32 signed-shape LSD gate (`engine_lsd`)
-/// also at the engine point of the large arrays (`sort_chunk`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_CHUNK_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Dev only (feature `ab`): with `AB_CHUNK_LSD`, the gate also below
-/// `CHUNK_LSD_MIN` when the 64-key sample holds a NaN (NaN 5 %: the NaN
-/// stretch the raw span, the DLSD's prefix saves nothing).
-#[cfg(feature = "ab")]
-pub(crate) static AB_CHUNK_NAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "ab")]
 pub(crate) static AB_LSD_FAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[cfg(feature = "ab")]
@@ -125,6 +95,8 @@ pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
 #[cfg(feature = "ab")] pub(crate) mod ab_copy;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy32;
 #[cfg(feature = "ab")] pub(crate) mod ab_copy64;
+#[macro_use]
+pub(crate) mod profile32;
 #[macro_use]
 pub(crate) mod chain32;
 pub(crate) mod chain64;

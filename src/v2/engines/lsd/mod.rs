@@ -26,9 +26,9 @@ pub(crate) mod short16;
 pub(crate) use super::counter::Counter;
 use std::mem::MaybeUninit;
 
-/// Scratch space of the LSD passes: `n` writable slots. The library passes a
-/// `Vec` (grown when needed, kept by the caller); the dev builds can pass a
-/// buffer on the stack (`StackSlots`).
+/// Scratch space of the LSD passes: `n` writable slots. A `Vec` (grown when
+/// needed, kept by the caller) or a buffer on the stack (`StackSlots`: the
+/// small arrays' byte LSD, `lsd_bytes`).
 pub(crate) trait Slots<T> {
     fn slots(&mut self, n: usize) -> *mut T;
 }
@@ -45,11 +45,9 @@ impl<T> Slots<T> for Vec<MaybeUninit<T>> {
     }
 }
 
-/// Dev only (feature `ab`): a scratch buffer on the stack.
-#[cfg(feature = "ab")]
+/// A scratch buffer on the stack.
 pub(crate) struct StackSlots<'a, T>(pub(crate) &'a mut [MaybeUninit<T>]);
 
-#[cfg(feature = "ab")]
 impl<T> Slots<T> for StackSlots<'_, T> {
     #[inline(always)]
     fn slots(&mut self, n: usize) -> *mut T {

@@ -19,12 +19,12 @@
 
 macro_rules! chain32 {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
-        chain32!(@chain $name, $t, $c, $ls, $st, $ro,);
+        chain32!(@chain $name, $t, $c, $ls, $st, $ro, crate::v2::devour::profile32::int32);
     };
-    // `$hook` (dev only, feature `ab`: the f32 instance on raw bits): called
-    // right after the order steps found the keys unsorted; true when it
-    // sorted them. Without it the code is the library's, unchanged.
-    (@chain $name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident, $($hook:path)?) => {
+    // `$p`: the profile of the instance (`profile32`): the choices proper to
+    // a key type, constants and small functions compiled in (the integers'
+    // profile changes nothing; f32 on raw bits: `ravenous::f32::profile`).
+    (@chain $name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident, $($p:ident)::+) => {
         pub(crate) mod $name {
             use crate::v2::cache::{budget, Budget};
             use crate::v2::decide::path::{
@@ -39,7 +39,7 @@ macro_rules! chain32 {
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
             use crate::v2::engines::{lsd::$ls, roller::$ro};
             use crate::v2::inspect::presorted::{
-                presorted, probe_pairs, repair_nearly_sorted, Unsorted,
+                presorted, probe_pairs, repair_nearly_sorted_with, Unsorted,
             };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
@@ -80,13 +80,6 @@ macro_rules! chain32 {
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
-
-            /// Dev only (feature `ab`): the f32 signed-shape LSD gate at the
-            /// large-array engine point from this many keys (Surface: 10k-30k
-            /// Normale / Small / Unif +- 1.04-1.10 slower through the LSD;
-            /// 100k-200k NaN 5 % 0.71, Unif +- 0.91).
-            #[cfg(feature = "ab")]
-            const CHUNK_LSD_MIN: usize = if cfg!(target_arch = "aarch64") { 65_536 } else { 0 };
 
             /// The reduced-buffer LSD in this size range (cold, two code
             /// placements, against the best rival, spans of 17-22 bits:
@@ -361,24 +354,14 @@ macro_rules! chain32 {
                 chain! {
                     "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
                 }
-                #[cfg(feature = "ab")]
-                let t1 = std::time::Instant::now();
                 let Some(known) = order_steps(arr) else {
-                    #[cfg(feature = "ab")]
-                    crate::v2::devour::ab_prof(0, t1);
                     return;
                 };
-                #[cfg(feature = "ab")]
-                crate::v2::devour::ab_prof(0, t1);
-                $(
-                    if $hook(arr) {
-                        #[cfg(feature = "ab")]
-                        crate::v2::devour::ab_prof(1, t1);
-                        return;
-                    }
-                    #[cfg(feature = "ab")]
-                    crate::v2::devour::ab_prof(1, t1);
-                )?
+                // The type's own steps after the order steps (f32: signed
+                // zeros, integer values, the split by sign).
+                if $($p)::+::hook(arr) {
+                    return;
+                }
                 // A sorted head of half the array: its tail first, then one
                 // merge (the whole path).
                 let head = known.ascending_prefix >= n / 2;
@@ -403,8 +386,6 @@ macro_rules! chain32 {
                 let sort_chunk =
                     |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
                 path(arr, known, &detect, &sort_chunk);
-                #[cfg(feature = "ab")]
-                crate::v2::devour::ab_prof(2, t1);
             }
 
             /// Dev only (feature `ab`): one test of the chain alone on `arr`
@@ -578,61 +559,6 @@ macro_rules! chain32 {
                 (lo, hi, or, and, up, down, distinct)
             }
 
-            /// Dev only (feature `ab`): `sort` with `hook` called once, right
-            /// after the order steps found the keys unsorted (the float
-            /// inspection of f32 on its raw bits: the order tested once, by
-            /// the chain); `hook` returns true when it sorted the keys itself,
-            /// false with the keys unchanged.
-            #[cfg(feature = "ab")]
-            pub(crate) fn sort_hooked(arr: &mut [$t], hook: &dyn Fn(&mut [$t]) -> bool) {
-                if arr.len() <= NETWORK_MAX {
-                    trace!("network");
-                    network_sort(bits_of(arr), $c, $c);
-                } else {
-                    sort_large_hooked(arr, hook);
-                }
-            }
-
-            /// Dev only (feature `ab`): `sort_large` with the hook of
-            /// `sort_hooked` after the order steps (a copy: the library's
-            /// `sort_large` is unchanged).
-            #[cfg(feature = "ab")]
-            #[inline(never)]
-            fn sort_large_hooked(arr: &mut [$t], hook: &dyn Fn(&mut [$t]) -> bool) {
-                let n = arr.len();
-                chain! {
-                    "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
-                }
-                let Some(known) = order_steps(arr) else {
-                    return;
-                };
-                if hook(arr) {
-                    return;
-                }
-                let head = known.ascending_prefix >= n / 2;
-                if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
-                    direct(arr);
-                    return;
-                }
-                chain! {
-                    "std_small" if n <= SMALL => do { arr.sort_unstable() };
-                }
-                if n <= LIGHT_MAX && !head {
-                    if n <= SHORT32_MAX {
-                        short32(arr);
-                        return;
-                    }
-                    if let Some(known) = light_known(arr, known) {
-                        light(arr, known);
-                        return;
-                    }
-                }
-                let buffer = std::cell::RefCell::new(Vec::new());
-                let sort_chunk =
-                    |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
-                path(arr, known, &detect, &sort_chunk);
-            }
-
             /// The order steps of the head, in one place: constant (ARM),
             /// reversed, sorted, a sorted head with a short tail, few values
             /// on the spread probes. `None`: the keys are sorted; else what
@@ -766,7 +692,7 @@ macro_rules! chain32 {
                 // about 28): the near-sorted repair alone (no Verge: saw teeth
                 // and runs cost 1.2-3x on the whole path).
                 if (probes.ascending >= 30 || probes.descending >= 30)
-                    && repair_nearly_sorted(arr, known).0
+                    && repair_nearly_sorted_with::<_, { $($p)::+::REPAIR_LOCAL }>(arr, known).0
                 {
                     trace!("light_repaired");
                     return;
@@ -809,8 +735,7 @@ macro_rules! chain32 {
                         return;
                     }
                 }
-                #[cfg(feature = "ab")]
-                if engine_lsd(bits_of(arr)) {
+                if $($p)::+::small_engine(bits_of(arr)) {
                     return;
                 }
                 sort_chunk(bits_of(arr), &mut Vec::new());
@@ -985,8 +910,7 @@ macro_rules! chain32 {
             /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
-                #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_NET_NARROW.load(std::sync::atomic::Ordering::Relaxed)
+                if ($($p)::+::NET_NARROW || ab_flag!(AB_NET_NARROW))
                     && n <= simd::SIMD_MAX
                     && simd::available()
                     && net_narrow(bits_of(arr))
@@ -995,9 +919,8 @@ macro_rules! chain32 {
                     direct(arr);
                     return;
                 }
-                #[cfg(feature = "ab")]
                 if cfg!(target_arch = "aarch64")
-                    && crate::v2::devour::AB_SKIP_SCAN.load(std::sync::atomic::Ordering::Relaxed)
+                    && ($($p)::+::SKIP_SCAN || ab_flag!(AB_SKIP_SCAN))
                     && probes_wide(bits_of(arr))
                 {
                     if probe8(arr) {
@@ -1059,8 +982,7 @@ macro_rules! chain32 {
             /// `AB_SHORT_LSD` the plain byte LSD on the stack.
             #[inline(always)]
             fn small_dlsd(bits: &mut [u32]) {
-                #[cfg(feature = "ab")]
-                if engine_lsd(bits) {
+                if $($p)::+::small_engine(bits) {
                     return;
                 }
                 #[cfg(feature = "ab")]
@@ -1074,34 +996,16 @@ macro_rules! chain32 {
                 $st::dlsd(bits);
             }
 
-            /// Dev only (feature `ab`): with `AB_ENGINE_LSD` (set by the f32
-            /// variants only), keys the gate `crate::ab_f32_lsd_gate` picks
-            /// sorted by the byte LSD instead of the DLSD (stack up to 1024
-            /// keys); true when sorted.
-            #[cfg(feature = "ab")]
-            #[inline(never)]
-            fn engine_lsd(bits: &mut [u32]) -> bool {
-                use std::sync::atomic::Ordering::Relaxed;
-                if !crate::v2::devour::AB_ENGINE_LSD.load(Relaxed) || !crate::ab_f32_lsd_gate(bits) {
-                    return false;
-                }
-                trace!("engine_lsd");
-                crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
-                if bits.len() <= 1024 {
-                    $ls::lsd_stack(bits);
-                } else {
-                    $ls::lsd(bits);
-                }
-                crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
-                true
-            }
-
-            /// Dev only (feature `ab`): rule A in its form `AB_NET_MODE` (see
-            /// there) on 8 spread probes.
-            #[cfg(feature = "ab")]
+            /// Rule A on 8 spread probes: a span under 1024 values (the SIMD
+            /// networks beat `short32` there up to 512 keys: Composite 0.72-0.78,
+            /// Clusters 0.76-0.84, Exponential 0.68-0.74); dev builds: its
+            /// forms `AB_NET_MODE`.
             #[inline(always)]
             fn net_narrow(bits: &[u32]) -> bool {
+                #[cfg(feature = "ab")]
                 let mode = crate::v2::devour::AB_NET_MODE.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(not(feature = "ab"))]
+                let mode = 0u8;
                 let n = bits.len();
                 let step = n / 8;
                 let p: [u32; 8] = std::array::from_fn(|i| $c(bits[i * step]));
@@ -1120,8 +1024,7 @@ macro_rules! chain32 {
                 true
             }
 
-            /// Dev only (feature `ab`): span of 8 spread keys (encoded).
-            #[cfg(feature = "ab")]
+            /// Span of 8 spread keys (encoded).
             #[inline(always)]
             fn probes_span(bits: &[u32]) -> u32 {
                 let step = bits.len() / 8;
@@ -1137,7 +1040,6 @@ macro_rules! chain32 {
             /// Dev only (feature `ab`): 8 spread keys (encoded) spanning at
             /// least n values: the whole array does too (the sample's span is
             /// a lower bound), so no count path of `short32` can apply.
-            #[cfg(feature = "ab")]
             #[inline(always)]
             fn probes_wide(bits: &[u32]) -> bool {
                 let n = bits.len();
@@ -1180,16 +1082,11 @@ macro_rules! chain32 {
                 // 0..n starting at their minimum).
                 let below = if !any_below { 0 } else { 1u32 << tn };
                 if tp < 31 && tn < 31 {
-                    #[cfg(feature = "ab")]
-                    let low = if crate::v2::devour::AB_BOUNDS_FIX
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                    {
+                    let low = if $($p)::+::BOUNDS_FIX || ab_flag!(AB_BOUNDS_FIX) {
                         Some(e0.saturating_sub(below))
                     } else {
                         e0.checked_sub(below)
                     };
-                    #[cfg(not(feature = "ab"))]
-                    let low = e0.checked_sub(below);
                     match (low, e0.checked_add((1u32 << tp) - 1)) {
                         (Some(l), Some(h)) => Some((l, h)),
                         _ => None,
@@ -1648,24 +1545,13 @@ macro_rules! chain32 {
                     trace!("reduced_lsd");
                     return;
                 }
-                #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_CHUNK_LSD.load(std::sync::atomic::Ordering::Relaxed)
-                    && (n >= CHUNK_LSD_MIN
-                        || (crate::v2::devour::AB_CHUNK_NAN.load(std::sync::atomic::Ordering::Relaxed)
-                            && crate::ab_f32_sample_has_nan(bits)))
-                    && engine_lsd(bits)
-                {
+                if $($p)::+::chunk_engine(bits) {
                     return;
                 }
-                #[cfg(feature = "ab")]
-                {
-                    let m = crate::v2::devour::AB_F32_ROLLER_MIN
-                        .load(std::sync::atomic::Ordering::Relaxed);
-                    if m != 0 && n >= m {
-                        trace!("roller_f32");
-                        $ro::roller(bits);
-                        return;
-                    }
+                if n >= $($p)::+::ROLLER_MIN {
+                    trace!("roller_profile");
+                    $ro::roller(bits);
+                    return;
                 }
                 // Below `DLSD_MAX` keys the DLSD, except: a global trend under
                 // local noise (timestamps with jitter: spread keys in order,
@@ -1820,19 +1706,13 @@ macro_rules! chain32 {
                     // reversed) as it is, else the engine.
                     "tail_first" if tail_first(n, p) => do { tail_then_merge(arr, p, detect, sort) };
                 }
-                #[cfg(feature = "ab")]
-                let t6 = std::time::Instant::now();
                 let simd_rule = merge::simd_rule_applies::<$t>(n);
                 let random_runs = !simd_rule && starts_with_random_runs(arr, p);
-                #[cfg(feature = "ab")]
-                crate::v2::devour::ab_prof(6, t6);
                 let (sorted, equal_pairs) = if random_runs {
                     (false, known.probes.map_or(0, |p| p.equal()))
                 } else {
-                    repair_nearly_sorted(arr, known)
+                    repair_nearly_sorted_with::<_, { $($p)::+::REPAIR_LOCAL }>(arr, known)
                 };
-                #[cfg(feature = "ab")]
-                crate::v2::devour::ab_prof(7, t6);
                 if random_runs {
                     trace!("random_runs");
                 }
@@ -1926,7 +1806,5 @@ pub(crate) static AB_RB32: std::sync::atomic::AtomicU32 = std::sync::atomic::Ato
 
 chain32!(cu32, u32, id32, wu32, s32u, ru32);
 chain32!(ci32, i32, flip32, wi32, s32i, ri32);
-// Dev only (feature `ab`): the i32 chain for f32 raw bits, with the float
-// inspection compiled in after the order steps (`ab_f32_hook`).
-#[cfg(feature = "ab")]
-chain32!(@chain cf32, i32, flip32, wi32, s32i, ri32, crate::ab_f32_hook);
+// The i32 chain on f32 raw bits, with the float profile (`ravenous::f32`).
+chain32!(@chain cf32, i32, flip32, wi32, s32i, ri32, crate::v2::ravenous::f32::profile);

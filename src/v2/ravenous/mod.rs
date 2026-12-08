@@ -40,6 +40,8 @@ pub fn ravenous_sort<T: RavenousSort>(arr: &mut [T]) { T::ravenous_sort_impl(arr
 
 macro_rules! float_width {
     ($float:ty, $uint:ty, $sint:ty, $m:ident) => {
+        // f32 uses only `bits` (its raw-bits chain); f64 all of them.
+        #[allow(dead_code)]
         pub(crate) mod $m {
             /// The floats as their raw bits.
             #[inline(always)]

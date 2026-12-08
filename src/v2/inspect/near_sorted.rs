@@ -93,16 +93,32 @@ fn misplaced_tail<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) 
 /// Repairs `arr` if it is ascending except for a few misplaced elements.
 /// Returns `true` if `arr` is sorted, `false` if the repair gave up (`arr`
 /// is then a permutation of the input).
+#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
 pub fn repair_ascending<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     repair_ascending_from(arr, 0)
 }
 
 /// `repair_ascending` when `arr[..sorted]` is already known to be ascending.
+#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
 pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
-    #[cfg(feature = "ab")]
-    if crate::v2::devour::AB_REPAIR_INPLACE.load(std::sync::atomic::Ordering::Relaxed) {
-        return repair_ascending_inplace(arr, sorted);
-    }
+    repair_ascending_from_with::<T, false>(arr, sorted)
+}
+
+/// `repair_ascending_from`; with `LOCAL`, local noise is handled in place
+/// (no hole): a key below the last kept one is set aside only when it, or
+/// the last kept one, is a far outlier (`far_outlier`); otherwise the two
+/// are swapped or the key inserted within `LOCAL_REACH` keys back
+/// (`local_slot`). A key set aside leaves a hole that moves every later
+/// run, then the insertion moves the array again: on keys with noise at
+/// every step of their values (Timestamps as f32: 234 values at 3M, a few
+/// keys out of place at each step) that was 2 extra passes, 1.8-2.4 times
+/// blazing; with `LOCAL` 0.36-0.77 of that time (Surface 10k-3M). Only f32
+/// takes it: no other type gained a cell, and Almost Asc / Desc (far
+/// swaps) cost 1.05-1.18 more.
+pub fn repair_ascending_from_with<T: Copy + PartialOrd, const LOCAL: bool>(
+    arr: &mut [T],
+    sorted: usize,
+) -> bool {
     let n = arr.len();
     let mut aside: Vec<T> = Vec::new();
     // The sorted prefix is found by the fast (vectorizable) scan: nothing is
@@ -118,11 +134,23 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
             arr[kept] = x;
             kept += 1;
             true
-        } else if kept >= 2 && arr[kept - 2] <= x {
+        } else if kept >= 2 && arr[kept - 2] <= x && (!LOCAL || far_outlier(arr, kept, i)) {
             // The last kept element is the misplaced one (too large).
             aside.push(arr[kept - 1]);
             arr[kept - 1] = x;
             true
+        } else if LOCAL && kept >= 2 && arr[kept - 2] <= x {
+            // Local noise: `x` goes before the last kept element.
+            arr[kept] = arr[kept - 1];
+            arr[kept - 1] = x;
+            kept += 1;
+            false
+        } else if let Some(j) = if LOCAL { local_slot(arr, kept, i, x) } else { None } {
+            // Local noise: `x` inserted within `LOCAL_REACH` keys back.
+            arr.copy_within(j..kept, j + 1);
+            arr[j] = x;
+            kept += 1;
+            false
         } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
             // The last `k` kept elements are the misplaced ones.
             aside.extend_from_slice(&arr[kept - k..kept]);
@@ -166,122 +194,28 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
     true
 }
 
-/// Dev only (feature `ab`, `AB_REPAIR_INPLACE`): `repair_ascending_from`
-/// where a local inversion (the key below the last kept one but above the
-/// one before, the next key not below the last kept) is swapped in place
-/// instead of setting the last kept key aside: no hole, the later runs
-/// stay where they are. The rest as `repair_ascending_from`.
-/// Dev only (feature `ab`): repair counters (keys handled one by one, run
-/// extensions, keys covered by them, keys set aside).
-#[cfg(feature = "ab")]
-pub static AB_REPAIR_COUNTS: [std::sync::atomic::AtomicU64; 4] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+/// Keys after a key below the last kept one that tell a far outlier from
+/// local noise, and how far back local noise is inserted.
+const OUTLIER_REACH: usize = 16;
+const LOCAL_REACH: usize = 16;
 
-#[cfg(feature = "ab")]
-fn repair_ascending_inplace<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    let n = arr.len();
-    let mut aside: Vec<T> = Vec::new();
-    let mut kept = explore_forward_asc(arr, sorted.saturating_sub(1));
-    let mut i = kept;
-    let mut recent = [0usize; 8];
-    let mut recent_count = 0;
-    while i < n {
-        AB_REPAIR_COUNTS[0].fetch_add(1, Relaxed);
-        let x = arr[i];
-        let keep = if arr[kept - 1] <= x {
-            arr[kept] = x;
-            kept += 1;
-            true
-        } else if kept >= 2 && arr[kept - 2] <= x {
-            if far_outlier(arr, kept, i) {
-                // The last kept key is above this one and the next: it is
-                // the misplaced one (as `repair_ascending_from`).
-                aside.push(arr[kept - 1]);
-                arr[kept - 1] = x;
-                true
-            } else {
-                // A local inversion (the next key is not below the last
-                // kept one): `x` goes before it, no hole left (Timestamps
-                // f32: noise at each step of the values).
-                arr[kept] = arr[kept - 1];
-                arr[kept - 1] = x;
-                kept += 1;
-                false
-            }
-        } else if let Some(j) = local_slot(arr, kept, i, x) {
-            // Local noise (the next key is not below the last kept one and
-            // `x` fits within `REACH` keys back): inserted there, no hole.
-            arr.copy_within(j..kept, j + 1);
-            arr[j] = x;
-            kept += 1;
-            false
-        } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
-            aside.extend_from_slice(&arr[kept - k..kept]);
-            kept -= k;
-            arr[kept] = x;
-            kept += 1;
-            true
-        } else {
-            aside.push(x);
-            false
-        };
-        if aside.len() > recent_count {
-            recent[recent_count % 8] = i;
-            recent_count = aside.len();
-            if recent_count >= 8 && i - recent[recent_count % 8] < 64 {
-                return give_up(arr, kept, &aside);
-            }
-        }
-        if aside.len() > 8 + (i + 1) / 32 {
-            return give_up(arr, kept, &aside);
-        }
-        i += 1;
-        if keep && i < n {
-            let end = explore_forward_asc(arr, i - 1);
-            AB_REPAIR_COUNTS[1].fetch_add(1, Relaxed);
-            AB_REPAIR_COUNTS[2].fetch_add((end - i) as u64, Relaxed);
-            if end > i {
-                if kept != i {
-                    shift(arr, i, end - i, kept);
-                }
-                kept += end - i;
-                i = end;
-            }
-        }
-    }
-    AB_REPAIR_COUNTS[3].fetch_add(aside.len() as u64, Relaxed);
-    if !aside.is_empty() {
-        aside.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-        insert_from_end(arr, kept, &aside);
-    }
-    true
-}
-
-/// Dev only (feature `ab`): the last kept key is a far outlier when the next
-/// `OUTLIER_REACH` keys all stay below it (Almost Asc: a large key swapped
-/// far ahead): set aside as `repair_ascending_from` does; otherwise the keys
-/// below it are local noise (Timestamps f32), handled in place.
-#[cfg(feature = "ab")]
+/// The last kept key is a far outlier when the next `OUTLIER_REACH` keys
+/// all stay below it (Almost Asc: a large key swapped far ahead): set aside
+/// as without `LOCAL`; otherwise the keys below it are local noise.
 fn far_outlier<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize) -> bool {
-    const OUTLIER_REACH: usize = 16;
     let last = arr[kept - 1];
     let end = (i + 1 + OUTLIER_REACH).min(arr.len());
     end > i + 1 && arr[i + 1..end].iter().all(|&y| y < last)
 }
 
-/// Dev only (feature `ab`): where `x = arr[i]`, below the last two kept keys,
-/// goes when it is local noise: some of the next `REACH` keys come back to the
-/// last kept one (not a far outlier) and a kept key `<= x` lies within
-/// `REACH` keys back; the slot after it.
-#[cfg(feature = "ab")]
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
+/// Where `x = arr[i]`, below the last two kept keys, goes when it is local
+/// noise: the last kept key is not a far outlier and a kept key `<= x` lies
+/// within `LOCAL_REACH` keys back; the slot after it.
 fn local_slot<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) -> Option<usize> {
-    const REACH: usize = 16;
     if far_outlier(arr, kept, i) {
         return None;
     }
-    let lo = kept.saturating_sub(REACH);
+    let lo = kept.saturating_sub(LOCAL_REACH);
     let mut j = kept - 1;
     while j > lo && arr[j - 1] > x {
         j -= 1;

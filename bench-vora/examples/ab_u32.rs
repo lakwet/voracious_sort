@@ -307,14 +307,6 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `v2rep0` / `v2rep1`: the library with the nearly sorted repair
-    // without holes off / on (the same switch stores on both sides).
-    if let Some(v) = name.strip_prefix("v2rep") {
-        voracious_radix_sort::ab_set_repair(v == "1");
-        T::v2(w);
-        voracious_radix_sort::ab_set_repair(false);
-        return;
-    }
     // `c32_N`: the 32-bit copy chain with the trial mask N.
     if let Some(v) = name.strip_prefix("c32_") {
         voracious_radix_sort::ab_set_trial32(v.parse().unwrap());
