@@ -94,9 +94,22 @@ fn trace() {
         .unwrap_or(vec![5000, 100_000, 1_000_000]);
     let mut gens = generators::signed_i16::generators_i16();
     gens.extend(generators::narrow_extra::extra_i16::generators());
+    // The same keys at every run (traces diffed cell by cell): one seed per
+    // cell, generated on a pool of one thread (as ab_u32).
+    struct Shared<G>(G);
+    unsafe impl<G> Send for Shared<G> {}
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     for &n in &sizes {
         for (gen, title) in gens.iter() {
-            let mut w = gen(n);
+            let seed = format!("{} {}", n, title).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+            });
+            let g = Shared(*gen);
+            let mut w = pool.install(move || {
+                let g = g;
+                generators::seed(seed);
+                (g.0)(n)
+            });
             let _ = voracious_radix_sort::ab_trace_take();
             ab_i16_gen(&mut w);
             let t = voracious_radix_sort::ab_trace_take();

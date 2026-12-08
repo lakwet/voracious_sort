@@ -129,9 +129,22 @@ fn trace(masks: &[(u64, String)]) {
         .unwrap_or(vec![2000, 10_000, 100_000]);
     let mut gens = generators::unsigned_u16::generators_u16();
     gens.extend(generators::narrow_extra::extra_u16::generators());
+    // The same keys at every run (traces diffed cell by cell): one seed per
+    // cell, generated on a pool of one thread (as ab_u32).
+    struct Shared<G>(G);
+    unsafe impl<G> Send for Shared<G> {}
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     for &n in &sizes {
         for (gen, title) in gens.iter() {
-            let a = gen(n);
+            let seed = format!("{} {}", n, title).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
+            });
+            let g = Shared(*gen);
+            let a = pool.install(move || {
+                let g = g;
+                generators::seed(seed);
+                (g.0)(n)
+            });
             for m in masks {
                 let mut w = a.clone();
                 let _ = voracious_radix_sort::ab_trace_take();
