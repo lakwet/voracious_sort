@@ -29,6 +29,10 @@
 - Inside: the 32-bit chain takes a profile per key type (constants and
   small functions compiled in), so `f32` shares the integers' code without
   changing their decisions.
+- Fix: `u16` / `i16` arrays of more than `u32::MAX` keys (8 GiB) were
+  counted with 32-bit counters, and a value present 2^32 times or more
+  wrapped its counter (wrong output). They now take one exact count with
+  64-bit counters; smaller arrays are unchanged.
 
 # Version **2.1.7** (December 7<sup>th</sup> 2026)
 
