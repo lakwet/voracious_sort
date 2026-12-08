@@ -152,7 +152,7 @@ where
 }
 
 /// `verge_sort_preprocessing_fast` of the u32 / i32 chain: on x86, runs from
-/// n / 128 keys kept from 65 536 keys (`AB_RUNS`: Runs 64 0.57-0.94, with
+/// n / 128 keys kept from 65 536 keys (`short_runs_on`: Runs 64 0.57-0.94, with
 /// more SIMD merge levels in the chain).
 pub(crate) fn verge_sort_preprocessing_runs<T>(
     arr: &mut [T],
@@ -213,11 +213,9 @@ where
     separators
 }
 
-// Shorter runs kept and more merge levels by SIMD blocks in the 32-bit
-// chain, on x86 (env `AB_RUNS` in the dev builds).
-#[cfg(feature = "ab")]
-#[allow(dead_code)]
-const PACKAGED: bool = false;
-trial!(pub(crate) short_runs_on, "AB_RUNS", cfg!(not(target_arch = "aarch64")));
+/// Shorter runs kept and more merge levels by SIMD blocks in the 32-bit
+/// chain: on x86.
+#[inline(always)]
+pub(crate) fn short_runs_on() -> bool { cfg!(not(target_arch = "aarch64")) }
 
 #[cfg(test)] mod tests;

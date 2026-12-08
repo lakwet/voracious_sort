@@ -22,23 +22,6 @@ pub(crate) static AB_BOUNDS_FIX: std::sync::atomic::AtomicBool =
 pub(crate) static AB_NET_NARROW: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the form of rule A when `AB_NET_NARROW` is on:
-/// 0 = span < 1024; 1 (A1) = and no value on 4 probes or more; 2 (A2) = A1
-/// with span < 2n; 3 (A3) = A2 and span at least 256.
-pub(crate) static AB_NET_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Dev only (feature `ab`): small arrays (short32, and the engine of the
-/// light chain up to 2048 keys) sorted by the plain byte LSD with its buffer
-/// on the stack instead of the DLSD.
-pub(crate) static AB_SHORT_LSD: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Dev only (feature `ab`): from 512 keys the light chain's `few` only when
-/// the first 16 sample keys hold at most 14 values (random keys show 16;
-/// FakeZipf, Few 16, Few 16 late about 7-11).
-pub(crate) static AB_FEW_GATE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// Dev only (feature `ab`): the LSD and the DLSD compute the exclusive
 /// prefix sums of all their digit tables together (one sweep of the buckets,
 /// one independent running sum per table) instead of table after table.
@@ -97,7 +80,8 @@ pub fn ab_prof_dump() -> String {
 pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators.
+/// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators
+/// (mode 1; 0: the library's).
 pub(crate) static AB_EQ_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Dev only (feature `ab`): the 32-bit stack DLSD's prefix lengthened by the
@@ -111,9 +95,4 @@ pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
 
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Dev only (feature `ab`): short32's `few4_early` counted over the keys in
-/// 8 lanes (Few 4 300-500: 1.08-1.12, slower).
-pub(crate) static AB_FEW4E: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

@@ -23,10 +23,7 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{
-    ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_u32_engine, ab_u32_lsd,
-    devour_sort,
-};
+use voracious_radix_sort::{ab_i32_engine, ab_i32_lsd, ab_u32_engine, ab_u32_lsd, devour_sort};
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
@@ -346,7 +343,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
@@ -358,13 +355,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
-        },
-        // `v2c1` .. `v2c3`: the char chain with the engine trial
-        // (`ab_set_char_trial`).
-        d if d.starts_with("v2c") => {
-            ab_set_char_trial(d[3..].parse().unwrap_or(0));
-            T::v2(w);
-            ab_set_char_trial(0);
         },
         _ => T::v2(w),
     }

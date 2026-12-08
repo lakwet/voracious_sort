@@ -277,7 +277,6 @@ macro_rules! chain32 {
                 #[cfg(feature = "ab")]
                 match crate::v2::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed) {
                     1 => return all_equal_wide(b, f),
-                    2 => return all_equal_wide32(b, f),
                     _ => {},
                 }
                 let (blocks, rest) = b.as_chunks::<256>();
@@ -309,27 +308,6 @@ macro_rules! chain32 {
                 }
                 rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
             }
-
-            /// Dev only (feature `ab`): `all_equal_wide` with 32 accumulators
-            /// on blocks of 512 keys.
-            #[cfg(feature = "ab")]
-            #[inline(always)]
-            fn all_equal_wide32(b: &[u32], f: u32) -> bool {
-                let (blocks, rest) = b.as_chunks::<512>();
-                for block in blocks {
-                    let mut acc = [0u32; 32];
-                    for c in block.as_chunks::<32>().0 {
-                        for j in 0..32 {
-                            acc[j] |= c[j] ^ f;
-                        }
-                    }
-                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
-                        return false;
-                    }
-                }
-                all_equal_wide(rest, f)
-            }
-
 
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
@@ -474,16 +452,6 @@ macro_rules! chain32 {
                     // set: AB_SKIP_SCAN, AB_BOUNDS_FIX).
                     "direct" => direct(arr),
                     "short32" => short32(arr),
-                    // Proposed step 0: equal, ascending and descending in one
-                    // read by blocks of 16, stopped once all three are settled.
-                    "order0" => {
-                        black_box(order_once(bits_of(arr)));
-                    },
-                    // Proposed step 1: one 64-key sample read once for every
-                    // later test.
-                    "sample1" => {
-                        black_box(sample_once(arr));
-                    },
                     "lightall" => {
                         // The light chain's tests without the sort at the end.
                         let sample = spread(arr);
@@ -495,68 +463,6 @@ macro_rules! chain32 {
                     },
                     _ => {},
                 }
-            }
-
-            /// Dev only (feature `ab`, proposal): (all equal, ascending
-            /// prefix, descending prefix) in one read by blocks of 16 (encoded
-            /// order), stopped as soon as none of the three can grow.
-            #[cfg(feature = "ab")]
-            fn order_once(b: &[u32]) -> (bool, usize, usize) {
-                let n = b.len();
-                let first = b[0];
-                let (mut eq, mut asc, mut desc) = (true, 1usize, 1usize);
-                let (mut asc_on, mut desc_on) = (true, true);
-                let mut i = 1;
-                while i + 16 <= n && (eq || asc_on || desc_on) {
-                    let blk = &b[i - 1..i + 16];
-                    let mut e = 0u32;
-                    let (mut up, mut down) = (true, true);
-                    for p in 0..16 {
-                        let (x, y) = ($c(blk[p]), $c(blk[p + 1]));
-                        e |= blk[p + 1] ^ first;
-                        up &= x <= y;
-                        down &= x >= y;
-                    }
-                    eq &= e == 0;
-                    if asc_on {
-                        if up { asc += 16 } else { asc_on = false }
-                    }
-                    if desc_on {
-                        if down { desc += 16 } else { desc_on = false }
-                    }
-                    i += 16;
-                }
-                (eq && i >= n, asc, desc)
-            }
-
-            /// Dev only (feature `ab`, proposal): one 64-key spread sample and,
-            /// in the same read, its min / max (a lower bound of the span), the
-            /// OR / AND of the keys (constant bits), ascending / descending
-            /// neighbour pairs and the distinct values among the first 16.
-            #[cfg(feature = "ab")]
-            fn sample_once(arr: &[$t]) -> (u32, u32, u32, u32, usize, usize, usize) {
-                const S: usize = crate::v2::special::SAMPLE;
-                let s = spread(arr);
-                // SAFETY: the 32-bit key types are plain 32-bit integers.
-                let raw = unsafe { std::slice::from_raw_parts(s.as_ptr().cast::<u32>(), S) };
-                let b: [u32; S] = std::array::from_fn(|i| $c(raw[i]));
-                let (mut lo, mut hi, mut or, mut and) = (u32::MAX, 0u32, 0u32, u32::MAX);
-                let (mut up, mut down) = (0usize, 0usize);
-                for i in 0..S {
-                    lo = lo.min(b[i]);
-                    hi = hi.max(b[i]);
-                    or |= b[i];
-                    and &= b[i];
-                    if i > 0 {
-                        up += usize::from(b[i - 1] < b[i]);
-                        down += usize::from(b[i - 1] > b[i]);
-                    }
-                }
-                let mut distinct = 0;
-                for i in 0..16 {
-                    distinct += usize::from(!b[..i].contains(&b[i]));
-                }
-                (lo, hi, or, and, up, down, distinct)
             }
 
             /// The order steps of the head, in one place: constant (ARM),
@@ -760,16 +666,9 @@ macro_rules! chain32 {
             }
 
             /// Whether the light chain tries `few`: below 512 keys when the
-            /// first 16 sample keys hold at most 6 values, from 512 always (in
-            /// the dev builds with `AB_FEW_GATE`: at most 14 values).
+            /// first 16 sample keys hold at most 6 values, from 512 always.
             #[inline(always)]
             fn few_gate(n: usize, distinct: usize) -> bool {
-                #[cfg(feature = "ab")]
-                if n >= 512
-                    && crate::v2::devour::AB_FEW_GATE.load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    return distinct <= 14;
-                }
                 distinct <= 6 || n >= 512
             }
 
@@ -978,19 +877,10 @@ macro_rules! chain32 {
                 small_dlsd(bits_of(arr));
             }
 
-            /// The DLSD of the small arrays, or in the dev builds with
-            /// `AB_SHORT_LSD` the plain byte LSD on the stack.
+            /// The DLSD of the small arrays (or the type's own engine).
             #[inline(always)]
             fn small_dlsd(bits: &mut [u32]) {
                 if $($p)::+::small_engine(bits) {
-                    return;
-                }
-                #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_SHORT_LSD.load(std::sync::atomic::Ordering::Relaxed) {
-                    use std::sync::atomic::Ordering::Relaxed;
-                    crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
-                    $ls::lsd_stack(bits);
-                    crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
                     return;
                 }
                 $st::dlsd(bits);
@@ -998,31 +888,9 @@ macro_rules! chain32 {
 
             /// Rule A on 8 spread probes: a span under 1024 values (the SIMD
             /// networks beat `short32` there up to 512 keys: Composite 0.72-0.78,
-            /// Clusters 0.76-0.84, Exponential 0.68-0.74); dev builds: its
-            /// forms `AB_NET_MODE`.
+            /// Clusters 0.76-0.84, Exponential 0.68-0.74).
             #[inline(always)]
-            pub(crate) fn net_narrow(bits: &[u32]) -> bool {
-                #[cfg(feature = "ab")]
-                let mode = crate::v2::devour::AB_NET_MODE.load(std::sync::atomic::Ordering::Relaxed);
-                #[cfg(not(feature = "ab"))]
-                let mode = 0u8;
-                let n = bits.len();
-                let step = n / 8;
-                let p: [u32; 8] = std::array::from_fn(|i| $c(bits[i * step]));
-                let span = probes_span(bits) as usize;
-                let limit = if mode >= 2 { 2 * n } else { 1024 };
-                if span >= limit || (mode == 3 && span < 256) {
-                    return false;
-                }
-                if mode >= 1 {
-                    // A value on 4 probes or more (a dominant value: Sparse).
-                    let most = (0..8).map(|i| p.iter().filter(|&&x| x == p[i]).count()).max();
-                    if most.unwrap_or(0) >= 4 {
-                        return false;
-                    }
-                }
-                true
-            }
+            pub(crate) fn net_narrow(bits: &[u32]) -> bool { (probes_span(bits) as usize) < 1024 }
 
             /// Span of 8 spread keys (encoded).
             #[inline(always)]
@@ -1269,10 +1137,6 @@ macro_rules! chain32 {
                 for r in reps[k..].iter_mut() {
                     *r = pad;
                 }
-                #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_FEW4E.load(std::sync::atomic::Ordering::Relaxed) {
-                    return few4_early_lanes(arr, &reps, k);
-                }
                 for chunk in arr.chunks(64) {
                     let mut cc = [0u32; 4];
                     for &x in chunk {
@@ -1286,49 +1150,6 @@ macro_rules! chain32 {
                     }
                     for j in 0..k {
                         c[j] += cc[j] as usize;
-                    }
-                }
-                let mut at = 0;
-                for j in 0..k {
-                    arr[at..at + c[j]].fill(reps[j]);
-                    at += c[j];
-                }
-                true
-            }
-
-            /// Dev only (feature `ab`): `few4_early`'s count vectorised over
-            /// the keys (8 lanes per value, one chunk of 64 checked at a
-            /// time): over the 4 values, one vector accumulator chained its
-            /// adds key after key.
-            #[cfg(feature = "ab")]
-            #[inline(never)]
-            fn few4_early_lanes(arr: &mut [$t], reps: &[$t; 4], k: usize) -> bool {
-                let r: [u32; 4] = std::array::from_fn(|j| bits_of_one(reps[j]));
-                let mut c = [0usize; 4];
-                {
-                    let bits: &[u32] = bits_of(arr);
-                    for chunk in bits.chunks(64) {
-                        let mut cc = [[0u32; 8]; 4];
-                        let (blocks, rest) = chunk.as_chunks::<8>();
-                        for b in blocks {
-                            for j in 0..4 {
-                                for l in 0..8 {
-                                    cc[j][l] += (b[l] == r[j]) as u32;
-                                }
-                            }
-                        }
-                        let mut t = [0u32; 4];
-                        for j in 0..4 {
-                            t[j] = cc[j].iter().sum::<u32>()
-                                + rest.iter().filter(|&&x| x == r[j]).count() as u32;
-                        }
-                        let hit: u32 = t[..k].iter().sum();
-                        if hit as usize != chunk.len() {
-                            return false;
-                        }
-                        for j in 0..k {
-                            c[j] += t[j] as usize;
-                        }
                     }
                 }
                 let mut at = 0;

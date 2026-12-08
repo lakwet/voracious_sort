@@ -1527,11 +1527,6 @@ fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
     }
 }
 
-/// Dev only (feature `ab`): the number of a trial of the char chain, set by
-/// the A/B example before a sort (0: none; no trial pending).
-#[cfg(feature = "ab")]
-pub(crate) static CHAR_TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 chain_char!(cchar, u32, id32, wu32, s32u, ru32);
 
 /// Sorts `arr` as its code points (`u32`, same order).
