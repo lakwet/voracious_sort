@@ -212,6 +212,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
             v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
             v2::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(m.starts_with("v2onp"), Relaxed);
             v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
             v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
@@ -223,13 +224,18 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
             v2::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
         },
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
-        m @ ("v2onn" | "v2one" | "v2one2") => {
+        m @ ("v2onn" | "v2one" | "v2one2" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+            let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_NET_SAMPLE.store(m == "v2onn", Relaxed);
-            v2::devour::AB_EQ_MODE.store(if m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
+            v2::devour::AB_EQ_MODE.store(if all || m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
+            v2::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
+            v2::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
             v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
@@ -241,6 +247,9 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
             v2::devour::AB_EQ_MODE.store(0, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
+            v2::devour::AB_COUNT4.store(false, Relaxed);
         },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -2173,6 +2182,7 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
             v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
             v2::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(m.starts_with("v2onp"), Relaxed);
             v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
             v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
@@ -2184,13 +2194,18 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
             v2::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
         },
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
-        m @ ("v2onn" | "v2one" | "v2one2") => {
+        m @ ("v2onn" | "v2one" | "v2one2" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+            let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_NET_SAMPLE.store(m == "v2onn", Relaxed);
-            v2::devour::AB_EQ_MODE.store(if m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
+            v2::devour::AB_EQ_MODE.store(if all || m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
+            v2::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
+            v2::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
             v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
             v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
@@ -2202,6 +2217,9 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
             v2::devour::AB_EQ_MODE.store(0, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
+            v2::devour::AB_COUNT4.store(false, Relaxed);
         },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;

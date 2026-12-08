@@ -222,3 +222,16 @@ pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool = std::sync::atom
 /// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators.
 #[cfg(feature = "ab")]
 pub(crate) static AB_EQ_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`): the 32-bit stack DLSD's prefix lengthened by the
+/// constant bits inside it.
+#[cfg(feature = "ab")]
+pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): chain32's `few4` counted in 32-bit lanes.
+#[cfg(feature = "ab")]
+pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
+#[cfg(feature = "ab")]
+pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

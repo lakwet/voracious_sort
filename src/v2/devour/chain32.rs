@@ -901,6 +901,10 @@ macro_rules! chain32 {
             }
 
             fn few4_k<const KN: usize>(arr: &mut [$t], reps: &[$t; 4]) -> bool {
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+                    return few4_k32::<KN>(arr, reps);
+                }
                 let mut c = [0usize; KN];
                 for &x in arr.iter() {
                     for j in 0..KN {
@@ -914,6 +918,42 @@ macro_rules! chain32 {
                 for j in 0..KN {
                     arr[at..at + c[j]].fill(reps[j]);
                     at += c[j];
+                }
+                true
+            }
+
+            /// Dev only (feature `ab`): `few4_k` with 32-bit counters on the
+            /// keys' bits, 4 lanes per value (the 64-bit counters halve the
+            /// vector lanes; one counter per value chains its adds).
+            #[cfg(feature = "ab")]
+            #[inline(never)]
+            fn few4_k32<const KN: usize>(arr: &mut [$t], reps: &[$t; 4]) -> bool {
+                let r: [u32; KN] = std::array::from_fn(|j| bits_of_one(reps[j]));
+                let tot = {
+                    let bits: &[u32] = bits_of(arr);
+                    let mut c = [[0u32; 8]; KN];
+                    let (blocks, rest) = bits.as_chunks::<8>();
+                    for b in blocks {
+                        for j in 0..KN {
+                            for l in 0..8 {
+                                c[j][l] += (b[l] == r[j]) as u32;
+                            }
+                        }
+                    }
+                    let mut tot = [0usize; KN];
+                    for j in 0..KN {
+                        tot[j] = c[j].iter().map(|&x| x as usize).sum::<usize>()
+                            + rest.iter().filter(|&&x| x == r[j]).count();
+                    }
+                    tot
+                };
+                if tot.iter().sum::<usize>() != arr.len() {
+                    return false;
+                }
+                let mut at = 0;
+                for j in 0..KN {
+                    arr[at..at + tot[j]].fill(reps[j]);
+                    at += tot[j];
                 }
                 true
             }
@@ -1175,6 +1215,40 @@ macro_rules! chain32 {
                 // the next runs), as `exact_count`.
                 let n = bits.len();
                 let mut at = 0;
+                // Dev only (feature `ab`, `AB_COUNT4`): blocks of 4 keys (one
+                // 16-byte store), at least one per value (no test on the
+                // count), while 4 keys fit before the end (Small1 / Pipe
+                // Organ at 500: ~2 keys per value, 64-byte blocks wrote 8x).
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut d = 0;
+                    while d < width {
+                        let c = (a[d] + b[d]) as usize;
+                        let v = $c(lo + d as u32);
+                        let end = at + c;
+                        if end + 4 > n {
+                            break;
+                        }
+                        let block = [v; 4];
+                        let mut p = at;
+                        loop {
+                            bits[p..p + 4].copy_from_slice(&block);
+                            p += 4;
+                            if p >= end {
+                                break;
+                            }
+                        }
+                        at = end;
+                        d += 1;
+                    }
+                    while d < width {
+                        let c = (a[d] + b[d]) as usize;
+                        bits[at..at + c].fill($c(lo + d as u32));
+                        at += c;
+                        d += 1;
+                    }
+                    return;
+                }
                 for d in 0..width {
                     let c = (a[d] + b[d]) as usize;
                     if c != 0 {
