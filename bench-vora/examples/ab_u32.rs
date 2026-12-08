@@ -301,16 +301,6 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `oopN_<sort>`: <sort> with the out-of-place rollercoaster's mode N
-    // (`ab_set_oop`).
-    if let Some(rest) = name.strip_prefix("oop") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_oop(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_oop(0);
-            return;
-        }
-    }
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -338,31 +328,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `nospread_<sort>`: <sort> without the rollercoaster's spread pass.
-    if let Some(sort) = name.strip_prefix("nospread_") {
-        voracious_radix_sort::ab_set_no_spread(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_spread(false);
-        return;
-    }
-    // `mbN_<sort>`: <sort> with at most N buckets per rollercoaster MSD pass.
-    if let Some(rest) = name.strip_prefix("mb") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_buckets(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_buckets(0);
-            return;
-        }
-    }
-    // `rbN_<sort>`: <sort> with the rollercoaster's widest digit N bits.
-    if let Some(rest) = name.strip_prefix("rb") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_bits(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_bits(0);
-            return;
-        }
-    }
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
@@ -375,7 +340,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
+        "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk"
         | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },

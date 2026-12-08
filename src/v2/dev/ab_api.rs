@@ -269,7 +269,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
-        "rollo" => v2::engines::roller_ab::ou32::roller(keys),
         _ => ru32::roller(keys),
     }
 }
@@ -1020,7 +1019,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::lsd::ab_packed(bits);
             bits.iter_mut().for_each(|k| *k ^= 1 << 31);
         },
-        "rollo" => v2::engines::roller_ab::oi32::roller(bits),
         _ => ri32::roller(bits),
     }
 }
@@ -1069,9 +1067,6 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         ("dlsds", true) => dlsd::si64::dlsd(bits),
         ("std", false) => bits.sort_unstable(),
         ("std", true) => bits.sort_unstable_by_key(|&k| k ^ (1 << 63)),
-        // The rollercoaster with out-of-place MSD passes (`ab_set_oop`).
-        ("rollo", false) => v2::engines::roller_ab::ou64::roller(bits),
-        ("rollo", true) => v2::engines::roller_ab::oi64::roller(bits),
         ("roller", false) => roller::ru64::roller(bits),
         ("roller", true) => roller::ri64::roller(bits),
         ("pack", false) => lsd::ab_packed64(bits),
@@ -1110,20 +1105,6 @@ pub fn ab_set_char_trial(v: u8) {
     v2::devour::char::CHAR_TRIAL.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Dev only (feature `ab`): widest rollercoaster MSD digit (0: the
-/// library's).
-#[doc(hidden)]
-pub fn ab_set_roller_bits(b: u32) {
-    v2::engines::roller::AB_MAX_BITS.store(b, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the out-of-place rollercoaster's trial mode
-/// (`roller_ab::AB_OOP`; 0: plain scatter, the width's own digit).
-#[doc(hidden)]
-pub fn ab_set_oop(m: u32) {
-    v2::engines::roller_ab::AB_OOP.store(m, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only (feature `ab`): L2 and largest cache forced to `bytes` (0: the
 /// detected sizes).
 #[doc(hidden)]
@@ -1142,19 +1123,6 @@ pub fn ab_set_mid(m: u32) {
 #[doc(hidden)]
 pub fn ab_set_sep(m: u32) {
     v2::devour::chain64::AB_SEP.store(m, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): no spread pass in the 64-bit rollercoaster.
-#[doc(hidden)]
-pub fn ab_set_no_spread(on: bool) {
-    v2::engines::roller::AB_NO_SPREAD.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): most buckets per rollercoaster MSD pass (0: the
-/// library's).
-#[doc(hidden)]
-pub fn ab_set_roller_buckets(b: usize) {
-    v2::engines::roller::AB_MAX_BUCKETS.store(b, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): seconds in the u64 rollercoaster's encode,
