@@ -274,6 +274,12 @@ macro_rules! chain32 {
                 if b[n - 1] != f || b[n / 2] != f {
                     return false;
                 }
+                #[cfg(feature = "ab")]
+                match crate::v2::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+                    1 => return all_equal_wide(b, f),
+                    2 => return all_equal_wide32(b, f),
+                    _ => {},
+                }
                 let (blocks, rest) = b.as_chunks::<256>();
                 for block in blocks {
                     if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
@@ -281,6 +287,47 @@ macro_rules! chain32 {
                     }
                 }
                 rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+            }
+
+            /// Dev only (feature `ab`): `all_equal_xor` with 16 independent
+            /// accumulators (4 NEON / 2 AVX2 registers: the single
+            /// accumulator's OR chain read 40 KB in 600 ns, blazing 360 ns).
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn all_equal_wide(b: &[u32], f: u32) -> bool {
+                let (blocks, rest) = b.as_chunks::<256>();
+                for block in blocks {
+                    let mut acc = [0u32; 16];
+                    for c in block.as_chunks::<16>().0 {
+                        for j in 0..16 {
+                            acc[j] |= c[j] ^ f;
+                        }
+                    }
+                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                        return false;
+                    }
+                }
+                rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+            }
+
+            /// Dev only (feature `ab`): `all_equal_wide` with 32 accumulators
+            /// on blocks of 512 keys.
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn all_equal_wide32(b: &[u32], f: u32) -> bool {
+                let (blocks, rest) = b.as_chunks::<512>();
+                for block in blocks {
+                    let mut acc = [0u32; 32];
+                    for c in block.as_chunks::<32>().0 {
+                        for j in 0..32 {
+                            acc[j] |= c[j] ^ f;
+                        }
+                    }
+                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                        return false;
+                    }
+                }
+                all_equal_wide(rest, f)
             }
 
 

@@ -201,6 +201,60 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
+        // v2netd and its base at the same harness cost (the same stores,
+        // all off for `v2off`): the per-call switch stores cost ~20 ns,
+        // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
+        // v2on + the DLSD's whole-key LSD handover up to <max> keys
+        // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
+        // printed (`v2onp<max>`).
+        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp")) && m[5..].parse::<usize>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
+            v2::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
+            v2::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
+        },
+        // v2on with the DLSD's 32-bit sample sorted by the network
+        // (`v2onn`), and the wide all-equal test (`v2one`).
+        m @ ("v2onn" | "v2one" | "v2one2") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_NET_SAMPLE.store(m == "v2onn", Relaxed);
+            v2::devour::AB_EQ_MODE.store(if m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
+            v2::devour::AB_EQ_MODE.store(0, Relaxed);
+        },
+        m @ ("v2off" | "v2on") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let on = m == "v2on";
+            v2::devour::AB_DOM_ASIDE.store(on, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(on, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(on, Relaxed);
+            v2::devour::AB_NET_NARROW.store(on, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+        },
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
         | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -292,6 +346,24 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The stack DLSD of the chain alone, interleaved prefix sums or not.
         "dlsd32" => v2::engines::dlsd::s32u::dlsd(keys),
+        "dlsd32n" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
+            v2::engines::dlsd::s32u::dlsd(keys);
+            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
+        },
+        // dlsd32 with its phases timed (marks summed; printed every 20000
+        // calls): measure only.
+        "dlsdprof" => {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::devour::AB_PROF.store(true, Relaxed);
+            v2::engines::dlsd::s32u::dlsd(keys);
+            v2::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
+                eprintln!("PROF n {}{}", keys.len(), v2::devour::ab_prof_dump());
+            }
+        },
         "dlsd32p" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
@@ -2090,6 +2162,60 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        // v2netd and its base at the same harness cost (the same stores,
+        // all off for `v2off`): the per-call switch stores cost ~20 ns,
+        // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
+        // v2on + the DLSD's whole-key LSD handover up to <max> keys
+        // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
+        // printed (`v2onp<max>`).
+        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp")) && m[5..].parse::<usize>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
+            v2::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
+            v2::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
+        },
+        // v2on with the DLSD's 32-bit sample sorted by the network
+        // (`v2onn`), and the wide all-equal test (`v2one`).
+        m @ ("v2onn" | "v2one" | "v2one2") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_NET_SAMPLE.store(m == "v2onn", Relaxed);
+            v2::devour::AB_EQ_MODE.store(if m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
+            v2::devour::AB_EQ_MODE.store(0, Relaxed);
+        },
+        m @ ("v2off" | "v2on") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let on = m == "v2on";
+            v2::devour::AB_DOM_ASIDE.store(on, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(on, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(on, Relaxed);
+            v2::devour::AB_NET_NARROW.store(on, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+        },
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
         | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;

@@ -471,12 +471,12 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
         | "roller" | "sr" | "srd" | "srm" | "srx" | "merge" | "msn3" | "msn4" | "msn5"
-        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsd32p" | "lsdlight" | "roller2" | "pack" | "narrow" | "reduced" | "rdst" => {
+        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "dlsd32p" | "lsdlight" | "roller2" | "pack" | "narrow" | "reduced" | "rdst" => {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),

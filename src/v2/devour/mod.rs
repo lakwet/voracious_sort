@@ -82,6 +82,17 @@ pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
 #[cfg(feature = "ab")]
 pub(crate) static AB_ENGINE_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the 32-bit stack DLSD's whole-key handover to
+/// the byte LSD on every CPU up to this many keys (0: off).
+#[cfg(feature = "ab")]
+pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Dev only (feature `ab`): `AB_WHOLE_MAX`'s rule (1: exact whole key; 2:
+/// any prefix of two passes or more) and its layout print.
+#[cfg(feature = "ab")]
+pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+#[cfg(feature = "ab")]
+pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(feature = "ab")]
 pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -172,3 +183,42 @@ pointer_width!(isize, i32);
 pointer_width!(usize, u16);
 #[cfg(target_pointer_width = "16")]
 pointer_width!(isize, i16);
+
+/// Dev only (feature `ab`): with `AB_PROF` set, the time from `t0` to mark
+/// `i` summed per mark (`ab_prof_dump` prints the means and resets).
+#[cfg(feature = "ab")]
+pub(crate) static AB_PROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "ab")]
+static AB_PROF_NS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+#[cfg(feature = "ab")]
+static AB_PROF_N: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+#[cfg(feature = "ab")]
+#[inline(always)]
+pub(crate) fn ab_prof(i: usize, t0: std::time::Instant) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if AB_PROF.load(Relaxed) {
+        AB_PROF_NS[i].fetch_add(t0.elapsed().as_nanos() as u64, Relaxed);
+        AB_PROF_N[i].fetch_add(1, Relaxed);
+    }
+}
+#[cfg(feature = "ab")]
+pub fn ab_prof_dump() -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut out = String::new();
+    for i in 0..5 {
+        let (t, c) = (AB_PROF_NS[i].swap(0, Relaxed), AB_PROF_N[i].swap(0, Relaxed));
+        if c > 0 {
+            out += &format!(" m{}={:.0}ns(x{})", i, t as f64 / c as f64, c);
+        }
+    }
+    out
+}
+
+/// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
+/// sorting network (as the 64-bit keys) when it has at most 32 keys.
+#[cfg(feature = "ab")]
+pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators.
+#[cfg(feature = "ab")]
+pub(crate) static AB_EQ_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);

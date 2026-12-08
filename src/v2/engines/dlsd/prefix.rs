@@ -68,7 +68,11 @@ macro_rules! dlsd_prefix {
         /// keys 0.94-0.97), Ryzen 27 at 500; nothing slower.
         #[inline(always)]
         fn sort_sample(sample: &mut [$uint]) {
-            if <$uint>::BITS == 64 && sample.len() <= crate::v2::engines::small::NETWORK_MAX {
+            #[cfg(feature = "ab")]
+            let net32 = crate::v2::devour::AB_NET_SAMPLE.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ab"))]
+            let net32 = false;
+            if (<$uint>::BITS == 64 || net32) && sample.len() <= crate::v2::engines::small::NETWORK_MAX {
                 crate::v2::engines::small::network_sort(sample, |k| k, |k| k);
                 return;
             }
