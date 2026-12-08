@@ -21,6 +21,8 @@ mod integers;
 mod lsd_gate;
 pub(crate) mod profile;
 mod split;
+#[cfg(test)]
+mod tests;
 
 use crate::v2::devour::chain32::cf32;
 use crate::v2::ravenous::f32_bits;

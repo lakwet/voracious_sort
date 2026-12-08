@@ -92,3 +92,25 @@ fn short16() {
         check(&a, "smooth");
     }
 }
+
+/// `lsd_bytes` (i32 order on raw bits): every shape and random bits around
+/// `LSD_MIN` and the stack buffer's `STACK_LSD_KEYS` (1023, 1024, 1025),
+/// then on the heap; sorted, same values.
+#[test]
+fn bytes_stack() {
+    use super::wi32 as w;
+    let mut r = Rng(11);
+    let sizes = [0usize, 1, 2, 127, 128, 129, 500, 1023, 1024, 1025, 4000];
+    for &n in sizes.iter() {
+        let mut cases: Vec<(&str, Vec<u32>)> =
+            shapes(n, n as u64).into_iter().map(|(s, v)| (s, v.iter().map(|&x| x as u32).collect())).collect();
+        cases.push(("bits", (0..n).map(|_| r.next() as u32).collect()));
+        for (shape, a) in cases {
+            let mut got = a.clone();
+            w::lsd_bytes(&mut got);
+            let what = format!("lsd_bytes {} n={}", shape, n);
+            assert!(sorted_by(&got, |b: u32| b ^ 1 << 31), "{}: not sorted", what);
+            assert!(same_values(&got, &a), "{}: values changed", what);
+        }
+    }
+}
