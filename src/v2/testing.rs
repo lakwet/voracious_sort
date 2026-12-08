@@ -153,4 +153,3 @@ impl ForcedCache {
 impl Drop for ForcedCache {
     fn drop(&mut self) { crate::v2::cache::TEST_CACHE.with(|c| c.set(0)); }
 }
-

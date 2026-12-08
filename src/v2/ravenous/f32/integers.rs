@@ -13,7 +13,8 @@ const MAX_KEYS: usize = 1 << 14;
 
 /// ARM: grids (a scale above 1) converted up to this many keys (Grid 30k
 /// 0.31 of the time, Surface; on x86 the grids at 100k lost 1.54).
-pub(super) const GRID_MAX_KEYS: usize = if cfg!(target_arch = "aarch64") { 1 << 17 } else { MAX_KEYS };
+pub(super) const GRID_MAX_KEYS: usize =
+    if cfg!(target_arch = "aarch64") { 1 << 17 } else { MAX_KEYS };
 
 /// Span of the scaled sample always accepted (beyond: at most 4 per key).
 const MAX_SPAN: usize = 1 << 16;

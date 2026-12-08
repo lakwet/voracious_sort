@@ -135,6 +135,7 @@ fn huge16_route() {
 /// bound below 0 clamped instead of dropped), the probes' span for
 /// `SKIP_SCAN` (at least n values) and `NET_NARROW` (under 1024 values).
 #[test]
+#[allow(clippy::assertions_on_constants)]
 fn profile32_switches() {
     use crate::v2::devour::chain32::{cf32, cu32};
     use crate::v2::devour::profile32::int32;
@@ -157,8 +158,14 @@ fn profile32_switches() {
         v[56] = last;
         v
     };
-    assert!(!cu32::probes_wide(&probes(63)) && cu32::probes_wide(&probes(64)), "probes_wide u32: n - 1 / n");
-    assert!(!cf32::probes_wide(&probes(63)) && cf32::probes_wide(&probes(64)), "probes_wide f32: n - 1 / n");
+    assert!(
+        !cu32::probes_wide(&probes(63)) && cu32::probes_wide(&probes(64)),
+        "probes_wide u32: n - 1 / n"
+    );
+    assert!(
+        !cf32::probes_wide(&probes(63)) && cf32::probes_wide(&probes(64)),
+        "probes_wide f32: n - 1 / n"
+    );
     assert!(cf32::net_narrow(&probes(1023)), "net_narrow: span 1023");
     assert!(!cf32::net_narrow(&probes(1024)), "net_narrow: span 1024");
 }

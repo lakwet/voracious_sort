@@ -129,9 +129,22 @@ fn local_limits() {
     for below in [OUTLIER_REACH - 1, OUTLIER_REACH, OUTLIER_REACH + 1] {
         // Kept keys 0, 10, ..., 990; then `below + 1` keys under 990, then large.
         let arr: Vec<u32> = (0..200u32)
-            .map(|j| if j < kept as u32 { 10 * j } else if (j as usize) <= kept + below { 500 + j } else { 5000 + j })
+            .map(|j| {
+                if j < kept as u32 {
+                    10 * j
+                } else if (j as usize) <= kept + below {
+                    500 + j
+                } else {
+                    5000 + j
+                }
+            })
             .collect();
-        assert_eq!(far_outlier(&arr, kept, kept), below >= OUTLIER_REACH, "far_outlier below {}", below);
+        assert_eq!(
+            far_outlier(&arr, kept, kept),
+            below >= OUTLIER_REACH,
+            "far_outlier below {}",
+            below
+        );
     }
     // At the end of the array: nothing after, not an outlier.
     let arr: Vec<u32> = (0..101u32).map(|j| if j < 100 { 10 * j } else { 5 }).collect();
@@ -139,8 +152,17 @@ fn local_limits() {
     for d in [1usize, 15, 16, 17, 30] {
         // `x` belongs `d` places back; the key after it is large (not an outlier).
         let x = 10 * (kept - 1 - d) as u32 + 1;
-        let arr: Vec<u32> =
-            (0..200u32).map(|j| if (j as usize) < kept { 10 * j } else if j as usize == kept { x } else { 5000 + j }).collect();
+        let arr: Vec<u32> = (0..200u32)
+            .map(|j| {
+                if (j as usize) < kept {
+                    10 * j
+                } else if j as usize == kept {
+                    x
+                } else {
+                    5000 + j
+                }
+            })
+            .collect();
         let slot = local_slot(&arr, kept, kept, x);
         let want = if d <= LOCAL_REACH { Some(kept - d) } else { None };
         assert_eq!(slot, want, "local_slot {} back", d);

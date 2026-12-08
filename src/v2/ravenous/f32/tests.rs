@@ -21,8 +21,27 @@ const STEP_SIZES: &[usize] = &[
 /// points (network 32, merge 64, short32 600, light chain 8192, the
 /// rollercoaster 2^21 on ARM).
 const SORT_SIZES: &[usize] = &[
-    0, 1, 2, 31, 32, 33, 63, 64, 65, 600, 601, 1024, 1025, 4096, 8192, 8193, 16_384, 65_536,
-    131_072, 262_145, 1 << 21,
+    0,
+    1,
+    2,
+    31,
+    32,
+    33,
+    63,
+    64,
+    65,
+    600,
+    601,
+    1024,
+    1025,
+    4096,
+    8192,
+    8193,
+    16_384,
+    65_536,
+    131_072,
+    262_145,
+    1 << 21,
 ];
 
 fn bits_of(v: impl Iterator<Item = f32>) -> Vec<u32> { v.map(f32::to_bits).collect() }
@@ -33,7 +52,11 @@ fn unit(r: &mut Rng) -> f32 { (r.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.
 /// A float in [-1, 1) that is not a zero.
 fn nonzero(r: &mut Rng) -> f32 {
     let x = unit(r);
-    if x == 0.0 { 0.5 } else { x }
+    if x == 0.0 {
+        0.5
+    } else {
+        x
+    }
 }
 
 /// Raw bits of both signs with 10-bit mantissas over a few exponents (f16
@@ -41,15 +64,18 @@ fn nonzero(r: &mut Rng) -> f32 {
 fn narrow_key(r: &mut Rng) -> u32 { (nonzero(r) * 8.0).to_bits() & 0xFFFF_E000 | 0x0080_0000 }
 
 /// Integer-valued floats in -25..25.
-fn ints(r: &mut Rng, n: usize) -> Vec<f32> { (0..n).map(|_| (r.next() % 50) as f32 - 25.0).collect() }
+fn ints(r: &mut Rng, n: usize) -> Vec<f32> {
+    (0..n).map(|_| (r.next() % 50) as f32 - 25.0).collect()
+}
 
 /// Whether `i` is one of the 64 positions of the steps' spread samples.
 fn in_sample(n: usize, i: usize) -> bool {
     let step = (n / 64).max(1);
-    i % step == 0 && i / step < 64
+    i.is_multiple_of(step) && i / step < 64
 }
 
 /// The test inputs of `n` keys (raw bits), ordinary then adversarial.
+#[allow(clippy::vec_init_then_push)]
 fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
     let mut r = Rng(seed);
     let mut c: Vec<(&'static str, Vec<u32>)> = Vec::new();
@@ -95,7 +121,13 @@ fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
             .map(|x| match r.next() % 4 {
                 0 => 0x8000_0000,
                 1 => 0,
-                _ => if x == 0.0 { 1.0f32.to_bits() } else { x.to_bits() },
+                _ => {
+                    if x == 0.0 {
+                        1.0f32.to_bits()
+                    } else {
+                        x.to_bits()
+                    }
+                },
             })
             .collect()
     }));
@@ -139,7 +171,11 @@ fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
         (0..n)
             .map(|i| {
                 if in_sample(n, i) {
-                    if (i / (n / 64).max(1)) & 1 == 1 { 0x8000_0000 } else { 0 }
+                    if (i / (n / 64).max(1)) & 1 == 1 {
+                        0x8000_0000
+                    } else {
+                        0
+                    }
                 } else {
                     (nonzero(&mut r) * 10.0).to_bits()
                 }
@@ -182,7 +218,13 @@ fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
     }));
     c.push(("narrow at the sample only", {
         (0..n)
-            .map(|i| if in_sample(n, i) { narrow_key(&mut r) } else { (nonzero(&mut r) * 8.0).to_bits() | 1 })
+            .map(|i| {
+                if in_sample(n, i) {
+                    narrow_key(&mut r)
+                } else {
+                    (nonzero(&mut r) * 8.0).to_bits() | 1
+                }
+            })
             .collect()
     }));
     c.push(("both signs, all 254 exponents", {
@@ -241,7 +283,11 @@ fn zeros_aside_contract() {
     let fired = check_step("zeros_aside", true, hook::zeros_aside);
     for &n in &[64usize, 1000, 4095] {
         assert!(fired_on(&fired, n, "zeros"), "zeros_aside: zeros n={}", n);
-        assert!(fired_on(&fired, n, "zeros at the sample only"), "zeros_aside: sample only n={}", n);
+        assert!(
+            fired_on(&fired, n, "zeros at the sample only"),
+            "zeros_aside: sample only n={}",
+            n
+        );
     }
     assert!(!fired.iter().any(|&(n, _)| n >= 4096), "zeros_aside: fired from 4096 keys");
     // Exactly 7 or 8 zeros among the 64 sample keys, none elsewhere.
@@ -259,7 +305,12 @@ fn zeros_aside_contract() {
             }
         }
         let mut got = a.clone();
-        assert_eq!(hook::zeros_aside(&mut got), takes, "zeros_aside: {} zeros in the sample", zeros);
+        assert_eq!(
+            hook::zeros_aside(&mut got),
+            takes,
+            "zeros_aside: {} zeros in the sample",
+            zeros
+        );
     }
 }
 
@@ -304,7 +355,8 @@ fn split_contract() {
         let narrow: Vec<u32> = (0..n).map(|_| narrow_key(&mut r)).collect();
         assert!(split::sign_stats(narrow.iter().copied()).narrow_sides(), "narrow sides n={}", n);
         assert!(fired_on(&fired, n, "narrow sides"), "split: narrow sides n={}", n);
-        let liar = cases(n, n as u64).into_iter().find(|c| c.0 == "narrow at the sample only").unwrap().1;
+        let liar =
+            cases(n, n as u64).into_iter().find(|c| c.0 == "narrow at the sample only").unwrap().1;
         let step = n / 64;
         assert!(split::sign_stats((0..64).map(|i| liar[i * step])).narrow_sides(), "liar sample");
         assert!(!split::sign_stats(liar.iter().copied()).narrow_sides(), "liar exact n={}", n);
@@ -330,8 +382,14 @@ fn lsd_gate_contract() {
     let small = check_step("lsd_gate small", false, lsd_gate::small);
     let chunk = check_step("lsd_gate chunk", false, lsd_gate::chunk);
     assert!(fired_on(&small, 1000, "signed"), "lsd_gate small: signed 1000");
-    assert!(!small.iter().any(|&(n, _)| n < 257 || n > 1 << 18), "lsd_gate small: size limits");
-    assert!(!chunk.iter().any(|&(n, _)| n < 257 || n > 1 << 18), "lsd_gate chunk: size limits");
+    assert!(
+        !small.iter().any(|&(n, _)| !(257..=1 << 18).contains(&n)),
+        "lsd_gate small: size limits"
+    );
+    assert!(
+        !chunk.iter().any(|&(n, _)| !(257..=1 << 18).contains(&n)),
+        "lsd_gate chunk: size limits"
+    );
     // Exponent span limits (`EXP_SPAN`, at least 2), few distinct values.
     for &(span, takes) in &[(0u32, false), (1, false), (2, true), (24, true), (25, false)] {
         let keys = exponent_span(1000, 100, span, span as u64);
@@ -353,8 +411,14 @@ fn lsd_gate_contract() {
         }
         f(&mut a)
     };
-    assert!(!gate(256, false, lsd_gate::small) && gate(257, false, lsd_gate::small), "small at 257");
-    assert!(gate(1 << 18, false, lsd_gate::small) && !gate((1 << 18) + 1, false, lsd_gate::small), "small at 2^18");
+    assert!(
+        !gate(256, false, lsd_gate::small) && gate(257, false, lsd_gate::small),
+        "small at 257"
+    );
+    assert!(
+        gate(1 << 18, false, lsd_gate::small) && !gate((1 << 18) + 1, false, lsd_gate::small),
+        "small at 2^18"
+    );
     let arm = cfg!(target_arch = "aarch64");
     assert_eq!(gate(257, false, lsd_gate::chunk), !arm, "chunk at 257");
     assert_eq!(gate(65_535, false, lsd_gate::chunk), !arm, "chunk at 65 535");

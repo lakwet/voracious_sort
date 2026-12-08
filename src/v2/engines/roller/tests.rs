@@ -54,7 +54,12 @@ fn spread_blocks() {
         let few: Vec<u64> = (0..n).map(|_| (r.next() % 3) << 50).collect();
         let heavy: Vec<u64> = (0..n).map(|i| if i % 2 == 0 { 7 << 40 } else { r.next() }).collect();
         let asc: Vec<u64> = (0..n as u64).map(|i| i << 20).collect();
-        let cases = [("spread", spread, n >= 4096), ("few", few, false), ("heavy", heavy, false), ("asc", asc, false)];
+        let cases = [
+            ("spread", spread, n >= 4096),
+            ("few", few, false),
+            ("heavy", heavy, false),
+            ("asc", asc, false),
+        ];
         for (name, a, taken) in cases {
             let (lo, hi) = (*a.iter().min().unwrap(), *a.iter().max().unwrap());
             let mut got = a.clone();
@@ -69,11 +74,21 @@ fn spread_blocks() {
             }
             let mut whole = a.clone();
             super::ru64::roller(&mut whole);
-            assert!(sorted_by(&whole, |b| b) && same_values(&whole, &a), "roller u64 {} n={}", name, n);
+            assert!(
+                sorted_by(&whole, |b| b) && same_values(&whole, &a),
+                "roller u64 {} n={}",
+                name,
+                n
+            );
             let mut signed = a.clone();
             super::ri64::roller(&mut signed);
             let key = |b: u64| b ^ 1 << 63;
-            assert!(sorted_by(&signed, key) && same_values(&signed, &a), "roller i64 {} n={}", name, n);
+            assert!(
+                sorted_by(&signed, key) && same_values(&signed, &a),
+                "roller i64 {} n={}",
+                name,
+                n
+            );
         }
     }
 }
