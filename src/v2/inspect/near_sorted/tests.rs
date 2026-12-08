@@ -69,7 +69,12 @@ fn repair_local() {
         for w in moved.chunks_mut(LOCAL_REACH + 1) {
             w.rotate_left(1);
         }
-        cases.push(("moved by the reach".into(), moved, false));
+        cases.push(("moved by the reach".into(), moved, true));
+        let mut beyond = base.clone();
+        for w in beyond.chunks_mut(LOCAL_REACH + 2) {
+            w.rotate_left(1);
+        }
+        cases.push(("moved beyond the reach".into(), beyond, false));
         if n > 40 {
             let mut far = base.clone();
             far.swap(3, n - 3);
@@ -81,6 +86,7 @@ fn repair_local() {
             for reach in [OUTLIER_REACH - 1, OUTLIER_REACH, OUTLIER_REACH + 1] {
                 let mut big = base.clone();
                 big[n / 2] = base[n / 2 + reach + 1] - 1;
+                // `reach` keys after it smaller than it, the key itself included.
                 cases.push((format!("big then {} smaller", reach), big, true));
             }
         }
@@ -104,6 +110,10 @@ fn repair_local() {
                 if done_i {
                     assert!(got.windows(2).all(|w| w[0] <= w[1]), "{}: i32 not sorted", what);
                 }
+                let (mut x, mut y) = (got.clone(), signed.clone());
+                x.sort_unstable();
+                y.sort_unstable();
+                assert!(x == y, "{}: i32 values changed", what);
             }
         }
     }

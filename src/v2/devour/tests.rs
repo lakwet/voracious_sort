@@ -96,21 +96,30 @@ fn count_all16_matches() {
 }
 
 /// The 16-bit chain's route to `count_all16` (beyond `u32::MAX` keys in the
-/// library), its limit lowered for the test: arrays above it sorted by that
-/// path, the std order.
+/// library), its limit lowered for this thread: arrays above it (the chain
+/// itself starts above 65 536 keys) counted by that path (its calls
+/// counted), arrays at the limit not; the std order.
 #[test]
 fn huge16_route() {
-    use std::sync::atomic::Ordering::Relaxed;
-    use crate::v2::devour::narrow16::HUGE16_TEST;
-    HUGE16_TEST.store(1000, Relaxed);
-    for &n in [999usize, 1000, 1001, 5000].iter() {
+    use crate::v2::devour::narrow16::{COUNT_ALL16_CALLS, HUGE16_TEST};
+    struct Limit;
+    impl Drop for Limit {
+        fn drop(&mut self) { HUGE16_TEST.with(|c| c.set(0)); }
+    }
+    let _limit = Limit;
+    HUGE16_TEST.with(|c| c.set(65_536));
+    for &n in [65_536usize, 65_537, 70_000].iter() {
         for (shape, raw) in shapes(n, n as u64) {
             let a: Vec<u16> = raw.iter().map(|&x| x as u16).collect();
+            let before = COUNT_ALL16_CALLS.with(|c| c.get());
             let mut got = a.clone();
             super::u16::sort(&mut got);
+            let routed = COUNT_ALL16_CALLS.with(|c| c.get()) > before;
             let mut want = a.clone();
             want.sort_unstable();
             assert!(got == want, "huge16 u16 {} n={}", shape, n);
+            // The route comes first in the chain, before its order checks.
+            assert!(routed == (n > 65_536), "huge16 route u16 {} n={}", shape, n);
             let b: Vec<i16> = a.iter().map(|&x| x as i16).collect();
             let mut got = b.clone();
             super::i16::sort(&mut got);
@@ -119,34 +128,37 @@ fn huge16_route() {
             assert!(got == want, "huge16 i16 {} n={}", shape, n);
         }
     }
-    HUGE16_TEST.store(0, Relaxed);
 }
 
-/// The 32-bit chain's profile switches, each on the helper it guards:
-/// `BOUNDS_FIX` (f32 only: a low bound below 0 clamped instead of dropped),
-/// the probes' span for `SKIP_SCAN` and `NET_NARROW`.
+/// The 32-bit chain's profile switches: their values per profile, and each
+/// on the helper it guards at its limits: `BOUNDS_FIX` (f32 only: a low
+/// bound below 0 clamped instead of dropped), the probes' span for
+/// `SKIP_SCAN` (at least n values) and `NET_NARROW` (under 1024 values).
 #[test]
 fn profile32_switches() {
     use crate::v2::devour::chain32::{cf32, cu32};
+    use crate::v2::devour::profile32::int32;
+    use crate::v2::ravenous::f32::profile as fp;
+    assert!(!int32::BOUNDS_FIX && !int32::SKIP_SCAN && !int32::NET_NARROW && !int32::REPAIR_LOCAL);
+    assert!(fp::BOUNDS_FIX && fp::SKIP_SCAN && fp::NET_NARROW && fp::REPAIR_LOCAL);
+    assert_eq!(int32::ROLLER_MIN, usize::MAX);
+    assert_eq!(fp::ROLLER_MIN, if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX });
     // First key 37, keys down to 0 (distance 37: 64 after rounding) and up to
     // 99 (distance 62: 63).
     assert_eq!(cu32::short_bounds(62, 37, 37, true), None, "u32: bounds dropped");
     assert_eq!(cf32::short_bounds(62, 37, 37, true), Some((0, 100)), "f32: low bound clamped");
-    // No underflow: the same bounds for both.
     for b in [cu32::short_bounds(62, 37, 1000, true), cf32::short_bounds(62, 37, 1000, true)] {
         assert_eq!(b, Some((936, 1063)), "bounds without underflow");
     }
-    // No key below the first one: the first key is the low bound.
-    assert_eq!(cu32::short_bounds(62, 0, 0, false), Some((0, 63)));
-    // 8 probes spanning at least n values (no count path can apply).
-    let wide: Vec<u32> = (0..64u32).map(|i| i * 100).collect();
-    let narrow: Vec<u32> = (0..64u32).collect();
-    assert!(cu32::probes_wide(&wide) && cf32::probes_wide(&wide), "probes_wide: span 5600");
-    assert!(!cu32::probes_wide(&narrow) && !cf32::probes_wide(&narrow), "probes_wide: span 56");
-    // Rule A: the probes' span under 1024 values.
-    let under: Vec<u32> = (0..64u32).map(|i| i * 18).collect();
-    let over: Vec<u32> = (0..64u32).map(|i| i * 19).collect();
-    assert!(cf32::net_narrow(&under), "net_narrow: span 1008");
-    assert!(!cf32::net_narrow(&over), "net_narrow: span 1064");
+    assert_eq!(cu32::short_bounds(62, 0, 0, false), Some((0, 63)), "no key below the first");
+    // Probes at 0, 8, ..., 56 of 64 keys: the span set by the key at 56.
+    let probes = |last: u32| -> Vec<u32> {
+        let mut v = vec![0u32; 64];
+        v[56] = last;
+        v
+    };
+    assert!(!cu32::probes_wide(&probes(63)) && cu32::probes_wide(&probes(64)), "probes_wide u32: n - 1 / n");
+    assert!(!cf32::probes_wide(&probes(63)) && cf32::probes_wide(&probes(64)), "probes_wide f32: n - 1 / n");
+    assert!(cf32::net_narrow(&probes(1023)), "net_narrow: span 1023");
+    assert!(!cf32::net_narrow(&probes(1024)), "net_narrow: span 1024");
 }
-

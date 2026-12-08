@@ -1037,7 +1037,7 @@ macro_rules! chain32 {
                 hi - lo
             }
 
-            /// Dev only (feature `ab`): 8 spread keys (encoded) spanning at
+            /// 8 spread keys (encoded) spanning at
             /// least n values: the whole array does too (the sample's span is
             /// a lower bound), so no count path of `short32` can apply.
             #[inline(always)]

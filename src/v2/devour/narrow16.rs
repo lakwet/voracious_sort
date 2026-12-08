@@ -1395,7 +1395,7 @@ fn domain_min() -> usize { DOMAIN_MIN }
 fn huge16() -> usize {
     #[cfg(test)]
     {
-        let forced = super::HUGE16_TEST.load(std::sync::atomic::Ordering::Relaxed);
+        let forced = super::HUGE16_TEST.with(|c| c.get());
         if forced != 0 {
             return forced;
         }
@@ -1406,6 +1406,8 @@ fn huge16() -> usize {
 /// Counting sort of any number of keys: u64 counters on the heap (512 KiB),
 /// one pass to count, one to write (keys beyond `u32::MAX`).
 pub(crate) fn count_all16(keys: &mut [u16]) {
+    #[cfg(test)]
+    super::COUNT_ALL16_CALLS.with(|c| c.set(c.get() + 1));
     let mut counts = vec![0u64; 1 << 16];
     for &k in keys.iter() {
         counts[ord(k) as usize] += 1;
@@ -2530,10 +2532,13 @@ fn tail_first(n: usize, p: usize) -> bool { p >= n / 2 && p < n }
     };
 }
 
-/// Tests only: lowers the size from which the 16-bit chain counts with u64
-/// counters (0: `u32::MAX`, the library's).
+// Tests only, per thread: the size from which the 16-bit chain counts with
+// u64 counters (0: `u32::MAX`, the library's), and the calls of that count.
 #[cfg(test)]
-pub(crate) static HUGE16_TEST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    pub(crate) static HUGE16_TEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static COUNT_ALL16_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 narrow16!(nu16, u16, 0, id16);
 narrow16!(ni16, i16, 0x8000, flip16);

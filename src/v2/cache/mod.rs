@@ -104,6 +104,13 @@ static SIZES: OnceLock<CacheSizes> = OnceLock::new();
 /// L2 size in bytes.
 #[inline]
 pub fn l2_bytes() -> usize {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(feature = "ab")]
     {
         let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
@@ -125,6 +132,13 @@ pub fn l2_bytes() -> usize {
 /// above it. For the decisions measured to follow it on three machines.
 #[inline]
 pub(crate) fn largest_bytes() -> usize {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(feature = "ab")]
     {
         let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
@@ -143,6 +157,14 @@ pub(crate) fn largest_bytes() -> usize {
     *LARGEST.get_or_init(|| sizes().l2.max(os::levels()[2].unwrap_or(0)))
 }
 
+// Tests only: a cache size forced for the current thread (0: none), read
+// before `L2_OVERRIDE`, so that tests running in parallel threads do not
+// change each other's cache (`testing::ForcedCache` sets and restores it).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CACHE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// An older Intel core: Intel x86-64 with an L2 under 512 KiB (the client
 /// cores of 2013-2019, Haswell to Comet Lake: 256 KiB). Their front end is
 /// bound by uops (4 per cycle, indexed read-modify-writes split in two), not
@@ -151,6 +173,13 @@ pub(crate) fn largest_bytes() -> usize {
 /// that force a small L2 (`L2_OVERRIDE`) take these paths on any CPU.
 #[inline]
 pub(crate) fn old_intel() -> bool {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced < 512 << 10;
+        }
+    }
     #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);

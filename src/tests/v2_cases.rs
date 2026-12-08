@@ -289,6 +289,12 @@ fn test_v2_skip_verge_exact() {
             for (gen, name) in gens.iter() {
                 for _ in 0..3 {
                     let arr = gen(n);
+                    // Verge compares with `partial_cmp`: arrays holding NaN
+                    // skipped (the chains set NaN aside or sort raw bits).
+                    #[allow(clippy::eq_op)]
+                    if arr.iter().any(|x| x.partial_cmp(x).is_none()) {
+                        continue;
+                    }
                     total += 1;
                     if !skip_verge(&arr) {
                         continue;

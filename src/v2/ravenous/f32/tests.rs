@@ -229,7 +229,11 @@ fn fired_on(fired: &[(usize, &str)], n: usize, shape: &str) -> bool {
 #[test]
 fn float_steps_contract() {
     let fired = check_step("float_steps", true, |b| hook::float_steps(as_i32(b)));
-    assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: nested steps not reached");
+    assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: zeros and integers");
+    // The rest once the zeros are set aside is sorted as integers inside.
+    let mixed = cases(1000, 1000).into_iter().find(|c| c.0 == "integers and zeros").unwrap().1;
+    let mut rest: Vec<u32> = mixed.into_iter().filter(|&k| k << 1 != 0).collect();
+    assert!(integers::sort(&mut rest), "float_steps: the nested integer step");
 }
 
 #[test]
@@ -240,6 +244,23 @@ fn zeros_aside_contract() {
         assert!(fired_on(&fired, n, "zeros at the sample only"), "zeros_aside: sample only n={}", n);
     }
     assert!(!fired.iter().any(|&(n, _)| n >= 4096), "zeros_aside: fired from 4096 keys");
+    // Exactly 7 or 8 zeros among the 64 sample keys, none elsewhere.
+    let n = 1000;
+    for (zeros, takes) in [(7usize, false), (8, true)] {
+        let mut r = Rng(3);
+        let mut seen = 0;
+        let mut a: Vec<u32> = Vec::with_capacity(n);
+        for i in 0..n {
+            if in_sample(n, i) && seen < zeros {
+                seen += 1;
+                a.push(0);
+            } else {
+                a.push((nonzero(&mut r) * 10.0).to_bits());
+            }
+        }
+        let mut got = a.clone();
+        assert_eq!(hook::zeros_aside(&mut got), takes, "zeros_aside: {} zeros in the sample", zeros);
+    }
 }
 
 #[test]
@@ -263,10 +284,14 @@ fn integers_contract() {
             assert!(!fired_on(&fired, n, shape), "integers sorted {} n={}", shape, n);
         }
     }
+    assert!(!fired.iter().any(|&(_, s)| s == "wide integers"), "integers: span past max(4n, 2^16)");
     // Past 2^14 keys, grids only, up to `GRID_MAX_KEYS`.
     assert!(!fired_on(&fired, 16_384, "integers"), "integers past 2^14");
     let grid_large = fired_on(&fired, 16_385, "grid 1/4");
     assert_eq!(grid_large, integers::GRID_MAX_KEYS > 16_385, "grid 1/4 past 2^14");
+    let below = fired_on(&fired, 131_071, "grid 1/4");
+    assert_eq!(below, integers::GRID_MAX_KEYS > 131_071, "grid 1/4 at 131 071");
+    assert!(!fired_on(&fired, 131_072, "grid 1/4"), "grid 1/4 at GRID_MAX_KEYS (ARM) or beyond");
 }
 
 #[test]
@@ -314,8 +339,27 @@ fn lsd_gate_contract() {
     }
     let few = cases(1000, 7).into_iter().find(|c| c.0 == "few values, both signs").unwrap().1;
     assert!(!lsd_gate::takes(&few), "takes: few distinct values");
-    let ordered = cases(1000, 7).into_iter().find(|c| c.0 == "sorted").unwrap().1;
-    assert!(!lsd_gate::takes(&ordered), "takes: sorted keys");
+    // Ordered keys whose first 64 have both signs and few exponents: the
+    // turns reject them (sorted in the i32 order of their raw bits).
+    let mut ordered = exponent_span(1000, 100, 10, 5);
+    ordered.sort_unstable_by_key(|&b| b as i32);
+    assert!(!lsd_gate::takes(&ordered), "takes: ordered keys (turns)");
+    // `small` at its size limits; `chunk` per architecture: x86 at every size
+    // from 257, ARM from 2^16 or with a NaN among the first 64 keys.
+    let gate = |n: usize, nan: bool, f: fn(&mut [u32]) -> bool| {
+        let mut a = exponent_span(n, 100, 10, n as u64);
+        if nan {
+            a[10] = f32::NAN.to_bits();
+        }
+        f(&mut a)
+    };
+    assert!(!gate(256, false, lsd_gate::small) && gate(257, false, lsd_gate::small), "small at 257");
+    assert!(gate(1 << 18, false, lsd_gate::small) && !gate((1 << 18) + 1, false, lsd_gate::small), "small at 2^18");
+    let arm = cfg!(target_arch = "aarch64");
+    assert_eq!(gate(257, false, lsd_gate::chunk), !arm, "chunk at 257");
+    assert_eq!(gate(65_535, false, lsd_gate::chunk), !arm, "chunk at 65 535");
+    assert!(gate(65_536, false, lsd_gate::chunk), "chunk at 65 536");
+    assert!(gate(1000, true, lsd_gate::chunk), "chunk with a NaN");
 }
 
 #[test]
