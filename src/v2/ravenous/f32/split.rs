@@ -49,7 +49,7 @@ pub(super) fn sort(b: &mut [u32]) -> bool {
 
 /// Per sign (0 positive, 1 negative) the smallest and largest raw key, the
 /// OR and AND of the keys; the negatives' count.
-struct SignStats {
+pub(super) struct SignStats {
     neg: usize,
     lo: [u32; 2],
     hi: [u32; 2],
@@ -61,7 +61,7 @@ impl SignStats {
     /// Both signs present, each side's span (constant low bits dropped) at
     /// most `SIDE_BITS` and narrower than the whole, the whole wider than
     /// `WHOLE_NARROW`.
-    fn narrow_sides(&self) -> bool {
+    pub(super) fn narrow_sides(&self) -> bool {
         if self.neg == 0 || self.hi[0] < self.lo[0] || self.hi[1] < self.lo[1] {
             return false;
         }
@@ -99,7 +99,7 @@ macro_rules! fold_sign {
 }
 
 /// `SignStats` of a sample.
-fn sign_stats(keys: impl Iterator<Item = u32>) -> SignStats {
+pub(super) fn sign_stats(keys: impl Iterator<Item = u32>) -> SignStats {
     let (mut lo0, mut hi0, mut or0, mut and0) = (u32::MAX, 0u32, 0u32, u32::MAX);
     let (mut lo1, mut hi1, mut or1, mut and1) = (u32::MAX, 0u32, 0u32, u32::MAX);
     let mut neg = 0usize;

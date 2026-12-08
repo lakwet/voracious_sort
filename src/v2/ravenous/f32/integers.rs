@@ -13,7 +13,7 @@ const MAX_KEYS: usize = 1 << 14;
 
 /// ARM: grids (a scale above 1) converted up to this many keys (Grid 30k
 /// 0.31 of the time, Surface; on x86 the grids at 100k lost 1.54).
-const GRID_MAX_KEYS: usize = if cfg!(target_arch = "aarch64") { 1 << 17 } else { MAX_KEYS };
+pub(super) const GRID_MAX_KEYS: usize = if cfg!(target_arch = "aarch64") { 1 << 17 } else { MAX_KEYS };
 
 /// Span of the scaled sample always accepted (beyond: at most 4 per key).
 const MAX_SPAN: usize = 1 << 16;
@@ -49,7 +49,7 @@ pub(super) fn sort(b: &mut [u32]) -> bool {
 /// there), then the turns (ordered keys: the chain's runs path), then the
 /// scale read from the bits (exponent and trailing zeros of the mantissa)
 /// and the span from the floats' min / max. The scale, or None.
-fn gate(b: &[u32]) -> Option<f32> {
+pub(super) fn gate(b: &[u32]) -> Option<f32> {
     let step = b.len() / 64;
     sample_shift((0..4).map(|i| b[i * step]))?;
     let mut v = [0u32; 64];

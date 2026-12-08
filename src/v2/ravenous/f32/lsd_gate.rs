@@ -67,7 +67,7 @@ fn has_nan(bits: &[u32]) -> bool {
 /// every line in an order the prefetcher does not follow) hold both signs,
 /// exponents spanning 2 to `EXP_SPAN`, enough distinct values, and are not
 /// ordered.
-fn takes(bits: &[u32]) -> bool {
+pub(super) fn takes(bits: &[u32]) -> bool {
     let v: &[u32] = &bits[..64];
     let neg: u32 = v.iter().map(|&x| x >> 31).sum();
     if neg == 0 || neg == 64 {

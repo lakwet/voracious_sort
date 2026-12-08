@@ -93,17 +93,22 @@ fn short16() {
     }
 }
 
-/// `lsd_bytes` (i32 order on raw bits): every shape and random bits around
-/// `LSD_MIN` and the stack buffer's `STACK_LSD_KEYS` (1023, 1024, 1025),
-/// then on the heap; sorted, same values.
+/// `lsd_bytes` (i32 order on raw bits): every shape built both ways
+/// (`FromRaw`) and random bits around `LSD_MIN`, the stack buffer's
+/// `STACK_LSD_KEYS` (1023, 1024, 1025) and `SHORT_MAX` (4095, 4096,
+/// 4097); sorted, same values.
 #[test]
 fn bytes_stack() {
     use super::wi32 as w;
     let mut r = Rng(11);
-    let sizes = [0usize, 1, 2, 127, 128, 129, 500, 1023, 1024, 1025, 4000];
+    let sizes = [0usize, 1, 2, 127, 128, 129, 500, 1023, 1024, 1025, 4095, 4096, 4097];
     for &n in sizes.iter() {
-        let mut cases: Vec<(&str, Vec<u32>)> =
-            shapes(n, n as u64).into_iter().map(|(s, v)| (s, v.iter().map(|&x| x as u32).collect())).collect();
+        let mut cases: Vec<(&str, Vec<u32>)> = Vec::new();
+        for (shape, raw) in shapes(n, n as u64) {
+            for way in 0..2 {
+                cases.push((shape, raw.iter().map(|&x| u32::from_raw(x)[way]).collect()));
+            }
+        }
         cases.push(("bits", (0..n).map(|_| r.next() as u32).collect()));
         for (shape, a) in cases {
             let mut got = a.clone();

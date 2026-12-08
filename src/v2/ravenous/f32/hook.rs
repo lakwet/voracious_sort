@@ -28,7 +28,7 @@ pub(super) fn float_steps(a: &mut [i32]) -> bool {
 /// (-0.0 then +0.0). Zeros +- 1k: 0.41 of the time. NaNs stay with the keys
 /// (set aside too, 5 % of them cost 1.23 times). A sample wrong about the
 /// zeros costs that pass only.
-fn zeros_aside(u: &mut [u32]) -> bool {
+pub(super) fn zeros_aside(u: &mut [u32]) -> bool {
     let n = u.len();
     if !(64..ZEROS_ASIDE_MAX).contains(&n) {
         return false;

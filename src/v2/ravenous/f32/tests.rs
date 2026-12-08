@@ -3,7 +3,8 @@
 //! inputs, at every size limit of the code: a step that answers true leaves
 //! the keys sorted (float order, or i32 order for the LSD gate, whose
 //! negatives the chain reverses after), one that answers false leaves them
-//! untouched; the values never change.
+//! untouched; the values never change. Each branch is checked to be reached
+//! by the case built for it.
 
 use super::*;
 use crate::v2::testing::*;
@@ -12,8 +13,16 @@ use crate::v2::testing::*;
 /// gate (257, the stack buffer 1024, 2^18), the signed zeros (4096), the
 /// integer path (2^14, grids up to 2^17 on ARM), the split (2^16).
 const STEP_SIZES: &[usize] = &[
-    63, 64, 65, 256, 257, 1000, 1023, 1024, 1025, 4095, 4096, 4097, 16_383, 16_384, 16_385,
-    65_535, 65_536, 65_537, 131_071, 131_072, 131_073, 262_144, 262_145,
+    63, 64, 65, 127, 128, 256, 257, 1000, 1023, 1024, 1025, 4095, 4096, 4097, 16_383, 16_384,
+    16_385, 65_535, 65_536, 65_537, 131_071, 131_072, 131_073, 262_144, 262_145,
+];
+
+/// Sizes of the whole sort: the steps' limits, plus the chain's own routing
+/// points (network 32, merge 64, short32 600, light chain 8192, the
+/// rollercoaster 2^21 on ARM).
+const SORT_SIZES: &[usize] = &[
+    0, 1, 2, 31, 32, 33, 63, 64, 65, 600, 601, 1024, 1025, 4096, 8192, 8193, 16_384, 65_536,
+    131_072, 262_145, 1 << 21,
 ];
 
 fn bits_of(v: impl Iterator<Item = f32>) -> Vec<u32> { v.map(f32::to_bits).collect() }
@@ -21,36 +30,87 @@ fn bits_of(v: impl Iterator<Item = f32>) -> Vec<u32> { v.map(f32::to_bits).colle
 /// A float in [-1, 1) from the generator.
 fn unit(r: &mut Rng) -> f32 { (r.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.0 }
 
+/// A float in [-1, 1) that is not a zero.
+fn nonzero(r: &mut Rng) -> f32 {
+    let x = unit(r);
+    if x == 0.0 { 0.5 } else { x }
+}
+
+/// Raw bits of both signs with 10-bit mantissas over a few exponents (f16
+/// upcasts), never a zero (an exact 0.0 widens the positive side).
+fn narrow_key(r: &mut Rng) -> u32 { (nonzero(r) * 8.0).to_bits() & 0xFFFF_E000 | 0x0080_0000 }
+
+/// Integer-valued floats in -25..25.
+fn ints(r: &mut Rng, n: usize) -> Vec<f32> { (0..n).map(|_| (r.next() % 50) as f32 - 25.0).collect() }
+
+/// Whether `i` is one of the 64 positions of the steps' spread samples.
+fn in_sample(n: usize, i: usize) -> bool {
+    let step = (n / 64).max(1);
+    i % step == 0 && i / step < 64
+}
+
 /// The test inputs of `n` keys (raw bits), ordinary then adversarial.
 fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
     let mut r = Rng(seed);
-    let step = (n / 64).max(1);
     let mut c: Vec<(&'static str, Vec<u32>)> = Vec::new();
     c.push(("equal", vec![2.5f32.to_bits(); n]));
     c.push(("bits", (0..n).map(|_| r.next() as u32).collect()));
     c.push(("signed", bits_of((0..n).map(|_| unit(&mut r) * 10.0))));
     c.push(("positive", bits_of((0..n).map(|_| unit(&mut r).abs() * 1e3))));
-    c.push(("sorted", {
-        let mut v: Vec<f32> = (0..n).map(|_| unit(&mut r) * 10.0).collect();
-        v.sort_by(f32::total_cmp);
+    let mut ordered: Vec<f32> = (0..n).map(|_| unit(&mut r) * 10.0).collect();
+    ordered.sort_by(f32::total_cmp);
+    c.push(("sorted", bits_of(ordered.iter().copied())));
+    c.push(("descending", bits_of(ordered.iter().rev().copied())));
+    c.push(("nearly sorted", {
+        let mut v = ordered.clone();
+        for _ in 0..n / 100 + 1 {
+            if n > 1 {
+                let i = (r.next() % (n as u64 - 1)) as usize;
+                v.swap(i, i + 1);
+            }
+        }
         bits_of(v.into_iter())
     }));
-    c.push(("integers", bits_of((0..n).map(|_| (r.next() % 50) as f32 - 25.0))));
+    c.push(("integers", bits_of(ints(&mut r, n).into_iter())));
+    // Distinct (sorted keys with duplicates show turns on their plateaus).
+    c.push(("sorted integers", bits_of((0..n).map(|i| i as f32 - (n / 2) as f32))));
     c.push(("wide integers", bits_of((0..n).map(|_| (r.next() % (1 << 24)) as f32))));
-    c.push(("grid", bits_of((0..n).map(|_| (r.next() % 400) as f32 * 0.25 - 50.0))));
+    c.push(("grid 1/4", bits_of((0..n).map(|_| (r.next() % 400) as f32 * 0.25 - 50.0))));
+    c.push(("grid 1/16", bits_of((0..n).map(|_| (r.next() % 400) as f32 / 16.0 - 12.0))));
+    c.push(("grid 1/32", bits_of((0..n).map(|_| (r.next() % 400) as f32 / 32.0 - 6.0))));
     c.push(("zeros", {
         (0..n)
             .map(|_| match r.next() % 4 {
                 0 => 0u32,
                 1 => 0x8000_0000,
+                _ => (nonzero(&mut r) * 10.0).to_bits(),
+            })
+            .collect()
+    }));
+    c.push(("integers and zeros", {
+        // Signed zeros set aside, then the rest sorted as integers inside
+        // (the nested float steps).
+        ints(&mut r, n)
+            .into_iter()
+            .map(|x| match r.next() % 4 {
+                0 => 0x8000_0000,
+                1 => 0,
+                _ => if x == 0.0 { 1.0f32.to_bits() } else { x.to_bits() },
+            })
+            .collect()
+    }));
+    c.push(("zeros and nan", {
+        (0..n)
+            .map(|_| match r.next() % 5 {
+                0 => 0u32,
+                1 => 0x8000_0000,
+                2 => f32::NAN.to_bits(),
+                3 => (-f32::NAN).to_bits(),
                 _ => (unit(&mut r) * 10.0).to_bits(),
             })
             .collect()
     }));
-    c.push(("narrow sides", {
-        // Both signs, 10-bit mantissas over a few exponents (f16 upcasts).
-        (0..n).map(|_| (unit(&mut r) * 8.0).to_bits() & 0xFFFF_E000).collect()
-    }));
+    c.push(("narrow sides", (0..n).map(|_| narrow_key(&mut r)).collect()));
     c.push(("nan", {
         (0..n)
             .map(|_| match r.next() % 20 {
@@ -60,39 +120,69 @@ fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
             })
             .collect()
     }));
+    c.push(("inf and subnormals", {
+        (0..n)
+            .map(|_| match r.next() % 6 {
+                0 => f32::INFINITY.to_bits(),
+                1 => f32::NEG_INFINITY.to_bits(),
+                2 => (r.next() as u32 & 0x807F_FFFF) | 1,
+                _ => (unit(&mut r) * 10.0).to_bits(),
+            })
+            .collect()
+    }));
+    c.push(("few values, both signs", {
+        let vals = [1.5f32, -2.5, 3.25, -0.75];
+        bits_of((0..n).map(|_| vals[(r.next() % 4) as usize]))
+    }));
     // Adversarial: what the samples see is not what the whole array holds.
     c.push(("zeros at the sample only", {
         (0..n)
-            .map(|i| if i % step == 0 { 0x8000_0000 * (i as u32 & 1) } else { (unit(&mut r) * 10.0).to_bits() })
+            .map(|i| {
+                if in_sample(n, i) {
+                    if (i / (n / 64).max(1)) & 1 == 1 { 0x8000_0000 } else { 0 }
+                } else {
+                    (nonzero(&mut r) * 10.0).to_bits()
+                }
+            })
             .collect()
     }));
-    let ints = |r: &mut Rng| -> Vec<f32> { (0..n).map(|_| (r.next() % 50) as f32 - 25.0).collect() };
-    c.push(("integers, last key 0.5", {
-        let mut v = ints(&mut r);
-        v[n - 1] = 0.5;
+    c.push(("integers, a 0.5 off the sample", {
+        let mut v = ints(&mut r, n);
+        let at = (0..n).rev().find(|&i| !in_sample(n, i)).unwrap_or(n - 1);
+        v[at] = 0.5;
+        bits_of(v.into_iter())
+    }));
+    c.push(("grid 1/4, a 1/8 off the sample", {
+        let mut v: Vec<f32> = (0..n).map(|_| (r.next() % 400) as f32 * 0.25 - 50.0).collect();
+        let at = (0..n).rev().find(|&i| !in_sample(n, i)).unwrap_or(n - 1);
+        v[at] = 0.125;
         bits_of(v.into_iter())
     }));
     c.push(("integers, a -0.0 inside", {
-        let mut v = ints(&mut r);
+        let mut v = ints(&mut r, n);
         v[n / 2 + 1] = -0.0;
         bits_of(v.into_iter())
     }));
-    c.push(("integers, one beyond 2^30", {
-        let mut v = ints(&mut r);
-        v[n - 2] = 3e9;
+    c.push(("integers, 2^30 off the sample", {
+        let mut v = ints(&mut r, n);
+        let at = (0..n).rev().find(|&i| !in_sample(n, i)).unwrap_or(n - 1);
+        v[at] = (1u32 << 30) as f32;
+        bits_of(v.into_iter())
+    }));
+    c.push(("integers, above 2^30 off the sample", {
+        let mut v = ints(&mut r, n);
+        let at = (0..n).rev().find(|&i| !in_sample(n, i)).unwrap_or(n - 1);
+        v[at] = 2f32.powi(30) + 128.0;
         bits_of(v.into_iter())
     }));
     c.push(("integers, a NaN at the end", {
-        let mut v = ints(&mut r);
+        let mut v = ints(&mut r, n);
         v[n - 1] = f32::NAN;
         bits_of(v.into_iter())
     }));
     c.push(("narrow at the sample only", {
         (0..n)
-            .map(|i| {
-                let x = (unit(&mut r) * 8.0).to_bits();
-                if i % step == 0 { x & 0xFFFF_E000 } else { x }
-            })
+            .map(|i| if in_sample(n, i) { narrow_key(&mut r) } else { (nonzero(&mut r) * 8.0).to_bits() | 1 })
             .collect()
     }));
     c.push(("both signs, all 254 exponents", {
@@ -101,18 +191,21 @@ fn cases(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)> {
     c
 }
 
-/// Calls `step` on every case at every size and checks its contract; the
-/// step must sort some of them (a test where it always declines checks
-/// nothing).
-fn check_step(name: &str, float_order: bool, step: impl Fn(&mut [u32]) -> bool) {
-    let mut fired = 0;
+/// Every case at every size through `step`, its contract checked; returns
+/// the names of the cases it sorted at each size.
+fn check_step(
+    name: &str,
+    float_order: bool,
+    step: impl Fn(&mut [u32]) -> bool,
+) -> Vec<(usize, &'static str)> {
+    let mut fired = Vec::new();
     for &n in STEP_SIZES {
         for (shape, a) in cases(n, n as u64) {
             let mut got = a.clone();
             let done = step(&mut got);
-            fired += done as usize;
             let what = format!("{} {} n={}", name, shape, n);
             if done {
+                fired.push((n, shape));
                 let sorted = if float_order {
                     sorted_by(&got, float_key_32)
                 } else {
@@ -125,47 +218,136 @@ fn check_step(name: &str, float_order: bool, step: impl Fn(&mut [u32]) -> bool) 
             }
         }
     }
-    assert!(fired > 0, "{}: never sorted a case", name);
+    fired
+}
+
+/// The step sorted `shape` at size `n`.
+fn fired_on(fired: &[(usize, &str)], n: usize, shape: &str) -> bool {
+    fired.iter().any(|&(m, s)| m == n && s == shape)
 }
 
 #[test]
 fn float_steps_contract() {
-    check_step("float_steps", true, |b| hook::float_steps(as_i32(b)));
+    let fired = check_step("float_steps", true, |b| hook::float_steps(as_i32(b)));
+    assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: nested steps not reached");
 }
 
 #[test]
-fn integers_contract() { check_step("integers", true, integers::sort); }
+fn zeros_aside_contract() {
+    let fired = check_step("zeros_aside", true, hook::zeros_aside);
+    for &n in &[64usize, 1000, 4095] {
+        assert!(fired_on(&fired, n, "zeros"), "zeros_aside: zeros n={}", n);
+        assert!(fired_on(&fired, n, "zeros at the sample only"), "zeros_aside: sample only n={}", n);
+    }
+    assert!(!fired.iter().any(|&(n, _)| n >= 4096), "zeros_aside: fired from 4096 keys");
+}
 
 #[test]
-fn split_contract() { check_step("split", true, split::sort); }
+fn integers_contract() {
+    let fired = check_step("integers", true, integers::sort);
+    // From 128 keys (at 64 every key is in the sample: nothing is "off" it).
+    for &n in &[128usize, 1000, 16_383] {
+        assert!(fired_on(&fired, n, "integers"), "integers n={}", n);
+        assert!(fired_on(&fired, n, "grid 1/4"), "grid 1/4 n={}", n);
+        assert!(fired_on(&fired, n, "grid 1/16"), "grid 1/16 n={}", n);
+        assert!(fired_on(&fired, n, "integers, 2^30 off the sample"), "2^30 n={}", n);
+        for shape in [
+            "grid 1/32",
+            "sorted integers",
+            "integers, a 0.5 off the sample",
+            "grid 1/4, a 1/8 off the sample",
+            "integers, above 2^30 off the sample",
+            "integers, a NaN at the end",
+            "integers, a -0.0 inside",
+        ] {
+            assert!(!fired_on(&fired, n, shape), "integers sorted {} n={}", shape, n);
+        }
+    }
+    // Past 2^14 keys, grids only, up to `GRID_MAX_KEYS`.
+    assert!(!fired_on(&fired, 16_384, "integers"), "integers past 2^14");
+    let grid_large = fired_on(&fired, 16_385, "grid 1/4");
+    assert_eq!(grid_large, integers::GRID_MAX_KEYS > 16_385, "grid 1/4 past 2^14");
+}
+
+#[test]
+fn split_contract() {
+    let fired = check_step("split", true, split::sort);
+    // Both branches reached: narrow at the sample and exactly, or narrow at
+    // the sample only (the partitioned keys sorted whole).
+    for &n in &[65_536usize, 262_145] {
+        let mut r = Rng(1);
+        let narrow: Vec<u32> = (0..n).map(|_| narrow_key(&mut r)).collect();
+        assert!(split::sign_stats(narrow.iter().copied()).narrow_sides(), "narrow sides n={}", n);
+        assert!(fired_on(&fired, n, "narrow sides"), "split: narrow sides n={}", n);
+        let liar = cases(n, n as u64).into_iter().find(|c| c.0 == "narrow at the sample only").unwrap().1;
+        let step = n / 64;
+        assert!(split::sign_stats((0..64).map(|i| liar[i * step])).narrow_sides(), "liar sample");
+        assert!(!split::sign_stats(liar.iter().copied()).narrow_sides(), "liar exact n={}", n);
+        assert!(fired_on(&fired, n, "narrow at the sample only"), "split: fallback n={}", n);
+    }
+    assert!(!fired.iter().any(|&(n, _)| n < 65_536), "split: fired below 2^16");
+}
+
+/// Keys of `n` with both signs, exponents `lo..=lo + span` (all present in
+/// the first 64 keys) and random mantissas, in random order.
+fn exponent_span(n: usize, lo: u32, span: u32, seed: u64) -> Vec<u32> {
+    let mut r = Rng(seed);
+    (0..n)
+        .map(|i| {
+            let e = lo + (i as u32 % (span + 1));
+            ((r.next() as u32) & 0x8000_0000) | (e << 23) | (r.next() as u32 & 0x7F_FFFF)
+        })
+        .collect()
+}
 
 #[test]
 fn lsd_gate_contract() {
-    check_step("lsd_gate small", false, lsd_gate::small);
-    check_step("lsd_gate chunk", false, lsd_gate::chunk);
+    let small = check_step("lsd_gate small", false, lsd_gate::small);
+    let chunk = check_step("lsd_gate chunk", false, lsd_gate::chunk);
+    assert!(fired_on(&small, 1000, "signed"), "lsd_gate small: signed 1000");
+    assert!(!small.iter().any(|&(n, _)| n < 257 || n > 1 << 18), "lsd_gate small: size limits");
+    assert!(!chunk.iter().any(|&(n, _)| n < 257 || n > 1 << 18), "lsd_gate chunk: size limits");
+    // Exponent span limits (`EXP_SPAN`, at least 2), few distinct values.
+    for &(span, takes) in &[(0u32, false), (1, false), (2, true), (24, true), (25, false)] {
+        let keys = exponent_span(1000, 100, span, span as u64);
+        assert_eq!(lsd_gate::takes(&keys), takes, "takes: exponent span {}", span);
+    }
+    let few = cases(1000, 7).into_iter().find(|c| c.0 == "few values, both signs").unwrap().1;
+    assert!(!lsd_gate::takes(&few), "takes: few distinct values");
+    let ordered = cases(1000, 7).into_iter().find(|c| c.0 == "sorted").unwrap().1;
+    assert!(!lsd_gate::takes(&ordered), "takes: sorted keys");
 }
 
 #[test]
 fn all_equal_contract() {
-    for &n in STEP_SIZES {
+    let mut r = Rng(9);
+    for &n in STEP_SIZES.iter().chain(&[3000usize, 5000]) {
         for (shape, a) in cases(n, n as u64) {
             let truth = a.iter().all(|&k| k == a[0]);
             assert_eq!(all_equal(&a), truth, "all_equal {} n={}", shape, n);
-            // One key different at the start, the middle, the end.
-            for at in [0, n / 2, n - 1] {
-                let mut b = vec![a[0]; n];
-                b[at] ^= 1;
-                assert!(!all_equal(&b), "all_equal one differs at {} n={}", at, n);
-            }
+        }
+        // One key different: the ends, the middle, the last full block of 64,
+        // the rest after it, after the first group of 16 blocks, at random.
+        let rest = n - n % 64;
+        let mut at = vec![0, 1, n / 2, n - 2, n - 1, rest.saturating_sub(1), rest.min(n - 1)];
+        at.push(1100.min(n - 1));
+        at.extend((0..8).map(|_| (r.next() % n as u64) as usize));
+        for &i in &at {
+            let mut b = vec![7u32; n];
+            b[i] ^= 1;
+            assert!(!all_equal(&b), "all_equal: one differs at {} n={}", i, n);
         }
     }
 }
 
-/// The whole f32 sort on the same cases: the total order, same values.
+/// The whole f32 sort on the same cases and the chain's routing sizes: the
+/// total order, same values.
 #[test]
 fn sort_bits_cases() {
-    for &n in STEP_SIZES {
-        for (shape, a) in cases(n, n as u64) {
+    for &n in SORT_SIZES {
+        let built = if n < 64 { cases(64, n as u64) } else { cases(n, n as u64) };
+        for (shape, a) in built {
+            let a: Vec<u32> = a.into_iter().take(n).collect();
             let mut got = a.clone();
             sort_bits(&mut got);
             let what = format!("sort_bits {} n={}", shape, n);
