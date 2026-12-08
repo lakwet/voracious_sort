@@ -1,8 +1,8 @@
 //! Dev only: i16 sorts compared in a binary that builds in seconds.
 //!
 //! cargo run --release --example ab_i16 --features "bench ab"
-//! Env: SORTS="v2,copy,std,turbo" (v2: the library; copy: the A/B copy of
-//! `src/v2/devour/ab_copy.rs`; blazing is always the last column),
+//! Env: SORTS="v2,std,turbo" (v2: the library; blazing is always the last
+//! column),
 //! DOM_SIZES, TOTAL, REPS (default 7), COLD=1, CSV=path + CPU=name.
 //! Output: ns per key, each sort timed alone (its copy outside the timer), median of the reps, random order.
 
@@ -15,7 +15,7 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{ab_i16_copy, ab_i16_gen, devour_sort};
+use voracious_radix_sort::{ab_i16_gen, devour_sort};
 
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -241,12 +241,6 @@ fn main() {
                             match sorts[v].as_str() {
                                 "std" => w.sort_unstable(),
                                 "turbo" => turbosort::sort(w),
-                                "copy" => ab_i16_copy(w),
-                                t if t.starts_with("c16_") => {
-                                    voracious_radix_sort::ab_set_trial16(t[4..].parse().unwrap());
-                                    ab_i16_copy(w);
-                                    voracious_radix_sort::ab_set_trial16(0);
-                                },
                                 "gen" => ab_i16_gen(w),
                                 // blazing u16 on the keys xored with the sign bit (the
                                 // i16 order with the u16 code; timing only), and the

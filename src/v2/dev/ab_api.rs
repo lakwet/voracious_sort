@@ -21,16 +21,6 @@ pub fn ab_u16_gen(keys: &mut [u16]) { v2::devour::narrow16::nu16::sort(keys) }
 #[doc(hidden)]
 pub fn ab_i16_gen(keys: &mut [i16]) { v2::devour::i16::sort(keys) }
 
-/// Dev only (feature `ab`): the u16 chain of the A/B copy (`ab_copy`).
-#[doc(hidden)]
-pub fn ab_u16_copy(keys: &mut [u16]) { v2::devour::ab_copy::cu16::sort(keys) }
-
-/// Dev only (feature `ab`): the i16 chain of the A/B copy (`ab_copy`).
-#[doc(hidden)]
-pub fn ab_i16_copy(keys: &mut [i16]) {
-    v2::devour::ab_copy::ci16::sort(v2::devour::keys::bits_of(keys))
-}
-
 /// Dev only (feature `ab`): an LSD with the digits given, `(shift, width)`
 /// lowest first (the radix grid of `examples/ab_radix.rs`).
 #[doc(hidden)]
@@ -349,12 +339,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
-        d if d.starts_with("dv") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::dlsd::su32x::DV.store(d[2..].parse().unwrap_or(0), Relaxed);
-            v2::engines::dlsd::su32x::dlsd(keys);
-            v2::engines::dlsd::su32x::DV.store(0, Relaxed);
-        },
         "rollo" => v2::engines::roller_ab::ou32::roller(keys),
         // The reduced-buffer LSD when the span fits 24 bits, else the library
         // (`rb`); the same kernel with a full buffer (`rbf`).
@@ -1169,12 +1153,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::lsd::ab_packed(bits);
             bits.iter_mut().for_each(|k| *k ^= 1 << 31);
         },
-        d if d.starts_with("dv") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::dlsd::si32x::DV.store(d[2..].parse().unwrap_or(0), Relaxed);
-            v2::engines::dlsd::si32x::dlsd(bits);
-            v2::engines::dlsd::si32x::DV.store(0, Relaxed);
-        },
         "rollo" => v2::engines::roller_ab::oi32::roller(bits),
         "rb" | "rbf" => {
             bits.iter_mut().for_each(|k| *k ^= 1 << 31);
@@ -1341,15 +1319,6 @@ pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
     }
 }
 
-/// Dev only (feature `ab`): the DLSD variant (`DV`) of the 32-bit A/B copies,
-/// used by the copy chains too (columns `cdvN` of ab_u32).
-#[doc(hidden)]
-pub fn ab_set_dv(v: u8) {
-    use std::sync::atomic::Ordering::Relaxed;
-    v2::engines::dlsd::su32x::DV.store(v, Relaxed);
-    v2::engines::dlsd::si32x::DV.store(v, Relaxed);
-}
-
 /// Dev only (feature `ab`): the counting loops of the next sorts (0 the
 /// library's, 1 eight keys per round on 4 lanes, 2 eight keys on 8 lanes;
 /// 3: the DLSD histograms at 8 keys per round, the counting loops unchanged).
@@ -1364,35 +1333,6 @@ pub fn ab_set_unroll(v: u8) {
 #[doc(hidden)]
 pub fn ab_set_char_trial(v: u8) {
     v2::devour::char::CHAR_TRIAL.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the u32 chain of the A/B copy (`ab_copy32`).
-#[doc(hidden)]
-pub fn ab_u32_copy(keys: &mut [u32]) { v2::devour::ab_copy32::cu32::sort(keys) }
-
-/// Dev only (feature `ab`): the i32 chain of the A/B copy (`ab_copy32`).
-#[doc(hidden)]
-pub fn ab_i32_copy(keys: &mut [i32]) { v2::devour::ab_copy32::ci32::sort(keys) }
-
-/// Dev only (feature `ab`): the trial mask of the 16-bit copies for the next
-/// sorts (`ab_copy`, `c16_N` columns).
-#[doc(hidden)]
-pub fn ab_set_trial16(v: u32) {
-    v2::devour::ab_copy::TRIAL16.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the trial mask of the 32-bit copies for the next
-/// sorts (`ab_copy32`, `c32_N` columns).
-#[doc(hidden)]
-pub fn ab_set_trial32(v: u32) {
-    v2::devour::ab_copy32::TRIAL32.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the trial mask of the 64-bit copies for the next
-/// sorts (`ab_copy64`).
-#[doc(hidden)]
-pub fn ab_set_trial64(v: u64) {
-    v2::devour::ab_copy64::TRIAL64.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): the 64-bit chain's trend narrowing threshold of
@@ -1509,14 +1449,6 @@ pub fn ab_set_roller_buckets(b: usize) {
 /// histogram, permutation and leaves (top level).
 #[doc(hidden)]
 pub fn ab_roller_prof(bits: &mut [u64]) -> [f64; 4] { v2::engines::roller::ru64::prof(bits) }
-
-/// Dev only (feature `ab`): the u64 chain of the A/B copy (`ab_copy64`).
-#[doc(hidden)]
-pub fn ab_u64_copy(keys: &mut [u64]) { v2::devour::ab_copy64::cu64::sort(keys) }
-
-/// Dev only (feature `ab`): the i64 chain of the A/B copy (`ab_copy64`).
-#[doc(hidden)]
-pub fn ab_i64_copy(keys: &mut [i64]) { v2::devour::ab_copy64::ci64::sort(keys) }
 
 /// Dev only: one argsort engine alone (`fixed`, `window`, `fused`, `roller`,
 /// `roller_pdq`, `words_pdq`, `words_devour`).

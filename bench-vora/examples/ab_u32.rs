@@ -2,10 +2,10 @@
 //! in a binary that builds in seconds (the test crate takes minutes).
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
-//! Env: T=u32|i32|char (default u32; char: `copy` is the u32 chain on the code points); SORTS="v2,lsd,std,blz" (`v2` the library,
+//! Env: T=u32|i32|char (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
 //! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
 //! ends in the LSD is what the chain's failed questions cost);
-//! `copy` the A/B copy of the chain (`ab_copy32.rs`);
+//! `copy` (f32 only) the u32 chain on the encoded keys;
 //! DOM_SIZES="300,1000,..."; TOTAL (keys per measure, default 4M);
 //! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as printed); CHECK=1 (every sort
 //! against `sort_unstable` first); FRESH=1 (new pages for every allocation
@@ -24,8 +24,8 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_dv, ab_set_unroll,
-    ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
+    ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_unroll, ab_u32_engine, ab_u32_lsd,
+    devour_sort,
 };
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
@@ -53,7 +53,10 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     /// on NaN, generators without NaN only; f32 only).
     fn std_pcmp(_w: &mut [Self]) { unimplemented!("std_pcmp column: f32 only") }
     fn engine(name: &str, w: &mut [Self]);
-    fn copy(w: &mut [Self]);
+    /// An A/B copy of the chain (none at the moment: one is regenerated from
+    /// the library's chain when a trial needs it; f32: the u32 chain on the
+    /// encoded keys).
+    fn copy(_w: &mut [Self]) { unimplemented!("copy column: no A/B copy (f32 only)") }
     fn enc(k: Self) -> u32;
 }
 
@@ -73,7 +76,6 @@ impl Key for u32 {
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
     fn rads(w: &mut [u32]) { radsort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
-    fn copy(w: &mut [u32]) { ab_u32_copy(w) }
     fn enc(k: u32) -> u32 { k }
 }
 
@@ -93,7 +95,6 @@ impl Key for i32 {
     fn v1(w: &mut [i32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
-    fn copy(w: &mut [i32]) { ab_i32_copy(w) }
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
 
@@ -120,8 +121,6 @@ impl Key for char {
     fn v1(w: &mut [char]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [char]) { turbosort::sort(codes(w)) }
     fn engine(name: &str, w: &mut [char]) { ab_u32_engine(name, codes(w)) }
-    /// The u32 chain on the code points (the trial: `char` through `chain32`).
-    fn copy(w: &mut [char]) { ab_u32_copy(codes(w)) }
     fn enc(k: char) -> u32 { k as u32 }
 }
 
@@ -163,7 +162,6 @@ macro_rules! other_key {
             fn v1(w: &mut [$t]) { $v2(w) }
             fn turbo(w: &mut [$t]) { $v2(w) }
             fn engine(_: &str, w: &mut [$t]) { $v2(w) }
-            fn copy(w: &mut [$t]) { $v2(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -194,7 +192,6 @@ macro_rules! key8 {
                     devour_sort(w)
                 }
             }
-            fn copy(w: &mut [$t]) { devour_sort(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -210,7 +207,7 @@ key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extr
 /// `narrow`, `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
 /// the 64-bit distributions (`wide64_extra`).
 macro_rules! key64 {
-    ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path, $copy:path) => {
+    ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {
         impl Key for $t {
             fn v2(w: &mut [$t]) { devour_sort(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
@@ -233,7 +230,6 @@ macro_rules! key64 {
                     $engine(name, w)
                 }
             }
-            fn copy(w: &mut [$t]) { $copy(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -244,16 +240,14 @@ key64!(
     generators::unsigned_u64::generators_u64(),
     generators::int_extra::extra_u64::generators(),
     generators::wide64_extra::generators_u64(),
-    voracious_radix_sort::ab_u64_engine,
-    voracious_radix_sort::ab_u64_copy
+    voracious_radix_sort::ab_u64_engine
 );
 key64!(
     i64,
     generators::signed_i64::generators_i64(),
     generators::int_extra::extra_i64::generators(),
     generators::wide64_extra::generators_i64(),
-    voracious_radix_sort::ab_i64_engine,
-    voracious_radix_sort::ab_i64_copy
+    voracious_radix_sort::ab_i64_engine
 );
 
 other_key!(
@@ -307,13 +301,6 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `c32_N`: the 32-bit copy chain with the trial mask N.
-    if let Some(v) = name.strip_prefix("c32_") {
-        voracious_radix_sort::ab_set_trial32(v.parse().unwrap());
-        T::copy(w);
-        voracious_radix_sort::ab_set_trial32(0);
-        return;
-    }
     // `bmi_<sort>`: <sort> with the DLSD's prefix sort compiled for AVX2 + BMI2.
     if let Some(sort) = name.strip_prefix("bmi_") {
         voracious_radix_sort::ab_set_bmi2(true);
@@ -450,13 +437,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `c64_N`: the 64-bit copy chain with the trial mask N.
-    if let Some(v) = name.strip_prefix("c64_") {
-        voracious_radix_sort::ab_set_trial64(v.parse().unwrap());
-        T::copy(w);
-        voracious_radix_sort::ab_set_trial64(0);
-        return;
-    }
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
@@ -503,11 +483,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             ab_set_unroll(d[3..].parse().unwrap_or(0));
             T::v2(w);
             ab_set_unroll(0);
-        },
-        d if d.starts_with("cdv") => {
-            ab_set_dv(d[3..].parse().unwrap_or(0));
-            T::copy(w);
-            ab_set_dv(0);
         },
         _ => T::v2(w),
     }

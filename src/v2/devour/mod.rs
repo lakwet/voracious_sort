@@ -20,9 +20,6 @@ pub(crate) mod i8;
 #[macro_use]
 pub(crate) mod narrow16;
 
-#[cfg(feature = "ab")] pub(crate) mod ab_copy;
-#[cfg(feature = "ab")] pub(crate) mod ab_copy32;
-#[cfg(feature = "ab")] pub(crate) mod ab_copy64;
 #[macro_use]
 pub(crate) mod profile32;
 #[macro_use]

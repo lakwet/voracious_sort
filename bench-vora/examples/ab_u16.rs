@@ -2,8 +2,8 @@
 //! builds in seconds (the test crate takes minutes).
 //!
 //! cargo run --release --example ab_u16 --features "bench ab"
-//! Env: SORTS="v2,copy,..." (`v2` the library, `copy` the A/B copy of
-//! `src/v2/devour/ab_copy.rs`, `std`, `turbo`, `blz`; SKIP_MASKS="x:name,..."
+//! Env: SORTS="v2,..." (`v2` the library, `std`, `turbo`, `blz`; an A/B
+//! copy of the chain, when one is regenerated, gets its own name; SKIP_MASKS="x:name,..."
 //! is read as the names), DOM_SIZES="200,500,...", TOTAL (keys per measure,
 //! default 2M), CHECK=1 (shape test first: every size 33..1100, then every
 //! 997 keys up to 70 000).
@@ -18,7 +18,7 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{ab_u16_copy, devour_sort};
+use voracious_radix_sort::devour_sort;
 
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -32,12 +32,6 @@ fn run(name: &str, w: &mut [u16]) {
     match name {
         "std" => w.sort_unstable(),
         "blz" => blazing_radix::radix_sort::<u16>(w),
-        "copy" => ab_u16_copy(w),
-        t if t.starts_with("c16_") => {
-            voracious_radix_sort::ab_set_trial16(t[4..].parse().unwrap());
-            ab_u16_copy(w);
-            voracious_radix_sort::ab_set_trial16(0);
-        },
         "cnt" => {
             // Floor: the counting pass alone (no writing).
             let mut c = vec![0u32; 1 << 16];
@@ -205,7 +199,7 @@ fn stats() {
     }
 }
 
-/// PROF=v2|copy|blz|std|turbo: only that sort, on PROF_GEN (default Unif)
+/// PROF=v2|blz|std|turbo: only that sort, on PROF_GEN (default Unif)
 /// arrays of PROF_N keys (default 1000), repeated for ~PROF_SECS seconds
 /// (default 4), for `perf stat` / `perf record`. Prints ns per key.
 fn prof(which: &str) {
@@ -236,10 +230,10 @@ fn prof(which: &str) {
 }
 
 fn main() {
-    // The sorts measured: SORTS="v2,copy", or the names of SKIP_MASKS.
+    // The sorts measured: SORTS="v2,...", or the names of SKIP_MASKS.
     let masks: Vec<(u64, String)> = std::env::var("SORTS")
         .or_else(|_| std::env::var("SKIP_MASKS"))
-        .unwrap_or("v2,copy".into())
+        .unwrap_or("v2".into())
         .split(',')
         .map(|m| (0, m.rsplit(':').next().unwrap().to_string()))
         .collect();
