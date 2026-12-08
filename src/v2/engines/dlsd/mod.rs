@@ -36,10 +36,6 @@ const SMALL: usize = 64;
 const SMALL_128: usize = 256;
 /// Widest digit (4096 buckets: their write streams still fit in L1/L2).
 const MAX_DIGIT_BITS: u32 = 12;
-/// Dev only (feature `ab`): the digit cap of the next sorts (0: the
-/// library's `MAX_DIGIT_BITS`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MAX_DIGIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Min / max of 64-bit keys `^ flip` compiled for AVX2: its 64-bit compares
 /// vectorise them; the generic (SSE2) build has none, so its min / max is a
 /// chain of conditional moves, each waiting on the previous key (aarch64
@@ -93,15 +89,6 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// Dev only (feature `ab`): no gapped digits in the next sorts
-/// (`ab_set_no_gapped`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_NO_GAPPED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-/// Dev only (feature `ab`): the DLSD's prefix sort compiled for AVX2 + BMI2.
-#[cfg(feature = "ab")]
-pub(crate) static AB_BMI2: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 /// From `GAPPED_MIN` to `GAPPED_MAX` keys, 64-bit integer keys whose varying
 /// bits hold a constant run of `GAP_BITS` bits or more take digits placed
 /// on the varying bits (`sort_gapped`). Cold, Fields 64 against the plain
@@ -409,3 +396,11 @@ macro_rules! dlsd_width_packed {
 dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
 #[cfg(feature = "ab")]
 dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);
+
+/// Dev only (feature `ab`): the switches and helpers of the A/B trials of this
+/// module (`ab_flags.rs`), re-exported here so that their paths stay the same.
+#[cfg(feature = "ab")]
+mod ab_flags;
+#[cfg(feature = "ab")]
+#[allow(unused_imports)]
+pub(crate) use ab_flags::*;
