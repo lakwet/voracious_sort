@@ -1,3 +1,35 @@
+# Version **2.1.8** (December XX<sup>th</sup> 2026)
+
+`f32` reworked on four machines. No API change; floats keep the order of
+`f32::total_cmp`.
+
+- `f32` keys are sorted through their raw bits by the 32-bit chain (the
+  `i32` one, with a float profile), then the block of negative keys is
+  reversed; the encoding pass of the former chain is gone. After the order
+  checks the chain takes the float steps:
+  - signed zeros set aside below 4096 keys when the sample holds several;
+  - keys that are all integers (and, on ARM up to 2^17 keys, grids such as
+    multiples of 0.25) sorted as `i32`;
+  - from 2^16 keys, each sign sorted on its own when that narrows the span
+    of its keys.
+- Signed keys of few exponents (both signs, a span of at most 24 exponents,
+  many distinct keys) take the byte LSD, with its buffer on the stack up to
+  1024 keys: small arrays from 257 keys, large arrays at every size on x86
+  and from 2^16 keys (or with NaN) on ARM.
+- Nearly sorted `f32` arrays are repaired without holes: a key a little
+  out of place is inserted where it belongs (at most 16 places back)
+  instead of being set aside, which moved every later run once more
+  (timestamps stored as `f32`: 0.36-0.77 of the time from 10k to 3M keys
+  on the Snapdragon X). Far outliers are set aside as before.
+- ARM: the rollercoaster (in-place MSD, then LSD leaves) from 2^21 keys;
+  the all-equal check reads blocks of 64 keys.
+- x86, `u64` / `i64`: the rollercoaster distributes its keys by blocks
+  from two times the largest cache instead of four (Core i5-4690K: arrays
+  of 2-3 million keys).
+- Inside: the 32-bit chain takes a profile per key type (constants and
+  small functions compiled in), so `f32` shares the integers' code without
+  changing their decisions.
+
 # Version **2.1.7** (December 7<sup>th</sup> 2026)
 
 Cache sizes read right on Apple Silicon and on hybrid Intel processors;
