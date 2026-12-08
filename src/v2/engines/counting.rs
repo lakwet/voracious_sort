@@ -623,12 +623,3 @@ fn count_masked_runs<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
 }
 
 #[cfg(test)] mod tests;
-
-/// Dev only (feature `ab`): a switch set by the A/B example before a sort,
-/// read by engine trials (0: none).
-#[cfg(feature = "ab")]
-pub(crate) mod ab {
-    use std::sync::atomic::AtomicU8;
-
-    pub(crate) static UNROLL: AtomicU8 = AtomicU8::new(0);
-}

@@ -367,11 +367,3 @@ macro_rules! dlsd_width_packed {
 dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
 #[cfg(feature = "ab")]
 dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);
-
-/// Dev only (feature `ab`): the switches and helpers of the A/B trials of this
-/// module (`ab_flags.rs`), re-exported here so that their paths stay the same.
-#[cfg(feature = "ab")]
-mod ab_flags;
-#[cfg(feature = "ab")]
-#[allow(unused_imports)]
-pub(crate) use ab_flags::*;

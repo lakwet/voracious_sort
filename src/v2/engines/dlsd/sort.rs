@@ -102,9 +102,6 @@ macro_rules! dlsd_sort {
                     );
                 }
             }
-            #[cfg(feature = "ab")]
-            sort_prefix_dispatch::<RAW>(keys, scratch, min, &layout);
-            #[cfg(not(feature = "ab"))]
             sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };

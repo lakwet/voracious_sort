@@ -24,7 +24,7 @@ static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
 use voracious_radix_sort::{
-    ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_unroll, ab_u32_engine, ab_u32_lsd,
+    ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_u32_engine, ab_u32_lsd,
     devour_sort,
 };
 
@@ -301,13 +301,6 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `bmi_<sort>`: <sort> with the DLSD's prefix sort compiled for AVX2 + BMI2.
-    if let Some(sort) = name.strip_prefix("bmi_") {
-        voracious_radix_sort::ab_set_bmi2(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_bmi2(false);
-        return;
-    }
     // `oopN_<sort>`: <sort> with the out-of-place rollercoaster's mode N
     // (`ab_set_oop`).
     if let Some(rest) = name.strip_prefix("oop") {
@@ -370,22 +363,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `nogap_<sort>`: <sort> without the DLSD's gapped digits.
-    if let Some(sort) = name.strip_prefix("nogap_") {
-        voracious_radix_sort::ab_set_no_gapped(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_gapped(false);
-        return;
-    }
-    // `mdN_<sort>`: <sort> with the DLSD's widest digit N bits.
-    if let Some(rest) = name.strip_prefix("md") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_dlsd_digit(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_dlsd_digit(0);
-            return;
-        }
-    }
     // `rbN_<sort>`: <sort> with the rollercoaster's widest digit N bits.
     if let Some(rest) = name.strip_prefix("rb") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -413,7 +390,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") || d.starts_with("v2bw") || d.starts_with("lsd8sf") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") || d.starts_with("lsd8sf") => {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
@@ -423,23 +400,15 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         | "raw_chain_s3" => {
             T::engine(name, w)
         },
-        d if d.starts_with("lsdv") || d.starts_with("dlsdw") || d.starts_with("lsdnt") => {
+        d if d.starts_with("lsdv") || d.starts_with("lsdnt") => {
             T::engine(name, w)
         },
-        // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
-        // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
-        // 8 keys per round.
         // `v2c1` .. `v2c3`: the char chain with the engine trial
         // (`ab_set_char_trial`).
         d if d.starts_with("v2c") => {
             ab_set_char_trial(d[3..].parse().unwrap_or(0));
             T::v2(w);
             ab_set_char_trial(0);
-        },
-        d if d.starts_with("v2u") => {
-            ab_set_unroll(d[3..].parse().unwrap_or(0));
-            T::v2(w);
-            ab_set_unroll(0);
         },
         _ => T::v2(w),
     }

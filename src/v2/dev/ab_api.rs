@@ -134,47 +134,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
         },
-        // v2best + the DLSD's handover to the LSD when its prefix takes
-        // three digits or more, up to 2048 keys (`AB_WHOLE_MODE` 3), and the
-        // short LSD made faster (`AB_LSD_FAST`): v2bw0 = same stores, all
-        // off; 1 = handover; 2 = + interleaved sums; 3 = + one lane; 4 =
-        // fast LSD only.
-        m if m.starts_with("v2bw") && m[4..].parse::<u8>().is_ok() => {
-            let k: u8 = m[4..].parse().unwrap();
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
-            v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
-            v2::devour::AB_LSD_FAST.store(
-                match k {
-                    2 => 1,
-                    3 | 4 => 3,
-                    _ => 0,
-                },
-                Relaxed,
-            );
-            v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
-            v2::devour::AB_EQ_MODE.store(1, Relaxed);
-            v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
-            v2::devour::AB_FEW4_FAST.store(true, Relaxed);
-            v2::devour::AB_COUNT4.store(true, Relaxed);
-            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::devour::AB_NET_NARROW.store(true, Relaxed);
-            devour_sort(keys);
-            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::devour::AB_EQ_MODE.store(0, Relaxed);
-            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
-            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
-            v2::devour::AB_COUNT4.store(false, Relaxed);
-            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
-            v2::devour::AB_WHOLE_MODE.store(1, Relaxed);
-            v2::devour::AB_LSD_FAST.store(0, Relaxed);
-        },
         // The short LSD on the stack, made faster (`lsd8sf<bits>`).
         m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -196,11 +155,10 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl"
-        | "v2netf" | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
+        | "v2netf" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);
-            v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
             v2::devour::AB_SHORT_LSD.store(name == "v2netl" || name == "v2netlp", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
@@ -214,7 +172,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_NET_MODE.store(0, Relaxed);
             v2::devour::AB_SHORT_LSD.store(false, Relaxed);
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
-            v2::devour::AB_COMP_SMALL.store(false, Relaxed);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
             v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
@@ -314,13 +271,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
                 eprintln!("PROF n {}{}", keys.len(), v2::devour::ab_prof_dump());
             }
-        },
-        "dlsd32p" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
-            v2::engines::dlsd::s32u::dlsd(keys);
-            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
-            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // The byte LSD with its buffer on the stack (up to 1024 keys).
         "lsd8s" => {
@@ -1036,47 +986,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
         },
-        // v2best + the DLSD's handover to the LSD when its prefix takes
-        // three digits or more, up to 2048 keys (`AB_WHOLE_MODE` 3), and the
-        // short LSD made faster (`AB_LSD_FAST`): v2bw0 = same stores, all
-        // off; 1 = handover; 2 = + interleaved sums; 3 = + one lane; 4 =
-        // fast LSD only.
-        m if m.starts_with("v2bw") && m[4..].parse::<u8>().is_ok() => {
-            let k: u8 = m[4..].parse().unwrap();
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
-            v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
-            v2::devour::AB_LSD_FAST.store(
-                match k {
-                    2 => 1,
-                    3 | 4 => 3,
-                    _ => 0,
-                },
-                Relaxed,
-            );
-            v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
-            v2::devour::AB_EQ_MODE.store(1, Relaxed);
-            v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
-            v2::devour::AB_FEW4_FAST.store(true, Relaxed);
-            v2::devour::AB_COUNT4.store(true, Relaxed);
-            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::devour::AB_NET_NARROW.store(true, Relaxed);
-            devour_sort(keys);
-            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::devour::AB_EQ_MODE.store(0, Relaxed);
-            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
-            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
-            v2::devour::AB_COUNT4.store(false, Relaxed);
-            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
-            v2::devour::AB_WHOLE_MODE.store(1, Relaxed);
-            v2::devour::AB_LSD_FAST.store(0, Relaxed);
-        },
         // The short LSD on the stack, made faster (`lsd8sf<bits>`).
         m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -1098,11 +1007,10 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
         "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl"
-        | "v2netf" | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
+        | "v2netf" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);
-            v2::devour::AB_COMP_SMALL.store(name == "v2netc", Relaxed);
             v2::devour::AB_FEW_GATE.store(name == "v2netf", Relaxed);
             v2::devour::AB_SHORT_LSD.store(name == "v2netl" || name == "v2netlp", Relaxed);
             v2::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
@@ -1116,7 +1024,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_NET_MODE.store(0, Relaxed);
             v2::devour::AB_SHORT_LSD.store(false, Relaxed);
             v2::devour::AB_FEW_GATE.store(false, Relaxed);
-            v2::devour::AB_COMP_SMALL.store(false, Relaxed);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
             v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
@@ -1197,11 +1104,6 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         },
         ("dlsd", false) => dlsd::du64::dlsd(bits),
         ("dlsd", true) => dlsd::di64::dlsd(bits),
-        (d, false) if d.starts_with("dlsdw") => {
-            dlsd::AB_MAX_DIGIT.store(d[5..].parse().unwrap_or(0), Relaxed);
-            dlsd::du64::dlsd(bits);
-            dlsd::AB_MAX_DIGIT.store(0, Relaxed);
-        },
         // The 32-bit chain's DLSD (its measured decisions) on 64-bit keys.
         ("dlsd32p", false) => dlsd::s64u::dlsd(bits),
         ("dlsd32p", true) => dlsd::s64i::dlsd(bits),
@@ -1248,40 +1150,12 @@ pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
     }
 }
 
-/// Dev only (feature `ab`): the counting loops of the next sorts (0 the
-/// library's, 1 eight keys per round on 4 lanes, 2 eight keys on 8 lanes;
-/// 3: the DLSD histograms at 8 keys per round, the counting loops unchanged).
-#[doc(hidden)]
-pub fn ab_set_unroll(v: u8) {
-    v2::engines::counting::ab::UNROLL.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only (feature `ab`): the engine choice of the char chain for the next
 /// sorts (0 the chain's; 1, 2, 3 the LSD on 4096..262 144, 16 384..262 144,
 /// 4096..2^20 keys).
 #[doc(hidden)]
 pub fn ab_set_char_trial(v: u8) {
     v2::devour::char::CHAR_TRIAL.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): no gapped DLSD digits in the next sorts.
-#[doc(hidden)]
-pub fn ab_set_no_gapped(on: bool) {
-    v2::engines::dlsd::AB_NO_GAPPED.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the DLSD's prefix sort compiled for AVX2 + BMI2
-/// (x86-64, when the CPU has them).
-#[doc(hidden)]
-pub fn ab_set_bmi2(on: bool) {
-    v2::engines::dlsd::AB_BMI2.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): widest DLSD digit of the next sorts (0: the
-/// library's `MAX_DIGIT_BITS`).
-#[doc(hidden)]
-pub fn ab_set_dlsd_digit(b: u32) {
-    v2::engines::dlsd::AB_MAX_DIGIT.store(b, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): widest rollercoaster MSD digit (0: the

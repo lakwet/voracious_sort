@@ -58,12 +58,7 @@ macro_rules! dlsd_sort_stack32 {
                 return;
             }
             let n = bits.len();
-            #[cfg(feature = "ab")]
-            let comp_small =
-                crate::v2::devour::AB_COMP_SMALL.load(std::sync::atomic::Ordering::Relaxed);
-            #[cfg(not(feature = "ab"))]
-            let comp_small = false;
-            let sampled = cfg!(not(target_arch = "aarch64")) || n >= SAMPLE_ARM_MIN || comp_small;
+            let sampled = cfg!(not(target_arch = "aarch64")) || n >= SAMPLE_ARM_MIN;
             if !sampled || n <= small_limit() {
                 with_scratch(bits);
                 return;
@@ -74,7 +69,7 @@ macro_rules! dlsd_sort_stack32 {
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
             let sample = sorted_sample(bits, &mut sst, &mut sheap);
-            if gap_split(bits, &mut scratch, sample) || sample_to_lsd(bits, sample, comp_small) {
+            if gap_split(bits, &mut scratch, sample) || sample_to_lsd(bits, sample) {
                 return;
             }
             dlsd_rec::<true>(bits, &mut scratch, Some(sample), None);
@@ -142,11 +137,9 @@ macro_rules! dlsd_sort_stack32 {
         /// composite keys (seen on this sample, taken anyway: the DLSD sizes
         /// its prefix for the tenants, 1.1-1.25x slower), an exact prefix
         /// over nearly the whole key.
-        fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint], comp_small: bool) -> bool {
+        fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint]) -> bool {
             let n = bits.len();
-            let comp =
-                COMPOSITE.contains(&n) || (comp_small && (257..COMPOSITE.start).contains(&n));
-            if comp && composite_sample(sample) {
+            if COMPOSITE.contains(&n) && composite_sample(sample) {
                 trace!("lsd_composite_s");
                 w::lsd(bits);
                 return true;
@@ -329,11 +322,6 @@ macro_rules! dlsd_sort_stack32 {
             // inexact prefix, two passes of 1024 buckets).
             if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
                 return RAW && n <= max && layout.digits >= 2;
-            }
-            // Mode 3: three digits or more (Composite 500: three byte passes
-            // and an insertion finish of ~670 ns, the LSD's four passes less).
-            if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 3 {
-                return RAW && n <= max && layout.digits >= 3;
             }
             RAW && n <= max && layout.exact && layout.digits >= 3 && top + 4 >= <$uint>::BITS
         }

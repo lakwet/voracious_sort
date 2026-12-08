@@ -39,12 +39,6 @@ pub(crate) static AB_SHORT_LSD: std::sync::atomic::AtomicBool =
 pub(crate) static AB_FEW_GATE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the 32-bit DLSD samples on ARM from small sizes
-/// too and looks for composite keys (`composite_sample` -> LSD) from 257
-/// keys instead of 16 384.
-pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// Dev only (feature `ab`): the LSD and the DLSD compute the exclusive
 /// prefix sums of all their digit tables together (one sweep of the buckets,
 /// one independent running sum per table) instead of table after table.
