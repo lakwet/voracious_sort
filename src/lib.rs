@@ -346,6 +346,10 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     use v2::ravenous::f32_bits::{bits, decode, encode};
     let b = bits(keys);
     match name {
+        // Dispatch cost (measure only): first arm / last arm.
+        "nop_first" => {
+            std::hint::black_box(&b);
+        },
         "lsd" => w32::lsd(b),
         "dlsd" => d32::dlsd(b),
         "dlsd_ia" => v2::engines::dlsd::d32_int_alias::dlsd(b),
@@ -591,6 +595,18 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // raw_chain_xf with the byte LSD chosen at the engine point of the
         // chain (`raw_chain_xe<span>`: exponent span limit).
         // `raw_chain_xr`: exponent span 24, from 601 to 4096 keys only.
+        // `raw_chain_xs`: from 257 keys with the distinct estimate;
+        // `raw_chain_xt`: xr with the distinct estimate.
+        m @ ("raw_chain_xs" | "raw_chain_xt") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            LSD_MIN.store(if m == "raw_chain_xs" { 257 } else { 601 }, Relaxed);
+            LSD_MAX.store(4096, Relaxed);
+            LSD_DISTINCT.store(true, Relaxed);
+            ab_f32_engine("raw_chain_xe24", keys);
+            LSD_DISTINCT.store(false, Relaxed);
+            LSD_MIN.store(64, Relaxed);
+            LSD_MAX.store(usize::MAX, Relaxed);
+        },
         "raw_chain_xr" => {
             use std::sync::atomic::Ordering::Relaxed;
             LSD_MIN.store(601, Relaxed);
@@ -673,6 +689,9 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
                 ab_u32_engine(&u[2..], b);
             }
             b.iter_mut().for_each(|k| *k = decode(*k));
+        },
+        "nop_last" => {
+            std::hint::black_box(&b);
         },
         _ => ravenous_sort(keys),
     }
@@ -869,6 +888,19 @@ pub(crate) fn ab_f32_lsd_gate(bits: &[u32]) -> bool {
     if hi < lo + 2 || hi > lo + LSD_EXP_SPAN.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
+    // Few values (Few 16, Heavy 4 reach short32's DLSD: the chain's own
+    // paths do better): 64 hashed keys in a 64-bit bitmap, its popcount
+    // estimates the distinct values (64 distinct fill ~41 bits, 16 ~14).
+    // In a register: no dependency through memory.
+    if LSD_DISTINCT.load(Relaxed) {
+        let mut map = 0u64;
+        for &x in v {
+            map |= 1 << (x.wrapping_mul(0x9E37_79B1) >> 26);
+        }
+        if map.count_ones() < 32 {
+            return false;
+        }
+    }
     let o = |x: u32| x as i32;
     let mut turns = 0u32;
     for i in 2..64 {
@@ -884,6 +916,10 @@ pub(crate) fn ab_f32_lsd_gate(bits: &[u32]) -> bool {
 static LSD_MIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(64);
 #[cfg(feature = "ab")]
 static LSD_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Dev only (feature `ab`): `ab_f32_lsd_gate`'s distinct estimate on.
+#[cfg(feature = "ab")]
+static LSD_DISTINCT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): see `ab_f32_lsd_gate`.
 #[cfg(feature = "ab")]
