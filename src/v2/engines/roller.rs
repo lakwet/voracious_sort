@@ -55,10 +55,13 @@ pub(crate) static AB_MAX_BUCKETS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 /// The spread pass (x86-64, 64-bit integer keys; `spread_pass`): from this
-/// many times the largest cache (2^23 u64 keys on the Ryzen's 16 MiB L3,
-/// 3M on the Haswell's 6 MiB), its digit width (1024 buckets), its sample
-/// and its block of keys.
-const SPREAD_CACHES: usize = 4;
+/// many times the largest cache (2^22 u64 keys on the Ryzen's 16 MiB L3,
+/// 1.5M on the Haswell's 6 MiB), its digit width (1024 buckets), its sample
+/// and its block of keys. Two caches instead of four, cold, 3 rounds, won /
+/// tied / lost against the best rival: Haswell u64 2M-3M lost 23 -> 9, i64
+/// 17 -> 7, nothing lost elsewhere; Ryzen u64 / i64 1M-5M unchanged (within
+/// one cell); Core Ultra 185H neutral.
+const SPREAD_CACHES: usize = 2;
 const SPREAD_BITS: u32 = 10;
 const SPREAD_SAMPLE: usize = 1024;
 const SPREAD_BLOCK: usize = 256;
