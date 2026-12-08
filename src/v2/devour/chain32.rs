@@ -1226,16 +1226,20 @@ macro_rules! chain32 {
                         let c = (a[d] + b[d]) as usize;
                         let v = $c(lo + d as u32);
                         let end = at + c;
-                        if end + 4 > n {
+                        if end + 16 > n || at + 8 > n {
                             break;
                         }
-                        let block = [v; 4];
-                        let mut p = at;
-                        loop {
-                            bits[p..p + 4].copy_from_slice(&block);
-                            p += 4;
-                            if p >= end {
-                                break;
+                        // 8 keys always (two 16-byte stores, no test: a loop
+                        // of 1 or 2 rounds mispredicted per value, Int 0..100
+                        // at 500 1.75x), blocks of 16 past 8 keys (a test
+                        // predictable per shape).
+                        bits[at..at + 8].copy_from_slice(&[v; 8]);
+                        if c > 8 {
+                            let block = [v; 16];
+                            let mut p = at + 8;
+                            while p < end {
+                                bits[p..p + 16].copy_from_slice(&block);
+                                p += 16;
                             }
                         }
                         at = end;
@@ -1340,6 +1344,10 @@ macro_rules! chain32 {
                 for r in reps[k..].iter_mut() {
                     *r = pad;
                 }
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+                    return few4_early_lanes(arr, &reps, k);
+                }
                 for chunk in arr.chunks(64) {
                     let mut cc = [0u32; 4];
                     for &x in chunk {
@@ -1353,6 +1361,49 @@ macro_rules! chain32 {
                     }
                     for j in 0..k {
                         c[j] += cc[j] as usize;
+                    }
+                }
+                let mut at = 0;
+                for j in 0..k {
+                    arr[at..at + c[j]].fill(reps[j]);
+                    at += c[j];
+                }
+                true
+            }
+
+            /// Dev only (feature `ab`): `few4_early`'s count vectorised over
+            /// the keys (8 lanes per value, one chunk of 64 checked at a
+            /// time): over the 4 values, one vector accumulator chained its
+            /// adds key after key.
+            #[cfg(feature = "ab")]
+            #[inline(never)]
+            fn few4_early_lanes(arr: &mut [$t], reps: &[$t; 4], k: usize) -> bool {
+                let r: [u32; 4] = std::array::from_fn(|j| bits_of_one(reps[j]));
+                let mut c = [0usize; 4];
+                {
+                    let bits: &[u32] = bits_of(arr);
+                    for chunk in bits.chunks(64) {
+                        let mut cc = [[0u32; 8]; 4];
+                        let (blocks, rest) = chunk.as_chunks::<8>();
+                        for b in blocks {
+                            for j in 0..4 {
+                                for l in 0..8 {
+                                    cc[j][l] += (b[l] == r[j]) as u32;
+                                }
+                            }
+                        }
+                        let mut t = [0u32; 4];
+                        for j in 0..4 {
+                            t[j] = cc[j].iter().sum::<u32>()
+                                + rest.iter().filter(|&&x| x == r[j]).count() as u32;
+                        }
+                        let hit: u32 = t[..k].iter().sum();
+                        if hit as usize != chunk.len() {
+                            return false;
+                        }
+                        for j in 0..k {
+                            c[j] += t[j] as usize;
+                        }
                     }
                 }
                 let mut at = 0;
