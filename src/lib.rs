@@ -1033,18 +1033,57 @@ fn int_count_sort(b: &mut [u32], scale: f32, inv: f32) -> Option<bool> {
     if span > INT_COUNT_MAX {
         return Some(false);
     }
-    let mut counts = [0u32; INT_COUNT_MAX];
-    for &k in b.iter() {
-        let i = (f32::from_bits(k) * scale) as i32;
-        counts[(i - lo) as usize] += 1;
+    // Four count tables (keys of few values hit the same counter back to
+    // back: one table serialises the increments), only the span's counters
+    // cleared (a span of at most INT_COUNT_MAX / 4: else one table).
+    let lanes = if span * 4 <= INT_COUNT_MAX { 4 } else { 1 };
+    let mut raw = [std::mem::MaybeUninit::<u32>::uninit(); INT_COUNT_MAX];
+    for c in &mut raw[..lanes * span] {
+        c.write(0);
     }
-    let mut at = 0;
-    for (v, &c) in counts[..span].iter().enumerate() {
-        if c != 0 {
-            let bits = (((lo + v as i32) as f32) * inv).to_bits();
-            b[at..at + c as usize].fill(bits);
-            at += c as usize;
+    // SAFETY: the first `lanes * span` counters were just initialised; only
+    // those are read or written below.
+    let table = unsafe {
+        &mut *(&mut raw[..lanes * span] as *mut [std::mem::MaybeUninit<u32>] as *mut [u32])
+    };
+    let stride = span;
+    let mut quads = b.chunks_exact(4);
+    if lanes == 4 {
+        for q in &mut quads {
+            for (j, &k) in q.iter().enumerate() {
+                let i = (f32::from_bits(k) * scale) as i32;
+                table[j * stride + (i - lo) as usize] += 1;
+            }
         }
+    }
+    let rest: &[u32] = if lanes == 4 { quads.remainder() } else { &b[..] };
+    for &k in rest {
+        let i = (f32::from_bits(k) * scale) as i32;
+        table[(i - lo) as usize] += 1;
+    }
+    if lanes == 4 {
+        for v in 0..span {
+            table[v] += table[stride + v] + table[2 * stride + v] + table[3 * stride + v];
+        }
+    }
+    let counts = &table[..span];
+    let n = b.len();
+    let mut at = 0;
+    for (v, &c) in counts.iter().enumerate() {
+        let c = c as usize;
+        if c == 0 {
+            continue;
+        }
+        let bits = (((lo + v as i32) as f32) * inv).to_bits();
+        if c <= 16 && at + 16 <= n {
+            // A fixed block of 16 (the extra keys are overwritten by the
+            // next values): a `fill` call per short run cost more than the
+            // sort (Int 0..100 at 500 keys, ~5 keys per value).
+            b[at..at + 16].copy_from_slice(&[bits; 16]);
+        } else {
+            b[at..at + c].fill(bits);
+        }
+        at += c;
     }
     Some(true)
 }
@@ -1103,7 +1142,11 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
     }
     let inv = 1.0 / scale;
     if INT_COUNT_ON.load(std::sync::atomic::Ordering::Relaxed) {
-        match int_count_sort(b, scale, inv) {
+        let r = int_count_sort(b, scale, inv);
+        if std::env::var("INT_DEBUG").is_ok() {
+            eprintln!("INTCOUNT n {} shift {} -> {:?}", b.len(), shift, r);
+        }
+        match r {
             Some(true) => return true,
             Some(false) => {},
             // A key that is not an integer at this scale: nothing was
