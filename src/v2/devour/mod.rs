@@ -235,3 +235,8 @@ pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool = std::sync::atomi
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 #[cfg(feature = "ab")]
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): short32's `few4_early` counted over the keys in
+/// 8 lanes (Few 4 300-500: 1.08-1.12, slower).
+#[cfg(feature = "ab")]
+pub(crate) static AB_FEW4E: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

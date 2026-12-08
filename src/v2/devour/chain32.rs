@@ -1220,7 +1220,11 @@ macro_rules! chain32 {
                 // count), while 4 keys fit before the end (Small1 / Pipe
                 // Organ at 500: ~2 keys per value, 64-byte blocks wrote 8x).
                 #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed) {
+                // At most 2 keys per value on average (Small1, Pipe Organ;
+                // Int 0..100 at 500, 5 per value: 1.08-1.13).
+                if crate::v2::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed)
+                    && n <= 2 * width
+                {
                     let mut d = 0;
                     while d < width {
                         let c = (a[d] + b[d]) as usize;
@@ -1345,7 +1349,7 @@ macro_rules! chain32 {
                     *r = pad;
                 }
                 #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+                if crate::v2::devour::AB_FEW4E.load(std::sync::atomic::Ordering::Relaxed) {
                     return few4_early_lanes(arr, &reps, k);
                 }
                 for chunk in arr.chunks(64) {
