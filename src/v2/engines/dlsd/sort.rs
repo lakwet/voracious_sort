@@ -55,28 +55,6 @@ macro_rules! dlsd_sort {
             true
         }
 
-        /// Dev only (feature `ab`): `dlsd_with` with the bounds of the
-        /// encoded keys already known (no min / max pass).
-        #[cfg(feature = "ab")]
-        #[allow(dead_code)]
-        pub(crate) fn dlsd_known(
-            bits: &mut [$uint],
-            scratch: &mut Vec<MaybeUninit<$uint>>,
-            lo: $uint,
-            hi: $uint,
-        ) {
-            if bits.len() > u32::MAX as usize {
-                w::lsd(bits);
-                return;
-            }
-            dlsd_rec::<true>(
-                bits,
-                &mut Scratch { stack: &mut [], heap: scratch },
-                None,
-                Some((lo, hi)),
-            );
-        }
-
         /// Sorts already encoded keys and writes them back decoded.
         pub(crate) fn dlsd_encoded(keys: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
             if keys.len() > u32::MAX as usize {

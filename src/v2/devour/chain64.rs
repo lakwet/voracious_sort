@@ -60,17 +60,6 @@ macro_rules! chain64 {
             /// and nearly sorted shapes than its engine).
             const PATH_FROM: usize = 1000;
 
-            /// Whether the separate small sort runs (dev only, feature `ab`:
-            /// `ab_set_no_separate` keeps the light chain).
-            #[inline(always)]
-            fn separate_on() -> bool {
-                #[cfg(feature = "ab")]
-                if super::AB_NO_SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
-                    return false;
-                }
-                true
-            }
-
             /// The rollercoaster from this size (L2 / 12: where it equals the
             /// DLSD on ARM; on x86 the DLSD stays faster up to `ROLLER_KEYS_MIN`
             /// keys: Haswell 100k 1.4x, Ryzen cold 50k-100k 43 cells faster of
@@ -79,13 +68,6 @@ macro_rules! chain64 {
 
             /// Where the engine step takes the rollercoaster.
             fn roller_from() -> usize {
-                #[cfg(feature = "ab")]
-                {
-                    let m = super::AB_ROLLER_FROM.load(std::sync::atomic::Ordering::Relaxed);
-                    if m != 0 {
-                        return m;
-                    }
-                }
                 if cfg!(target_arch = "aarch64") {
                     return ROLLER_FROM_ARM;
                 }
@@ -121,20 +103,6 @@ macro_rules! chain64 {
             /// Haswell 0.87, Surface 0.86-0.92; from 2^15 the Haswell loses
             /// 1.16-1.22 at 20k-30k; lost: Snowflake 4096 Ryzen 1.09).
             const TREND_MIN: usize = 1 << 14;
-
-            /// `TREND_MIN`; dev only (feature `ab`, `ab_set_trend_min`): set at
-            /// run time when not 0.
-            #[inline(always)]
-            fn trend_min() -> usize {
-                #[cfg(feature = "ab")]
-                {
-                    let v = super::AB_TREND_MIN.load(std::sync::atomic::Ordering::Relaxed);
-                    if v != 0 {
-                        return v;
-                    }
-                }
-                TREND_MIN
-            }
 
             /// Span of 16 spread keys (encoded), a hint read before the
             /// bounds (no full read when the keys are visibly wide).
@@ -216,7 +184,7 @@ macro_rules! chain64 {
                 chain! {
                     "std_small" if n <= SMALL => do { arr.sort_unstable() };
                 }
-                if n <= SEPARATE_MAX && separate_on() {
+                if n <= SEPARATE_MAX {
                     separate(arr, known);
                     return;
                 }
@@ -885,7 +853,7 @@ macro_rules! chain64 {
                 // from `TREND_MIN` keys, the span within 32 bits: narrowed, the u32
                 // chain has its trend LSD (Timestamps 5000-3M: Ryzen
                 // 0.55-0.88, Haswell 0.65-0.89, Surface 0.54-0.85).
-                if n >= trend_min() && narrow_trend(bits) {
+                if n >= TREND_MIN && narrow_trend(bits) {
                     trace!("narrow_trend");
                     return;
                 }
@@ -918,13 +886,7 @@ macro_rules! chain64 {
             /// faster but 2000 21 slower). Else the heap DLSD.
             #[inline(always)]
             #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
-            fn stack_dlsd(n: usize) -> bool {
-                #[cfg(feature = "ab")]
-                if super::AB_NO_STACK.load(std::sync::atomic::Ordering::Relaxed) {
-                    return false;
-                }
-                cfg!(target_arch = "aarch64") && n <= LIGHT_MAX
-            }
+            fn stack_dlsd(n: usize) -> bool { cfg!(target_arch = "aarch64") && n <= LIGHT_MAX }
 
             /// The DLSD below `DENSE_MIN` keys (see `stack_dlsd`).
             #[inline(always)]
@@ -1036,32 +998,13 @@ macro_rules! chain64 {
     };
 }
 
-/// Dev only (feature `ab`): the trend narrowing threshold of the next sorts
-/// (`ab_set_trend_min`, 0: `TREND_MIN`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_TREND_MIN: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 /// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`).
 #[cfg(feature = "ab")]
 pub(crate) static AB_MID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Dev only (feature `ab`): the size from which the engine step takes the
-/// rollercoaster (`ab_set_roller_from`; 0: the library's).
-#[cfg(feature = "ab")]
-pub(crate) static AB_ROLLER_FROM: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-/// Dev only (feature `ab`): the light chain instead of the separate small
-/// sort (`ab_set_no_separate`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_NO_SEPARATE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 /// Dev only (feature `ab`): the separate small sort's trial mode
 /// (`ab_set_sep`).
 #[cfg(feature = "ab")]
 pub(crate) static AB_SEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Dev only (feature `ab`): the heap DLSD on ARM too (`ab_set_no_stack`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_NO_STACK: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 chain64!(cu64, u64, id64, du64, su64, wu64, ru64, mu64);
 chain64!(ci64, i64, flip64, di64, si64, wi64, ri64, mi64);

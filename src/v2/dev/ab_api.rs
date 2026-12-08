@@ -1213,84 +1213,13 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         ("sm", true) => dlsd::mi64::dlsd(bits),
         ("dlsds", false) => dlsd::su64::dlsd(bits),
         ("dlsds", true) => dlsd::si64::dlsd(bits),
-        ("sr", _) => {
-            v2::engines::small::short64::short_radix64(bits, if signed { 1 << 63 } else { 0 })
-        },
-        // The same on `key - min`, large groups to the DLSD (on the shifted
-        // keys: unsigned, so the u64 DLSD for both).
-        ("srm", _) => v2::engines::small::short64::short_radix64_min(
-            bits,
-            if signed { 1 << 63 } else { 0 },
-            &dlsd::du64::dlsd,
-        ),
-        // The same, large groups to the DLSD.
-        ("srd", false) => {
-            v2::engines::small::short64::short_radix64_large(bits, 0, &dlsd::du64::dlsd)
-        },
-        ("srd", true) => {
-            v2::engines::small::short64::short_radix64_large(bits, 1 << 63, &dlsd::di64::dlsd)
-        },
-        ("msn3", _) => {
-            v2::engines::small::short64::msd_networks_t::<3>(bits, if signed { 1 << 63 } else { 0 })
-        },
-        ("msn4", _) => {
-            v2::engines::small::short64::msd_networks_t::<4>(bits, if signed { 1 << 63 } else { 0 })
-        },
-        ("msn5", _) => {
-            v2::engines::small::short64::msd_networks_t::<5>(bits, if signed { 1 << 63 } else { 0 })
-        },
-        ("msnb3", _) => {
-            v2::engines::small::short64::msd_networks_b::<3>(bits, if signed { 1 << 63 } else { 0 })
-        },
-        ("msnb4", _) => {
-            v2::engines::small::short64::msd_networks_b::<4>(bits, if signed { 1 << 63 } else { 0 })
-        },
-        ("sr2", _) => {
-            v2::engines::small::short64::short_radix64_nets(bits, if signed { 1 << 63 } else { 0 })
-        },
-        // Network blocks of 32 + merges, up to 256 keys (the small sort's
-        // `block_merge_sort` with a larger stack buffer).
-        ("merge", _) => {
-            let flip = if signed { 1u64 << 63 } else { 0 };
-            bits.iter_mut().for_each(|k| *k ^= flip);
-            v2::engines::small::block_merge_sort_m::<u64, 256>(bits);
-            bits.iter_mut().for_each(|k| *k ^= flip);
-        },
         ("std", false) => bits.sort_unstable(),
         ("std", true) => bits.sort_unstable_by_key(|&k| k ^ (1 << 63)),
-        ("srx", _) => {
-            v2::engines::small::short64::exact_or(bits, if signed { 1 << 63 } else { 0 }, |b| {
-                if signed {
-                    dlsd::si64::dlsd(b)
-                } else {
-                    dlsd::su64::dlsd(b)
-                }
-            })
-        },
         // The rollercoaster with out-of-place MSD passes (`ab_set_oop`).
         ("rollo", false) => v2::engines::roller_ab::ou64::roller(bits),
         ("rollo", true) => v2::engines::roller_ab::oi64::roller(bits),
         ("roller", false) => roller::ru64::roller(bits),
         ("roller", true) => roller::ri64::roller(bits),
-        // Range within 32 bits: narrowed in place, sorted by the u16 / u32
-        // chain; else the DLSD.
-        ("narrow", _) => {
-            let flip = |k: u64| if signed { k ^ 1 << 63 } else { k };
-            if !v2::devour::narrow64::narrow(bits, flip, flip) {
-                ab_bits64_engine("dlsd", bits, signed);
-            }
-        },
-        // Span within 32 bits: narrowed; within 40 bits: the reduced-buffer
-        // LSD; else the DLSD.
-        ("reduced", _) => {
-            let flip = |k: u64| if signed { k ^ 1 << 63 } else { k };
-            let bounds = v2::devour::narrow64::bounds(bits, flip);
-            if !v2::devour::narrow64::narrow_known(bits, bounds, flip, flip)
-                && !v2::devour::narrow64::reduced_lsd(bits, bounds, flip, flip)
-            {
-                ab_bits64_engine("dlsd", bits, signed);
-            }
-        },
         ("pack", false) => lsd::ab_packed64(bits),
         _ => bits.sort_unstable(),
     }
@@ -1335,19 +1264,6 @@ pub fn ab_set_char_trial(v: u8) {
     v2::devour::char::CHAR_TRIAL.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Dev only (feature `ab`): the 64-bit chain's trend narrowing threshold of
-/// the next sorts (0: the library's).
-#[doc(hidden)]
-pub fn ab_set_trend_min(v: usize) {
-    v2::devour::chain64::AB_TREND_MIN.store(v, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the 64-bit chain's heap DLSD on ARM too.
-#[doc(hidden)]
-pub fn ab_set_no_stack(on: bool) {
-    v2::devour::chain64::AB_NO_STACK.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only (feature `ab`): no gapped DLSD digits in the next sorts.
 #[doc(hidden)]
 pub fn ab_set_no_gapped(on: bool) {
@@ -1382,13 +1298,6 @@ pub fn ab_set_oop(m: u32) {
     v2::engines::roller_ab::AB_OOP.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Dev only (feature `ab`): the light chain instead of the 64-bit separate
-/// small sort.
-#[doc(hidden)]
-pub fn ab_set_no_separate(on: bool) {
-    v2::devour::chain64::AB_NO_SEPARATE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only (feature `ab`): the 32-bit chain's reduced-buffer trial mode (0:
 /// off, see `reduced_trial`).
 #[doc(hidden)]
@@ -1408,22 +1317,6 @@ pub fn ab_set_l2(bytes: usize) {
 #[doc(hidden)]
 pub fn ab_set_mid(m: u32) {
     v2::devour::chain64::AB_MID.store(m, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the size from which the 64-bit chain's engine
-/// step takes the rollercoaster (0: the library's).
-#[doc(hidden)]
-pub fn ab_set_roller_from(n: usize) {
-    v2::devour::chain64::AB_ROLLER_FROM.store(n, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the mode of the 64-bit small sort's engine
-/// (`dlsd::mu64::AB_SMALL`; 0: the library's).
-#[doc(hidden)]
-pub fn ab_set_small(m: u32) {
-    use std::sync::atomic::Ordering::Relaxed;
-    v2::engines::dlsd::mu64::AB_SMALL.store(m, Relaxed);
-    v2::engines::dlsd::mi64::AB_SMALL.store(m, Relaxed);
 }
 
 /// Dev only (feature `ab`): the 64-bit separate small sort's trial mode.

@@ -204,7 +204,7 @@ key8!(
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
 /// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
-/// `narrow`, `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
+/// `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
 /// the 64-bit distributions (`wide64_extra`).
 macro_rules! key64 {
     ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {
@@ -318,21 +318,12 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `sxN_<sort>`: <sort> with the 64-bit small sort engine's mode N.
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
         if let Some((v, sort)) = rest.split_once('_') {
             voracious_radix_sort::ab_set_sep(v.parse().unwrap());
             run(sort, w);
             voracious_radix_sort::ab_set_sep(0);
-            return;
-        }
-    }
-    if let Some(rest) = name.strip_prefix("sx") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_small(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_small(0);
             return;
         }
     }
@@ -363,23 +354,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `rfromN_<sort>`: <sort> with the 64-bit chain's rollercoaster from N keys.
-    if let Some(rest) = name.strip_prefix("rfrom") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_from(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_from(0);
-            return;
-        }
-    }
-    // `noseparate_<sort>`: <sort> with the light chain instead of the 64-bit
-    // separate small sort.
-    if let Some(sort) = name.strip_prefix("noseparate_") {
-        voracious_radix_sort::ab_set_no_separate(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_separate(false);
-        return;
-    }
     // `nospread_<sort>`: <sort> without the rollercoaster's spread pass.
     if let Some(sort) = name.strip_prefix("nospread_") {
         voracious_radix_sort::ab_set_no_spread(true);
@@ -396,28 +370,12 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `nogap_<sort>`, `nostack_<sort>`, `tmN_<sort>`: <sort> without the
-    // DLSD's gapped digits, with the heap DLSD on ARM, with the 64-bit
-    // trend narrowing from N keys.
+    // `nogap_<sort>`: <sort> without the DLSD's gapped digits.
     if let Some(sort) = name.strip_prefix("nogap_") {
         voracious_radix_sort::ab_set_no_gapped(true);
         run(sort, w);
         voracious_radix_sort::ab_set_no_gapped(false);
         return;
-    }
-    if let Some(sort) = name.strip_prefix("nostack_") {
-        voracious_radix_sort::ab_set_no_stack(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_stack(false);
-        return;
-    }
-    if let Some(rest) = name.strip_prefix("tm") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_trend_min(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_trend_min(0);
-            return;
-        }
     }
     // `mdN_<sort>`: <sort> with the DLSD's widest digit N bits.
     if let Some(rest) = name.strip_prefix("md") {
@@ -450,8 +408,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
-        | "roller" | "sr" | "srd" | "srm" | "srx" | "merge" | "msn3" | "msn4" | "msn5"
-        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "dlsd32p" | "lsdlight" | "roller2" | "pack" | "narrow" | "reduced" | "rdst" => {
+        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
