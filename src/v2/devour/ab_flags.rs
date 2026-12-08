@@ -54,8 +54,6 @@ pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize =
 /// any prefix of two passes or more) and its layout print.
 pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 
-pub(crate) static AB_LSD_FAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

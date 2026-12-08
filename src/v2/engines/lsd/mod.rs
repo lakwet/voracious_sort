@@ -18,9 +18,7 @@ mod scatter;
 #[macro_use]
 mod passes;
 pub(crate) mod pack;
-#[cfg(feature = "ab")] pub(crate) mod plan_ab;
 pub(crate) mod reduced;
-#[cfg(feature = "ab")] pub(crate) mod reduced_ab;
 pub(crate) mod short16;
 
 pub(crate) use super::counter::Counter;
@@ -73,7 +71,7 @@ const WIDE_LARGE_PAGES: usize = 16;
 /// worse); ARM keeps the L2 bound.
 fn wide_cache_max_32() -> usize {
     let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
-    if cfg!(not(target_arch = "aarch64")) && !ab_old_on() {
+    if cfg!(not(target_arch = "aarch64")) {
         base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
     } else {
         base
@@ -95,14 +93,6 @@ fn wide_max_32() -> usize {
         base
     }
 }
-
-/// Dev only (feature `ab`, `AB_OLD=1`): the old-CPU profile of the copy, on
-/// older Intel cores only (L2 under 512 KiB, `cache::old_intel`): the
-/// routing trial on, the balanced two-digit plan and the L3 bound of the
-/// 11-bit digits off (what only the Haswell gains or loses).
-#[cfg(not(feature = "ab"))]
-#[inline(always)]
-pub(crate) fn ab_old_on() -> bool { false }
 
 macro_rules! fused_lsd {
     ($uint:ty, $sint:ty, $name:ident, $wide_bits:expr, $codec:ident) => {

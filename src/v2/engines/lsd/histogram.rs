@@ -41,39 +41,6 @@ macro_rules! lsd_histograms {
             a
         }
 
-        /// Dev only (feature `ab`, `AB_LSD_FAST` bit 1): `hist_stack` in one
-        /// lane, 4 keys per round (no second table to zero and add).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        pub(crate) fn hist_stack1<C, const P: usize, const ENC: bool, D, F>(
-            bits: &[$uint],
-            at: F,
-        ) -> [[C; 256]; P]
-        where
-            C: Counter,
-            D: Digit<$uint>,
-            F: Fn(usize) -> D + Copy,
-        {
-            let mut a = [[C::ZERO; 256]; P];
-            let enc = |v: $uint| if ENC { encode(v) } else { v };
-            let mut quads = bits.chunks_exact(4);
-            for q in &mut quads {
-                let k: [$uint; 4] = std::array::from_fn(|i| enc(q[i]));
-                for x in k {
-                    for t in 0..P {
-                        a[t][at(t).get::<256>(x)] += C::ONE;
-                    }
-                }
-            }
-            for &v in quads.remainder() {
-                let x = enc(v);
-                for t in 0..P {
-                    a[t][at(t).get::<256>(x)] += C::ONE;
-                }
-            }
-            a
-        }
-
         /// Histograms (the original single-function body, digit as a parameter).
         pub(crate) fn hist_const<
             C: Counter,

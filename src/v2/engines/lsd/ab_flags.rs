@@ -67,28 +67,6 @@ pub(crate) fn stream_fence() {
     };
 }
 
-/// Dev only (feature `ab`): the user's histogram idea in the LSD (`lsdvN`):
-/// when the top varying digit's buckets hold at most 1 / 2 / 4 keys (`LV`
-/// 1 / 2 / 3), its pass alone (exact, or followed by an insertion sort).
-pub(crate) static LV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Dev only (feature `ab`, chain trial `AB_BIG=1`): armed by the chain, the
-/// LSD gives up after its counts (nothing written, `BIG_DECLINED` set) when
-/// its top varying digit holds at most 4 buckets with 3 passes or more left
-/// (packs: the DLSD on `key - min` needs fewer passes).
-pub(crate) static BIG_ARM: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) static BIG_DECLINED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) fn ab_old_on() -> bool {
-    static O: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *O.get_or_init(|| {
-        std::env::var("AB_OLD").is_ok_and(|v| v == "1") && crate::v2::cache::old_intel()
-    })
-}
-
 /// Dev only (feature `ab`): the packed-bits LSD trial (`pack::lsd`)
 /// on keys in sort order, digits of 11 bits where the LSD would take them,
 /// else bytes.

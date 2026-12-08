@@ -329,15 +329,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `rbmN_<sort>`: <sort> with the 32-bit chain's reduced-buffer mode N.
-    if let Some(rest) = name.strip_prefix("rbm") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_rb32(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_rb32(0);
-            return;
-        }
-    }
     // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
     if let Some(rest) = name.strip_prefix("mid") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -384,13 +375,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
+        "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
         | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") || d.starts_with("lsd8sf") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2one2" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
@@ -400,7 +391,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         | "raw_chain_s3" => {
             T::engine(name, w)
         },
-        d if d.starts_with("lsdv") || d.starts_with("lsdnt") => {
+        d if d.starts_with("lsdnt") => {
             T::engine(name, w)
         },
         // `v2c1` .. `v2c3`: the char chain with the engine trial

@@ -1545,11 +1545,6 @@ macro_rules! chain32 {
                     trace!("reduced_lsd");
                     return;
                 }
-                #[cfg(feature = "ab")]
-                if reduced_trial(bits) {
-                    trace!("reduced_lsd");
-                    return;
-                }
                 if $($p)::+::chunk_engine(bits) {
                     return;
                 }
@@ -1621,77 +1616,6 @@ macro_rules! chain32 {
                 }
                 bits.iter_mut().for_each(|k| *k = $c(*k));
                 crate::v2::engines::lsd::reduced::sort_span(bits, min, max - min);
-                bits.iter_mut().for_each(|k| *k = $c(*k));
-                true
-            }
-
-            /// Dev only (feature `ab`, `ab_set_rb32`): the reduced-buffer LSD
-            /// at the engine step, after every detector, when the span of the
-            /// encoded keys fits: bit 1 a span within 2^16 but not below n
-            /// (8 + 8 bits, u8 buffer) from 10 000 keys, bit 2 the same from
-            /// 50 000; bit 4 a span within 2^24 (12 + 12 bits, u16 buffer)
-            /// from 50 000 keys, bit 8 the same from 500 000. Gated by 16
-            /// spread keys (their span over 2^24: no full read); a full read
-            /// that finds the span too wide is lost (`Int late out` measures
-            /// it). Bit 16: balanced digits; bit 32: no dense keys (span < 2n).
-            #[cfg(feature = "ab")]
-            fn reduced_trial(bits: &mut [u32]) -> bool {
-                let m = super::AB_RB32.load(std::sync::atomic::Ordering::Relaxed);
-                let n = bits.len();
-                let small_min = if m & 1 != 0 { 10_000 } else if m & 2 != 0 { 50_000 } else { usize::MAX };
-                let wide_min = if m & 4 != 0 { 50_000 } else if m & 8 != 0 { 500_000 } else { usize::MAX };
-                if n < small_min.min(wide_min) {
-                    return false;
-                }
-                let step = n / 16;
-                let (mut lo, mut hi) = (u32::MAX, 0u32);
-                for i in 0..16 {
-                    let k = $c(bits[i * step]);
-                    lo = lo.min(k);
-                    hi = hi.max(k);
-                }
-                // Bit 256: wide spans up to 22 bits only (11 + 11 at most: 12 + 12
-                // lost on uniform 24-bit keys, Small3 / Timestamps, gros intel
-                // 1.07-1.43 from 100k, Ryzen 1.19 at 5M).
-                let wide_bits = if m & 256 != 0 { 22 } else { 24 };
-                if (hi - lo) >> wide_bits != 0 {
-                    return false;
-                }
-                // Bit 64: decline on the spread keys before the full read,
-                // which was lost on dense keys (Int 0..n, EightDup: Ryzen
-                // 1.03-1.05). Their span is at most the true span: a span
-                // below 2n there only gives up a gain, never wastes work.
-                if m & 64 != 0 {
-                    let s = (hi - lo) as usize;
-                    let need = if s >> 16 == 0 { small_min } else { wide_min };
-                    if (m & 32 != 0 && s < 2 * n) || n < need {
-                        return false;
-                    }
-                }
-                let (min, max) =
-                    bits.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min($c(k)), h.max($c(k))));
-                let span = max - min;
-                let small = span >> 16 == 0;
-                let fits = if small {
-                    n >= small_min && span as usize >= n
-                } else {
-                    span >> wide_bits == 0 && n >= wide_min
-                };
-                // Bit 32: dense keys (a span below 2n: Int 0..n, EightDup) stay
-                // with the DLSD, 1.4-3.7x faster there (Surface).
-                if !fits || (m & 32 != 0 && (span as usize) < 2 * n) {
-                    return false;
-                }
-                bits.iter_mut().for_each(|k| *k = $c(*k));
-                // Bit 128: spans of 17-24 bits by one MSD pass then buckets in
-                // cache; bit 16: digits balanced on the span's bits.
-                if m & 128 != 0 {
-                    crate::v2::engines::lsd::reduced_ab::sort_known_msd(bits, min, span);
-                } else if m & 16 != 0 {
-                    crate::v2::engines::lsd::reduced_ab::sort_known_balanced(bits, min, span);
-                } else {
-                    crate::v2::engines::lsd::reduced_ab::sort_known(bits, min, span);
-                }
                 bits.iter_mut().for_each(|k| *k = $c(*k));
                 true
             }
@@ -1804,10 +1728,6 @@ macro_rules! chain32 {
         }
     };
 }
-
-/// Dev only (feature `ab`): the reduced-buffer trial mode (`ab_set_rb32`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_RB32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 chain32!(cu32, u32, id32, wu32, s32u, ru32);
 chain32!(ci32, i32, flip32, wi32, s32i, ri32);

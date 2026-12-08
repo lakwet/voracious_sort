@@ -276,22 +276,10 @@ gros-intel-batch2: ## the Core Ultra (pinned): abench-batch2 (~2 h)
 	@$(MAKE) --no-print-directory abench-batch2
 	@echo "done: send bench_work/$(ABENCH_HOST)/b2*.csv"
 
-ifeq ($(OS),Windows_NT)
-AB_RADIX = cmd //c "start /wait /b /affinity $(AFFINITY) bench-vora\\target\\release\\examples\\ab_radix.exe"
-else
-AB_RADIX = ./bench-vora/target/release/examples/ab_radix
-endif
-abench-grid: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
-abench-grid: ## the radix grid: every balanced split of b bits vs the library's LSD and DLSD (pinned on Windows)
-	@mkdir -p bench_work/$(ABENCH_HOST)
-	cargo build -q --release --example ab_radix $(BENCH_VORA) --features ab
-	CHECK=1 FRESH=1 REPS=5 TOTAL=8000000 BITS=8,10,12,14,16,17,18,19,20,21,22,24,26,28,30,32 DOM_SIZES=1000,2000,5000,10000,20000,50000,100000,200000,500000,1000000 CSV=bench_work/$(ABENCH_HOST)/grid-$(CPU_SLUG)-$(BUILD_KIND).csv $(AB_RADIX) > /dev/null
-
-gros-intel-night: ## the Core Ultra, several hours (pinned): oracle, routing trial, radix grid (generic)
+gros-intel-night: ## the Core Ultra, several hours (pinned): oracle, routing trial (generic)
 	@$(MAKE) --no-print-directory abench-oracle
 	@$(MAKE) --no-print-directory abench-route
-	@$(MAKE) --no-print-directory abench-grid
-	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv route-*.csv grid-*.csv"
+	@echo "done: send bench_work/$(ABENCH_HOST)/oracle-*.csv route-*.csv"
 
 abench-allon: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 abench-allon: ## the copy with every x86 trial kept (off then on, same binary), all distributions, against the rivals, 3 rounds

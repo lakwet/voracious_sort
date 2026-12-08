@@ -21,13 +21,6 @@ pub fn ab_u16_gen(keys: &mut [u16]) { v2::devour::narrow16::nu16::sort(keys) }
 #[doc(hidden)]
 pub fn ab_i16_gen(keys: &mut [i16]) { v2::devour::i16::sort(keys) }
 
-/// Dev only (feature `ab`): an LSD with the digits given, `(shift, width)`
-/// lowest first (the radix grid of `examples/ab_radix.rs`).
-#[doc(hidden)]
-pub fn ab_lsd_plan(keys: &mut [u32], digits: &[(u32, u32)]) {
-    v2::engines::lsd::plan_ab::lsd_plan(keys, digits)
-}
-
 /// Dev only (feature `ab`): the u32 LSD engine alone, no detector (the
 /// floor of the chain's radix path).
 #[doc(hidden)]
@@ -48,12 +41,6 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
-        d if d.starts_with("lsdv") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
-            v2::engines::lsd::wu32::lsd(keys);
-            v2::engines::lsd::LV.store(0, Relaxed);
-        },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -133,13 +120,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
-        },
-        // The short LSD on the stack, made faster (`lsd8sf<bits>`).
-        m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_LSD_FAST.store(m[6..].parse().unwrap(), Relaxed);
-            ab_u32_engine("lsd8s", keys);
-            v2::devour::AB_LSD_FAST.store(0, Relaxed);
         },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -290,13 +270,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
         "rollo" => v2::engines::roller_ab::ou32::roller(keys),
-        // The reduced-buffer LSD when the span fits 24 bits, else the library
-        // (`rb`); the same kernel with a full buffer (`rbf`).
-        "rb" | "rbf" => {
-            if !v2::engines::lsd::reduced_ab::sort_short_span(keys, name == "rb") {
-                devour_sort(keys);
-            }
-        },
         _ => ru32::roller(keys),
     }
 }
@@ -986,13 +959,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
         },
-        // The short LSD on the stack, made faster (`lsd8sf<bits>`).
-        m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::devour::AB_LSD_FAST.store(m[6..].parse().unwrap(), Relaxed);
-            ab_i32_engine("lsd8s", keys);
-            v2::devour::AB_LSD_FAST.store(0, Relaxed);
-        },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;
             let on = m == "v2on";
@@ -1027,12 +993,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
             v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
-        d if d.starts_with("lsdv") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::lsd::LV.store(d[4..].parse().unwrap_or(0), Relaxed);
-            v2::engines::lsd::wi32::lsd(bits);
-            v2::engines::lsd::LV.store(0, Relaxed);
-        },
         "lsdlight" => {
             if bits.len() <= LIGHT_LSD_KEYS {
                 lsd_light(bits, 0x8000_0000);
@@ -1061,14 +1021,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             bits.iter_mut().for_each(|k| *k ^= 1 << 31);
         },
         "rollo" => v2::engines::roller_ab::oi32::roller(bits),
-        "rb" | "rbf" => {
-            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
-            let done = v2::engines::lsd::reduced_ab::sort_short_span(bits, name == "rb");
-            bits.iter_mut().for_each(|k| *k ^= 1 << 31);
-            if !done {
-                devour_sort(keys);
-            }
-        },
         _ => ri32::roller(bits),
     }
 }
@@ -1170,13 +1122,6 @@ pub fn ab_set_roller_bits(b: u32) {
 #[doc(hidden)]
 pub fn ab_set_oop(m: u32) {
     v2::engines::roller_ab::AB_OOP.store(m, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the 32-bit chain's reduced-buffer trial mode (0:
-/// off, see `reduced_trial`).
-#[doc(hidden)]
-pub fn ab_set_rb32(m: u32) {
-    v2::devour::chain32::AB_RB32.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): L2 and largest cache forced to `bytes` (0: the
