@@ -86,7 +86,8 @@ macro_rules! lsd_passes {
             #[cfg(feature = "ab")]
             let interleaved = passes.len() <= 16
                 && (crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed)
-                    || crate::v2::devour::AB_LSD_FAST.load(std::sync::atomic::Ordering::Relaxed) & 1
+                    || crate::v2::devour::AB_LSD_FAST.load(std::sync::atomic::Ordering::Relaxed)
+                        & 1
                         != 0);
             #[cfg(not(feature = "ab"))]
             let interleaved = false;
@@ -147,27 +148,27 @@ macro_rules! lsd_passes {
                             (true, true, true) => {
                                 scatter_nt::<C, R, true, true, true>(src, dst, heads, shift, st, sb)
                             },
-                            (true, false, true) => {
-                                scatter_nt::<C, R, true, false, true>(src, dst, heads, shift, st, sb)
-                            },
-                            (false, true, true) => {
-                                scatter_nt::<C, R, false, true, true>(src, dst, heads, shift, st, sb)
-                            },
-                            (false, false, true) => {
-                                scatter_nt::<C, R, false, false, true>(src, dst, heads, shift, st, sb)
-                            },
-                            (true, true, false) => {
-                                scatter_nt::<C, R, true, true, false>(src, dst, heads, shift, st, sb)
-                            },
-                            (true, false, false) => {
-                                scatter_nt::<C, R, true, false, false>(src, dst, heads, shift, st, sb)
-                            },
-                            (false, true, false) => {
-                                scatter_nt::<C, R, false, true, false>(src, dst, heads, shift, st, sb)
-                            },
-                            (false, false, false) => {
-                                scatter_nt::<C, R, false, false, false>(src, dst, heads, shift, st, sb)
-                            },
+                            (true, false, true) => scatter_nt::<C, R, true, false, true>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (false, true, true) => scatter_nt::<C, R, false, true, true>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (false, false, true) => scatter_nt::<C, R, false, false, true>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (true, true, false) => scatter_nt::<C, R, true, true, false>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (true, false, false) => scatter_nt::<C, R, true, false, false>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (false, true, false) => scatter_nt::<C, R, false, true, false>(
+                                src, dst, heads, shift, st, sb,
+                            ),
+                            (false, false, false) => scatter_nt::<C, R, false, false, false>(
+                                src, dst, heads, shift, st, sb,
+                            ),
                         }
                     }
                     continue;

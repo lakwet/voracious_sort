@@ -182,6 +182,7 @@ macro_rules! floats {
 
 #[test]
 fn float_detectors() {
-    floats!(f32, floats::detect32, floats::few32, |x: f32| float_key_32(x.to_bits()));
+    // f32 has no such detectors since 2.1.8 (its float steps are part of the
+    // 32-bit chain's profile, tested end to end with the sorts).
     floats!(f64, floats::detect64, floats::few64, |x: f64| float_key_64(x.to_bits()));
 }

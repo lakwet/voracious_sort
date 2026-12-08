@@ -1738,15 +1738,6 @@ pub fn run() {
                         |a: &u128, b: &u128| a <= b
                     );
                 },
-                Budget::RollerF32 => {
-                    tune!(
-                        f32,
-                        "f32",
-                        g::float_32::generators_f32(),
-                        |a: &mut [f32]| ravenous_sort(a),
-                        ord_total_f32
-                    );
-                },
                 Budget::RollerF64 | Budget::AliasFloat => {
                     tune!(
                         f64,
@@ -1897,7 +1888,7 @@ pub fn run() {
             devour_sort,
             |a: &u64, b: &u64| a <= b
         );
-        big!(f32, g::float_32::generators_f32(), B::RollerF32, ravenous_sort, ord_total_f32);
+        big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
         big!(f64, g::float_64::generators_f64(), B::RollerF64, ravenous_sort, ord_total_f64);
     }
 

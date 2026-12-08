@@ -13,7 +13,8 @@ pub(crate) const BOUNDS_FIX: bool = true;
 /// blazing's 4.7-6.5; Saw 0.60-0.64 of the time). Not on x86: the MSD's key
 /// by key permutation hits the TLB there (Core Ultra 185H 10M: 42/3/1 won /
 /// tied / lost against the best rival without, 34/4/8 with it).
-pub(crate) const ROLLER_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX };
+pub(crate) const ROLLER_MIN: usize =
+    if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX };
 
 /// The nearly sorted repair without holes (Timestamps: noise at every step
 /// of the values; `inspect::near_sorted::repair_ascending_from_with`).

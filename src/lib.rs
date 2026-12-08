@@ -207,7 +207,9 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // v2on + the DLSD's whole-key LSD handover up to <max> keys
         // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
         // printed (`v2onp<max>`).
-        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp")) && m[5..].parse::<usize>().is_ok() => {
+        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp"))
+            && m[5..].parse::<usize>().is_ok() =>
+        {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
             v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
@@ -232,7 +234,16 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::devour::AB_EQ_MODE.store(if all || m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_EQ_MODE.store(
+                if all || m == "v2one" {
+                    1
+                } else if m == "v2one2" {
+                    2
+                } else {
+                    0
+                },
+                Relaxed,
+            );
             v2::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
@@ -261,7 +272,14 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
             v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
-            v2::devour::AB_LSD_FAST.store(match k { 2 => 1, 3 | 4 => 3, _ => 0 }, Relaxed);
+            v2::devour::AB_LSD_FAST.store(
+                match k {
+                    2 => 1,
+                    3 | 4 => 3,
+                    _ => 0,
+                },
+                Relaxed,
+            );
             v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
             v2::devour::AB_EQ_MODE.store(1, Relaxed);
             v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
@@ -305,8 +323,8 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
-        | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl"
+        | "v2netf" | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);
@@ -491,7 +509,8 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // negative block reversed after: `raw_e_<engine>` (ab_i32_engine).
         e if e.starts_with("raw_e_") => {
             // SAFETY: u32 and i32 have the same size and alignment.
-            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            let s =
+                unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
             ab_i32_engine(&e[6..], s);
             let neg = s.partition_point(|&x| x < 0);
             s[..neg].reverse();
@@ -501,7 +520,8 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // float profile.
         "raw_i32b" => {
             // SAFETY: u32 and i32 have the same size and alignment.
-            let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
+            let s =
+                unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
             devour_sort(s);
             let neg = s.partition_point(|&x| x < 0);
             s[..neg].reverse();
@@ -679,7 +699,10 @@ fn swap_streamed(run: &mut [u32], head: &mut [u32]) {
         aside.copy_from_slice(&head[i..i + 16]);
         // SAFETY: head[i..i + 16] is in bounds and 64-byte aligned.
         unsafe {
-            v2::engines::lsd::stream_line(run.as_ptr().add(i) as *const u8, head.as_mut_ptr().add(i) as *mut u8)
+            v2::engines::lsd::stream_line(
+                run.as_ptr().add(i) as *const u8,
+                head.as_mut_ptr().add(i) as *mut u8,
+            )
         };
         run[i..i + 16].copy_from_slice(&aside);
         i += 16;
@@ -701,7 +724,10 @@ fn copy_streamed(dst: &mut [u32], src: &[u32]) {
         // SAFETY: dst[i..i + 16] is in bounds and 64-byte aligned (lead
         // brought it to a line start), src[i..i + 16] readable.
         unsafe {
-            v2::engines::lsd::stream_line(src.as_ptr().add(i) as *const u8, dst.as_mut_ptr().add(i) as *mut u8)
+            v2::engines::lsd::stream_line(
+                src.as_ptr().add(i) as *const u8,
+                dst.as_mut_ptr().add(i) as *mut u8,
+            )
         };
         i += 16;
     }
@@ -818,7 +844,11 @@ fn first_pass_blocks(keys: &mut [u32], bits: u32, nt: bool) {
             let (bx, by) = (&mut left[x * b..x * b + b], &mut right[..b]);
             // The block bound for slot t goes there once (streamed).
             if nt {
-                if i < t { swap_streamed(bx, by) } else { swap_streamed(by, bx) }
+                if i < t {
+                    swap_streamed(bx, by)
+                } else {
+                    swap_streamed(by, bx)
+                }
             } else {
                 bx.swap_with_slice(by);
             }
@@ -909,7 +939,14 @@ fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place:
     let span_bits = 32 - (hi - lo).leading_zeros();
     let need = (n * 4).div_ceil(cache).next_power_of_two().trailing_zeros();
     let forced = R2_BITS.load(std::sync::atomic::Ordering::Relaxed);
-    let d_bits = if forced != 0 { forced } else if wide { 11 } else { need.clamp(8, 11) }.min(span_bits);
+    let d_bits = if forced != 0 {
+        forced
+    } else if wide {
+        11
+    } else {
+        need.clamp(8, 11)
+    }
+    .min(span_bits);
     let shift = span_bits - d_bits;
     let nb = 1usize << d_bits;
     let digit = |k: u32| ((k - lo) >> shift) as usize;
@@ -1093,7 +1130,9 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
         // v2on + the DLSD's whole-key LSD handover up to <max> keys
         // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
         // printed (`v2onp<max>`).
-        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp")) && m[5..].parse::<usize>().is_ok() => {
+        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp"))
+            && m[5..].parse::<usize>().is_ok() =>
+        {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
             v2::devour::AB_WHOLE_MODE.store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
@@ -1118,7 +1157,16 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::devour::AB_EQ_MODE.store(if all || m == "v2one" { 1 } else if m == "v2one2" { 2 } else { 0 }, Relaxed);
+            v2::devour::AB_EQ_MODE.store(
+                if all || m == "v2one" {
+                    1
+                } else if m == "v2one2" {
+                    2
+                } else {
+                    0
+                },
+                Relaxed,
+            );
             v2::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
@@ -1147,7 +1195,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
             v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
-            v2::devour::AB_LSD_FAST.store(match k { 2 => 1, 3 | 4 => 3, _ => 0 }, Relaxed);
+            v2::devour::AB_LSD_FAST.store(
+                match k {
+                    2 => 1,
+                    3 | 4 => 3,
+                    _ => 0,
+                },
+                Relaxed,
+            );
             v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
             v2::devour::AB_EQ_MODE.store(1, Relaxed);
             v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
@@ -1191,8 +1246,8 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
             v2::devour::AB_NET_NARROW.store(false, Relaxed);
         },
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl" | "v2netf"
-        | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
+        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2net1" | "v2net2" | "v2net3" | "v2netl"
+        | "v2netf" | "v2netc" | "v2netp" | "v2netlp" | "v2netd" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
             v2::devour::AB_PREFIX_ILP.store(name == "v2netp" || name == "v2netlp", Relaxed);

@@ -72,7 +72,9 @@ macro_rules! dlsd_prefix {
             let net32 = crate::v2::devour::AB_NET_SAMPLE.load(std::sync::atomic::Ordering::Relaxed);
             #[cfg(not(feature = "ab"))]
             let net32 = false;
-            if (<$uint>::BITS == 64 || net32) && sample.len() <= crate::v2::engines::small::NETWORK_MAX {
+            if (<$uint>::BITS == 64 || net32)
+                && sample.len() <= crate::v2::engines::small::NETWORK_MAX
+            {
                 crate::v2::engines::small::network_sort(sample, |k| k, |k| k);
                 return;
             }

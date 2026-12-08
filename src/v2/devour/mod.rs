@@ -74,11 +74,11 @@ pub(crate) static AB_COMP_SMALL: std::sync::atomic::AtomicBool =
 pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-
 /// Dev only (feature `ab`): the 32-bit stack DLSD's whole-key handover to
 /// the byte LSD on every CPU up to this many keys (0: off).
 #[cfg(feature = "ab")]
-pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 /// Dev only (feature `ab`): `AB_WHOLE_MAX`'s rule (1: exact whole key; 2:
 /// any prefix of two passes or more) and its layout print.
 #[cfg(feature = "ab")]
@@ -86,7 +86,8 @@ pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic
 #[cfg(feature = "ab")]
 pub(crate) static AB_LSD_FAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[cfg(feature = "ab")]
-pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(feature = "ab")]
 pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
@@ -184,11 +185,14 @@ pointer_width!(isize, i16);
 /// Dev only (feature `ab`): with `AB_PROF` set, the time from `t0` to mark
 /// `i` summed per mark (`ab_prof_dump` prints the means and resets).
 #[cfg(feature = "ab")]
-pub(crate) static AB_PROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_PROF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "ab")]
-static AB_PROF_NS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+static AB_PROF_NS: [std::sync::atomic::AtomicU64; 8] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 #[cfg(feature = "ab")]
-static AB_PROF_N: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+static AB_PROF_N: [std::sync::atomic::AtomicU64; 8] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 #[cfg(feature = "ab")]
 #[inline(always)]
 pub(crate) fn ab_prof(i: usize, t0: std::time::Instant) {
@@ -214,7 +218,8 @@ pub fn ab_prof_dump() -> String {
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
 /// sorting network (as the 64-bit keys) when it has at most 32 keys.
 #[cfg(feature = "ab")]
-pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators.
 #[cfg(feature = "ab")]
@@ -223,17 +228,21 @@ pub(crate) static AB_EQ_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::A
 /// Dev only (feature `ab`): the 32-bit stack DLSD's prefix lengthened by the
 /// constant bits inside it.
 #[cfg(feature = "ab")]
-pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): chain32's `few4` counted in 32-bit lanes.
 #[cfg(feature = "ab")]
-pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 #[cfg(feature = "ab")]
-pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): short32's `few4_early` counted over the keys in
 /// 8 lanes (Few 4 300-500: 1.08-1.12, slower).
 #[cfg(feature = "ab")]
-pub(crate) static AB_FEW4E: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FEW4E: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);

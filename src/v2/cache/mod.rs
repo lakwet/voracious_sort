@@ -39,9 +39,6 @@ pub enum Budget {
     Roller64,
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
-    /// f32: rollercoaster instead of the fused LSD (`floats`).
-    #[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
-    RollerF32,
     /// f64: rollercoaster instead of the DLSD (`floats`).
     RollerF64,
     /// DLSD on floats: from which size bucket starts are checked for aliasing.
@@ -62,12 +59,11 @@ pub enum Budget {
 
 /// Every budget with its name (benchmarks and the threshold test).
 #[cfg(any(test, feature = "bench_api"))]
-pub const BUDGETS: [(Budget, &str); 13] = [
+pub const BUDGETS: [(Budget, &str); 12] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),
     (Budget::Roller64, "roller64"),
     (Budget::Roller128, "roller128"),
-    (Budget::RollerF32, "rollerf32"),
     (Budget::RollerF64, "rollerf64"),
     (Budget::AliasFloat, "aliasfloat"),
     (Budget::AliasInt, "aliasint"),
@@ -100,8 +96,8 @@ pub(crate) fn budget(b: Budget) -> usize {
 /// Benchmarks: one decision's budget forced (0: the default), the others
 /// untouched, to find which cache level each decision should follow.
 #[cfg(any(test, feature = "bench_api"))]
-pub static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 13] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 13];
+pub static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 12] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 12];
 
 static SIZES: OnceLock<CacheSizes> = OnceLock::new();
 

@@ -59,7 +59,8 @@ macro_rules! dlsd_sort_stack32 {
             }
             let n = bits.len();
             #[cfg(feature = "ab")]
-            let comp_small = crate::v2::devour::AB_COMP_SMALL.load(std::sync::atomic::Ordering::Relaxed);
+            let comp_small =
+                crate::v2::devour::AB_COMP_SMALL.load(std::sync::atomic::Ordering::Relaxed);
             #[cfg(not(feature = "ab"))]
             let comp_small = false;
             let sampled = cfg!(not(target_arch = "aarch64")) || n >= SAMPLE_ARM_MIN || comp_small;
@@ -143,7 +144,8 @@ macro_rules! dlsd_sort_stack32 {
         /// over nearly the whole key.
         fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint], comp_small: bool) -> bool {
             let n = bits.len();
-            let comp = COMPOSITE.contains(&n) || (comp_small && (257..COMPOSITE.start).contains(&n));
+            let comp =
+                COMPOSITE.contains(&n) || (comp_small && (257..COMPOSITE.start).contains(&n));
             if comp && composite_sample(sample) {
                 trace!("lsd_composite_s");
                 w::lsd(bits);
@@ -300,7 +302,10 @@ macro_rules! dlsd_sort_stack32 {
                 useful += (var >> (top - p) & 1) as u32;
             }
             if crate::v2::devour::AB_WHOLE_DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("PVAR prefix {} top {} low {} useful {} -> {}", prefix, top, low, useful, p);
+                eprintln!(
+                    "PVAR prefix {} top {} low {} useful {} -> {}",
+                    prefix, top, low, useful, p
+                );
             }
             p
         }
