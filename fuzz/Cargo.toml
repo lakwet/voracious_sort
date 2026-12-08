@@ -1,0 +1,102 @@
+[package]
+name = "voracious-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Fuzzing of voracious_radix_sort (cargo-fuzz, nightly; deep CI only, not published)"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace: never part of the library's package or of the PR CI.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# The single-thread v2 public API only (no feature voracious_multithread).
+voracious_radix_sort = { path = ".." }
+
+# One target per key type: `cargo +nightly fuzz run sort_u32`.
+[[bin]]
+name = "sort_u8"
+path = "fuzz_targets/sort_u8.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_u16"
+path = "fuzz_targets/sort_u16.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_i16"
+path = "fuzz_targets/sort_i16.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_u32"
+path = "fuzz_targets/sort_u32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_i32"
+path = "fuzz_targets/sort_i32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_f32"
+path = "fuzz_targets/sort_f32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_u64"
+path = "fuzz_targets/sort_u64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_i64"
+path = "fuzz_targets/sort_i64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_f64"
+path = "fuzz_targets/sort_f64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_u128"
+path = "fuzz_targets/sort_u128.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_i128"
+path = "fuzz_targets/sort_i128.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sort_char"
+path = "fuzz_targets/sort_char.rs"
+test = false
+doc = false
+bench = false
