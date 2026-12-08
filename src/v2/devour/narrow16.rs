@@ -741,6 +741,13 @@ fn scan16<const DESC: bool>(arr: &[u16]) -> usize {
 /// then what writes (sorted head, repair, Verge) and the engine.
 fn chain2(arr: &mut [u16]) {
     let n = arr.len();
+    // More keys than a u32 counter holds (8 GiB of u16): every count below
+    // has u32 counters; one exact count with u64 counters instead.
+    if n > u32::MAX as usize {
+        trace!("count_huge16");
+        count_all16(arr);
+        return;
+    }
     let mut known = match if blocks16_scan() { presorted16(arr) } else { presorted(keys_of(arr)) } {
         Ok(()) => {
             trace!("presorted");
@@ -1381,6 +1388,21 @@ const DOMAIN_MIN: usize = 1 << 17;
 /// From this size the domain count.
 #[inline(always)]
 fn domain_min() -> usize { DOMAIN_MIN }
+
+/// Counting sort of any number of keys: u64 counters on the heap (512 KiB),
+/// one pass to count, one to write (keys beyond `u32::MAX`).
+pub(crate) fn count_all16(keys: &mut [u16]) {
+    let mut counts = vec![0u64; 1 << 16];
+    for &k in keys.iter() {
+        counts[ord(k) as usize] += 1;
+    }
+    let mut at = 0;
+    for (v, &c) in counts.iter().enumerate() {
+        let end = at + c as usize;
+        keys[at..end].fill(ord(v as u16));
+        at = end;
+    }
+}
 
 /// Counting sort over the 16-bit domain (copy of the shared `domain_count`,
 /// one lane of counters).

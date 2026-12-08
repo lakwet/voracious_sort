@@ -72,3 +72,25 @@ fn float_chains() {
     floats!(f32, u32);
     floats!(f64, u64);
 }
+
+/// The 16-bit count for more keys than a u32 counter holds, on arrays a test
+/// can hold: the same result as a reference sort, for u16 and i16 bits.
+#[test]
+fn count_all16_matches() {
+    use crate::v2::testing::*;
+    for &n in [0usize, 1, 2, 100, 70_000].iter() {
+        for (shape, raw) in shapes(n, n as u64) {
+            let a: Vec<u16> = raw.iter().map(|&x| x as u16).collect();
+            let mut got = a.clone();
+            crate::v2::devour::narrow16::nu16::count_all16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable();
+            assert!(got == want, "count_all16 u16 {} n={}", shape, n);
+            let mut got = a.clone();
+            crate::v2::devour::narrow16::ni16::count_all16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable_by_key(|&x| x as i16);
+            assert!(got == want, "count_all16 i16 {} n={}", shape, n);
+        }
+    }
+}
