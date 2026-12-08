@@ -325,6 +325,11 @@ macro_rules! dlsd_sort_stack32 {
             if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
                 return RAW && n <= max && layout.digits >= 2;
             }
+            // Mode 3: three digits or more (Composite 500: three byte passes
+            // and an insertion finish of ~670 ns, the LSD's four passes less).
+            if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 3 {
+                return RAW && n <= max && layout.digits >= 3;
+            }
             RAW && n <= max && layout.exact && layout.digits >= 3 && top + 4 >= <$uint>::BITS
         }
 

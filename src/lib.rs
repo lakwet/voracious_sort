@@ -251,6 +251,47 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
         },
+        // v2best + the DLSD's handover to the LSD when its prefix takes
+        // three digits or more, up to 2048 keys (`AB_WHOLE_MODE` 3), and the
+        // short LSD made faster (`AB_LSD_FAST`): v2bw0 = same stores, all
+        // off; 1 = handover; 2 = + interleaved sums; 3 = + one lane; 4 =
+        // fast LSD only.
+        m if m.starts_with("v2bw") && m[4..].parse::<u8>().is_ok() => {
+            let k: u8 = m[4..].parse().unwrap();
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
+            v2::devour::AB_LSD_FAST.store(match k { 2 => 1, 3 | 4 => 3, _ => 0 }, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
+            v2::devour::AB_EQ_MODE.store(1, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(true, Relaxed);
+            v2::devour::AB_COUNT4.store(true, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
+            v2::devour::AB_EQ_MODE.store(0, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
+            v2::devour::AB_COUNT4.store(false, Relaxed);
+            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(1, Relaxed);
+            v2::devour::AB_LSD_FAST.store(0, Relaxed);
+        },
+        // The short LSD on the stack, made faster (`lsd8sf<bits>`).
+        m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_LSD_FAST.store(m[6..].parse().unwrap(), Relaxed);
+            ab_u32_engine("lsd8s", keys);
+            v2::devour::AB_LSD_FAST.store(0, Relaxed);
+        },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;
             let on = m == "v2on";
@@ -312,6 +353,17 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         p if p.starts_with("p_flag") => {
             let bits = p[6..].parse().unwrap_or(8);
             first_pass_flag(keys, bits);
+            check_first_pass(keys, bits);
+        },
+        // rollercoaster2 by fixed blocks (`p_blk<bits>`, `p_blkn<bits>` with
+        // non-temporal block writes): first pass alone.
+        p if p.starts_with("p_blk") => {
+            let nt = p.starts_with("p_blkn");
+            let bits = p[if nt { 6 } else { 5 }..].parse().unwrap_or(8);
+            first_pass_blocks(keys, bits, nt);
+            if nt {
+                v2::engines::lsd::stream_fence();
+            }
             check_first_pass(keys, bits);
         },
         p if p.starts_with("p_r2") => {
@@ -678,6 +730,62 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         // `raw_chain_xr`: exponent span 24, from 601 to 4096 keys only.
         // `raw_chain_xs`: from 257 keys with the distinct estimate;
         // `raw_chain_xt`: xr with the distinct estimate.
+        // raw_chain_xs + large-array fixes (`raw_chain_xz<bits>`, same stores
+        // for every bit set): 1 = rollercoaster from 2^21 keys, 2 = from
+        // 2^19, 4 = in-place repair of nearly sorted keys, 8 = wide all-equal.
+        // 8 = the chain's all-equal check (16 accumulators) instead of the
+        // one before it, 16 = no sign split on an ordered sample, 32 = no
+        // sign split, 64 = the signed byte LSD gate up to 32768 keys, 128 =
+        // integer-valued keys converted up to 2^17 keys.
+        m if m.starts_with("raw_chain_xz") && m[12..].parse::<u16>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let k: u16 = m[12..].parse().unwrap();
+            let roll = if k & 2 != 0 { 1 << 19 } else if k & 1 != 0 { 1 << 21 } else { 0 };
+            v2::devour::AB_F32_ROLLER_MIN.store(roll, Relaxed);
+            v2::devour::AB_REPAIR_INPLACE.store(k & 4 != 0, Relaxed);
+            v2::devour::AB_EQ_MODE.store(if k & 8 != 0 { 1 } else { 0 }, Relaxed);
+            F32_NO_EQ_FIRST.store(k & 8 != 0, Relaxed);
+            F32_SPLIT_ORDER_SKIP.store(k & 16 != 0, Relaxed);
+            F32_SPLIT_OFF.store(k & 32 != 0, Relaxed);
+            F32_INT_MAX_BIG.store(k & 128 != 0, Relaxed);
+            v2::devour::AB_CHUNK_LSD.store(k & 256 != 0, Relaxed);
+            F32_EQ_WIDE.store(k & 512 != 0, Relaxed);
+            // raw_chain_xs, its LSD gate up to 32768 keys with bit 64, to
+            // 262144 with bit 256 alone.
+            LSD_MIN.store(257, Relaxed);
+            let max = if k & 64 != 0 { 32_768 } else if k & 256 != 0 { 262_144 } else { 4096 };
+            LSD_MAX.store(max, Relaxed);
+            LSD_DISTINCT.store(true, Relaxed);
+            ab_f32_engine("raw_chain_xe24", keys);
+            LSD_DISTINCT.store(false, Relaxed);
+            LSD_MIN.store(64, Relaxed);
+            LSD_MAX.store(usize::MAX, Relaxed);
+            v2::devour::AB_F32_ROLLER_MIN.store(0, Relaxed);
+            v2::devour::AB_REPAIR_INPLACE.store(false, Relaxed);
+            v2::devour::AB_EQ_MODE.store(0, Relaxed);
+            F32_NO_EQ_FIRST.store(false, Relaxed);
+            F32_SPLIT_ORDER_SKIP.store(false, Relaxed);
+            F32_SPLIT_OFF.store(false, Relaxed);
+            F32_INT_MAX_BIG.store(false, Relaxed);
+            v2::devour::AB_CHUNK_LSD.store(false, Relaxed);
+            F32_EQ_WIDE.store(false, Relaxed);
+        },
+        // raw_chain_xz<bits> with its phases timed (`f32prof<bits>`; sums
+        // printed every 64 calls: m3 all-equal, m4 chain, m5 reversal from
+        // the start; m0 order steps, m1 hook, m2 path from the chain's
+        // start).
+        m if m.starts_with("f32prof") && m[7..].parse::<u16>().is_ok() => {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::devour::AB_PROF.store(true, Relaxed);
+            ab_f32_engine(&format!("raw_chain_xz{}", &m[7..]), keys);
+            v2::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 64 == 63 {
+                let c: Vec<u64> =
+                    v2::inspect::near_sorted::AB_REPAIR_COUNTS.iter().map(|a| a.swap(0, Relaxed) / 64).collect();
+                eprintln!("PROF n {}{} repair {:?}", keys.len(), v2::devour::ab_prof_dump(), c);
+            }
+        },
         m @ ("raw_chain_xs" | "raw_chain_xt") => {
             use std::sync::atomic::Ordering::Relaxed;
             LSD_MIN.store(if m == "raw_chain_xs" { 257 } else { 601 }, Relaxed);
@@ -822,6 +930,23 @@ fn raw_split_pays(b: &[u32], gain: u32) -> bool {
 #[cfg(feature = "ab")]
 fn all_equal(b: &[u32]) -> bool {
     let Some(&first) = b.first() else { return true };
+    if F32_EQ_WIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        // Blocks of 64 keys folded (vectorised), 16 blocks per test.
+        if b[b.len() - 1] != first || b[b.len() / 2] != first {
+            return false;
+        }
+        let (blocks, rest) = b.as_chunks::<64>();
+        for group in blocks.chunks(16) {
+            let mut acc = 0u32;
+            for block in group {
+                acc |= block.iter().fold(0, |a, &k| a | (k ^ first));
+            }
+            if acc != 0 {
+                return false;
+            }
+        }
+        return rest.iter().all(|&k| k == first);
+    }
     let (blocks, rest) = b.as_chunks::<16>();
     for block in blocks {
         if block.iter().fold(0, |acc, &k| acc | (k ^ first)) != 0 {
@@ -892,10 +1017,27 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
         small_engine(a, mode);
         return true;
     }
-    if u.len() < SPLIT_MIN_KEYS {
+    if u.len() < SPLIT_MIN_KEYS || F32_SPLIT_OFF.load(std::sync::atomic::Ordering::Relaxed) {
         return false;
     }
     let step = u.len() / 64;
+    if F32_SPLIT_ORDER_SKIP.load(std::sync::atomic::Ordering::Relaxed) {
+        // Float total order on the raw bits.
+        let ord = |k: u32| k ^ ((((k as i32) >> 31) as u32) | 0x8000_0000);
+        let mut turns = 0;
+        let mut dir = 0i8;
+        for i in 1..64 {
+            let (a, b) = (ord(u[(i - 1) * step]), ord(u[i * step]));
+            let d = (b > a) as i8 - (b < a) as i8;
+            if d != 0 && d != dir {
+                turns += (dir != 0) as usize;
+                dir = d;
+            }
+        }
+        if turns <= 12 {
+            return false;
+        }
+    }
     if !sign_stats((0..64).map(|i| u[i * step])).narrow_sides(16) {
         return false;
     }
@@ -903,10 +1045,14 @@ pub(crate) fn ab_f32_hook(a: &mut [i32]) -> bool {
     // are sorted here whatever the exact statistics say.
     let st = partition_stats(u);
     if st.narrow_sides(16) {
+        // The f32 chain's rollercoaster rule (dev) stays out of the u32
+        // chain that sorts each side.
+        let roll = v2::devour::AB_F32_ROLLER_MIN.swap(0, std::sync::atomic::Ordering::Relaxed);
         let (n, p) = u.split_at_mut(st.neg);
         devour_sort(n);
         n.reverse();
         devour_sort(p);
+        v2::devour::AB_F32_ROLLER_MIN.store(roll, std::sync::atomic::Ordering::Relaxed);
     } else {
         raw_i32_sorted(u);
     }
@@ -1165,6 +1311,27 @@ fn specials_aside_sort(u: &mut [u32]) -> bool {
     true
 }
 
+/// Dev only (feature `ab`): `all_equal` by blocks of 1024 keys in 16
+/// accumulators (first form of `raw_chain_xz` bit 8: 2.5-6x slower).
+#[cfg(feature = "ab")]
+static F32_EQ_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`, `raw_chain_xz`): no all-equal check before the
+/// chain (its own, `AB_EQ_MODE`, decides).
+#[cfg(feature = "ab")]
+static F32_NO_EQ_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`, `raw_chain_xz`): the hook's sign split skipped
+/// when its 64-key sample is ordered (at most 12 changes of direction:
+/// nearly sorted keys belong to the chain's repair).
+#[cfg(feature = "ab")]
+static F32_SPLIT_ORDER_SKIP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`, `raw_chain_xz`): no sign split at all.
+#[cfg(feature = "ab")]
+static F32_SPLIT_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`, `raw_chain_xz`): integer-valued keys converted
+/// up to 2^17 keys (Grid 30k fell between the int path and the range).
+#[cfg(feature = "ab")]
+static F32_INT_MAX_BIG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Dev only (feature `ab`): `specials_aside_sort` below this many keys.
 #[cfg(feature = "ab")]
 const ZEROS_ASIDE_MAX: usize = 4096;
@@ -1179,17 +1346,22 @@ const SPECIAL_ZEROS: usize = 8;
 /// in the float order; `eq_first`: raw_eq's all-equal check before it.
 #[cfg(feature = "ab")]
 fn raw_chain(b: &mut [u32], eq_first: bool) {
-    if eq_first && all_equal(b) {
+    let t0 = std::time::Instant::now();
+    if eq_first && !F32_NO_EQ_FIRST.load(std::sync::atomic::Ordering::Relaxed) && all_equal(b) {
+        v2::devour::ab_prof(3, t0);
         return;
     }
+    v2::devour::ab_prof(3, t0);
     F32_FLOAT_ORDER.with(|f| f.set(false));
     // SAFETY: u32 and i32 have the same size and alignment.
     let s = unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<i32>(), b.len()) };
     v2::devour::chain32::cf32::sort(s);
+    v2::devour::ab_prof(4, t0);
     if !F32_FLOAT_ORDER.with(|f| f.get()) {
         let neg = s.partition_point(|&x| x < 0);
         s[..neg].reverse();
     }
+    v2::devour::ab_prof(5, t0);
 }
 
 /// Dev only (feature `ab`): see "raw_hook".
@@ -1500,7 +1672,12 @@ fn int_valued_sort(b: &mut [u32]) -> bool { int_valued_sort_with(b, true) }
 /// `check_order` (false when the chain's order steps already ran).
 #[cfg(feature = "ab")]
 fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
-    if b.len() < 64 || b.len() >= INT_VALUED_MAX_KEYS {
+    let max = if F32_INT_MAX_BIG.load(std::sync::atomic::Ordering::Relaxed) {
+        1 << 17
+    } else {
+        INT_VALUED_MAX_KEYS
+    };
+    if b.len() < 64 || b.len() >= max {
         return false;
     }
     let step = b.len() / 64;
@@ -1550,6 +1727,11 @@ fn int_valued_sort_with(b: &mut [u32], check_order: bool) -> bool {
         }
         scale
     };
+    // Past the usual size, grids only (integers stay with the chain:
+    // Int 0..100 / Int 0..n 30k-100k 1.28-1.65 converted).
+    if b.len() >= INT_VALUED_MAX_KEYS && scale == 1.0 {
+        return false;
+    }
     let inv = 1.0 / scale;
     if INT_COUNT_ON.load(std::sync::atomic::Ordering::Relaxed) {
         match int_count_sort(b, scale, inv) {
@@ -1930,6 +2112,115 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
     v2::engines::msd::permute(keys, &mut heads, &ends, digit);
 }
 
+/// Dev only (feature `ab`): rollercoaster2's first pass by fixed blocks
+/// (Axelle's cache-sized pieces, every move a whole block; the block
+/// idea of the in-place block sorts, IPS²Ra). (1) The keys are read in order
+/// and dealt to one buffer of `b` keys per bucket (all buffers within half
+/// the largest cache); a full buffer is written as a whole block behind the
+/// read front (non-temporal with `nt`). (2) The full blocks are grouped by
+/// bucket by block swaps (each block written once in its slot). (3) Each
+/// bucket's group is moved to its exact start, from the last bucket down,
+/// and its buffer's rest appended (prototype: one move pass more than
+/// buckets aligned on blocks would need).
+#[cfg(feature = "ab")]
+fn first_pass_blocks(keys: &mut [u32], bits: u32, nt: bool) {
+    let n = keys.len();
+    let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
+    if lo == hi {
+        return;
+    }
+    let span_bits = 32 - (hi - lo).leading_zeros();
+    let d_bits = bits.min(span_bits);
+    let shift = span_bits - d_bits;
+    let nb = 1usize << d_bits;
+    let digit = |k: u32| ((k - lo) >> shift) as usize;
+    // Block size from the cache: all buffers within half of it, whole lines.
+    let half = v2::cache::largest_bytes() / 2;
+    let b = (half / (nb * 4) / 16 * 16).max(16);
+    // (1) Deal into the buffers, full buffers written as blocks.
+    let mut buf = vec![0u32; nb * b];
+    let mut len = vec![0usize; nb];
+    let mut counts = vec![0usize; nb];
+    let mut owner: Vec<u16> = Vec::with_capacity(n / b + 1);
+    let mut w = 0;
+    for r in 0..n {
+        let k = keys[r];
+        let d = digit(k);
+        counts[d] += 1;
+        let l = len[d];
+        buf[d * b + l] = k;
+        if l + 1 == b {
+            let (dst, src) = (&mut keys[w..w + b], &buf[d * b..d * b + b]);
+            if nt {
+                copy_streamed(dst, src);
+            } else {
+                dst.copy_from_slice(src);
+            }
+            owner.push(d as u16);
+            w += b;
+            len[d] = 0;
+        } else {
+            len[d] = l + 1;
+        }
+    }
+    // (2) Full blocks grouped by bucket: slot ranges by bucket.
+    let m = owner.len();
+    let mut full = vec![0usize; nb];
+    for &o in owner.iter() {
+        full[o as usize] += 1;
+    }
+    let mut next = vec![0usize; nb];
+    let mut end = vec![0usize; nb];
+    let mut s = 0;
+    for d in 0..nb {
+        next[d] = s;
+        s += full[d];
+        end[d] = s;
+    }
+    for d in 0..nb {
+        while next[d] < end[d] {
+            let i = next[d];
+            let o = owner[i] as usize;
+            if o == d {
+                next[d] += 1;
+                continue;
+            }
+            // Block i belongs to bucket o: swap it into o's next slot.
+            let t = next[o];
+            next[o] += 1;
+            let (x, y) = if i < t { (i, t) } else { (t, i) };
+            let (left, right) = keys.split_at_mut(y * b);
+            let (bx, by) = (&mut left[x * b..x * b + b], &mut right[..b]);
+            // The block bound for slot t goes there once (streamed).
+            if nt {
+                if i < t { swap_streamed(bx, by) } else { swap_streamed(by, bx) }
+            } else {
+                bx.swap_with_slice(by);
+            }
+            owner.swap(i, t);
+        }
+    }
+    let _ = m;
+    // (3) Each group to its exact start, from the last bucket down, then
+    // the rest of its buffer.
+    let mut start = vec![0usize; nb + 1];
+    for d in 0..nb {
+        start[d + 1] = start[d] + counts[d];
+    }
+    let mut slot = vec![0usize; nb + 1];
+    for d in 0..nb {
+        slot[d + 1] = slot[d] + full[d];
+    }
+    for d in (0..nb).rev() {
+        let (from, cnt) = (slot[d] * b, full[d] * b);
+        if from != start[d] {
+            keys.copy_within(from..from + cnt, start[d]);
+        }
+        let rest = len[d];
+        keys[start[d] + cnt..start[d] + cnt + rest].copy_from_slice(&buf[d * b..d * b + rest]);
+    }
+}
+
 /// Dev only (feature `ab`): one out-of-place scatter pass alone on the low
 /// `bits` bits (an LSD / DLSD pass): count, prefix sums, each key written to
 /// a fresh buffer (allocated per call, as the library). Measure only: the
@@ -2220,6 +2511,47 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::devour::AB_COUNT4.store(false, Relaxed);
+        },
+        // v2best + the DLSD's handover to the LSD when its prefix takes
+        // three digits or more, up to 2048 keys (`AB_WHOLE_MODE` 3), and the
+        // short LSD made faster (`AB_LSD_FAST`): v2bw0 = same stores, all
+        // off; 1 = handover; 2 = + interleaved sums; 3 = + one lane; 4 =
+        // fast LSD only.
+        m if m.starts_with("v2bw") && m[4..].parse::<u8>().is_ok() => {
+            let k: u8 = m[4..].parse().unwrap();
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_WHOLE_MAX.store(if (1..=3).contains(&k) { 2048 } else { 0 }, Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(3, Relaxed);
+            v2::devour::AB_LSD_FAST.store(match k { 2 => 1, 3 | 4 => 3, _ => 0 }, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(true, Relaxed);
+            v2::devour::AB_EQ_MODE.store(1, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(true, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(true, Relaxed);
+            v2::devour::AB_COUNT4.store(true, Relaxed);
+            v2::devour::AB_DOM_ASIDE.store(true, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(true, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(true, Relaxed);
+            v2::devour::AB_NET_NARROW.store(true, Relaxed);
+            devour_sort(keys);
+            v2::devour::AB_DOM_ASIDE.store(false, Relaxed);
+            v2::devour::AB_SKIP_SCAN.store(false, Relaxed);
+            v2::devour::AB_BOUNDS_FIX.store(false, Relaxed);
+            v2::devour::AB_NET_NARROW.store(false, Relaxed);
+            v2::devour::AB_NET_SAMPLE.store(false, Relaxed);
+            v2::devour::AB_EQ_MODE.store(0, Relaxed);
+            v2::devour::AB_PREFIX_VAR.store(false, Relaxed);
+            v2::devour::AB_FEW4_FAST.store(false, Relaxed);
+            v2::devour::AB_COUNT4.store(false, Relaxed);
+            v2::devour::AB_WHOLE_MAX.store(0, Relaxed);
+            v2::devour::AB_WHOLE_MODE.store(1, Relaxed);
+            v2::devour::AB_LSD_FAST.store(0, Relaxed);
+        },
+        // The short LSD on the stack, made faster (`lsd8sf<bits>`).
+        m if m.starts_with("lsd8sf") && m[6..].parse::<u8>().is_ok() => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_LSD_FAST.store(m[6..].parse().unwrap(), Relaxed);
+            ab_i32_engine("lsd8s", keys);
+            v2::devour::AB_LSD_FAST.store(0, Relaxed);
         },
         m @ ("v2off" | "v2on") => {
             use std::sync::atomic::Ordering::Relaxed;

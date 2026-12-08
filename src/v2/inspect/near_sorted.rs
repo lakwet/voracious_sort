@@ -99,6 +99,10 @@ pub fn repair_ascending<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
 
 /// `repair_ascending` when `arr[..sorted]` is already known to be ascending.
 pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
+    #[cfg(feature = "ab")]
+    if crate::v2::devour::AB_REPAIR_INPLACE.load(std::sync::atomic::Ordering::Relaxed) {
+        return repair_ascending_inplace(arr, sorted);
+    }
     let n = arr.len();
     let mut aside: Vec<T> = Vec::new();
     // The sorted prefix is found by the fast (vectorizable) scan: nothing is
@@ -155,6 +159,107 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
             }
         }
     }
+    if !aside.is_empty() {
+        aside.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+        insert_from_end(arr, kept, &aside);
+    }
+    true
+}
+
+/// Dev only (feature `ab`, `AB_REPAIR_INPLACE`): `repair_ascending_from`
+/// where a key smaller than the last kept one is first inserted in place
+/// within `REACH` keys (no hole: the later runs stay where they are), and
+/// the last kept key is set aside only when the next key confirms it is the
+/// misplaced one. Moves bounded (`32 + i / 4`), else gives up.
+/// Dev only (feature `ab`): repair counters (keys handled one by one, run
+/// extensions, keys covered by them, keys set aside).
+#[cfg(feature = "ab")]
+pub static AB_REPAIR_COUNTS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+#[cfg(feature = "ab")]
+fn repair_ascending_inplace<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    const REACH: usize = 32;
+    const OUTLIER_REACH: usize = 16;
+    let n = arr.len();
+    let mut aside: Vec<T> = Vec::new();
+    let mut kept = explore_forward_asc(arr, sorted.saturating_sub(1));
+    let mut i = kept;
+    let mut recent = [0usize; 8];
+    let mut recent_count = 0;
+    let mut moves = 0usize;
+    while i < n {
+        AB_REPAIR_COUNTS[0].fetch_add(1, Relaxed);
+        let x = arr[i];
+        let keep = if arr[kept - 1] <= x {
+            arr[kept] = x;
+            kept += 1;
+            true
+        } else if kept >= 2
+            && arr[kept - 2] <= x
+            && i + OUTLIER_REACH < n
+            && (i + 1..=i + OUTLIER_REACH).all(|j| arr[j] < arr[kept - 1])
+        {
+            // The last kept key is above this one and the next
+            // `OUTLIER_REACH`: a far outlier, set aside (closer, the keys
+            // are inserted before it: no hole, Timestamps f32).
+            aside.push(arr[kept - 1]);
+            arr[kept - 1] = x;
+            true
+        } else {
+            let lo = kept.saturating_sub(REACH);
+            let mut j = kept - 1;
+            while j > lo && arr[j - 1] > x {
+                j -= 1;
+            }
+            if j == 0 || arr[j - 1] <= x {
+                arr.copy_within(j..kept, j + 1);
+                arr[j] = x;
+                moves += kept - j;
+                kept += 1;
+                if moves > 32 + i / 4 {
+                    return give_up(arr, kept, &aside);
+                }
+                // The kept part now ends above `x`: the run after `x` is not
+                // known to follow it (no block extension).
+                false
+            } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
+                aside.extend_from_slice(&arr[kept - k..kept]);
+                kept -= k;
+                arr[kept] = x;
+                kept += 1;
+                true
+            } else {
+                aside.push(x);
+                false
+            }
+        };
+        if aside.len() > recent_count {
+            recent[recent_count % 8] = i;
+            recent_count = aside.len();
+            if recent_count >= 8 && i - recent[recent_count % 8] < 64 {
+                return give_up(arr, kept, &aside);
+            }
+        }
+        if aside.len() > 8 + (i + 1) / 32 {
+            return give_up(arr, kept, &aside);
+        }
+        i += 1;
+        if keep && i < n {
+            let end = explore_forward_asc(arr, i - 1);
+            AB_REPAIR_COUNTS[1].fetch_add(1, Relaxed);
+            AB_REPAIR_COUNTS[2].fetch_add((end - i) as u64, Relaxed);
+            if end > i {
+                if kept != i {
+                    shift(arr, i, end - i, kept);
+                }
+                kept += end - i;
+                i = end;
+            }
+        }
+    }
+    AB_REPAIR_COUNTS[3].fetch_add(aside.len() as u64, Relaxed);
     if !aside.is_empty() {
         aside.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
         insert_from_end(arr, kept, &aside);

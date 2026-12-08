@@ -85,7 +85,9 @@ macro_rules! lsd_passes {
             // one sweep, independent running sums (`AB_PREFIX_ILP`).
             #[cfg(feature = "ab")]
             let interleaved = passes.len() <= 16
-                && crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed);
+                && (crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed)
+                    || crate::v2::devour::AB_LSD_FAST.load(std::sync::atomic::Ordering::Relaxed) & 1
+                        != 0);
             #[cfg(not(feature = "ab"))]
             let interleaved = false;
             if interleaved {
@@ -363,6 +365,15 @@ macro_rules! lsd_passes {
         ) {
             const P: usize = (BITS / 8) as usize;
             let digits: [Shift; P] = std::array::from_fn(|t| Shift(8 * t as u32));
+            #[cfg(feature = "ab")]
+            if bits.len() <= 1024
+                && crate::v2::devour::AB_LSD_FAST.load(std::sync::atomic::Ordering::Relaxed) & 2
+                    != 0
+            {
+                let mut tables = hist_stack1::<C, P, ENC, _, _>(bits, |t| Shift(8 * t as u32));
+                sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
+                return;
+            }
             if bits.len() < SHORT_MAX {
                 // Short arrays: one lane on the stack (4 lanes on the heap
                 // cost more than the passes there).

@@ -262,7 +262,11 @@ macro_rules! dlsd_stack_parts {
             // zeroed), else on the heap.
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
+            #[cfg(feature = "ab")]
+            let t5 = std::time::Instant::now();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(5, t5);
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
@@ -443,11 +447,19 @@ macro_rules! dlsd_stack_parts {
             // to the groups, the insertion attempt would fail (Clusters:
             // 1.06-1.5 with it, 0.91-0.95 without).
             let skip = super::FORCED_TOP.with(|f| f.replace(false));
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(4, t1);
             if layout.exact {
                 return;
             }
+            #[cfg(feature = "ab")]
+            let t6 = std::time::Instant::now();
             let done = !skip && finish_by_insertion(keys);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(6, t6);
             #[cfg(feature = "ab")]
             {
                 static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

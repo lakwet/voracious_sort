@@ -17,3 +17,6 @@
 
 # bench-vora builds into its own target folder when no CARGO_TARGET_DIR is set
 /bench-vora/target
+
+# Literature reviews (local notes, not published)
+logs_review/

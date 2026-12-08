@@ -90,6 +90,26 @@ pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize = std::sync::atom
 /// any prefix of two passes or more) and its layout print.
 #[cfg(feature = "ab")]
 pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+/// Dev only (feature `ab`): the short LSD made faster: bit 0 = the prefix
+/// sums of all its tables interleaved, bit 1 = one histogram lane up to 1024
+/// keys (4 keys per round).
+/// Dev only (feature `ab`): the f32 chain sends every chunk of at least
+/// this many keys to the rollercoaster (0: off). Surface f32 3M-10M:
+/// rollercoaster 3.65-4.16 ns/key, the LSD 4.3-6.8, blazing 4.7-6.5.
+#[cfg(feature = "ab")]
+pub(crate) static AB_F32_ROLLER_MIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Dev only (feature `ab`): the nearly sorted repair inserts a key smaller
+/// than the last kept one in place, within a short reach, instead of
+/// setting it aside (a key set aside shifts every later run: Timestamps f32
+/// 2.5x blazing).
+#[cfg(feature = "ab")]
+pub(crate) static AB_REPAIR_INPLACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`): the f32 signed-shape LSD gate (`engine_lsd`)
+/// also at the engine point of the large arrays (`sort_chunk`).
+#[cfg(feature = "ab")]
+pub(crate) static AB_CHUNK_LSD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "ab")]
+pub(crate) static AB_LSD_FAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 #[cfg(feature = "ab")]
 pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -189,9 +209,9 @@ pointer_width!(isize, i16);
 #[cfg(feature = "ab")]
 pub(crate) static AB_PROF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(feature = "ab")]
-static AB_PROF_NS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static AB_PROF_NS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 #[cfg(feature = "ab")]
-static AB_PROF_N: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+static AB_PROF_N: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 #[cfg(feature = "ab")]
 #[inline(always)]
 pub(crate) fn ab_prof(i: usize, t0: std::time::Instant) {
@@ -205,7 +225,7 @@ pub(crate) fn ab_prof(i: usize, t0: std::time::Instant) {
 pub fn ab_prof_dump() -> String {
     use std::sync::atomic::Ordering::Relaxed;
     let mut out = String::new();
-    for i in 0..5 {
+    for i in 0..8 {
         let (t, c) = (AB_PROF_NS[i].swap(0, Relaxed), AB_PROF_N[i].swap(0, Relaxed));
         if c > 0 {
             out += &format!(" m{}={:.0}ns(x{})", i, t as f64 / c as f64, c);

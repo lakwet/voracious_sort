@@ -354,13 +354,23 @@ macro_rules! chain32 {
                 chain! {
                     "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), $c, $c) };
                 }
+                #[cfg(feature = "ab")]
+                let t1 = std::time::Instant::now();
                 let Some(known) = order_steps(arr) else {
+                    #[cfg(feature = "ab")]
+                    crate::v2::devour::ab_prof(0, t1);
                     return;
                 };
+                #[cfg(feature = "ab")]
+                crate::v2::devour::ab_prof(0, t1);
                 $(
                     if $hook(arr) {
+                        #[cfg(feature = "ab")]
+                        crate::v2::devour::ab_prof(1, t1);
                         return;
                     }
+                    #[cfg(feature = "ab")]
+                    crate::v2::devour::ab_prof(1, t1);
                 )?
                 // A sorted head of half the array: its tail first, then one
                 // merge (the whole path).
@@ -386,6 +396,8 @@ macro_rules! chain32 {
                 let sort_chunk =
                     |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
                 path(arr, known, &detect, &sort_chunk);
+                #[cfg(feature = "ab")]
+                crate::v2::devour::ab_prof(2, t1);
             }
 
             /// Dev only (feature `ab`): one test of the chain alone on `arr`
@@ -1629,6 +1641,22 @@ macro_rules! chain32 {
                     trace!("reduced_lsd");
                     return;
                 }
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_CHUNK_LSD.load(std::sync::atomic::Ordering::Relaxed)
+                    && engine_lsd(bits)
+                {
+                    return;
+                }
+                #[cfg(feature = "ab")]
+                {
+                    let m = crate::v2::devour::AB_F32_ROLLER_MIN
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    if m != 0 && n >= m {
+                        trace!("roller_f32");
+                        $ro::roller(bits);
+                        return;
+                    }
+                }
                 // Below `DLSD_MAX` keys the DLSD, except: a global trend under
                 // local noise (timestamps with jitter: spread keys in order,
                 // neighbours not), the DLSD 1.3-1.9x slower there (Surface
@@ -1782,13 +1810,19 @@ macro_rules! chain32 {
                     // reversed) as it is, else the engine.
                     "tail_first" if tail_first(n, p) => do { tail_then_merge(arr, p, detect, sort) };
                 }
+                #[cfg(feature = "ab")]
+                let t6 = std::time::Instant::now();
                 let simd_rule = merge::simd_rule_applies::<$t>(n);
                 let random_runs = !simd_rule && starts_with_random_runs(arr, p);
+                #[cfg(feature = "ab")]
+                crate::v2::devour::ab_prof(6, t6);
                 let (sorted, equal_pairs) = if random_runs {
                     (false, known.probes.map_or(0, |p| p.equal()))
                 } else {
                     repair_nearly_sorted(arr, known)
                 };
+                #[cfg(feature = "ab")]
+                crate::v2::devour::ab_prof(7, t6);
                 if random_runs {
                     trace!("random_runs");
                 }
