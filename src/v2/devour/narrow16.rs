@@ -743,7 +743,7 @@ fn chain2(arr: &mut [u16]) {
     let n = arr.len();
     // More keys than a u32 counter holds (8 GiB of u16): every count below
     // has u32 counters; one exact count with u64 counters instead.
-    if n > u32::MAX as usize {
+    if n > huge16() {
         trace!("count_huge16");
         count_all16(arr);
         return;
@@ -1388,6 +1388,20 @@ const DOMAIN_MIN: usize = 1 << 17;
 /// From this size the domain count.
 #[inline(always)]
 fn domain_min() -> usize { DOMAIN_MIN }
+
+/// Keys from which `chain2` counts with u64 counters: beyond `u32::MAX`
+/// (tests may lower it: `HUGE16_TEST`, so that small arrays take that path).
+#[inline(always)]
+fn huge16() -> usize {
+    #[cfg(test)]
+    {
+        let forced = super::HUGE16_TEST.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return forced;
+        }
+    }
+    u32::MAX as usize
+}
 
 /// Counting sort of any number of keys: u64 counters on the heap (512 KiB),
 /// one pass to count, one to write (keys beyond `u32::MAX`).
@@ -2515,6 +2529,11 @@ fn tail_first(n: usize, p: usize) -> bool { p >= n / 2 && p < n }
 }
     };
 }
+
+/// Tests only: lowers the size from which the 16-bit chain counts with u64
+/// counters (0: `u32::MAX`, the library's).
+#[cfg(test)]
+pub(crate) static HUGE16_TEST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 narrow16!(nu16, u16, 0, id16);
 narrow16!(ni16, i16, 0x8000, flip16);

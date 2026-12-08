@@ -1001,7 +1001,7 @@ macro_rules! chain32 {
             /// Clusters 0.76-0.84, Exponential 0.68-0.74); dev builds: its
             /// forms `AB_NET_MODE`.
             #[inline(always)]
-            fn net_narrow(bits: &[u32]) -> bool {
+            pub(crate) fn net_narrow(bits: &[u32]) -> bool {
                 #[cfg(feature = "ab")]
                 let mode = crate::v2::devour::AB_NET_MODE.load(std::sync::atomic::Ordering::Relaxed);
                 #[cfg(not(feature = "ab"))]
@@ -1041,7 +1041,7 @@ macro_rules! chain32 {
             /// least n values: the whole array does too (the sample's span is
             /// a lower bound), so no count path of `short32` can apply.
             #[inline(always)]
-            fn probes_wide(bits: &[u32]) -> bool {
+            pub(crate) fn probes_wide(bits: &[u32]) -> bool {
                 let n = bits.len();
                 let step = n / 8;
                 let (mut lo, mut hi) = ($c(bits[0]), $c(bits[0]));
@@ -1074,7 +1074,12 @@ macro_rules! chain32 {
             /// Bounds of the encoded keys from the scan of `short32` (powers of
             /// two around the first key); `None` beyond 30 bits either side.
             #[inline(always)]
-            fn short_bounds(up: u32, down: u32, e0: u32, any_below: bool) -> Option<(u32, u32)> {
+            pub(crate) fn short_bounds(
+                up: u32,
+                down: u32,
+                e0: u32,
+                any_below: bool,
+            ) -> Option<(u32, u32)> {
                 let tp = 32 - up.leading_zeros();
                 let tn = 32 - down.leading_zeros();
                 // No key below the first one: the low bound is the first key

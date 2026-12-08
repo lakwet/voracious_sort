@@ -240,7 +240,7 @@ macro_rules! roller_width {
             /// 12-14 (0.78-0.81), 100M 20, TwoDup / EightDup 1.05. ARM level
             /// (Surface 10M-100M: 0.96-1.03, Clusters 1.15 at 10M): x86-64
             /// only. `false`: not taken, nothing done.
-            fn spread_pass(
+            pub(super) fn spread_pass(
                 keys: &mut [$uint],
                 min: $uint,
                 range: $uint,
