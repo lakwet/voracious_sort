@@ -268,11 +268,12 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     use v2::ravenous::f32_bits::{bits, decode, encode};
     let b = bits(keys);
     match name {
-        // The ARM thresholds' trial: `f32t<chunk min>_<roller min>` (0 = the
-        // library's, `max` = never), then the library's sort.
+        // The ARM thresholds' trial: `f32t<chunk min>_<roller min>_<auto>` (0 =
+        // the library's, `max` = never; auto 1: the gate's LSD with its own
+        // digits), then the library's sort.
         t if t.starts_with("f32t") => {
             use std::sync::atomic::Ordering::Relaxed;
-            use v2::ravenous::f32::ab_flags::{AB_CHUNK_MIN, AB_ROLLER_MIN};
+            use v2::ravenous::f32::ab_flags::{AB_CHUNK_MIN, AB_LSD_AUTO, AB_ROLLER_MIN};
             let mut it = t[4..].split('_');
             let val = |s: Option<&str>| match s {
                 Some("max") => usize::MAX,
@@ -281,9 +282,11 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             };
             AB_CHUNK_MIN.store(val(it.next()), Relaxed);
             AB_ROLLER_MIN.store(val(it.next()), Relaxed);
+            AB_LSD_AUTO.store(val(it.next()), Relaxed);
             ravenous_sort(keys);
             AB_CHUNK_MIN.store(0, Relaxed);
             AB_ROLLER_MIN.store(0, Relaxed);
+            AB_LSD_AUTO.store(0, Relaxed);
         },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {

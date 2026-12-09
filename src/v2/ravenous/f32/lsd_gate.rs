@@ -62,6 +62,11 @@ pub(super) fn chunk(bits: &mut [u32]) -> bool {
 /// The byte LSD, its buffer on the stack up to 1024 keys; always true.
 fn sorted(bits: &mut [u32]) -> bool {
     trace!("f32_lsd");
+    #[cfg(feature = "ab")]
+    if super::ab_flags::AB_LSD_AUTO.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        wi32::lsd(bits);
+        return true;
+    }
     wi32::lsd_bytes(bits);
     true
 }

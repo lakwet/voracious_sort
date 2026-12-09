@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 pub(crate) static AB_CHUNK_MIN: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static AB_ROLLER_MIN: AtomicUsize = AtomicUsize::new(0);
+/// 1: the gate's LSD with its own digit choice (`lsd`: 11-bit digits where
+/// they pay, e.g. 16 KiB pages) instead of byte digits (`lsd_bytes`).
+pub(crate) static AB_LSD_AUTO: AtomicUsize = AtomicUsize::new(0);
 
 /// `library`, or the trial's value when set.
 #[inline(always)]
