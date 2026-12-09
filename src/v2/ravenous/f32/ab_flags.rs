@@ -7,3 +7,6 @@ use std::sync::atomic::AtomicUsize;
 /// 1: the gate's LSD with its own digit choice beyond the stack buffer
 /// (`wi32::lsd`) instead of byte digits (`lsd_bytes`).
 pub(crate) static AB_LSD_AUTO: AtomicUsize = AtomicUsize::new(0);
+
+/// 1: no `across_zero` step (its trial, 2026-12-09).
+pub(crate) static AB_NO_ACROSS: AtomicUsize = AtomicUsize::new(0);

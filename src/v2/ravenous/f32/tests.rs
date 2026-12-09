@@ -472,3 +472,61 @@ fn sort_bits_cases() {
         }
     }
 }
+
+/// Keys sorted across zero in the float order: every special value (-NaN,
+/// -inf, a subnormal, both zeros, +inf, +NaN) and duplicates.
+fn across(n: usize) -> Vec<u32> {
+    let mut v: Vec<f32> = (0..n).map(|i| (i as f32 - (n / 3) as f32 - 0.5) * 0.75).collect();
+    if n >= 8 {
+        v[0] = -f32::NAN;
+        v[1] = f32::NEG_INFINITY;
+        v[n - 1] = f32::NAN;
+        v[n - 2] = f32::INFINITY;
+        v[n / 2] = v[n / 2 - 1];
+    }
+    let mut b = bits_of(v.into_iter());
+    b.sort_by_key(|&k| float_key_32(k));
+    if n >= 8 {
+        b[n / 3] = (-0.0f32).to_bits();
+    }
+    b.sort_by_key(|&k| float_key_32(k));
+    b
+}
+
+/// `across_zero`: sorted or reversed across zero taken (the reversed ones
+/// reversed), one pair out of order anywhere (ends, around the blocks of
+/// 64 pairs, middle) or ends of one sign left untouched; plus the step's
+/// contract on every case.
+#[test]
+fn across_zero_contract() {
+    check_step("across_zero", true, across_zero);
+    for &n in [2usize, 3, 63, 64, 65, 66, 129].iter().chain(STEP_SIZES) {
+        let up = across(n);
+        let mut got = up.clone();
+        assert!(across_zero(&mut got) && got == up, "across_zero: sorted n={}", n);
+        let mut down: Vec<u32> = up.iter().rev().copied().collect();
+        assert!(across_zero(&mut down) && down == up, "across_zero: reversed n={}", n);
+        if n < 4 {
+            continue;
+        }
+        for &i in &[0, 1, 62, 63, 64, 65, n / 2, n - 3, n - 2] {
+            if i + 1 >= n || float_key_32(up[i]) == float_key_32(up[i + 1]) {
+                continue;
+            }
+            let mut b = up.clone();
+            b.swap(i, i + 1);
+            let kept = b.clone();
+            assert!(!across_zero(&mut b) && b == kept, "across_zero: swap at {} n={}", i, n);
+            let mut d: Vec<u32> = kept.iter().rev().copied().collect();
+            let kept = d.clone();
+            assert!(
+                !across_zero(&mut d) && d == kept,
+                "across_zero: reversed swap at {} n={}",
+                i,
+                n
+            );
+        }
+    }
+    let mut pos = bits_of((1..1000).map(|i| i as f32));
+    assert!(!across_zero(&mut pos), "across_zero: one sign");
+}
