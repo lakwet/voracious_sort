@@ -23,6 +23,9 @@ pub(crate) fn sort<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, unstable: bool)
 }
 
 /// Unstable sort (small and large records): the rules toward the standard
-/// library's unstable sort from this many records (below, the radix sort in
-/// the cache is faster).
-const UNSTABLE_PDQ_MIN: usize = 65536;
+/// library's unstable sort (ipnsort) from this many records (below, the
+/// radix sort in the cache is faster: Saw 16 B 10k 4.2 against 7.8 ns;
+/// above, ipnsort beats it on repeated keys: FakeZipf 16 B 1.4 against 8.8).
+/// Measured on one machine, the crossover not located (between 10k and
+/// 100k): to measure in bytes (n x record size against the L2).
+const UNSTABLE_STD_MIN: usize = 65536;

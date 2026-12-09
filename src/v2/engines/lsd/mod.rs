@@ -58,8 +58,11 @@ impl<T> Slots<T> for StackSlots<'_, T> {
 const LSD_MIN: usize = 128;
 /// Below this size the byte histograms take one lane on the stack.
 const SHORT_MAX: usize = 4096;
-/// From this size 11-bit digits may be used.
-const WIDE_MIN: usize = 8192;
+/// From this size 11-bit digits may be used: at least 4 keys per bucket
+/// of an 11-bit digit (2048 buckets), so the larger tables (zeroed, summed)
+/// are paid by the pass they save (the same 8192 as blazing-radix). A cost
+/// argument, never measured here: to measure.
+const WIDE_MIN: usize = 4 << 11;
 
 /// The 11-bit digit bound with large pages: this many times the L2 one.
 const WIDE_LARGE_PAGES: usize = 16;
@@ -95,14 +98,12 @@ fn wide_max_32() -> usize {
 }
 
 macro_rules! fused_lsd {
-    ($uint:ty, $sint:ty, $name:ident, $wide_bits:expr, $codec:ident) => {
+    ($uint:ty, $sint:ty, $name:ident, $codec:ident) => {
         pub(crate) mod $name {
             use super::digit::{Digit, Shift};
             use super::{wide_max_32, Counter, MaybeUninit, LSD_MIN, SHORT_MAX, WIDE_MIN};
 
             const BITS: u32 = <$uint>::BITS;
-            /// Varying bits (on a sample) from which 11-bit digits pay off.
-            const WIDE_BITS: u32 = $wide_bits;
 
             key_codec!($codec, $uint, $sint);
             lsd_histograms!($uint);
@@ -113,22 +114,22 @@ macro_rules! fused_lsd {
 }
 
 // Floats (total order), unsigned and signed integers.
-fused_lsd!(u32, i32, w32, 20, float);
-fused_lsd!(u64, i64, w64, 44, float);
-fused_lsd!(u32, i32, wu32, 20, unsigned);
-fused_lsd!(u64, i64, wu64, 44, unsigned);
-fused_lsd!(u32, i32, wi32, 20, signed);
-fused_lsd!(u64, i64, wi64, 44, signed);
-fused_lsd!(u128, i128, wu128, 88, unsigned);
-fused_lsd!(u128, i128, wi128, 88, signed);
+fused_lsd!(u32, i32, w32, float);
+fused_lsd!(u64, i64, w64, float);
+fused_lsd!(u32, i32, wu32, unsigned);
+fused_lsd!(u64, i64, wu64, unsigned);
+fused_lsd!(u32, i32, wi32, signed);
+fused_lsd!(u64, i64, wi64, signed);
+fused_lsd!(u128, i128, wu128, unsigned);
+fused_lsd!(u128, i128, wi128, signed);
 // 8- and 16-bit integers (devour_sort): byte digits only (never wide).
 // 16 bits: the chain has its own LSD (`narrow16`); kept for the tests.
 #[cfg(test)]
-fused_lsd!(u16, i16, wu16, 17, unsigned);
+fused_lsd!(u16, i16, wu16, unsigned);
 #[cfg(test)]
-fused_lsd!(u16, i16, wi16, 17, signed);
-fused_lsd!(u8, i8, wu8, 9, unsigned);
-fused_lsd!(u8, i8, wi8, 9, signed);
+fused_lsd!(u16, i16, wi16, signed);
+fused_lsd!(u8, i8, wu8, unsigned);
+fused_lsd!(u8, i8, wi8, signed);
 
 #[cfg(test)] mod tests;
 

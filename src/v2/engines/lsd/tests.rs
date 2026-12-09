@@ -94,9 +94,9 @@ fn short16() {
 }
 
 /// `lsd_bytes` (i32 order on raw bits): every shape built both ways
-/// (`FromRaw`) and random bits around `LSD_MIN`, the stack buffer's
-/// `STACK_LSD_KEYS` (1023, 1024, 1025) and `SHORT_MAX` (4095, 4096,
-/// 4097); sorted, same values.
+/// (`FromRaw`) and random bits around `LSD_MIN`, `SHORT_MAX` and the stack
+/// buffer's `STACK_LSD_KEYS` (4096 keys of 4 bytes: 4095, 4096, 4097);
+/// sorted, same values.
 #[test]
 fn bytes_stack() {
     use super::wi32 as w;
@@ -117,5 +117,28 @@ fn bytes_stack() {
             assert!(sorted_by(&got, |b: u32| b ^ 1 << 31), "{}: not sorted", what);
             assert!(same_values(&got, &a), "{}: values changed", what);
         }
+    }
+}
+
+/// The 11-bit digits taken exactly when they save a pass: random 32-bit
+/// keys varying on their low `b` bits (16 to 32), 10 000 keys (from
+/// `WIDE_MIN`, under the cache bound with a forced large L2): wide when
+/// ceil(b / 11) < ceil(b / 8) (17-22 and 25-32 bits; not 16, 23, 24); the
+/// keys sorted either way.
+#[test]
+fn wide_digits_rule() {
+    use super::wu32 as w;
+    let _cache = ForcedCache::new(16 << 20);
+    let mut r = Rng(17);
+    for b in 16..=32u32 {
+        let mask = if b == 32 { u32::MAX } else { (1u32 << b) - 1 };
+        let a: Vec<u32> = (0..10_000).map(|_| r.next() as u32 & mask).collect();
+        let want = b.div_ceil(11) < b.div_ceil(8);
+        assert_eq!(w::wide_pays::<true>(&a), want, "wide digits for {} varying bits", b);
+        let mut got = a.clone();
+        w::lsd(&mut got);
+        let mut sorted = a.clone();
+        sorted.sort_unstable();
+        assert!(got == sorted, "lsd, {} varying bits", b);
     }
 }

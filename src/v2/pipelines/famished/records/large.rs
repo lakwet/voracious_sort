@@ -45,8 +45,8 @@ const UNSTABLE_MSD_MIN: usize = 64;
 /// Unstable sort: large records below this many go to the standard
 /// library's unstable sort (in place: no buffer to fault in, presorted data
 /// found as it goes).
-const UNSTABLE_PDQ_MAX: usize = 32768;
-use super::UNSTABLE_PDQ_MIN;
+const UNSTABLE_STD_MAX: usize = 32768;
+use super::UNSTABLE_STD_MIN;
 /// Unstable sort of small records in disorder: keys wider than this many
 /// bits go to the standard library's unstable sort.
 const UNSTABLE_WIDE_BITS: u32 = 40;
@@ -59,7 +59,7 @@ pub(crate) fn sort_stable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) { chain(
 pub(crate) fn sort_unstable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     // Few large records: the standard library's pattern-defeating quicksort
     // (in place: no buffer to fault in, presorted data found as it goes).
-    if std::mem::size_of::<T>() >= UNSTABLE_MSD_MIN && arr.len() < UNSTABLE_PDQ_MAX {
+    if std::mem::size_of::<T>() >= UNSTABLE_MSD_MIN && arr.len() < UNSTABLE_STD_MAX {
         trace!("std_unstable_large");
         arr.sort_unstable_by_key(|x| enc(x));
         return;
@@ -105,7 +105,7 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     // (key, index) needs a u128 (its packed sort is slow on keys with many
     // repeats: Zipf, clusters).
     let wide = key_bits + (usize::BITS - (n - 1).leading_zeros()) > 64;
-    let small_unstable = bk::unstable() && size < UNSTABLE_MSD_MIN && n >= UNSTABLE_PDQ_MIN;
+    let small_unstable = bk::unstable() && size < UNSTABLE_MSD_MIN && n >= UNSTABLE_STD_MIN;
     chain! {
         "presorted" if s.ascending => do {};
         "reversed" if s.strictly_descending => do { arr.reverse() };

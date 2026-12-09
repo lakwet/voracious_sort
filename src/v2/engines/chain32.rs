@@ -299,7 +299,7 @@ macro_rules! chain32_engines {
         /// widen the span past the limit.
         fn reduced_lsd(bits: &mut [u32]) -> bool {
             let n = bits.len();
-            if crate::v2::cache::old_intel() || crate::v2::pipelines::devour::narrow64::narrowed() {
+            if crate::v2::cache::small_l2() || crate::v2::pipelines::devour::narrow64::narrowed() {
                 return false;
             }
             let step = n / 16;

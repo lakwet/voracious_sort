@@ -77,7 +77,11 @@ macro_rules! narrow16 {
             const SIMD_DESC_MIN: usize = 1024;
 
             /// Up to this size the short sort (its LSD's buffer on the stack).
-            const SHORT_SORT_MAX: usize = crate::v2::engines::lsd::short16::STACK_MAX;
+            /// The short sort up to this many keys (from the separate short
+            /// sort of 5500 keys asked for, with the tests at 5503-5505;
+            /// measured as a whole against the light chain). Not tied to the
+            /// short LSD's stack buffer any more.
+            const SHORT_SORT_MAX: usize = 5504;
 
             /// Up to this size the light chain: against blazing-radix from 5000 to
             /// 65 000 keys it loses 20-26 cells of 310 where the chain loses 31-48

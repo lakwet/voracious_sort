@@ -14,14 +14,17 @@
 
 use std::mem::MaybeUninit;
 
-/// The largest array sorted here (counts below 2^32 all the same; the
-/// 16-bit chain counts the whole domain beyond).
+/// The largest array sorted here: the whole 16-bit domain (2^16 values).
+/// From one key per possible value, one counter per value (the chain's
+/// domain count) beats two byte passes.
 pub(crate) const SHORT_MAX: usize = 1 << 16;
 
-/// Up to this size the buffer on the stack (11 KiB), beyond it on the heap.
-pub(crate) const STACK_MAX: usize = 5504;
+/// Up to this size the buffer on the stack, beyond it on the heap: the
+/// engines' stack budget (`STACK_BUDGET`).
+pub(crate) const STACK_MAX: usize = crate::v2::engines::STACK_BUDGET / 2;
 
-/// From this size the count by blocks of 8 keys on two tables.
+/// From this size the count by blocks of 8 keys on two tables. Taken from
+/// blazing-radix with its value, never measured here: to measure.
 const SMOOTH_MIN: usize = 4096;
 
 /// Sorts the bits `a` (at most `SHORT_MAX`) in the order of `bits ^ F`.
@@ -39,7 +42,8 @@ pub(crate) fn lsd_short<const F: u16>(a: &mut [u16]) {
     }
 }
 
-/// At least 3 of the first 16 neighbours share their high byte.
+/// At least 3 of the first 16 neighbours share their high byte (blazing-
+/// radix's test and threshold, never measured here: to measure).
 #[inline(always)]
 fn near16(a: &[u16]) -> bool {
     let h = a.first_chunk::<16>().unwrap();

@@ -160,7 +160,9 @@ fn fused<const B: usize, const F: u8, T: Copy + PartialOrd + 'static>(
 
 /// ARM: from this many bytes the SIMD reverse-check (2 keys of 64 bits per
 /// NEON register) beats the scan then the reversal (Surface cold Desc 300k-
-/// 10M 0.60-0.81, 100k 0.78-0.98; in cache 1.1-1.35x slower).
+/// 10M 0.60-0.81, 100k 0.78-0.98; in cache 1.1-1.35x slower). Measured
+/// experimentally on the Surface only (1/24 of its L2: no cache bound
+/// seen); the M2 (L1 128 KiB, L2 16 MiB) to measure before a formula.
 const FUSED_ARM_BYTES: usize = 512 << 10;
 
 /// Whether a descending-ended array of `n` 64-bit keys is reversed and

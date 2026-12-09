@@ -65,27 +65,21 @@ macro_rules! chain_char {
             /// The light chain up to this many keys.
             const LIGHT_MAX: usize = 8192;
 
-            /// From this many keys to `HALF_MAX` (the ordered cases aside) the LSD
+            /// From this many keys (the ordered cases aside) the LSD
             /// through a half buffer (`half_buffer_lsd`): the buffer's new pages
             /// are most of the gain of a cold sort. Cold, wide code points:
             /// Ryzen 0.54-0.56 at 30k-50k, 0.80-0.91 at 100k-1M (nothing slower
             /// from 16 384); Surface 0.59-0.87 at 50k-1M, slower below (CJK
-            /// 1.26 at 30k).
+            /// 1.26 at 30k). The gain is the new pages: the M2's 16 KiB
+            /// pages (4 times fewer faults) not measured.
             const HALF_MIN: usize = if cfg!(target_arch = "aarch64") { 50_000 } else { 16_384 };
 
-            /// Up to this many keys the half buffer LSD, and beyond while its
-            /// buffer (2 bytes per key) stays within twice the largest cache
-            /// (`half_up_to`).
-            const HALF_MAX: usize = 1 << 20;
-
-            /// The half buffer LSD up to `HALF_MAX` keys, or beyond while n keys
-            /// of 2 bytes fit twice the largest cache. Cold, wide code points,
+            /// The half buffer LSD while n keys of 2 bytes fit twice the
+            /// largest cache. Cold, wide code points,
             /// 1M-4M: Ryzen 0.70-0.79, Haswell 0.63-0.81 (up to 6M), Surface
             /// 0.63-0.82; the Haswell 1.21x slower at 10M (beyond its L3).
             #[inline(always)]
-            fn half_up_to(n: usize) -> bool {
-                n < HALF_MAX || n <= crate::v2::cache::largest_bytes()
-            }
+            fn half_up_to(n: usize) -> bool { n <= crate::v2::cache::largest_bytes() }
 
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;

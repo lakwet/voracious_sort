@@ -139,7 +139,7 @@ pub(crate) fn for_each_case<T: FromRaw>(mut f: impl FnMut(&str, Vec<T>)) {
 }
 
 /// A cache size forced for the current thread until dropped (also on a
-/// failing assertion): `l2_bytes`, `largest_bytes` and `old_intel` read it
+/// failing assertion): `l2_bytes`, `largest_bytes` and `small_l2` read it
 /// first, other test threads are not affected.
 pub(crate) struct ForcedCache;
 

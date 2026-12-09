@@ -140,7 +140,7 @@ pub(crate) fn half_buffer_lsd(keys: &mut [u32]) {
     let n = keys.len();
     let lb = if n >= HALF_BIG_DIGIT {
         12
-    } else if n >= 1 << 16 && crate::v2::cache::l2_bytes() >= 512 * 1024 {
+    } else if n >= 1 << 16 && !crate::v2::cache::small_l2() {
         9
     } else {
         (usize::BITS - 1 - n.leading_zeros()).saturating_sub(4).clamp(10, 13)
@@ -246,7 +246,7 @@ fn widen_count(keys: &mut [u32], from: usize, c: &[[u32; 256]; 4], out: &[u32], 
         hi = hi.max(k);
     }
     let span = (hi - lo) as usize + 1;
-    if span > 1 << 16 || span > n {
+    if span > crate::v2::detectors::special::RANGE_MAX || span > n {
         return false;
     }
     let mut t = vec![0u32; span];
@@ -274,7 +274,8 @@ fn widen_count(keys: &mut [u32], from: usize, c: &[[u32; 256]; 4], out: &[u32], 
 }
 
 /// From this many keys the half buffer LSD's first digit takes 12 bits (the
-/// sweep's crossover, between 524 288 and 1 000 000 keys).
+/// sweep's crossover on the Haswell, the Ryzen and the Surface, between
+/// 524 288 and 1 000 000 keys: measured experimentally).
 const HALF_BIG_DIGIT: usize = 3 << 18;
 
 /// `half_buffer_lsd` with a first digit of `LB` bits: counters on the stack,
