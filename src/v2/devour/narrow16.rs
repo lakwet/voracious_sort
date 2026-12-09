@@ -854,7 +854,7 @@ fn chain2(arr: &mut [u16]) {
             // 1.27-1.71 to 1.15-1.18 ns per key, = blazing; Spread 4k, few
             // values, is not caught here).
             if cfg!(target_arch = "aarch64") && (1 << 16..1 << 17).contains(&n) {
-                lsd16_mode::<3, true>(arr);
+                lsd16_mode::<true>(arr);
             } else {
                 sort_chunk(bits_of(arr), &mut Vec::new());
             }
@@ -1056,7 +1056,7 @@ fn tiny_dominant(arr: &mut [u16]) -> bool {
         // The other keys asked again (FakeZipf: the next value holds half of
         // them, and so on).
     } else {
-        lsd16_mode::<3, true>(others);
+        lsd16_mode::<true>(others);
     }
     let p = others.partition_point(|&k| ord(k) < ord(best));
     arr[..p].copy_from_slice(&others[..p]);
@@ -1947,13 +1947,12 @@ impl Count16 for u32 {
     fn put(&mut self, v: usize) { *self = v as u32 }
 }
 
-/// `lsd16` with the scatters chosen (`M`: 0 branch-free positions on both
-/// bytes; 1 one counter at a time on both, one histogram lane under 4096
-/// keys; 2 one counter at a time on the low byte, branch-free on the high
-/// byte, whose input holds equal keys side by side; 3 as 2, a byte
-/// constant on a sample counted alone by `flat_byte16`) and the counters
-/// (`WIDE`: 32 bits at every size).
-fn lsd16_mode<const M: u8, const WIDE: bool>(keys: &mut [u16]) {
+/// `lsd16`: the low byte scattered one counter at a time, the high byte
+/// (whose input holds equal keys side by side) branch-free or one key at a
+/// time (`seq_high_pass`), a byte constant on a sample counted alone by
+/// `flat_byte16`; one histogram lane under 300 keys; counters `WIDE`: 32
+/// bits at every size.
+fn lsd16_mode<const WIDE: bool>(keys: &mut [u16]) {
     let n = keys.len();
     if n < 2 {
         return;
@@ -1961,31 +1960,31 @@ fn lsd16_mode<const M: u8, const WIDE: bool>(keys: &mut [u16]) {
     if n <= LSD_STACK {
         let mut buf = [MaybeUninit::<u16>::uninit(); LSD_STACK];
         if WIDE {
-            lsd16_with::<u32, M>(keys, &mut buf[..n]);
+            lsd16_with::<u32>(keys, &mut buf[..n]);
         } else {
-            lsd16_with::<u16, M>(keys, &mut buf[..n]);
+            lsd16_with::<u16>(keys, &mut buf[..n]);
         }
     } else {
         let mut buf: Vec<MaybeUninit<u16>> = Vec::with_capacity(n);
         // SAFETY: `MaybeUninit` needs no initialization.
         unsafe { buf.set_len(n) };
         if !WIDE && n < 1 << 16 {
-            lsd16_with::<u16, M>(keys, &mut buf);
+            lsd16_with::<u16>(keys, &mut buf);
         } else {
-            lsd16_with::<u32, M>(keys, &mut buf);
+            lsd16_with::<u32>(keys, &mut buf);
         }
     }
 }
 
 /// `lsd16` with counters `C` (able to hold `keys.len()`), `buf` of the same
 /// length as `keys`.
-fn lsd16_with<C: Count16, const M: u8>(keys: &mut [u16], buf: &mut [MaybeUninit<u16>]) {
+fn lsd16_with<C: Count16>(keys: &mut [u16], buf: &mut [MaybeUninit<u16>]) {
     let n = keys.len();
     debug_assert_eq!(buf.len(), n);
-    if M == 3 && flat_byte16::<C, false>(keys) {
+    if flat_byte16::<C, false>(keys) {
         return;
     }
-    let one_lane = (M == 1 && n < 4096) || (M == 3 && n < 300);
+    let one_lane = n < 300;
     let (mut lo, mut hi) = if one_lane {
         // Short arrays: one counter per byte value (less to zero and add).
         let mut lo = [C::ZERO; 256];
@@ -2071,19 +2070,15 @@ fn lsd16_with<C: Count16, const M: u8>(keys: &mut [u16], buf: &mut [MaybeUninit<
             // (the heads are the prefix sums of the low byte over the keys),
             // then read as `[u16]` by the second; no overlap with `keys`.
             unsafe {
-                if M != 0 {
-                    scatter16::<C, 0, true>(keys, dst, &mut lo);
-                } else {
-                    scatter16::<C, 0, false>(keys, dst, &mut lo);
-                }
+                scatter16::<C, 0, true>(keys, dst, &mut lo);
                 let mid = std::slice::from_raw_parts(dst as *const u16, n);
-                // Mode 3: the high pass one key at a time too, a block of 4
+                // The high pass one key at a time too, a block of 4
                 // sharing its byte in one update (idea: blazing-radix's
                 // scatter): fewer instructions than the branch-free positions,
                 // the branch predictable on varied keys (Unif 1k: 1.11 to 1.04
                 // of blazing on Zen 2, 1.11 to 0.96 on Haswell; 31
                 // distributions 1-2 % faster on Zen 2, 2-6 % on Haswell).
-                if M == 1 || (M == 3 && seq_high_pass()) {
+                if seq_high_pass() {
                     scatter16::<C, 8, true>(mid, keys.as_mut_ptr(), &mut hi);
                 } else {
                     scatter16::<C, 8, false>(mid, keys.as_mut_ptr(), &mut hi);
@@ -2303,9 +2298,9 @@ fn sort_chunk(bits: &mut [u16], _: &mut Vec<MaybeUninit<u16>>) {
     } else if bits.len() <= short_lsd_max() {
         crate::v2::engines::lsd::short16::lsd_short::<F>(bits);
     } else if narrow_counters() {
-        lsd16_mode::<3, false>(bits);
+        lsd16_mode::<false>(bits);
     } else {
-        lsd16_mode::<3, true>(bits);
+        lsd16_mode::<true>(bits);
     }
 }
 

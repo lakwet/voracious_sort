@@ -143,7 +143,15 @@ fn profile32_switches() {
     assert!(!int32::BOUNDS_FIX && !int32::SKIP_SCAN && !int32::NET_NARROW && !int32::REPAIR_LOCAL);
     assert!(fp::BOUNDS_FIX && fp::SKIP_SCAN && fp::NET_NARROW && fp::REPAIR_LOCAL);
     assert_eq!(int32::ROLLER_MIN, usize::MAX);
-    assert_eq!(fp::ROLLER_MIN, if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX });
+    // f32: two thirds of the L2 in 4-byte keys, times the page's multiple of
+    // 4 KiB (ARM only).
+    assert_eq!(fp::roller_keys(12 << 20, 4096), 1 << 21, "Surface: 12 MiB L2, 4 KiB pages");
+    assert_eq!(fp::roller_keys(16 << 20, 16_384), 11_184_810, "M2: 16 MiB L2, 16 KiB pages");
+    assert_eq!(fp::roller_keys(12 << 20, 2048), 1 << 21, "pages under 4 KiB count as 4 KiB");
+    let _cache = ForcedCache::new(12 << 20);
+    let page = (crate::v2::cache::page_bytes() / 4096).max(1);
+    let roller = if cfg!(target_arch = "aarch64") { (1 << 21) * page } else { usize::MAX };
+    assert_eq!(fp::roller_min(), roller, "f32 roller_min from the L2");
     // First key 37, keys down to 0 (distance 37: 64 after rounding) and up to
     // 99 (distance 62: 63).
     assert_eq!(cu32::short_bounds(62, 37, 37, true), None, "u32: bounds dropped");

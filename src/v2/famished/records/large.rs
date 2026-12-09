@@ -10,10 +10,11 @@
 use crate::v2::cache::{budget, Budget};
 use crate::v2::famished::few::{few_keys, few_keys_wide};
 use crate::v2::famished::heavy::heavy_keys;
-use crate::v2::famished::lsd::{lsd, lsd11};
+#[cfg(feature = "bench_api")] use crate::v2::famished::lsd::lsd;
+use crate::v2::famished::lsd::lsd11;
 use crate::v2::famished::packed::sort_in_place;
 use crate::v2::famished::verge::{verge, verge_from_breaks, verge_from_turns, verge_if};
-use crate::v2::famished::{self as bk, Sample, Unstable, DROPS_MAX, LSD11};
+use crate::v2::famished::{self as bk, Sample, Unstable, DROPS_MAX};
 
 /// A sample of 512 keys holds at least this many distinct: far more than
 /// 4096 distinct keys in the array (about 481 expected for 4096 random keys).
@@ -167,18 +168,20 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
             => do {
             // Written here, not in a function: as a call, the histogram loop
             // came out slower.
-            if LSD11.load(std::sync::atomic::Ordering::Relaxed) {
-                lsd11(arr, enc, s.lo as u64);
+            // The CPU bench's comparison only: the byte LSD.
+            #[cfg(feature = "bench_api")]
+            if !crate::v2::famished::LSD11.load(std::sync::atomic::Ordering::Relaxed) {
+                let mut hist = vec![[0usize; 256]; 8];
+                for x in arr.iter() {
+                    let k = enc(x) as u64;
+                    for (d, h) in hist.iter_mut().enumerate() {
+                        h[((k >> (8 * d)) & 0xFF) as usize] += 1;
+                    }
+                }
+                lsd(arr, enc, &hist);
                 return;
             }
-            let mut hist = vec![[0usize; 256]; 8];
-            for x in arr.iter() {
-                let k = enc(x) as u64;
-                for (d, h) in hist.iter_mut().enumerate() {
-                    h[((k >> (8 * d)) & 0xFF) as usize] += 1;
-                }
-            }
-            lsd(arr, enc, &hist);
+            lsd11(arr, enc, s.lo as u64);
         };
         // Beyond the cache the permutation applied in place; in it, the
         // gather through a buffer (cheaper than scanning the permutation).

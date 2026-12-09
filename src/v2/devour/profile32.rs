@@ -26,6 +26,9 @@ pub(crate) mod int32 {
     pub(crate) const BOUNDS_FIX: bool = false;
     /// The rollercoaster for every chunk from this many keys.
     pub(crate) const ROLLER_MIN: usize = usize::MAX;
+    /// `ROLLER_MIN` (the f32 profile may vary it in dev builds).
+    #[inline(always)]
+    pub(crate) fn roller_min() -> usize { ROLLER_MIN }
     /// The nearly sorted repair inserting local noise in place.
     pub(crate) const REPAIR_LOCAL: bool = false;
 

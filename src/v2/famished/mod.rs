@@ -25,11 +25,11 @@ pub use keys::SortKey;
 
 use std::mem::MaybeUninit;
 
-#[allow(unused_imports)] // the CPU bench sets it
-pub(crate) use merge::FOUR_WAY_MIN;
+#[cfg(feature = "bench_api")] pub(crate) use merge::FOUR_WAY_MIN;
 use packed::sort_into;
-/// The 11-bit LSD of the large-record chains (the CPU bench turns it off
-/// to compare).
+/// The CPU bench's switch of the large-record chains' LSD (feature
+/// `bench_api`): off, the byte LSD instead of the 11-bit one, to compare.
+#[cfg(feature = "bench_api")]
 pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Sorts `arr` by `key`, stably (structs and any type with a [`SortKey`]).

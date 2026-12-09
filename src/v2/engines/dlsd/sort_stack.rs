@@ -836,17 +836,6 @@ macro_rules! dlsd_sort_stack {
             true
         }
 
-        /// Sorts encoded keys and writes them back decoded, `scratch` (at
-        /// least as long as `keys`) as the buffer: the out-of-place
-        /// rollercoaster's leaves, sorted with the space their bucket left.
-        #[allow(dead_code)]
-        pub(crate) fn dlsd_encoded_in(keys: &mut [$uint], scratch: &mut [MaybeUninit<$uint>]) {
-            debug_assert!(scratch.len() >= keys.len());
-            let mut heap = Vec::new();
-            let mut scratch = Scratch { stack: scratch, heap: &mut heap };
-            dlsd_rec::<false>(keys, &mut scratch, None, None);
-        }
-
         /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
         /// `pre`: the sorted spread sample of the encoded keys, when taken.
         fn dlsd_rec<const RAW: bool>(

@@ -4,7 +4,7 @@
 //! merge. Used by the hybrid on nodes whose middle is a run boundary.
 
 use super::inplace::merge_two;
-use super::kernel::{count, hole_bwd, hole_fwd, merge_out};
+use super::kernel::{hole_bwd, hole_fwd, merge_out};
 use core::ptr;
 
 /// Levels of pairing to merge `c` runs into one: ceil(log2 c).
@@ -231,7 +231,6 @@ pub fn rotation_in<T: Copy + PartialOrd>(
             if i < c {
                 let x = lens[st + i];
                 ptr::copy_nonoverlapping(src.add(at), dst.add(at), x);
-                count(x);
                 lens[o] = x;
                 o += 1;
             }
@@ -257,7 +256,6 @@ pub fn rotation_in<T: Copy + PartialOrd>(
             }
             let o = 1 - s;
             unsafe { ptr::copy_nonoverlapping(base(zone[o]), bp, h) };
-            count(h);
             zone[o] = Zone::Buf;
         },
     }
@@ -282,5 +280,4 @@ fn insert_last<T: Copy + PartialOrd>(v: &mut [T]) {
     let pos = v[..n - 1].partition_point(|y| *y <= x);
     v.copy_within(pos..n - 1, pos + 1);
     v[pos] = x;
-    count(n - pos);
 }

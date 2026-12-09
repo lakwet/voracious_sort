@@ -22,7 +22,7 @@
 //! (using the buffer as their scratch) before the node writes into it.
 
 use super::inplace::{gallop_back_from, gallop_forward_from, merge_two};
-use super::kernel::{count, hole_bwd, hole_fwd, merge_out, skewed};
+use super::kernel::{hole_bwd, hole_fwd, merge_out, skewed};
 use super::rotation::{check, levels, room, rotation_in, ShrinkWork};
 use core::ptr;
 
@@ -269,7 +269,6 @@ impl<T: Copy + PartialOrd> Plan<'_, T> {
         let (s, e) = (b[i], b[j]);
         if j == i + 1 {
             unsafe { ptr::copy_nonoverlapping(v.as_ptr().add(s), bp, e - s) };
-            count(e - s);
             return;
         }
         let mid = b[x];
@@ -290,7 +289,6 @@ unsafe fn hole_left<T: Copy + PartialOrd>(v: &mut [T], bp: *mut T, s: usize, mid
     let lb = v[mid..e].partition_point(|x| *x < last);
     if lb == 0 {
         ptr::copy_nonoverlapping(bp, v.as_mut_ptr().add(s), la);
-        count(la);
         return;
     }
     if skewed(la, la + lb) {
@@ -317,7 +315,6 @@ unsafe fn hole_right<T: Copy + PartialOrd>(
     let la = mid - start;
     if la == 0 {
         ptr::copy_nonoverlapping(bp, v.as_mut_ptr().add(mid), lb);
-        count(lb);
         return;
     }
     if skewed(lb, la + lb) {
@@ -395,22 +392,6 @@ fn run<T: Copy + PartialOrd>(
     // fault, so the buffer is not made larger than the plan needs.
     let k = bounds.len() - 1;
     let need = p.need_home(0, k, root) + 1;
-    #[cfg(any())]
-    {
-        // Tests of kwaymerge only: a guard after the room, checked untouched.
-        const GUARD: usize = 4096;
-        let bytes = GUARD * size_of::<T>().max(1);
-        let bp = room(scratch, need + GUARD);
-        let g = unsafe { (bp as *mut u8).add(need * size_of::<T>()) };
-        unsafe { ptr::write_bytes(g, 0xA5, bytes) };
-        p.home(v, 0, k, root, bp);
-        let ok = unsafe { std::slice::from_raw_parts(g, bytes) }.iter().all(|&x| x == 0xA5);
-        assert!(ok, "buffer written beyond the planned room {need}");
-        return;
-    }
-    #[allow(unreachable_code)]
-    {
-        let bp = room(scratch, need);
-        p.home(v, 0, k, root, bp);
-    }
+    let bp = room(scratch, need);
+    p.home(v, 0, k, root, bp);
 }

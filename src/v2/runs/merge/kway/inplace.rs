@@ -12,7 +12,7 @@
 //! Difference with v2: balanced runs in the cache are not merged into a
 //! scratch of the full length and copied back (that needs a buffer of n).
 
-use super::kernel::{count, hole_bwd, hole_fwd, skewed, GALLOP_MIN};
+use super::kernel::{hole_bwd, hole_fwd, skewed, GALLOP_MIN};
 use core::ptr;
 
 /// A right run of at most this many elements is copied to the stack and
@@ -47,7 +47,6 @@ pub fn merge_two<T: Copy + PartialOrd>(
         for &x in tmp[..right].iter().rev() {
             let p = start + v[start..j].partition_point(|y| *y <= x);
             v.copy_within(p..j, pos - (j - p));
-            count(j - p + 1);
             pos -= j - p + 1;
             j = p;
             v[pos] = x;
@@ -61,7 +60,6 @@ pub fn merge_two<T: Copy + PartialOrd>(
         for &x in tmp[..left].iter() {
             let q = j + v[j..end].partition_point(|y| *y < x);
             v.copy_within(j..q, pos);
-            count(q - j + 1);
             pos += q - j;
             j = q;
             v[pos] = x;
@@ -81,7 +79,6 @@ pub fn merge_two<T: Copy + PartialOrd>(
             }
             return;
         }
-        count(short);
         if left <= right {
             ptr::copy_nonoverlapping(p.add(start), buf, left);
             hole_fwd(buf, left, p.add(mid), right, p.add(start), false);
@@ -107,7 +104,6 @@ pub unsafe fn swap_blocks<T: Copy>(v: &mut [T], buf: *mut T, s: usize, mid: usiz
         ptr::copy(p.add(s), p.add(s + lb), la);
         ptr::copy_nonoverlapping(buf, p.add(s), lb);
     }
-    count(e - s + la.min(lb));
 }
 
 /// Number of trailing elements of the sorted `a` greater than `x`
@@ -147,7 +143,6 @@ unsafe fn gallop_back<T: Copy + PartialOrd>(
 ) {
     let m = end - mid;
     ptr::copy_nonoverlapping(v.as_ptr().add(mid), buf, m);
-    count(m);
     gallop_back_from(v, std::slice::from_raw_parts(buf, m), start, mid, end);
 }
 
@@ -161,7 +156,6 @@ pub fn gallop_back_from<T: Copy + PartialOrd>(
 ) {
     let m = end - mid;
     let (mut j, mut i, mut pos) = (mid, m, end);
-    let mut moved = 0;
     while i > 0 && j > start {
         let x = b[i - 1];
         let mut c = 0;
@@ -174,14 +168,12 @@ pub fn gallop_back_from<T: Copy + PartialOrd>(
             v.copy_within(j - c - more..j - c, pos - c - more);
             c += more;
         }
-        moved += c + 1;
         pos -= c + 1;
         j -= c;
         v[pos] = x;
         i -= 1;
     }
     v[start..start + i].copy_from_slice(&b[..i]);
-    count(moved + i);
 }
 
 /// Mirror: a short left run (copied out) merged into a long right one from
@@ -195,7 +187,6 @@ unsafe fn gallop_forward<T: Copy + PartialOrd>(
 ) {
     let m = mid - start;
     ptr::copy_nonoverlapping(v.as_ptr().add(start), buf, m);
-    count(m);
     gallop_forward_from(v, std::slice::from_raw_parts(buf, m), start, mid, end);
 }
 
@@ -210,7 +201,6 @@ pub fn gallop_forward_from<T: Copy + PartialOrd>(
 ) {
     let m = mid - start;
     let (mut j, mut i, mut pos) = (mid, 0, start);
-    let mut moved = 0;
     while i < m && j < end {
         let x = b[i];
         let mut c = 0;
@@ -223,7 +213,6 @@ pub fn gallop_forward_from<T: Copy + PartialOrd>(
             v.copy_within(j + c..j + c + more, pos + c);
             c += more;
         }
-        moved += c + 1;
         pos += c;
         j += c;
         v[pos] = x;
@@ -231,5 +220,4 @@ pub fn gallop_forward_from<T: Copy + PartialOrd>(
         i += 1;
     }
     v[pos..pos + (m - i)].copy_from_slice(&b[i..]);
-    count(moved + m - i);
 }
