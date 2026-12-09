@@ -9,7 +9,7 @@ macro_rules! char_detectors {
         // Identical in the u32 / i32 and char chains (`detectors/shared.rs`).
         detectors_32_char!();
         // Identical in the 32-bit, char and 64-bit chains (`detectors/shared.rs`).
-        detectors_sample16!();
+        detectors_32_64!();
 
         // The global trend kept on ARM beyond `DLSD_MAX` (`sort_chunk`).
         /// ARM, beyond `DLSD_MAX`: keys with a global trend (timestamps with
@@ -23,27 +23,7 @@ macro_rules! char_detectors {
             cfg!(target_arch = "aarch64") && globally_ordered(bits)
         }
 
-        // The large keys to the DLSD, the constant and equal tests, the ascending
-        // scan, heavy keys.
-        /// Beyond `DLSD_MAX` keys (the LSD's range): `key - min` within
-        /// `big_bits()` on 256 spread keys (one bit of margin) → the DLSD;
-        /// `true` when the keys are sorted.
-        fn big_to_dlsd(bits: &mut [u32]) -> bool {
-            if crate::v2::cache::old_intel() {
-                return false;
-            }
-            let step = bits.len() / 256;
-            let (lo, hi) = (0..256).fold((u32::MAX, 0u32), |(l, h), i| {
-                let e = codec(bits[i * step]);
-                (l.min(e), h.max(e))
-            });
-            if 32 - (hi - lo).leading_zeros() + 1 > big_bits() {
-                return false;
-            }
-            st_eng::dlsd(bits);
-            true
-        }
-
+        // The constant and equal tests, the ascending scan, heavy keys.
         /// Whether the array is constant, on the targets where this step
         /// beats `presorted`'s equality test: ARM (Surface: Equal 500
         /// 0.79-0.81, 1k-200k 0.57-0.76 with 16 accumulators); x86 from

@@ -1,9 +1,10 @@
 //! The detectors written identically in several chains, defined once: macros
 //! invoked in the chains' detectors (`detectors_32_char!` by `chain32` and
-//! `char`, `detectors_sample16!` by those and `chain64`); their items see the
+//! `char`, `detectors_32_64!` by those and `chain64`); their items see the
 //! chain's module (`Key`, `codec`, the other parts), as before. Only the
-//! functions identical token for token (attributes and doc comments included)
-//! are here; the near copies stay in each chain.
+//! functions identical token for token are here (attributes included; the
+//! doc comments of `big_to_dlsd`, `dominant16` and `few4` were unified
+//! first); the near copies stay in each chain.
 
 /// The detectors identical in `chain32` and `char`.
 macro_rules! detectors_32_char {
@@ -119,51 +120,6 @@ macro_rules! detectors_32_char {
             false
         }
 
-        /// One dominant value with a long tail of distinct values (Sparse)
-        /// on 16 sample keys: the majority vote, its count at least 8 and
-        /// no other value 3 times or more (FakeZipf repeats a second value:
-        /// left to `few`). The full `dominant` on the 64 keys cost up to
-        /// 0.8 ns per key at 250 keys.
-        #[inline(always)]
-        fn dominant16(s16: &[Key]) -> bool {
-            let (mut v, mut votes) = (s16[0], 0usize);
-            for &x in s16 {
-                if votes == 0 {
-                    v = x;
-                }
-                votes = if x == v { votes + 1 } else { votes - 1 };
-            }
-            let count = |u: Key| s16.iter().filter(|&&x| x == u).count();
-            count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
-        }
-
-        /// At most 4 distinct values on the sample (Binary, Few 4): each key
-        /// compared with them in one pass (no branch per key), the keys
-        /// written back from the counts when they are all among them (else
-        /// nothing written). Port of the 16-bit `cheap_few`; idea of
-        /// blazing-radix (a sample proposes at most four keys, verified by a
-        /// full scan before any write).
-        fn few4(arr: &mut [Key], sample: &[Key]) -> bool {
-            let mut reps = [sample[0]; 4];
-            let mut k = 1;
-            for &v in &sample[1..] {
-                if !reps[..k].contains(&v) {
-                    if k == 4 {
-                        return false;
-                    }
-                    reps[k] = v;
-                    k += 1;
-                }
-            }
-            reps[..k].sort_unstable();
-            match k {
-                1 => few4_k::<1>(arr, &reps),
-                2 => few4_k::<2>(arr, &reps),
-                3 => few4_k::<3>(arr, &reps),
-                _ => few4_k::<4>(arr, &reps),
-            }
-        }
-
         /// `few4` giving up at the first block of 64 keys holding a key
         /// outside the representatives (`few4` reads every key first). The 4
         /// comparisons of a key without a `j < k` test (missing values padded
@@ -210,12 +166,77 @@ macro_rules! detectors_32_char {
             }
             true
         }
+
+        /// Beyond `DLSD_MAX` keys (the LSD's range): `key - min` within
+        /// `big_bits()` on 256 spread keys (one bit of margin) → the DLSD;
+        /// `true` when the keys are sorted.
+        fn big_to_dlsd(bits: &mut [u32]) -> bool {
+            if crate::v2::cache::old_intel() {
+                return false;
+            }
+            let step = bits.len() / 256;
+            let (lo, hi) = (0..256).fold((u32::MAX, 0u32), |(l, h), i| {
+                let e = codec(bits[i * step]);
+                (l.min(e), h.max(e))
+            });
+            if 32 - (hi - lo).leading_zeros() + 1 > big_bits() {
+                return false;
+            }
+            st_eng::dlsd(bits);
+            true
+        }
     };
 }
 
-/// The distinct values of 16 sample keys, identical in `chain32`, `char` and `chain64`.
-macro_rules! detectors_sample16 {
+/// The detectors identical in `chain32`, `char` and `chain64`: a dominant
+/// value and the distinct values on 16 sample keys, at most 4 values.
+macro_rules! detectors_32_64 {
     () => {
+        /// One dominant value with a long tail of distinct values (Sparse)
+        /// on 16 sample keys: the majority vote, its count at least 8 and
+        /// no other value 3 times or more (FakeZipf repeats a second value:
+        /// left to `few`). The full `dominant` on the 64 keys cost up to
+        /// 0.8 ns per key at 250 keys (32-bit keys).
+        #[inline(always)]
+        fn dominant16(s16: &[Key]) -> bool {
+            let (mut v, mut votes) = (s16[0], 0usize);
+            for &x in s16 {
+                if votes == 0 {
+                    v = x;
+                }
+                votes = if x == v { votes + 1 } else { votes - 1 };
+            }
+            let count = |u: Key| s16.iter().filter(|&&x| x == u).count();
+            count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
+        }
+
+        /// At most 4 distinct values on the sample (Binary, Few 4): each key
+        /// compared with them in one pass (no branch per key), the keys
+        /// written back from the counts when they are all among them (else
+        /// nothing written). Port of the 16-bit `cheap_few`; idea of
+        /// blazing-radix (a sample proposes at most four keys, verified by a
+        /// full scan before any write).
+        fn few4(arr: &mut [Key], sample: &[Key]) -> bool {
+            let mut reps = [sample[0]; 4];
+            let mut k = 1;
+            for &v in &sample[1..] {
+                if !reps[..k].contains(&v) {
+                    if k == 4 {
+                        return false;
+                    }
+                    reps[k] = v;
+                    k += 1;
+                }
+            }
+            reps[..k].sort_unstable();
+            match k {
+                1 => few4_k::<1>(arr, &reps),
+                2 => few4_k::<2>(arr, &reps),
+                3 => few4_k::<3>(arr, &reps),
+                _ => few4_k::<4>(arr, &reps),
+            }
+        }
+
         /// Distinct values among the first 16 sample keys.
         #[inline(always)]
         fn distinct16(sample: &[Key]) -> usize {

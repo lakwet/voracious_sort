@@ -6,7 +6,7 @@
 macro_rules! chain64_detectors {
     () => {
         // Identical in the 32-bit, char and 64-bit chains (`detectors/shared.rs`).
-        detectors_sample16!();
+        detectors_32_64!();
 
         // The keys narrowed to 32 bits: the spread span, the large keys, the trend.
         /// Span of 16 spread keys (encoded), a hint read before the
@@ -191,7 +191,7 @@ macro_rules! chain64_detectors {
             false
         }
 
-        // The equal and order tests, few values and a dominant value, the detectors of
+        // The equal and order tests, the pass of the 4-value test, the detectors of
         // the larger arrays.
         /// Every key equal to the first (ends and middle checked first),
         /// the XOR with the first key ORed per block of `CONSTANT_BLOCK`
@@ -233,46 +233,6 @@ macro_rules! chain64_detectors {
                 presorted_by::<32, 3, Key>(arr)
             } else {
                 presorted(arr)
-            }
-        }
-
-        /// One dominant value with a long tail of distinct values on 16
-        /// sample keys: the majority vote, its count at least 8 and no
-        /// other value 3 times or more.
-        #[inline(always)]
-        fn dominant16(s16: &[Key]) -> bool {
-            let (mut v, mut votes) = (s16[0], 0usize);
-            for &x in s16 {
-                if votes == 0 {
-                    v = x;
-                }
-                votes = if x == v { votes + 1 } else { votes - 1 };
-            }
-            let count = |u: Key| s16.iter().filter(|&&x| x == u).count();
-            count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
-        }
-
-        /// At most 4 distinct values on the sample (Binary, Few 4): each
-        /// key compared with them in one pass, the keys written back from
-        /// the counts when they are all among them (else nothing written).
-        fn few4(arr: &mut [Key], sample: &[Key]) -> bool {
-            let mut reps = [sample[0]; 4];
-            let mut k = 1;
-            for &v in &sample[1..] {
-                if !reps[..k].contains(&v) {
-                    if k == 4 {
-                        return false;
-                    }
-                    reps[k] = v;
-                    k += 1;
-                }
-            }
-            reps[..k].sort_unstable();
-            match k {
-                1 => few4_k::<1>(arr, &reps),
-                2 => few4_k::<2>(arr, &reps),
-                3 => few4_k::<3>(arr, &reps),
-                _ => few4_k::<4>(arr, &reps),
             }
         }
 
