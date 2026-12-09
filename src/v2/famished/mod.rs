@@ -25,8 +25,7 @@ pub use keys::SortKey;
 
 use std::mem::MaybeUninit;
 
-#[cfg(feature = "bench_api")]
-pub(crate) use merge::FOUR_WAY_MIN;
+#[cfg(feature = "bench_api")] pub(crate) use merge::FOUR_WAY_MIN;
 use packed::sort_into;
 /// The CPU bench's switch of the large-record chains' LSD (feature
 /// `bench_api`): off, the byte LSD instead of the 11-bit one, to compare.

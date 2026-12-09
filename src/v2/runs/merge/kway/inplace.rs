@@ -156,7 +156,6 @@ pub fn gallop_back_from<T: Copy + PartialOrd>(
 ) {
     let m = end - mid;
     let (mut j, mut i, mut pos) = (mid, m, end);
-    let mut moved = 0;
     while i > 0 && j > start {
         let x = b[i - 1];
         let mut c = 0;
@@ -169,7 +168,6 @@ pub fn gallop_back_from<T: Copy + PartialOrd>(
             v.copy_within(j - c - more..j - c, pos - c - more);
             c += more;
         }
-        moved += c + 1;
         pos -= c + 1;
         j -= c;
         v[pos] = x;
@@ -203,7 +201,6 @@ pub fn gallop_forward_from<T: Copy + PartialOrd>(
 ) {
     let m = mid - start;
     let (mut j, mut i, mut pos) = (mid, 0, start);
-    let mut moved = 0;
     while i < m && j < end {
         let x = b[i];
         let mut c = 0;
@@ -216,7 +213,6 @@ pub fn gallop_forward_from<T: Copy + PartialOrd>(
             v.copy_within(j + c..j + c + more, pos + c);
             c += more;
         }
-        moved += c + 1;
         pos += c;
         j += c;
         v[pos] = x;

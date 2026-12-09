@@ -10,8 +10,7 @@
 use crate::v2::cache::{budget, Budget};
 use crate::v2::famished::few::{few_keys, few_keys_wide};
 use crate::v2::famished::heavy::heavy_keys;
-#[cfg(feature = "bench_api")]
-use crate::v2::famished::lsd::lsd;
+#[cfg(feature = "bench_api")] use crate::v2::famished::lsd::lsd;
 use crate::v2::famished::lsd::lsd11;
 use crate::v2::famished::packed::sort_in_place;
 use crate::v2::famished::verge::{verge, verge_from_breaks, verge_from_turns, verge_if};
@@ -183,7 +182,6 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
                 return;
             }
             lsd11(arr, enc, s.lo as u64);
-            return;
         };
         // Beyond the cache the permutation applied in place; in it, the
         // gather through a buffer (cheaper than scanning the permutation).
