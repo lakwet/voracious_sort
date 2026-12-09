@@ -93,13 +93,13 @@ fn misplaced_tail<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) 
 /// Repairs `arr` if it is ascending except for a few misplaced elements.
 /// Returns `true` if `arr` is sorted, `false` if the repair gave up (`arr`
 /// is then a permutation of the input).
-#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
+#[cfg(test)]
 pub fn repair_ascending<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     repair_ascending_from(arr, 0)
 }
 
 /// `repair_ascending` when `arr[..sorted]` is already known to be ascending.
-#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
+#[cfg(test)]
 pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
     repair_ascending_from_with::<T, false>(arr, sorted)
 }

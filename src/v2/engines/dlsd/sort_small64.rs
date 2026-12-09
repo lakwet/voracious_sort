@@ -185,7 +185,7 @@ macro_rules! dlsd_sort_small {
             let layout = Layout::new(prefix_bits::<true>(keys, min, top, Some(sample)), top, n);
             // Dev trace: the generic prefix's layout (range bits, digits,
             // digit width, exact or with a finish).
-            #[cfg(feature = "v2_trace")]
+            #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
             trace!(Box::leak(
                 format!(
                     "pfx_t{}_d{}_w{}_{}",

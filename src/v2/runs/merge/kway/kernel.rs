@@ -34,10 +34,6 @@ unsafe fn pred_once<T: PartialOrd>(a: *const T, la: usize, b: *const T, lb: usiz
     Some(predictable(std::slice::from_raw_parts(a, la), std::slice::from_raw_parts(b, lb)))
 }
 
-/// Moves counter of kwaymerge: nothing here.
-#[inline(always)]
-pub fn count(_: usize) {}
-
 /// `a` when `c`, else `b`, kept a select (`cmov`) by
 /// `select_unpredictable`. Used by the x86 steps only.
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
@@ -270,7 +266,6 @@ pub unsafe fn four<T: Copy + PartialOrd>(
     rn: usize,
     d: *mut T,
 ) {
-    count(ln + rn);
     if ln == 0 || rn == 0 || *l.add(ln - 1) <= *r {
         ptr::copy_nonoverlapping(l, d, ln);
         ptr::copy_nonoverlapping(r, d.add(ln), rn);
@@ -341,7 +336,6 @@ pub unsafe fn merge_out_p<T: Copy + PartialOrd>(
     if la == 0 || lb == 0 || *a.add(la - 1) <= *b {
         ptr::copy_nonoverlapping(a, d, la);
         ptr::copy_nonoverlapping(b, d.add(la), lb);
-        count(la + lb);
         return;
     }
     let (sa, sb) = (std::slice::from_raw_parts(a, la), std::slice::from_raw_parts(b, lb));
@@ -350,19 +344,16 @@ pub unsafe fn merge_out_p<T: Copy + PartialOrd>(
     let len = la + lb;
     ptr::copy_nonoverlapping(b, d, head);
     ptr::copy_nonoverlapping(a.add(la - tail), d.add(len - tail), tail);
-    count(head + tail);
     let (sa, sb) = (&sa[..la - tail], &sb[head..]);
     let d = d.add(head);
     let (la, lb) = (sa.len(), sb.len());
     if la == 0 || lb == 0 {
         ptr::copy_nonoverlapping(sa.as_ptr(), d, la);
         ptr::copy_nonoverlapping(sb.as_ptr(), d.add(la), lb);
-        count(la + lb);
         return;
     }
     if !skewed(la.min(lb), la + lb) {
         if pred.unwrap_or_else(|| predictable(sa, sb)) {
-            count(la + lb);
             bidir::<T, true>(sa.as_ptr(), la, sb.as_ptr(), lb, d);
         } else {
             four(sa.as_ptr(), la, sb.as_ptr(), lb, d);
@@ -370,7 +361,6 @@ pub unsafe fn merge_out_p<T: Copy + PartialOrd>(
         return;
     }
     // Skewed: stretches, galloping from GALLOP_MIN on.
-    count(la + lb);
     let (mut i, mut j, mut k) = (0, 0, 0);
     while i < la && j < lb {
         let v = sb[j];
@@ -430,7 +420,6 @@ pub unsafe fn hole_fwd<T: Copy + PartialOrd>(
         }
         if p < HOLE_MIN {
             fwd(a, la, b, lb, out);
-            count(la + lb);
             return;
         }
         let i = corank(a, la, b, lb, p);
@@ -466,7 +455,6 @@ pub unsafe fn hole_bwd<T: Copy + PartialOrd>(
         }
         if other < HOLE_MIN {
             bwd(a, la, b, lb, out);
-            count(la + lb);
             return;
         }
         // Output out[k..m) = the hole at the end; inputs: the run outside,

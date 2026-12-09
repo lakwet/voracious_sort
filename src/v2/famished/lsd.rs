@@ -5,7 +5,9 @@ use std::mem::MaybeUninit;
 /// Stable LSD on the elements themselves: byte digits of the encoded key
 /// (histograms `hist` taken in the first read), the digits equal in every
 /// key skipped, each pass moving the elements between the array and a
-/// buffer (the key read again from each element).
+/// buffer (the key read again from each element). The CPU bench's
+/// comparison only (feature `bench_api`): the chains take `lsd11`.
+#[cfg(feature = "bench_api")]
 pub(crate) fn lsd<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, hist: &[[usize; 256]]) {
     let n = arr.len();
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);

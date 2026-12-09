@@ -37,8 +37,21 @@ pub(crate) fn merge_all_half<T, E: Fn(&T) -> u128>(
 /// (one move per two levels), smaller ones by 2-way rounds (more moves,
 /// cheaper steps). Where the line falls depends on memory bandwidth against
 /// the latency of a merge step: 32 measured on ARM, to be measured on x86.
+const FOUR_WAY_BYTES: usize = 32;
+
+/// The CPU bench's sweep of `FOUR_WAY_BYTES` (feature `bench_api`).
+#[cfg(feature = "bench_api")]
 pub(crate) static FOUR_WAY_MIN: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(32);
+    std::sync::atomic::AtomicUsize::new(FOUR_WAY_BYTES);
+
+/// `FOUR_WAY_BYTES`, or the CPU bench's value.
+#[inline(always)]
+fn four_way_min() -> usize {
+    #[cfg(feature = "bench_api")]
+    return FOUR_WAY_MIN.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "bench_api"))]
+    FOUR_WAY_BYTES
+}
 
 /// Stable merge of the sorted segments with as few moves as possible:
 /// rounds of 4-way merges (two levels in one move) and 2-way merges, an
@@ -63,7 +76,7 @@ pub(crate) fn merge_all_kway<T, E: Fn(&T) -> u128>(
         return;
     }
     let levels = (usize::BITS - (segs - 1).leading_zeros()) as usize;
-    let two = std::mem::size_of::<T>() < FOUR_WAY_MIN.load(std::sync::atomic::Ordering::Relaxed);
+    let two = std::mem::size_of::<T>() < four_way_min();
     let mut rounds = levels.div_ceil(2);
     rounds += rounds % 2;
     let fours = levels.saturating_sub(rounds);

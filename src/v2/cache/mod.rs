@@ -33,21 +33,21 @@ struct CacheSizes {
 pub enum Budget {
     /// 11-bit digits for 32-bit keys while keys and buffer fit (`engines/lsd`).
     Lsd11,
-    /// 32-bit integers: rollercoaster instead of the fused LSD (`integers`).
+    /// 32-bit integers: rollercoaster instead of the fused LSD (`devour::chain32`).
     Roller32,
-    /// 64-bit integers: rollercoaster instead of the DLSD (`integers`).
+    /// 64-bit integers: rollercoaster instead of the DLSD (`devour::chain64`).
     Roller64,
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
-    /// f64: rollercoaster instead of the DLSD (`floats`).
+    /// f64: rollercoaster instead of the DLSD (`ravenous::f64`).
     RollerF64,
     /// DLSD on floats: from which size bucket starts are checked for aliasing.
     AliasFloat,
     /// DLSD on integers: the same.
     AliasInt,
-    /// Counting sort: 4 counter lanes while the 4 tables fit (`detect/counting`).
+    /// Counting sort: 4 counter lanes while the 4 tables fit (`engines::counting`).
     CountLanes,
-    /// Wide range counted all the same while its counters fit (`detect/range`).
+    /// Wide range counted all the same while its counters fit (`special::range`).
     WideCount,
     /// Two-run merge: two-ended through a scratch while it fits (`merge/two_way`).
     MergeTwoWay,
