@@ -41,6 +41,14 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
+            v2::devour::chain32::cu32::sort(keys);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+        },
         // x86 generic builds: the library's sort without the BMI2 twin of
         // the 32-bit stack DLSD (`AB_NO_BMI2`).
         "nobmi" => {
@@ -288,6 +296,14 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             ravenous_sort(keys);
             AB_LSD_AUTO.store(0, Relaxed);
             AB_NO_ACROSS.store(0, Relaxed);
+        },
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
+            ravenous_sort(keys);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
         },
         // x86 generic builds: the library's sort without the BMI2 twin of
         // the 32-bit stack DLSD (`AB_NO_BMI2`).
@@ -907,6 +923,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
+            v2::devour::chain32::ci32::sort(keys);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+        },
         // x86 generic builds: the library's sort without the BMI2 twin of
         // the 32-bit stack DLSD (`AB_NO_BMI2`).
         "nobmi" => {
