@@ -61,10 +61,10 @@ macro_rules! int_detectors {
         pub(crate) mod $m {
             use super::*;
             use crate::v2::cache::{budget, Budget};
+            use crate::v2::detectors::special::*;
             use crate::v2::engines::counting::{
                 domain_count, exact_count, window_count, window_count_split,
             };
-            use crate::v2::special::*;
 
             int_range!($t, $uint, $encode, $decode, $roller_min);
             int_dense!($t, $uint, $encode, $decode);
@@ -77,11 +77,11 @@ macro_rules! int_detectors {
         pub(crate) mod $m {
             use super::*;
             use crate::v2::cache::{budget, Budget};
+            use crate::v2::detectors::special::*;
             use crate::v2::engines::counting::{
                 domain_count, exact_count_runs as exact_count, window_count_runs as window_count,
                 window_count_split,
             };
-            use crate::v2::special::*;
 
             int_range!($t, $uint, $encode, $decode, $roller_min);
             int_dense!($t, $uint, $encode, $decode);
@@ -95,10 +95,10 @@ macro_rules! int_detectors {
         pub(crate) mod $m {
             use super::*;
             use crate::v2::cache::{budget, Budget};
+            use crate::v2::detectors::special::*;
             use crate::v2::engines::counting::{
                 domain_count, exact_count, window_count, window_count_split,
             };
-            use crate::v2::special::*;
 
             int_range!($t, $uint, $encode, $decode, $roller_min);
             int_dense!($t, $uint, $encode, $decode);

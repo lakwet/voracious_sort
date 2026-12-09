@@ -2,7 +2,8 @@
 
 use std::mem::MaybeUninit;
 
-#[allow(unused_imports)] use crate::v2::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+#[allow(unused_imports)]
+use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
 /// Few distinct keys: a spread sample gives up as soon as half of it is
 /// distinct; else one pass counts the keys in a hash table (giving up

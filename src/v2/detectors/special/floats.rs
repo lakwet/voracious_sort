@@ -13,7 +13,8 @@ use super::SAMPLE;
 
 /// From this size the detectors are tried.
 pub(crate) const DETECT_MIN: usize = 129;
-#[allow(unused_imports)] use crate::v2::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+#[allow(unused_imports)]
+use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
 /// Validation blocks: a short head rejects misleading samples early, then
 /// larger blocks amortize the checks.

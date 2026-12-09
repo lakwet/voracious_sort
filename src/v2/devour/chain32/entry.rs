@@ -177,10 +177,10 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
     // Desc 1k-100k: Ryzen 0.53-0.77, Haswell 0.52-0.80, Surface
     // 0.74-0.94), and in `presorted`'s probes branch from 262 144
     // (0.43-0.73).
-    let simd = crate::v2::inspect::presorted::simd_desc();
+    let simd = crate::v2::detectors::inspect::presorted::simd_desc();
     if n < 262_144 && arr[0] > arr[n - 1] {
         if simd && n >= SIMD_DESC_MIN {
-            if crate::v2::inspect::presorted::reversed_if_desc(arr) {
+            if crate::v2::detectors::inspect::presorted::reversed_if_desc(arr) {
                 trace!("desc_scan");
                 return None;
             }
@@ -191,7 +191,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         }
     }
     let checked = if simd && n >= 262_144 {
-        crate::v2::inspect::presorted::presorted_by::<32, 3, Key>(arr)
+        crate::v2::detectors::inspect::presorted::presorted_by::<32, 3, Key>(arr)
     } else {
         presorted(arr)
     };

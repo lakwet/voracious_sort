@@ -1,4 +1,4 @@
-//! Unit tests of `v2/special/mod.rs` (a child module: sees its private items).
+//! Unit tests of `v2/detectors/special/mod.rs` (a child module: sees its private items).
 
 use super::*;
 use crate::v2::testing::*;
@@ -62,7 +62,7 @@ fn integer_detectors() {
 /// left as it was.
 #[test]
 fn plateaus() {
-    use crate::v2::inspect::presorted::probe_pairs;
+    use crate::v2::detectors::inspect::presorted::probe_pairs;
     let mut r = Rng(29);
     for &n in [1024usize, 5000, 20_000].iter() {
         for &run in [1usize, 50, 500].iter() {

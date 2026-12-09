@@ -1,4 +1,4 @@
-//! Unit tests of `v2/inspect/near_sorted.rs` (a child module: sees its private items).
+//! Unit tests of `v2/detectors/inspect/near_sorted.rs` (a child module: sees its private items).
 
 use super::*;
 use crate::v2::testing::*;

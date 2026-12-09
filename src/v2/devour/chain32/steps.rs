@@ -7,8 +7,8 @@
 /// foreseeing more than `FEW_MAX` distinct values (their share of
 /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
 /// pass cost ~1.1 ns per key); then the library's counting pass.
-fn few_sampled(values: &mut [Key], sample: &[Key; crate::v2::special::SAMPLE]) -> bool {
-    use crate::v2::special::{FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE};
+fn few_sampled(values: &mut [Key], sample: &[Key; crate::v2::detectors::special::SAMPLE]) -> bool {
+    use crate::v2::detectors::special::{FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE};
     let n = values.len();
     if n < FEW_MIN || n > u32::MAX as usize {
         return false;
@@ -53,7 +53,7 @@ fn few_sampled(values: &mut [Key], sample: &[Key; crate::v2::special::SAMPLE]) -
         return false;
     }
     if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-        detectors::few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(values)
+        detectors::few_count::<{ crate::v2::detectors::special::FEW_TABLE_BIG }>(values)
     } else {
         detectors::few_count::<FEW_TABLE>(values)
     }

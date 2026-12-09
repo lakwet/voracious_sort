@@ -3,7 +3,7 @@
 use super::super::generators as g;
 use super::super::v2::ravenous::ravenous_sort2;
 use super::super::v2::devour::devour_sort2;
-use super::super::v2::inspect::presorted::Unsorted;
+use super::super::v2::detectors::inspect::presorted::Unsorted;
 use super::super::v2::decide::path::radix_path;
 use std::cell::RefCell;
 
@@ -143,7 +143,7 @@ fn tmp_weak_saw_engines() {
             let lsd = t(&|c| w32::lsd(c));
             let roller = t(&|c| r32::roller(c));
             let det = best(7, &a, &|x| {
-                std::hint::black_box(super::super::v2::special::floats::detect32(x));
+                std::hint::black_box(super::super::v2::detectors::special::floats::detect32(x));
             });
             println!("{} n {:>8}: v2 {:.2} lsd {:.2} roller {:.2} detect32 {:.2}", if kind == 0 { "saw " } else { "unif" }, n, v2, lsd, roller, det);
         }
@@ -244,8 +244,8 @@ fn tmp_weak_organ() {
 #[test]
 #[ignore]
 fn tmp_weak_organ_detectors() {
-    use super::super::v2::special::{plateaus::plateaus, spread, DENSE_MIN};
-    use super::super::v2::special::heavy::heavy_sorted_by;
+    use super::super::v2::detectors::special::{plateaus::plateaus, spread, DENSE_MIN};
+    use super::super::v2::detectors::special::heavy::heavy_sorted_by;
     use super::super::v2::devour::detect_u32 as d;
     for &n in &[100_000usize, 1_000_000] {
         let a = g::unsigned_u32::helper_random_array_pipe_organ_u32(n);
@@ -268,7 +268,7 @@ fn tmp_weak_organ_detectors() {
 #[test]
 #[ignore]
 fn tmp_weak_organ_presorted() {
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::inspect::presorted::presorted;
     for &n in &[100_000usize, 1_000_000, 10_000_000] {
         let a = g::unsigned_u32::helper_random_array_pipe_organ_u32(n);
         let pre = batch_ns(&a, &|x| { std::hint::black_box(presorted(x).is_ok()); });
@@ -287,8 +287,8 @@ fn tmp_weak_organ_presorted() {
 #[test]
 #[ignore]
 fn tmp_weak_ts() {
-    use super::super::v2::special::floats::{detect32, few32};
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::special::floats::{detect32, few32};
+    use super::super::v2::detectors::inspect::presorted::presorted;
     for &n in &[10_000usize, 100_000, 1_000_000, 10_000_000] {
         let a: Vec<f32> = g::float_extra::extra_f32::timestamps(n);
         let mut d = a.clone();
@@ -429,7 +429,7 @@ fn tmp_weak_saw_budget() {
 #[test]
 #[ignore]
 fn tmp_weak_u128_tail() {
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::inspect::presorted::presorted;
     use super::super::RadixSort;
     let gens = g::int128_extra::extra_u128::generators();
     let tail = gens.iter().find(|(_, s)| s.contains("rnd tail")).unwrap().0;
@@ -523,7 +523,7 @@ fn tmp_weak_recheck() {
 #[test]
 #[ignore]
 fn tmp_weak_normale13() {
-    use super::super::v2::special::{spread, RANGE_MAX};
+    use super::super::v2::detectors::special::{spread, RANGE_MAX};
     use super::super::v2::engines::counting::window_count;
     use super::super::RadixSort;
     for &n in &[1_000_000usize, 10_000_000] {
@@ -729,7 +729,7 @@ fn tmp_weak_u16_clusters() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_few() {
-    use super::super::v2::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
     for &n in &[30_000usize, 50_000, 100_000] {
         let a = g::narrow_extra::extra_u16::clusters(n);
         let mut b = a.clone();
@@ -745,8 +745,8 @@ fn tmp_weak_u16_few() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_parts() {
-    use super::super::v2::special::spread; use super::super::v2::devour::detect_u16;
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::inspect::presorted::presorted;
     for &n in &[30_000usize, 50_000, 100_000, 200_000] {
         let a = g::narrow_extra::extra_u16::clusters(n);
         let rep = |f: &dyn Fn(&mut [u16])| (0..5).map(|_| batch_ns(&a, f)).fold(f64::MAX, f64::min);
@@ -761,7 +761,7 @@ fn tmp_weak_u16_parts() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_few_var() {
-    use super::super::v2::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
     for _ in 0..8 {
         let a = g::narrow_extra::extra_u16::clusters(100_000);
         let few = (0..5).map(|_| batch_ns(&a, &|x| { let s = spread(x); detect_u16::few(x, &s); })).fold(f64::MAX, f64::min);
@@ -804,7 +804,7 @@ fn tmp_weak_1k_sparse() {
 fn tmp_weak_detect_cost() {
     use super::super::v2::engines::dlsd::du64;
     use super::super::v2::engines::lsd::wu32;
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::inspect::presorted::presorted;
     let sizes: Vec<usize> = std::env::var("PO_SIZES").ok().map(|s| s.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![1_000, 10_000, 100_000, 1_000_000, 10_000_000]);
     let types = std::env::var("PO_TYPES").unwrap_or("u32,u64".into());
     fn go<T: Copy + PartialOrd + Ord>(label: &str, gens: Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>, sizes: &[usize], v2: &dyn Fn(&mut [T]), eng: &dyn Fn(&mut [T])) {
@@ -839,13 +839,13 @@ fn tmp_weak_detect_cost() {
 #[test]
 #[ignore]
 fn tmp_weak_detect_parts() {
-    use super::super::v2::special::heavy::{heavy_sorted_by, may_be_heavy, HEAVY_MIN};
-    use super::super::v2::special::plateaus::plateaus;
-    use super::super::v2::special::{spread, DENSE_MIN};
+    use super::super::v2::detectors::special::heavy::{heavy_sorted_by, may_be_heavy, HEAVY_MIN};
+    use super::super::v2::detectors::special::plateaus::plateaus;
+    use super::super::v2::detectors::special::{spread, DENSE_MIN};
     use super::super::v2::engines::dlsd::du64;
     use super::super::v2::engines::lsd::wu32;
     use super::super::v2::devour::{detect_u32, detect_u64};
-    use super::super::v2::inspect::presorted::presorted;
+    use super::super::v2::detectors::inspect::presorted::presorted;
     let sizes: Vec<usize> = std::env::var("PO_SIZES").ok().map(|s| s.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![1_000, 3_000, 10_000, 30_000, 100_000]);
     macro_rules! parts {
         ($t:ty, $m:ident, $gens:expr, $eng:expr) => {{

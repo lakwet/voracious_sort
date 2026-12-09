@@ -368,6 +368,8 @@ fn test_verge_fast_same_as_original() {
 
     // Whole pre-processing on every f32 distribution and several sizes.
     let fallback = |a: &mut [f32], _r: usize| a.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    // The v2 preprocessing takes no radix.
+    let fallback2 = |a: &mut [f32]| fallback(a, 8);
     for size in [200usize, 1_000, 10_000, 100_000].iter() {
         for (gen, name) in generators_f32().iter() {
             let input = gen(*size);
@@ -380,8 +382,8 @@ fn test_verge_fast_same_as_original() {
             let mut b = input.clone();
             let mut c = input.clone();
             let sa = orig::verge_sort_preprocessing(&mut a, 8, &fallback);
-            let sb = fast::verge_sort_preprocessing_fast::<_, true>(&mut b, 8, &fallback);
-            let sc = fast::verge_sort_preprocessing_fast::<_, false>(&mut c, 8, &fallback);
+            let sb = fast::verge_sort_preprocessing_fast::<_, true>(&mut b, &fallback2);
+            let sc = fast::verge_sort_preprocessing_fast::<_, false>(&mut c, &fallback2);
             assert_eq!(sa, sb, "{} {} separators (stable)", name, size);
             assert_eq!(sa, sc, "{} {} separators (unstable)", name, size);
             let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
@@ -469,7 +471,7 @@ fn test_v2_merge_runs_same_as_original() {
 /// input in every case.
 #[test]
 fn test_v2_near_sorted_repair() {
-    use crate::v2::inspect::near_sorted::repair_ascending;
+    use crate::v2::detectors::inspect::near_sorted::repair_ascending;
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = move || {
         seed ^= seed << 13;

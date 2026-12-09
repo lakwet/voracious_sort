@@ -6,8 +6,8 @@
 //! (floats), `famished` (records by key), `gluttonous` (argsort, feature
 //! `argsort`); each chain can change without touching the others. A chain
 //! is a list of rules tried in order:
-//! small arrays first, then `inspect` (already sorted?), `special` (a
-//! distribution with a faster method?), `runs` (long sorted runs to keep and
+//! small arrays first, then the `detectors`: `inspect` (already sorted?),
+//! `special` (a distribution with a faster method?), `runs` (long sorted runs to keep and
 //! merge?), and the `decide` rules pick the `engines` for the rest. The
 //! thresholds come from `cache`, the cache sizes read at run time.
 //!
@@ -16,9 +16,10 @@
 //!   type (see above);
 //! - `decide`: the rules shared by the chains: the radix path every key
 //!   type goes through (`path`), the shapes read on samples (`shape`);
-//! - `inspect`: already sorted, nearly sorted (and its repair);
-//! - `special`: distributions sorted faster than by a radix sort (narrow
-//!   ranges, few values, heavy hitters, dense ranges, plateaus);
+//! - `detectors`: `inspect` (already sorted, nearly sorted and its
+//!   repair) and `special` (distributions sorted faster than by a radix
+//!   sort: narrow ranges, few values, heavy hitters, dense ranges,
+//!   plateaus);
 //! - `runs`: Verge (long runs kept) and the merges;
 //! - `engines`: the radix engines (fused LSD, DLSD, rollercoaster), the
 //!   counting sort, the sorting networks and merges of short arrays;
@@ -30,7 +31,7 @@ pub(crate) mod api;
 #[macro_use]
 pub(crate) mod dev;
 #[macro_use]
-pub(crate) mod special;
+pub(crate) mod detectors;
 pub(crate) mod cache;
 #[macro_use]
 pub(crate) mod decide;
@@ -40,7 +41,6 @@ pub(crate) mod famished;
 #[cfg(any(feature = "argsort", test))]
 #[cfg_attr(not(feature = "argsort"), allow(dead_code))]
 pub(crate) mod gluttonous;
-pub(crate) mod inspect;
 pub(crate) mod ravenous;
 pub(crate) mod runs;
 #[cfg(test)] pub(crate) mod testing;

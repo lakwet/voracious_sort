@@ -188,7 +188,7 @@ fn few_hopeless(sample: &[Key; SAMPLE], _n: usize) -> bool {
     }
     let seen = |k: u8| counts.iter().filter(|&&c| c == k).count();
     let (d, f1, f2) = (SLOTS - seen(0), seen(1), seen(2));
-    d + f1 * f1.saturating_sub(1) / (2 * (f2 + 1)) > crate::v2::special::FEW_MAX
+    d + f1 * f1.saturating_sub(1) / (2 * (f2 + 1)) > crate::v2::detectors::special::FEW_MAX
 }
 
 /// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`;

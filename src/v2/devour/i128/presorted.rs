@@ -2,7 +2,7 @@
 //! 12-18 % on sorted u128 / i128): the ascending scan is the v1 one, 4
 //! pairs at a time with an exit at the first descent.
 
-use crate::v2::inspect::presorted::{probe_pairs, Probes, Unsorted};
+use crate::v2::detectors::inspect::presorted::{probe_pairs, Probes, Unsorted};
 use crate::v2::runs::verge::explore_forward_desc;
 
 /// Same as in `inspect::presorted`.

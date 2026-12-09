@@ -12,15 +12,15 @@
 
 use crate::v2::cache::{budget, Budget};
 use crate::v2::decide::path::{can_skip_verge, merges_unpredictable};
+use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
+use crate::v2::detectors::special::floats::{detect64, few64};
+use crate::v2::detectors::special::heavy::{dominant, heavy_from_spread, HEAVY_MIN};
+use crate::v2::detectors::special::{spread, DENSE_MIN};
 use crate::v2::engines::small::{network_sort, NETWORK_MAX};
 use crate::v2::engines::{dlsd::d64, roller::r64};
-use crate::v2::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
 use crate::v2::ravenous::f64_bits;
 use crate::v2::runs::merge::{self, merge_runs};
 use crate::v2::runs::verge::verge_sort_preprocessing_fast;
-use crate::v2::special::floats::{detect64, few64};
-use crate::v2::special::heavy::{dominant, heavy_from_spread, HEAVY_MIN};
-use crate::v2::special::{spread, DENSE_MIN};
 
 /// Up to this size: `sort_unstable` on the encoded keys (measured where it
 /// crosses the radix path, median over the distributions).

@@ -201,7 +201,7 @@ fn light_detectors(arr: &mut [u16]) -> bool {
 /// the estimate alone let some arrays count and fail).
 #[inline(never)]
 fn few_light(values: &mut [u16], sample: &[u16; SAMPLE]) -> bool {
-    use crate::v2::special::{FEW_MAX, FEW_TABLE};
+    use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE};
     let mut m = [[0u64; 32]; 3];
     for &v in sample.iter() {
         let h = ((v as u32).wrapping_mul(0x9E37_79B1) >> 21) as usize;

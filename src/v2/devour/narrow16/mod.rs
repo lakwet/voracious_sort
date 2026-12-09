@@ -14,15 +14,19 @@ macro_rules! narrow16 {
             use std::mem::MaybeUninit;
 
             use crate::v2::decide::path::{merges_unpredictable, starts_with_random_runs};
+            use crate::v2::detectors::inspect::presorted::{
+                presorted, repair_nearly_sorted, Unsorted,
+            };
+            use crate::v2::detectors::special::heavy::{
+                dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+            };
+            use crate::v2::detectors::special::{spread, SAMPLE};
             #[allow(unused_imports)] use crate::v2::devour::keys::$enc as enc16;
             use crate::v2::devour::keys::*;
             use crate::v2::devour::DevourSort;
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_fast;
-            use crate::v2::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
-            use crate::v2::special::{spread, SAMPLE};
 
             /// The key type (the slices sorted are its bits).
             type K = $k;
@@ -72,8 +76,10 @@ macro_rules! narrow16 {
             #[inline(always)]
             fn desc_reversed(arr: &mut [u16]) -> bool {
                 let n = arr.len();
-                if n >= SIMD_DESC_MIN && crate::v2::inspect::presorted::simd_desc16() {
-                    if let Some(r) = crate::v2::inspect::presorted::reversed_if_desc16(arr, F) {
+                if n >= SIMD_DESC_MIN && crate::v2::detectors::inspect::presorted::simd_desc16() {
+                    if let Some(r) =
+                        crate::v2::detectors::inspect::presorted::reversed_if_desc16(arr, F)
+                    {
                         return r;
                     }
                 }

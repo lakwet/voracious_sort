@@ -342,7 +342,7 @@ fn test_v2_skip_verge_exact() {
 /// and a permutation of the input when it succeeds, a permutation otherwise.
 #[test]
 fn test_v2_repair_near_sorted() {
-    use crate::v2::inspect::near_sorted::repair_ascending as repair_near_sorted;
+    use crate::v2::detectors::inspect::near_sorted::repair_ascending as repair_near_sorted;
     use rand::RngExt;
     let mut rng = rand::rng();
     for &n in [64usize, 100, 1_000, 10_000, 100_000].iter() {

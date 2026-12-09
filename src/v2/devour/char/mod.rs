@@ -13,20 +13,20 @@ macro_rules! chain_char {
             use crate::v2::cache::{budget, Budget};
             use crate::v2::decide::path::{can_skip_verge, merges_unpredictable};
             use crate::v2::decide::shape::{globally_ordered, locally_ordered};
+            use crate::v2::detectors::inspect::presorted::{
+                presorted, probe_pairs, repair_nearly_sorted, Unsorted,
+            };
+            use crate::v2::detectors::special::heavy::{
+                dominant, heavy_from_spread, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
+            };
+            use crate::v2::detectors::special::{spread, DENSE_MIN};
             use crate::v2::devour::keys::*;
             use crate::v2::devour::simd32 as simd;
             use crate::v2::devour::DevourSort;
             use crate::v2::engines::counting::exact_count;
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::inspect::presorted::{
-                presorted, probe_pairs, repair_nearly_sorted, Unsorted,
-            };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
-            use crate::v2::special::heavy::{
-                dominant, heavy_from_spread, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
-            };
-            use crate::v2::special::{spread, DENSE_MIN};
 
             // The macro's parameters under fixed names, for the included parts.
             #[allow(unused_imports, dead_code)]

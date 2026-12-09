@@ -256,7 +256,7 @@ fn looks_random(arr: &[u16], sample: &[u16; SAMPLE]) -> bool {
     let n = arr.len();
     let (lo, hi) =
         sample.iter().fold((u16::MAX, 0u16), |(l, h), &v| (l.min(ord(v)), h.max(ord(v))));
-    if ((hi - lo) as usize) < n / crate::v2::special::RANGE_KEYS_PER_COUNTER {
+    if ((hi - lo) as usize) < n / crate::v2::detectors::special::RANGE_KEYS_PER_COUNTER {
         return false;
     }
     let step = n / 16;
@@ -287,13 +287,13 @@ fn looks_random(arr: &[u16], sample: &[u16; SAMPLE]) -> bool {
 /// 2000 keys.
 #[inline(always)]
 fn few16(values: &mut [u16], sample: &[u16; SAMPLE]) -> bool {
-    few16_under(values, sample, crate::v2::special::FEW_MAX)
+    few16_under(values, sample, crate::v2::detectors::special::FEW_MAX)
 }
 
 /// `few16` with the estimate held under `limit`.
 #[inline(never)]
 fn few16_under(values: &mut [u16], sample: &[u16; SAMPLE], limit: usize) -> bool {
-    use crate::v2::special::{FEW_BIG_MIN, FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+    use crate::v2::detectors::special::{FEW_BIG_MIN, FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
     let n = values.len();
     let hash = |v: u16| {
         ((v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS)) as usize
@@ -334,7 +334,7 @@ fn few16_under(values: &mut [u16], sample: &[u16; SAMPLE], limit: usize) -> bool
         return false;
     }
     if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-        detectors::few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(keys_of(values))
+        detectors::few_count::<{ crate::v2::detectors::special::FEW_TABLE_BIG }>(keys_of(values))
     } else {
         detectors::few_count::<FEW_TABLE>(keys_of(values))
     }

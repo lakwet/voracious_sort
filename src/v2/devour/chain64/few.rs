@@ -31,7 +31,7 @@ fn all_equal_xor(b: &[u64]) -> bool {
 /// `fused_desc_64` says (x86 AVX2 always, ARM beyond 512 KiB).
 #[inline(always)]
 fn presorted64(arr: &mut [Key]) -> Result<(), Unsorted> {
-    let fused = crate::v2::inspect::presorted::fused_desc_64(arr.len());
+    let fused = crate::v2::detectors::inspect::presorted::fused_desc_64(arr.len());
     if cfg!(target_arch = "aarch64") {
         if fused {
             presorted_by::<16, 3, Key>(arr)

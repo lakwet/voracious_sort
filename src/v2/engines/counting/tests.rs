@@ -6,7 +6,7 @@ use crate::v2::testing::*;
 
 /// The detectors count from `FEW_MIN` keys on: shorter arrays never
 /// reach these sorts.
-const MIN: usize = crate::v2::special::FEW_MIN;
+const MIN: usize = crate::v2::detectors::special::FEW_MIN;
 
 /// `domain_count` on 8- and 16-bit keys, unsigned and signed codecs.
 macro_rules! domain {

@@ -15,9 +15,9 @@
 //!   rollercoaster above the cache.
 
 use super::{devour_sort, DevourSort};
+use crate::v2::detectors::special::SAMPLE;
 use crate::v2::engines::dlsd::{di128, du128};
 use crate::v2::engines::roller::{ri128, ru128};
-use crate::v2::special::SAMPLE;
 
 /// A 128-bit key: its bits and their encoding (unsigned order = key order).
 pub(crate) trait Key128: Copy + Ord {
@@ -133,7 +133,8 @@ fn narrow_to<T: Key128, U: Narrow>(arr: &mut [T], lo: u128, tz: u32) {
     }
 }
 
-#[allow(unused_imports)] use crate::v2::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+#[allow(unused_imports)]
+use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 /// From this size the few-values counting is tried.
 const FEW_MIN: usize = 129;
 

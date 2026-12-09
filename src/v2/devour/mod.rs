@@ -5,7 +5,7 @@
 //! `chain32`, u64 and i64 `chain64`). Shared here:
 //! the key encodings (`keys`) and the 128-bit helpers (`wide128`). The
 //! engines, detectors, inspections and merges are shared by the three sorts
-//! (`engines`, `special`, `inspect`, `decide`, `runs`).
+//! (`engines`, `detectors`, `decide`, `runs`).
 
 pub(crate) mod keys;
 pub(crate) mod wide128;
