@@ -1,4 +1,4 @@
-//! u128: the whole decision chain of this type (copy of the shared 128-bit
+//! i128: the whole decision chain of this type (copy of the shared 128-bit
 //! chain; edit here only, see `types`). Narrowing, few values
 //! and the 128-bit engines: `sorts::devour::wide128`.
 //!
@@ -9,14 +9,14 @@
 //!    128-bit keys, the rollercoaster above the cache.
 
 use crate::v2::cache::{budget, Budget};
-use crate::v2::pipelines::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
-mod presorted;
 use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
+use crate::v2::detectors::inspect::presorted128 as presorted;
 use crate::v2::detectors::special::heavy::heavy_from_spread;
 use crate::v2::detectors::special::spread;
 use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
 use crate::v2::devour::wide128::{bits_of, few, narrow, Key128};
 use crate::v2::engines::merge::{self, merge_runs};
+use crate::v2::pipelines::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
 
 /// Up to this size: `sort_unstable`.
 const SMALL: usize = 64;
@@ -33,7 +33,7 @@ fn roller_min() -> usize { budget(Budget::Roller128) / 24 }
 /// the narrowing to 64 or 32 bits when the range allows, else the radix
 /// path (few values, heavy keys; DLSD, or the rollercoaster beyond the
 /// cache).
-pub(crate) fn sort(arr: &mut [u128]) {
+pub(crate) fn sort(arr: &mut [i128]) {
     let n = arr.len();
     chain! {
         "std_small" if n <= SMALL => do { arr.sort_unstable() };
@@ -54,7 +54,7 @@ pub(crate) fn sort(arr: &mut [u128]) {
     path(
         arr,
         known,
-        &|a: &mut [u128], _| {
+        &|a: &mut [i128], _| {
             // One spread sample for both (heavy reads it from `HEAVY_MIN`).
             let sample = (a.len() >= HEAVY_MIN).then(|| spread(a));
             chain! {
@@ -64,20 +64,20 @@ pub(crate) fn sort(arr: &mut [u128]) {
                     a,
                     sample.unwrap(),
                     HEAVY_MIN,
-                    &|r: &mut [u128]| sort(r),
+                    &|r: &mut [i128]| sort(r),
                     |x, y| x == y,
                     |x, y| x < y,
                 );
             }
             false
         },
-        &|chunk: &mut [u128]| {
+        &|chunk: &mut [i128]| {
             if chunk.len() >= roller_min() {
                 trace!("roller");
-                <u128 as Key128>::roller(bits_of(chunk));
+                <i128 as Key128>::roller(bits_of(chunk));
             } else {
                 trace!("dlsd");
-                <u128 as Key128>::dlsd(bits_of(chunk));
+                <i128 as Key128>::dlsd(bits_of(chunk));
             }
         },
     );
@@ -86,10 +86,10 @@ pub(crate) fn sort(arr: &mut [u128]) {
 /// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
-    arr: &mut [u128],
+    arr: &mut [i128],
     known: Unsorted,
-    detect: &dyn Fn(&mut [u128], usize) -> bool,
-    sort: &dyn Fn(&mut [u128]),
+    detect: &dyn Fn(&mut [i128], usize) -> bool,
+    sort: &dyn Fn(&mut [i128]),
 ) {
     let n = arr.len();
     let p = known.ascending_prefix;
@@ -107,7 +107,7 @@ fn path(
             merge_runs(arr, &mut vec![0, p, n]);
         };
     }
-    let simd_rule = merge::simd_rule_applies::<u128>(n);
+    let simd_rule = merge::simd_rule_applies::<i128>(n);
     let random_runs = !simd_rule && starts_with_random_runs(arr, p);
     let (sorted, equal_pairs) = if random_runs {
         (false, known.probes.map_or(0, |p| p.equal()))
@@ -125,8 +125,8 @@ fn path(
     // Verge: the unsorted chunks are recorded, sorted after the merge rule.
     let base = arr.as_ptr() as usize;
     let chunks: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
-    let mut separators = verge_sort_preprocessing_fast::<_, false>(arr, &|chunk: &mut [u128]| {
-        let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<u128>();
+    let mut separators = verge_sort_preprocessing_fast::<_, false>(arr, &|chunk: &mut [i128]| {
+        let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<i128>();
         chunks.borrow_mut().push((start, chunk.len()));
     });
     let chunks = chunks.into_inner();
@@ -135,7 +135,7 @@ fn path(
     let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
     let simd_merge = simd_rule && levels <= merge::SIMD_LEVELS;
     let unpredictable = merges_unpredictable(arr, &separators, &chunks, levels);
-    let sort_chunks = |arr: &mut [u128]| {
+    let sort_chunks = |arr: &mut [i128]| {
         for &(start, len) in chunks.iter() {
             sort(&mut arr[start..start + len]);
         }

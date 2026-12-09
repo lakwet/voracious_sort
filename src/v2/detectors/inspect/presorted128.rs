@@ -1,6 +1,7 @@
-//! i128: copy of `inspect::presorted::presorted` (v1 lost by
-//! 12-18 % on sorted u128 / i128): the ascending scan is the v1 one, 4
-//! pairs at a time with an exit at the first descent.
+//! u128 and i128 (one module: the two copies were identical): copy of
+//! `inspect::presorted::presorted` (v1 lost by 12-18 % on sorted u128 /
+//! i128): the ascending scan is the v1 one, 4 pairs at a time with an exit
+//! at the first descent.
 
 use crate::v2::detectors::inspect::presorted::{probe_pairs, Probes, Unsorted};
 use crate::v2::detectors::verge::explore_forward_desc;

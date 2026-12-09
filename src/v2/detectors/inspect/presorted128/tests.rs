@@ -1,4 +1,4 @@
-//! Unit tests of `v2/types/u128/presorted.rs` (a child module: sees its private items).
+//! Unit tests of `v2/detectors/inspect/presorted128.rs` (a child module: sees its private items).
 
 use super::forward_asc;
 
