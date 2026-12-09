@@ -16,6 +16,9 @@
 //! Choices per architecture (`cfg!`): the direct networks up to 512 keys on
 //! x86, from 80 to 256 keys on ARM; the networks in `short32` and its short
 //! radix sort on x86 only.
+//!
+//! The module orders the steps; its detectors are in `detectors/chain32.rs` and its own
+//! engines in `engines/chain32.rs` (macros invoked in the module, on its aliases).
 
 macro_rules! chain32 {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
@@ -44,7 +47,7 @@ macro_rules! chain32 {
             use crate::v2::detectors::special::plateaus::plateaus;
             use crate::v2::detectors::special::{spread, DENSE_MIN};
             use crate::v2::devour::keys::*;
-            use crate::v2::devour::simd32 as simd;
+            use crate::v2::engines::simd32 as simd;
             use crate::v2::devour::DevourSort;
             use crate::v2::engines::counting::exact_count;
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
@@ -126,15 +129,22 @@ macro_rules! chain32 {
             /// faster with them).
             const PROBES_X86_MIN: usize = 257;
 
+            /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
+            fn roller_min() -> usize { budget(Budget::Roller32) }
+
+            // The range, dense and few detectors of this type, in module `detectors`.
+            int_detectors!(detectors, Key, u32, codec, codec, super::roller_min);
+
             // The parts of the chain, one file per idea.
-            include!("steps.rs");
             include!("entry.rs");
-            include!("few.rs");
             include!("short.rs");
             include!("path.rs");
 
             // The detectors of the chain (`detectors/chain32.rs`).
             chain32_detectors!();
+
+            // The engines of the chain (`engines/chain32.rs`).
+            chain32_engines!();
         }
     };
 }

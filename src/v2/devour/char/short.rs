@@ -1,4 +1,4 @@
-// Part of the `char` macro body (`mod.rs`), included there: The short arrays: short32 and the counting on the stack.
+// Part of the `char` macro body (`mod.rs`), included there: The short arrays: short32, the order of its questions.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -37,65 +37,4 @@ fn short32(arr: &mut [Key]) {
     }
     trace!("short32_dlsd");
     st_eng::dlsd(bits_of(arr));
-}
-
-/// Keys within `lo..lo + width` (`width` at most 256), counted in
-/// two tables on the stack (consecutive keys alternate), written
-/// back.
-#[inline(never)]
-fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
-    // Neighbours often equal (Yes / No, padding, plateaus): 4 lanes,
-    // the increments of one counter would wait on each other on 2.
-    if width > 4 && repeats_near(bits) {
-        count_stack4(bits, lo, width);
-        return;
-    }
-    let mut a = [0u32; 256];
-    let mut b = [0u32; 256];
-    let off = |k: u32| (codec(k).wrapping_sub(lo) & 255) as usize;
-    if width <= 4 {
-        // At most 4 values: counted by comparisons (vectorized; two
-        // counters in memory would wait on their previous increment:
-        // Binary at 300-600 keys 2x slower than blazing on the
-        // Surface).
-        let mut c = [0u32; 4];
-        for &k in bits.iter() {
-            let o = codec(k).wrapping_sub(lo);
-            for (j, cj) in c.iter_mut().enumerate() {
-                *cj += (o == j as u32) as u32;
-            }
-        }
-        a[..4].copy_from_slice(&c);
-    } else {
-        let (pairs, tail) = bits.as_chunks::<2>();
-        for p in pairs {
-            a[off(p[0])] += 1;
-            b[off(p[1])] += 1;
-        }
-        for &k in tail {
-            a[off(k)] += 1;
-        }
-    }
-    // Short runs by blocks of 16 (the extra copies overwritten by
-    // the next runs), as `exact_count`.
-    let n = bits.len();
-    let mut at = 0;
-    for d in 0..width {
-        let c = (a[d] + b[d]) as usize;
-        if c != 0 {
-            let v = codec(lo + d as u32);
-            let end = at + c;
-            if c <= 64 && end + 16 <= n {
-                let block = [v; 16];
-                let mut p = at;
-                while p < end {
-                    bits[p..p + 16].copy_from_slice(&block);
-                    p += 16;
-                }
-            } else {
-                bits[at..end].fill(v);
-            }
-            at = end;
-        }
-    }
 }

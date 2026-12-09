@@ -1,4 +1,4 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the dev steps, the order steps of the head, the light chain and the direct SIMD networks.
+// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the dev steps, the order steps of the head, the light chain and its gate of `few`.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -241,39 +241,6 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
         Some(Unsorted { probes: Some(probes), ..known })
 }
 
-/// The direct SIMD networks: up to 128 keys the range is checked in
-/// the registers (ARM beyond 128: a min / max pass first); within n
-/// values, counted instead.
-fn direct(arr: &mut [Key]) {
-    let n = arr.len();
-    let r = if cfg!(target_arch = "aarch64") && n > 128 {
-        let (lo, hi) = bits_of(arr)
-            .iter()
-            .fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
-        if ((hi - lo) as usize) < n {
-            Some((lo, hi))
-        } else {
-            simd::sort(bits_of(arr), codec(0));
-            None
-        }
-    } else {
-        simd::sort_or_range(bits_of(arr), codec(0), n)
-    };
-    match r {
-        None => {
-            trace!("simd32_direct");
-        },
-        Some((lo, hi)) if hi - lo < 256 => {
-            trace!("simd32_count");
-            count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
-        },
-        Some((lo, hi)) => {
-            trace!("simd32_count");
-            exact_count(bits_of(arr), lo, (hi - lo) as usize + 1, codec, codec);
-        },
-    }
-}
-
 /// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): the
 /// near-sorted repair when nearly all spread pairs go one way, then
 /// few4, range, a dominant value, few, dense on the spread sample;
@@ -332,4 +299,11 @@ fn light(arr: &mut [Key], known: Unsorted) {
         return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
+}
+
+/// Whether the light chain tries `few`: below 512 keys when the
+/// first 16 sample keys hold at most 6 values, from 512 always.
+#[inline(always)]
+fn few_gate(n: usize, distinct: usize) -> bool {
+    distinct <= 6 || n >= 512
 }

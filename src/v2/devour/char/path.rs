@@ -1,4 +1,4 @@
-// Part of the `char` macro body (`mod.rs`), included there: The engine of a chunk and the path of ordered arrays (tails, Verge, merges).
+// Part of the `char` macro body (`mod.rs`), included there: The engine of a chunk (its choice) and the path of ordered arrays (tails, Verge, merges).
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

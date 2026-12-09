@@ -3,6 +3,9 @@
 //! digits counted, the values written from a digit): 0 for u16, the sign
 //! bit for i16 (its order is that of the bits with the sign bit flipped).
 //! Equalities and moves of whole keys need nothing.
+//!
+//! The module orders the steps; its detectors are in `detectors/narrow16.rs` and its own
+//! engines in `engines/narrow16/` (macros invoked in the module, on its aliases).
 
 macro_rules! narrow16 {
     ($m:ident, $k:ty, $f:expr, $enc:ident) => {
@@ -85,12 +88,13 @@ macro_rules! narrow16 {
             // The parts of the chain, one file per idea.
             include!("short.rs");
             include!("chain.rs");
-            include!("domain.rs");
-            include!("lsd16.rs");
             include!("path.rs");
 
             // The detectors of the chain (`detectors/narrow16.rs`).
             narrow16_detectors!();
+
+            // The engines of the chain (`engines/narrow16/`).
+            narrow16_engines!();
         }
     };
 }

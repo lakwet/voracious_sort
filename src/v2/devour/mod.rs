@@ -4,8 +4,9 @@
 //! file per type; u16 and i16 share the generic `narrow16`, u32 and i32
 //! `chain32`, u64 and i64 `chain64`). Shared here:
 //! the key encodings (`keys`) and the 128-bit helpers (`wide128`). The
-//! engines, detectors, inspections and merges are shared by the three sorts
-//! (`engines`, `detectors`, `decide`, `runs`).
+//! chains order the steps; the detectors (`detectors`), the engines and
+//! merges (`engines`) and the shared path (`pipelines`) live apart, the
+//! parts proper to one chain as macros invoked in its module.
 
 pub(crate) mod keys;
 pub(crate) mod wide128;
@@ -26,7 +27,6 @@ pub(crate) mod profile32;
 pub(crate) mod chain32;
 pub(crate) mod chain64;
 pub(crate) mod narrow64;
-pub(crate) mod simd32;
 pub(crate) mod u128;
 pub(crate) mod u16;
 pub(crate) mod u32;

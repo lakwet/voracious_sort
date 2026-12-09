@@ -1,4 +1,4 @@
-// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the order steps of the head, the light chain, the counting on the stack and the direct SIMD networks.
+// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the order steps of the head and the light chain.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -143,57 +143,6 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
 /// count on 4 lanes wins there).
 const QUICK_MAX: usize = 2048;
 
-/// `count_stack` beyond 4 values on 4 lanes, only `width` counters of
-/// each zeroed. Cold, 100-600 keys: Yes / No 0.63-0.91, Padded 90 %
-/// 0.82-0.98, Plateaus 0.86-0.97 (Ryzen, Haswell, Surface); text of
-/// many values 1.03-1.18 on the Ryzen, hence `repeats_near`.
-fn count_stack4(bits: &mut [u32], lo: u32, width: usize) {
-    let mut t = [std::mem::MaybeUninit::<[u32; 256]>::uninit(); 4];
-    for l in t.iter_mut() {
-        // SAFETY: the first `width` counters of each lane are
-        // zeroed here and only those are read or written.
-        unsafe { (l.as_mut_ptr() as *mut u32).write_bytes(0, width) };
-    }
-    let p: [*mut u32; 4] = std::array::from_fn(|i| t[i].as_mut_ptr() as *mut u32);
-    let off = |k: u32| (codec(k).wrapping_sub(lo) & 255) as usize;
-    let (quads, tail) = bits.as_chunks::<4>();
-    // SAFETY: offsets are below `width` (the keys lie in lo..lo + width).
-    unsafe {
-        for q in quads {
-            *p[0].add(off(q[0])) += 1;
-            *p[1].add(off(q[1])) += 1;
-            *p[2].add(off(q[2])) += 1;
-            *p[3].add(off(q[3])) += 1;
-        }
-        for &k in tail {
-            *p[0].add(off(k)) += 1;
-        }
-    }
-    let n = bits.len();
-    let mut at = 0;
-    for d in 0..width {
-        // SAFETY: d < width.
-        let c = unsafe {
-            (*p[0].add(d) + *p[1].add(d) + *p[2].add(d) + *p[3].add(d)) as usize
-        };
-        if c != 0 {
-            let v = codec(lo + d as u32);
-            let end = at + c;
-            if c <= 64 && end + 16 <= n {
-                let block = [v; 16];
-                let mut q = at;
-                while q < end {
-                    bits[q..q + 16].copy_from_slice(&block);
-                    q += 16;
-                }
-            } else {
-                bits[at..end].fill(v);
-            }
-            at = end;
-        }
-    }
-}
-
 /// The light chain takes the array (the spread pairs compared,
 /// returned in `known`) unless they show plateaus or, on x86,
 /// sorted runs; `None`: the whole path.
@@ -215,39 +164,6 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
             return None;
         }
         Some(Unsorted { probes: Some(probes), ..known })
-}
-
-/// The direct SIMD networks: up to 128 keys the range is checked in
-/// the registers (ARM beyond 128: a min / max pass first); within n
-/// values, counted instead.
-fn direct(arr: &mut [Key]) {
-    let n = arr.len();
-    let r = if cfg!(target_arch = "aarch64") && n > 128 {
-        let (lo, hi) = bits_of(arr)
-            .iter()
-            .fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
-        if ((hi - lo) as usize) < n {
-            Some((lo, hi))
-        } else {
-            simd::sort(bits_of(arr), codec(0));
-            None
-        }
-    } else {
-        simd::sort_or_range(bits_of(arr), codec(0), n)
-    };
-    match r {
-        None => {
-            trace!("simd32_direct");
-        },
-        Some((lo, hi)) if hi - lo < 256 => {
-            trace!("simd32_count");
-            count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
-        },
-        Some((lo, hi)) => {
-            trace!("simd32_count");
-            exact_count(bits_of(arr), lo, (hi - lo) as usize + 1, codec, codec);
-        },
-    }
 }
 
 /// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): the

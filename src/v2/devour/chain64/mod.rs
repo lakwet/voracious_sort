@@ -15,6 +15,9 @@
 //!    2^18 keys and L2 / 12; from 2^22 keys whose span fits 32 bits, or
 //!    from 4096 keys with a global trend under local noise, the keys
 //!    narrowed in place and sorted by the u32 chain (`narrow64`).
+//!
+//! The module orders the steps; its detectors are in `detectors/chain64.rs` and its own
+//! engines in `engines/chain64.rs` (macros invoked in the module, on its aliases).
 
 macro_rules! chain64 {
     ($m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $r:ident, $sm:ident) => {
@@ -131,6 +134,9 @@ macro_rules! chain64 {
 
             // The detectors of the chain (`detectors/chain64.rs`).
             chain64_detectors!();
+
+            // The engines of the chain (`engines/chain64.rs`).
+            chain64_engines!();
         }
     };
 }

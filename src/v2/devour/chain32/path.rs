@@ -1,4 +1,4 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The engine of a chunk, the reduced LSD, and the path of ordered arrays (tails, Verge, merges).
+// Part of the `chain32` macro body (`mod.rs`), included there: The engine of a chunk (its choice) and the path of ordered arrays (tails, Verge, merges).
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -47,42 +47,6 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         trace!("lsd");
         ls_eng::lsd(bits);
     }
-}
-
-/// The reduced-buffer LSD (`engines::lsd::reduced`) when the encoded
-/// keys span 17 to `REDUCED_BITS` bits and are not dense (a span of
-/// at least 2n: Int 0..n and EightDup stay with the DLSD, 1.4-3.7x
-/// faster there); not on older Intel cores (L2 of 256 KiB:
-/// Haswell Timestamps 50k 1.06-1.18); not for 64-bit keys narrowed
-/// to 32 bits (`narrow64::narrowed`). 16 spread keys decline
-/// first: their span is at most the true span, so a decline only
-/// gives up a gain; the full read is lost only when outliers
-/// widen the span past the limit.
-fn reduced_lsd(bits: &mut [u32]) -> bool {
-    let n = bits.len();
-    if crate::v2::cache::old_intel() || crate::v2::devour::narrow64::narrowed() {
-        return false;
-    }
-    let step = n / 16;
-    let (mut lo, mut hi) = (u32::MAX, 0u32);
-    for i in 0..16 {
-        let k = codec(bits[i * step]);
-        lo = lo.min(k);
-        hi = hi.max(k);
-    }
-    let fits = |s: u32| s >> REDUCED_BITS == 0 && s as usize >= 2 * n;
-    if !fits(hi - lo) {
-        return false;
-    }
-    let (min, max) =
-        bits.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(codec(k)), h.max(codec(k))));
-    if !fits(max - min) {
-        return false;
-    }
-    bits.iter_mut().for_each(|k| *k = codec(*k));
-    crate::v2::engines::lsd::reduced::sort_span(bits, min, max - min);
-    bits.iter_mut().for_each(|k| *k = codec(*k));
-    true
 }
 
 /// The radix path (as `pipelines::path`); the first matching rule wins.

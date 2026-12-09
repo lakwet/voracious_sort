@@ -1,4 +1,4 @@
-// Part of the `narrow16!` macro body (`mod.rs`), included there: Short arrays and the light chain: the short sort, the light chain and its LSD, the counting lanes of the probes.
+// Part of the `narrow16!` macro body (`mod.rs`), included there: Short arrays and the light chain: the short sort, the light chain and its LSD, the choices per architecture.
 // Not a module of its own: it sees the header of the macro (imports, `K`,
 // `F`, `enc16`) and the other parts.
 
@@ -100,101 +100,6 @@ fn light_lsd(arr: &mut [u16]) {
         trace!("lsd");
         crate::v2::engines::lsd::short16::lsd_short::<F>(arr)
     }
-}
-
-/// From this size the counts of the probes on four tables (keys in turn: a
-/// repeated value does not wait on its own counter); below, one.
-const LANES_MIN: usize = 1024;
-
-/// Up to 4 counting tables, one per lane (keys in turn). Built for recent
-/// Intel CPUs (`target-cpu=native` on a Core Ultra: `meteorlake`), the
-/// compiler loaded the 4 counters of a block by one vector gather, slow
-/// there: Bimodal, Range 16, Aligned, Small up to 2x slower than the generic
-/// build. There each counter is read by a volatile load, which it cannot
-/// gather; the lanes stay separate arrays, so their updates still overlap.
-struct Lanes<const L: usize> {
-    t: [[u32; 256]; L],
-}
-
-impl<const L: usize> Lanes<L> {
-    #[inline(always)]
-    fn new() -> Self { Lanes { t: [[0; 256]; L] } }
-
-    /// One more key of digit `d` (below 256) in lane `j` (below `L`).
-    #[inline(always)]
-    fn add(&mut self, j: usize, d: usize) {
-        let c = &mut self.t[j][d & 255];
-        // Built for recent Intel CPUs (AVX-VNNI: Alder Lake, Meteor Lake;
-        // AVX-512: their server parts), whose tuning makes the compiler
-        // gather the counters: the counter read by a volatile load, which
-        // it cannot gather. Elsewhere the plain increment (the volatile
-        // load costs Aligned 30-40 % on the Ryzen, generic build).
-        #[cfg(any(target_feature = "avxvnni", target_feature = "avx512f"))]
-        {
-            // SAFETY: `c` is a valid, aligned, exclusive reference.
-            let v = unsafe { std::ptr::read_volatile(c) };
-            *c = v + 1;
-        }
-        #[cfg(not(any(target_feature = "avxvnni", target_feature = "avx512f")))]
-        {
-            *c += 1;
-        }
-    }
-
-    /// The lanes summed.
-    #[inline(always)]
-    fn sum(&self) -> [u32; 256] {
-        // One pass over the counters, the lanes added at each (as before).
-        let mut c = [0u32; 256];
-        for d in 0..256 {
-            let mut v = 0;
-            for j in 0..L {
-                v += self.t[j][d];
-            }
-            c[d] = v;
-        }
-        c
-    }
-}
-
-/// The counts of `digit` over `a`, on `L` tables (keys in turn).
-#[inline(always)]
-fn count_lanes<const L: usize>(a: &[u16], digit: impl Fn(u16) -> usize) -> [u32; 256] {
-    let mut cs = Lanes::<L>::new();
-    let (blocks, rest) = a.as_chunks::<L>();
-    for q in blocks {
-        for j in 0..L {
-            cs.add(j, digit(q[j]) & 255);
-        }
-    }
-    for &x in rest {
-        cs.add(0, digit(x) & 255);
-    }
-    cs.sum()
-}
-
-fn one_byte_in<const S: u32, const L: usize>(a: &mut [u16]) -> bool {
-    let first = a[0];
-    let other = !(255u16 << S);
-    let mut cs = Lanes::<L>::new();
-    let mut bad = [0u16; L];
-    let (blocks, rest) = a.as_chunks::<L>();
-    for q in blocks {
-        for j in 0..L {
-            bad[j] |= (q[j] ^ first) & other;
-            cs.add(j, ((ord(q[j]) >> S) & 255) as usize);
-        }
-    }
-    for &x in rest {
-        bad[0] |= (x ^ first) & other;
-        cs.add(0, ((ord(x) >> S) & 255) as usize);
-    }
-    if bad.iter().fold(0, |m, &b| m | b) != 0 {
-        return false;
-    }
-    let c = cs.sum();
-    crate::v2::engines::lsd::short16::put_byte::<F, S>(a, &c);
-    true
 }
 
 /// Up to `LSD_STACK` keys the chain keeps the near-sorted repair,
