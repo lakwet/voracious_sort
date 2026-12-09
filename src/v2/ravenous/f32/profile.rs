@@ -16,6 +16,15 @@ pub(crate) const BOUNDS_FIX: bool = true;
 pub(crate) const ROLLER_MIN: usize =
     if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX };
 
+/// `ROLLER_MIN` (dev builds: the ARM thresholds' trial).
+#[inline(always)]
+pub(crate) fn roller_min() -> usize {
+    #[cfg(feature = "ab")]
+    return super::ab_flags::or(&super::ab_flags::AB_ROLLER_MIN, ROLLER_MIN);
+    #[cfg(not(feature = "ab"))]
+    ROLLER_MIN
+}
+
 /// The nearly sorted repair without holes (Timestamps: noise at every step
 /// of the values; `inspect::near_sorted::repair_ascending_from_with`).
 pub(crate) const REPAIR_LOCAL: bool = true;

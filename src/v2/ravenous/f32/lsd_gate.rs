@@ -25,6 +25,15 @@ const MAX_KEYS: usize = 1 << 18;
 const CHUNK_ANY_SIZE: bool = !cfg!(target_arch = "aarch64");
 const CHUNK_MIN_ARM: usize = 1 << 16;
 
+/// `CHUNK_MIN_ARM` (dev builds: the ARM thresholds' trial).
+#[inline(always)]
+fn chunk_min_arm() -> usize {
+    #[cfg(feature = "ab")]
+    return super::ab_flags::or(&super::ab_flags::AB_CHUNK_MIN, CHUNK_MIN_ARM);
+    #[cfg(not(feature = "ab"))]
+    CHUNK_MIN_ARM
+}
+
 /// Widest range of exponents taken (zeros, subnormals, infinities and NaNs
 /// left out).
 const EXP_SPAN: u32 = 24;
@@ -45,7 +54,7 @@ pub(super) fn small(bits: &mut [u32]) -> bool {
 pub(super) fn chunk(bits: &mut [u32]) -> bool {
     let n = bits.len();
     (SMALL_MIN..=MAX_KEYS).contains(&n)
-        && (CHUNK_ANY_SIZE || n >= CHUNK_MIN_ARM || has_nan(bits))
+        && (CHUNK_ANY_SIZE || n >= chunk_min_arm() || has_nan(bits))
         && takes(bits)
         && sorted(bits)
 }
