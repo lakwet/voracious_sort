@@ -203,10 +203,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
-      RUSTFLAGS: -Zsanitizer=address
+      # Line tables: the reports name functions and lines (addresses only
+      # without them), and the leak suppressions can match them.
+      RUSTFLAGS: -Zsanitizer=address -Cdebuginfo=line-tables-only
+      # The test generators leak their adapted closures on purpose (`Box::leak`
+      # to `&'static dyn Fn`, a few bytes per call): suppressed by their source
+      # path; any other leak still fails the job.
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/lsan.supp:print_suppressions=1
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src
+      # The symbolizer that turns the reports' addresses into names.
+      - run: |
+          sudo apt-get install -y --no-install-recommends llvm > /dev/null
+          echo "ASAN_SYMBOLIZER_PATH=$(command -v llvm-symbolizer)" >> "$GITHUB_ENV"
       # The sanitizer's shadow memory needs the address space layout of the
       # older kernels (fewer random bits).
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
