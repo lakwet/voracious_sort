@@ -5,6 +5,9 @@
 
 macro_rules! chain64_detectors {
     () => {
+        // Identical in the 32-bit, char and 64-bit chains (`detectors/shared.rs`).
+        detectors_sample16!();
+
         // The keys narrowed to 32 bits: the spread span, the large keys, the trend.
         /// Span of 16 spread keys (encoded), a hint read before the
         /// bounds (no full read when the keys are visibly wide).
@@ -247,16 +250,6 @@ macro_rules! chain64_detectors {
             }
             let count = |u: Key| s16.iter().filter(|&&x| x == u).count();
             count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
-        }
-
-        /// Distinct values among the first 16 sample keys.
-        #[inline(always)]
-        fn distinct16(sample: &[Key]) -> usize {
-            let mut distinct = 0;
-            for i in 0..16 {
-                distinct += !sample[..i].contains(&sample[i]) as usize;
-            }
-            distinct
         }
 
         /// At most 4 distinct values on the sample (Binary, Few 4): each

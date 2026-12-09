@@ -8,7 +8,9 @@
 //! - `chain32`, `char`, `chain64`, `narrow16`: the detectors proper to one
 //!   chain of `devour` (probes, equal and order tests, few values, a
 //!   dominant value, the chain's `detect`), as macros invoked in the chain's
-//!   module (they use its aliases: `Key`, `codec`...).
+//!   module (they use its aliases: `Key`, `codec`...);
+//! - `shared`: the detectors written identically in several chains, defined
+//!   once (macros invoked by those chains' detectors).
 
 #[macro_use]
 mod chain32;
@@ -19,5 +21,7 @@ pub(crate) mod char;
 pub(crate) mod inspect;
 #[macro_use]
 mod narrow16;
+#[macro_use]
+mod shared;
 #[macro_use]
 pub(crate) mod special;
