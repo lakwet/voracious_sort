@@ -240,7 +240,7 @@ million keys, cold calls). A cell is a tie when the gap is within 3 % or under
 | Intel Core Ultra 9 185H | 712 / 77 / 81 | 755 / 50 / 65 |
 | Intel Core i5-4690K | 663 / 46 / 161 | 752 / 54 / 64 |
 | Apple M2 | 647 / 70 / 153 | 653 / 75 / 142 |
-| Snapdragon X Elite X1E80100 | SURFACE_GENERIC | 721 / 79 / 70 |
+| Snapdragon X Elite X1E80100 | 724 / 72 / 74 | 721 / 79 / 70 |
 
 2.1.8 also changes how `u64` / `i64` are distributed on x86 beyond twice the
 largest cache; their generic builds, out of 930 cells (62 distributions, 15
