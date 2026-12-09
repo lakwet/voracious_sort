@@ -10,7 +10,7 @@ use crate::v2::testing::*;
 /// random tail (and the reverse layout).
 #[test]
 fn runs_then_merge() {
-    let fallback = |a: &mut [u64], _: usize| a.sort_unstable();
+    let fallback = |a: &mut [u64]| a.sort_unstable();
     for_each_case::<u64>(|shape, raw| {
         let n = raw.len();
         let mut layouts = vec![raw.clone()];
@@ -24,9 +24,9 @@ fn runs_then_merge() {
             for &stable in [false, true].iter() {
                 let mut got = a.clone();
                 let mut separators = if stable {
-                    verge_sort_preprocessing_fast::<u64, true>(&mut got, 8, &fallback)
+                    verge_sort_preprocessing_fast::<u64, true>(&mut got, &fallback)
                 } else {
-                    verge_sort_preprocessing_fast::<u64, false>(&mut got, 8, &fallback)
+                    verge_sort_preprocessing_fast::<u64, false>(&mut got, &fallback)
                 };
                 let what = format!("{} layout {} n={} stable {}", shape, k, n, stable);
                 assert_eq!(separators.first(), Some(&0), "{}", what);

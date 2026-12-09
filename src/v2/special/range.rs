@@ -93,9 +93,12 @@ macro_rules! int_range {
                 }
             }
             if domain {
-                // Very narrow sample range (in either order): a window of
-                // at most 1/32 of the domain table, the whole domain when
-                // keys fall outside it.
+                // Very narrow sample range (in either order): its span at
+                // most 1/64 of the table, so the window counted (twice the
+                // sample's span) at most 1/32 of it; the whole domain when
+                // keys fall outside it. The 1/64 has no measure behind it
+                // (first v2 version): to measure when this detector is
+                // reworked.
                 let span = (hi as i128 - lo as i128) as u64 + 1;
                 let rspan = (rot(rhi) - rot(rlo)) as u64 + 1;
                 let tiny = limit / 64;
