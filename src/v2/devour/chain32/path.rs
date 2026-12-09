@@ -1,54 +1,6 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The detectors of the larger arrays, the engine of a chunk, the reduced LSD, and the path of ordered arrays (tails, Verge, merges).
+// Part of the `chain32` macro body (`mod.rs`), included there: The engine of a chunk, the reduced LSD, and the path of ordered arrays (tails, Verge, merges).
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
-
-/// The detectors, on one spread sample (sorted once, only when the detectors
-/// that need it in order are reached). `equal_pairs`: equal pairs among the
-/// probes of the near-sorted repair.
-fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
-    let mut sample = spread(arr);
-    chain! {
-        return true;
-        "few4" => try few4(arr, &sample);
-        "range" => try detectors::range(arr, &sample);
-        "plateaus" => try plateaus(arr, equal_pairs);
-        // One dominant value among spread ones, short array: the std
-        // partition settles the keys equal to its pivot in one pass.
-        "dominant" if arr.len() < DENSE_MIN
-            && dominant(&sample, |x, y| x == y)
-            => do { arr.sort_unstable() };
-        // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
-        // look like a tail: 1.15x slower at 30k on the Ryzen and
-        // the Surface, 1.45x at 50k-100k).
-        "few" => try if arr.len() < 24_576 {
-            few_sampled(arr, &sample)
-        } else {
-            detectors::few(arr, &sample)
-        };
-    }
-    // Heavy keys and dense ranges: the sample in order.
-    if arr.len() < HEAVY_MIN
-        || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y))
-    {
-        return false;
-    }
-    sample.sort_unstable();
-    chain! {
-        return true;
-        // Inlined here (char's extraction): cold Heavy 4 10k-10M
-        // Ryzen 0.90-0.97, Haswell 0.91-1.0, Surface neutral.
-        "heavy" => try heavy_sorted_inline(
-            arr,
-            &sample,
-            HEAVY_MIN,
-            &|r: &mut [Key]| sort(r),
-            |x, y| x == y,
-            |x, y| x < y,
-        );
-        "dense" if arr.len() >= DENSE_MIN => try detectors::dense(arr, &sample);
-    }
-    false
-}
 
 /// The engine of one chunk (the whole array, or a gap between Verge's runs).
 #[inline(always)]

@@ -119,40 +119,6 @@ macro_rules! chain64 {
             /// 1.16-1.22 at 20k-30k; lost: Snowflake 4096 Ryzen 1.09).
             const TREND_MIN: usize = 1 << 14;
 
-            /// Span of 16 spread keys (encoded), a hint read before the
-            /// bounds (no full read when the keys are visibly wide).
-            #[inline(always)]
-            fn spread_span(bits: &[u64]) -> u64 {
-                let n = bits.len();
-                let (mut lo, mut hi) = (u64::MAX, 0u64);
-                for i in 0..16 {
-                    let e = code(bits[i * (n - 1) / 15]);
-                    lo = lo.min(e);
-                    hi = hi.max(e);
-                }
-                hi - lo
-            }
-
-            /// Keys narrowed to 32 bits when 16 spread keys lie within 2^33
-            /// and the bounds read shows a span of at most 32 bits.
-            #[inline(never)]
-            fn narrow_big(bits: &mut [u64]) -> bool {
-                use crate::v2::devour::narrow64::{bounds, narrow_known};
-                spread_span(bits) <= 1 << 33 && narrow_known(bits, bounds(bits, code), code, code)
-            }
-
-            /// Keys with a global trend and no local order, 16 spread keys
-            /// within 32 bits: narrowed when the bounds read confirms the span.
-            #[inline(never)]
-            fn narrow_trend(bits: &mut [u64]) -> bool {
-                use crate::v2::decide::shape::{globally_ordered, locally_ordered};
-                use crate::v2::devour::narrow64::{bounds, narrow_known};
-                spread_span(bits) <= u32::MAX as u64
-                    && globally_ordered(bits)
-                    && !locally_ordered(bits)
-                    && narrow_known(bits, bounds(bits, code), code, code)
-            }
-
             // The range, dense and few detectors of this type, in module
             // `detectors`.
             int_detectors!(detectors, $t, u64, $enc, $enc, super::roller_min);
@@ -161,8 +127,10 @@ macro_rules! chain64 {
             include!("entry.rs");
             include!("separate.rs");
             include!("light.rs");
-            include!("few.rs");
             include!("path.rs");
+
+            // The detectors of the chain (`detectors/chain64.rs`).
+            chain64_detectors!();
         }
     };
 }

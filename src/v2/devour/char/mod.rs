@@ -3,6 +3,8 @@
 //! (code points of at most 21 bits, text: few values in narrow ranges).
 //! Same steps as `chain32` (see there).
 
+use crate::v2::detectors::char::runs_of_equal;
+
 macro_rules! chain_char {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
         // Lints that macro code hid and the included parts now show: casts that are
@@ -66,17 +68,6 @@ macro_rules! chain_char {
             /// 1.26 at 30k).
             const HALF_MIN: usize = if cfg!(target_arch = "aarch64") { 50_000 } else { 16_384 };
 
-            /// ARM, beyond `DLSD_MAX`: keys with a global trend (timestamps with
-            /// jitter, nearly sorted keys) stay with the chain's engines (Surface
-            /// cold: Wide jitter 1.18-1.19, Wide near sorted 1.11-1.16 through
-            /// the half buffer at 600k-1M; with this rule 0.84-0.93 of it). Local
-            /// order alone (short sorted runs) keeps the half buffer (1.17-1.40
-            /// without it). x86 keeps it for all (Ryzen 0.86-0.91 on both).
-            #[inline(always)]
-            fn arm_trend(bits: &[u32]) -> bool {
-                cfg!(target_arch = "aarch64") && globally_ordered(bits)
-            }
-
             /// Up to this many keys the half buffer LSD, and beyond while its
             /// buffer (2 bytes per key) stays within twice the largest cache
             /// (`half_up_to`).
@@ -110,9 +101,11 @@ macro_rules! chain_char {
             // The parts of the chain, one file per idea.
             include!("steps.rs");
             include!("entry.rs");
-            include!("few.rs");
             include!("short.rs");
             include!("path.rs");
+
+            // The detectors of the chain (`detectors/char.rs`).
+            char_detectors!();
         }
     };
 }
@@ -264,23 +257,6 @@ fn widen_count(keys: &mut [u32], from: usize, c: &[[u32; 256]; 4], out: &[u32], 
         }
     }
     true
-}
-
-/// At least 56 of 64 spread aligned quadruples made of one value (as the
-/// run count's own test).
-fn runs_of_equal(keys: &[u32]) -> bool {
-    let (quads, _) = keys.as_chunks::<4>();
-    if quads.len() < 64 {
-        return false;
-    }
-    let step = quads.len() / 64;
-    (0..64)
-        .filter(|&i| {
-            let q = quads[i * step];
-            q[0] == q[1] && q[1] == q[2] && q[2] == q[3]
-        })
-        .count()
-        >= 56
 }
 
 /// From this many keys the half buffer LSD's first digit takes 12 bits (the

@@ -4,8 +4,20 @@
 //! - `inspect`: already sorted, reversed or constant (`presorted`), nearly
 //!   sorted and its repair (`near_sorted`);
 //! - `special`: distributions sorted faster than by a radix sort (narrow
-//!   ranges, few values, heavy hitters, dense ranges, plateaus, floats).
+//!   ranges, few values, heavy hitters, dense ranges, plateaus, floats);
+//! - `chain32`, `char`, `chain64`, `narrow16`: the detectors proper to one
+//!   chain of `devour` (probes, equal and order tests, few values, a
+//!   dominant value, the chain's `detect`), as macros invoked in the chain's
+//!   module (they use its aliases: `Key`, `codec`...).
 
+#[macro_use]
+mod chain32;
+#[macro_use]
+mod chain64;
+#[macro_use]
+pub(crate) mod char;
 pub(crate) mod inspect;
+#[macro_use]
+mod narrow16;
 #[macro_use]
 pub(crate) mod special;

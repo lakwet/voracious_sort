@@ -1,4 +1,4 @@
-// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the order steps of the head, the quick count, the light chain and the direct SIMD networks.
+// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the order steps of the head, the light chain, the counting on the stack and the direct SIMD networks.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -142,43 +142,6 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
 /// 0.80-1.04; 5000-8192 1.16-1.24 on the Ryzen (the light chain's
 /// count on 4 lanes wins there).
 const QUICK_MAX: usize = 2048;
-
-/// Counts the keys when 8 spread keys hold more than two values
-/// (two: `few4` of the light chain, 1.1-3.4x faster on Yes / No)
-/// within n integers, and the exact bounds too (a stack table up
-/// to 256 values).
-fn quick_count(arr: &mut [Key]) -> bool {
-    let n = arr.len();
-    let bits = bits_of(arr);
-    let probe: [u32; 8] = std::array::from_fn(|i| codec(bits[i * (n / 8)]));
-    let other = probe.iter().copied().find(|&v| v != probe[0]).unwrap_or(probe[0]);
-    if probe.iter().all(|&v| v == probe[0] || v == other) {
-        return false;
-    }
-    let (sl, sh) = probe.iter().fold((u32::MAX, 0u32), |(l, h), &e| (l.min(e), h.max(e)));
-    if (sh - sl) as usize >= n {
-        return false;
-    }
-    let (lo, hi) =
-        bits.iter().fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
-    if (hi - lo) as usize >= n {
-        return false;
-    }
-    if hi - lo < 256 {
-        count_stack(bits, lo, (hi - lo) as usize + 1);
-    } else {
-        exact_count(bits, lo, (hi - lo) as usize + 1, codec, codec);
-    }
-    true
-}
-
-/// Whether at least 8 of the first 32 pairs of neighbours are equal
-/// (Yes / No about 18, text about 2).
-#[inline(always)]
-fn repeats_near(bits: &[u32]) -> bool {
-    let m = bits.len().min(33);
-    bits[..m].windows(2).filter(|w| w[0] == w[1]).count() >= 8
-}
 
 /// `count_stack` beyond 4 values on 4 lanes, only `width` counters of
 /// each zeroed. Cold, 100-600 keys: Yes / No 0.63-0.91, Padded 90 %

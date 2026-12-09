@@ -33,20 +33,6 @@ fn sort_chunk(bits: &mut [u16], _: &mut Vec<MaybeUninit<u16>>) {
 #[inline(always)]
 fn short_lsd_max() -> usize { if cfg!(target_arch = "aarch64") { 600 } else { 1024 } }
 
-/// Directions of 32 spread adjacent pairs (copy of `probe_pairs`, without a
-/// branch: random keys mispredicted half of them, ~50 ns at 1100 keys on
-/// Zen 2).
-fn probe_pairs16(arr: &[u16]) -> crate::v2::detectors::inspect::presorted::Probes {
-    let step = (arr.len() - 1) / 32;
-    let (mut ascending, mut descending) = (0, 0);
-    for k in 0..32 {
-        let (a, b) = (ord(arr[k * step]), ord(arr[k * step + 1]));
-        ascending += (a < b) as usize;
-        descending += (a > b) as usize;
-    }
-    crate::v2::detectors::inspect::presorted::Probes { ascending, descending }
-}
-
 /// No monotone run of n / log2 n keys (copy of `can_skip_verge`, each grid
 /// window checked without a branch per pair: random keys mispredicted
 /// them, ~150 ns at 5000 keys on Zen 2).

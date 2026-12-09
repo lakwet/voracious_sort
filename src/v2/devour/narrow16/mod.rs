@@ -70,27 +70,6 @@ macro_rules! narrow16 {
                 }
             }
 
-            /// A descending array reversed (`true`), else left as it was: the scan
-            /// then the reversal; on x86 with AVX2 from `SIMD_DESC_MIN` keys the SIMD
-            /// check fused with the reversal (`simd_desc16`).
-            #[inline(always)]
-            fn desc_reversed(arr: &mut [u16]) -> bool {
-                let n = arr.len();
-                if n >= SIMD_DESC_MIN && crate::v2::detectors::inspect::presorted::simd_desc16() {
-                    if let Some(r) =
-                        crate::v2::detectors::inspect::presorted::reversed_if_desc16(arr, F)
-                    {
-                        return r;
-                    }
-                }
-                if run_win::<true>(arr) == n {
-                    arr.reverse();
-                    true
-                } else {
-                    false
-                }
-            }
-
             /// The SIMD reverse-check from this size (300 keys: 1.24-1.67x slower).
             const SIMD_DESC_MIN: usize = 1024;
 
@@ -109,6 +88,9 @@ macro_rules! narrow16 {
             include!("domain.rs");
             include!("lsd16.rs");
             include!("path.rs");
+
+            // The detectors of the chain (`detectors/narrow16.rs`).
+            narrow16_detectors!();
         }
     };
 }
