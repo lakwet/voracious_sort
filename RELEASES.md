@@ -1,4 +1,4 @@
-# Version **2.1.8** (December XX<sup>th</sup> 2026)
+# Version **2.1.8** (December 9<sup>th</sup> 2026)
 
 `f32` reworked on four machines. No API change; floats keep the order of
 `f32::total_cmp`.
