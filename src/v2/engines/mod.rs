@@ -6,7 +6,8 @@
 //! data); the engines proper to one chain of `devour` (`chain32`, `char`,
 //! `chain64`, `narrow16`: the counting on the stack, the short radix sort,
 //! the reduced-buffer LSD, the 16-bit LSD and domain count...), as macros
-//! invoked in the chain's module (they use its aliases: `Key`, `codec`...).
+//! invoked in the chain's module (they use its aliases: `Key`, `codec`...),
+//! the identical ones once in `shared`.
 
 #[macro_use]
 mod codec;
@@ -26,6 +27,8 @@ pub(crate) mod msd;
 #[macro_use]
 mod narrow16;
 pub(crate) mod roller;
+#[macro_use]
+mod shared;
 pub(crate) mod simd32;
 pub(crate) mod small;
 

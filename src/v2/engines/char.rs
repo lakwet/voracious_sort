@@ -6,19 +6,10 @@
 
 macro_rules! char_engines {
     () => {
-        // The insertion of a short tail after a sorted head.
-        /// `arr[..p]` and `arr[p..]` sorted: each tail key, from the first,
-        /// moved into place in the sorted part before it.
-        fn insert_tail(arr: &mut [Key], p: usize) {
-            for i in p..arr.len() {
-                let v = arr[i];
-                let at = arr[..i].partition_point(|&x| x <= v);
-                arr.copy_within(at..i, at + 1);
-                arr[at] = v;
-            }
-        }
+        // Identical in the u32 / i32 and char chains (`engines/shared.rs`).
+        engines_32_char!();
 
-        // The counting on the stack on 4 lanes, the direct SIMD networks.
+        // The counting on the stack on 4 lanes.
         /// `count_stack` beyond 4 values on 4 lanes, only `width` counters of
         /// each zeroed. Cold, 100-600 keys: Yes / No 0.63-0.91, Padded 90 %
         /// 0.82-0.98, Plateaus 0.86-0.97 (Ryzen, Haswell, Surface); text of
@@ -66,39 +57,6 @@ macro_rules! char_engines {
                     }
                     at = end;
                 }
-            }
-        }
-
-        /// The direct SIMD networks: up to 128 keys the range is checked in
-        /// the registers (ARM beyond 128: a min / max pass first); within n
-        /// values, counted instead.
-        fn direct(arr: &mut [Key]) {
-            let n = arr.len();
-            let r = if cfg!(target_arch = "aarch64") && n > 128 {
-                let (lo, hi) = bits_of(arr)
-                    .iter()
-                    .fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
-                if ((hi - lo) as usize) < n {
-                    Some((lo, hi))
-                } else {
-                    simd::sort(bits_of(arr), codec(0));
-                    None
-                }
-            } else {
-                simd::sort_or_range(bits_of(arr), codec(0), n)
-            };
-            match r {
-                None => {
-                    trace!("simd32_direct");
-                },
-                Some((lo, hi)) if hi - lo < 256 => {
-                    trace!("simd32_count");
-                    count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
-                },
-                Some((lo, hi)) => {
-                    trace!("simd32_count");
-                    exact_count(bits_of(arr), lo, (hi - lo) as usize + 1, codec, codec);
-                },
             }
         }
 
