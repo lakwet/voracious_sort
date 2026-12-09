@@ -1,14 +1,10 @@
-//! The rules: which way each array goes, one file per decision, written
-//! as tables (the first matching line wins). Sizes are compared with the
-//! caches (`cache::budget`); shapes come from samples of the keys (`shape`).
-//!
-//! - `path`: the radix path every key type goes through (presorted check,
-//!   near-sorted repair, detectors, Verge, merges);
-//! - `chunks`: the engine of each chunk of the radix path, per key family;
-//! - `records`: the thresholds of the records sort (and its chain);
-//! - `shape`: ordered keys, tight clusters, read on samples.
-//!
-//! The chains of the sorts are written with `chain!`: one line per rule.
+//! What the pipelines (the chains per key type: `devour`, `ravenous`,
+//! `famished`, `gluttonous`) share: the `chain!` macro they are written
+//! with (one line per rule, the first matching one wins), and the radix path
+//! every key type goes through (`path`: presorted check, near-sorted repair,
+//! detectors, Verge, merges). Sizes are compared with the caches
+//! (`cache::budget`); the shapes read on samples are detectors
+//! (`detectors::shape`).
 
 /// A decision chain: rules tried in order, the first one that sorts the
 /// array returns from the function (or closure). A rule is a trace label,
@@ -52,4 +48,3 @@ macro_rules! chain {
 }
 
 pub(crate) mod path;
-pub(crate) mod shape;

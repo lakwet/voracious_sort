@@ -1,7 +1,9 @@
 //! The radix engines: fused LSD, diverting LSD (DLSD) and the in-place
 //! rollercoaster MSD, one module per key width and codec; the in-place MSD
 //! (`msd`: records by a key, and the bucket permutation shared with the
-//! rollercoaster); sorting networks and merges for short arrays (`small`).
+//! rollercoaster); sorting networks and merges for short arrays (`small`);
+//! the merges of sorted runs (`merge`: after Verge, the engines of ordered
+//! data).
 
 #[macro_use]
 mod codec;
@@ -10,6 +12,7 @@ pub(crate) mod counter;
 pub(crate) mod counting;
 pub(crate) mod dlsd;
 pub(crate) mod lsd;
+pub(crate) mod merge;
 pub(crate) mod msd;
 pub(crate) mod roller;
 pub(crate) mod small;

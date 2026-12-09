@@ -184,7 +184,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
                 trace!("desc_scan");
                 return None;
             }
-        } else if crate::v2::runs::verge::explore_forward_desc(arr, 0) == n {
+        } else if crate::v2::detectors::verge::explore_forward_desc(arr, 0) == n {
             arr.reverse();
             trace!("desc_scan");
             return None;

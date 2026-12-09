@@ -45,7 +45,7 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
     }
 }
 
-/// The radix path (as `decide::path`); the first matching rule wins.
+/// The radix path (as `pipelines::path`); the first matching rule wins.
 fn path(
     arr: &mut [Key],
     known: Unsorted,
@@ -128,7 +128,7 @@ fn verge(arr: &mut [Key], simd_rule: bool, sort: &dyn Fn(&mut [Key])) {
     // SIMD merges: merging beats the radix sort up to a few merge levels.
     let segments = separators.len().saturating_sub(1);
     let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
-    let max_levels = if crate::v2::runs::verge::short_runs_on() { 6 } else { merge::SIMD_LEVELS };
+    let max_levels = if crate::v2::detectors::verge::short_runs_on() { 6 } else { merge::SIMD_LEVELS };
     let simd_merge = simd_rule && levels <= max_levels;
     let unpredictable =
         simd_merge && merges_unpredictable(arr, &separators, &chunks, levels);

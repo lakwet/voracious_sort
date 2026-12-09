@@ -1,4 +1,4 @@
-//! Unit tests of `v2/runs/verge/scan.rs` (a child module: sees its private items).
+//! Unit tests of `v2/detectors/verge/scan.rs` (a child module: sees its private items).
 
 use super::*;
 use crate::v2::testing::*;

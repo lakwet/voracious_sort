@@ -1,5 +1,5 @@
 //! Two-run merge kernels on raw pointers, the engineering of voracious v2
-//! (`src/v2/runs/merge/`: `bidir.rs`, `gap.rs`, `mod.rs::merge_out`).
+//! (`src/v2/engines/merge/`: `bidir.rs`, `gap.rs`, `mod.rs::merge_out`).
 //! Stability: `a` is the run of left origin, `b` of right origin; on ties
 //! `a` comes first, wherever the runs lie in memory.
 //!

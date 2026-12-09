@@ -3,7 +3,7 @@
 //! pairs at a time with an exit at the first descent.
 
 use crate::v2::detectors::inspect::presorted::{probe_pairs, Probes, Unsorted};
-use crate::v2::runs::verge::explore_forward_desc;
+use crate::v2::detectors::verge::explore_forward_desc;
 
 /// Same as in `inspect::presorted`.
 const PROBE_MIN: usize = 2048;

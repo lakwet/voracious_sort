@@ -31,10 +31,10 @@ macro_rules! chain32 {
         #[allow(clippy::unnecessary_cast, clippy::needless_range_loop)]
         pub(crate) mod $name {
             use crate::v2::cache::{budget, Budget};
-            use crate::v2::decide::path::{
+            use crate::v2::pipelines::path::{
                 can_skip_verge, merges_unpredictable, starts_with_random_runs,
             };
-            use crate::v2::decide::shape::{globally_ordered, locally_ordered};
+            use crate::v2::detectors::shape::{globally_ordered, locally_ordered};
             use crate::v2::detectors::inspect::presorted::{
                 presorted, probe_pairs, repair_nearly_sorted_with, Unsorted,
             };
@@ -48,8 +48,8 @@ macro_rules! chain32 {
             use crate::v2::devour::DevourSort;
             use crate::v2::engines::counting::exact_count;
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::runs::merge::{self, merge_runs};
-            use crate::v2::runs::verge::verge_sort_preprocessing_runs;
+            use crate::v2::engines::merge::{self, merge_runs};
+            use crate::v2::detectors::verge::verge_sort_preprocessing_runs;
 
             // The macro's parameters under fixed names, for the included parts.
             #[allow(unused_imports, dead_code)]

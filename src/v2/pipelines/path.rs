@@ -8,8 +8,8 @@
 //! - `merges_unpredictable`: Verge's merges would cost more than sorting the
 //!   whole array (`verge_whole`).
 
-use crate::v2::runs::merge::{self, predictable_merge};
-use crate::v2::runs::verge::{compute_big_enough_run, explore_forward_asc};
+use crate::v2::detectors::verge::{compute_big_enough_run, explore_forward_asc};
+use crate::v2::engines::merge::{self, predictable_merge};
 
 /// Merge levels from which dense merges cost more than a radix sort (see
 /// `merges_unpredictable`).
@@ -73,7 +73,7 @@ pub(crate) fn merges_unpredictable<T: Copy + PartialOrd>(
     // SIMD block merge is faster there.
     let in_cache = std::mem::size_of_val(arr)
         <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2;
-    let simd32 = std::mem::size_of::<T>() == 4 && crate::v2::runs::merge::simd_applies::<T>();
+    let simd32 = std::mem::size_of::<T>() == 4 && crate::v2::engines::merge::simd_applies::<T>();
     if !in_cache && !simd32 {
         return false;
     }

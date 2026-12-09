@@ -35,7 +35,7 @@ macro_rules! chain64_detectors {
         /// within 32 bits: narrowed when the bounds read confirms the span.
         #[inline(never)]
         fn narrow_trend(bits: &mut [u64]) -> bool {
-            use crate::v2::decide::shape::{globally_ordered, locally_ordered};
+            use crate::v2::detectors::shape::{globally_ordered, locally_ordered};
             use crate::v2::devour::narrow64::{bounds, narrow_known};
             spread_span(bits) <= u32::MAX as u64
                 && globally_ordered(bits)
@@ -53,7 +53,7 @@ macro_rules! chain64_detectors {
         /// not scanned again; `pairs`: the adjacent pairs at the quarter
         /// and the middle tested too (they must go the same way).
         fn sorted_end_half(arr: &[Key], asc_known: bool, pairs: bool) -> bool {
-            use crate::v2::runs::verge::scan::{
+            use crate::v2::detectors::verge::scan::{
                 explore_backward_asc, explore_backward_desc, explore_forward_asc,
                 explore_forward_desc,
             };

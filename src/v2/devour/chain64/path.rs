@@ -81,7 +81,7 @@ fn dlsd_unless(
     dd::dlsd_unless(bits, buffer, reject)
 }
 
-/// The radix path (copy of `decide::path`); the first matching
+/// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
     arr: &mut [Key],

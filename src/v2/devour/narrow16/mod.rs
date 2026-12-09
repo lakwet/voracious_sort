@@ -13,7 +13,6 @@ macro_rules! narrow16 {
         pub(crate) mod $m {
             use std::mem::MaybeUninit;
 
-            use crate::v2::decide::path::{merges_unpredictable, starts_with_random_runs};
             use crate::v2::detectors::inspect::presorted::{
                 presorted, repair_nearly_sorted, Unsorted,
             };
@@ -21,12 +20,13 @@ macro_rules! narrow16 {
                 dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
             };
             use crate::v2::detectors::special::{spread, SAMPLE};
+            use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
             #[allow(unused_imports)] use crate::v2::devour::keys::$enc as enc16;
             use crate::v2::devour::keys::*;
             use crate::v2::devour::DevourSort;
+            use crate::v2::engines::merge::{self, merge_runs};
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::runs::merge::{self, merge_runs};
-            use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+            use crate::v2::pipelines::path::{merges_unpredictable, starts_with_random_runs};
 
             /// The key type (the slices sorted are its bits).
             type K = $k;

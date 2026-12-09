@@ -88,7 +88,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
     }
     if n < 262_144
         && arr[0] > arr[n - 1]
-        && crate::v2::runs::verge::explore_forward_desc(arr, 0) == n
+        && crate::v2::detectors::verge::explore_forward_desc(arr, 0) == n
     {
         arr.reverse();
         trace!("desc_scan");

@@ -3,7 +3,7 @@
 //! sorted ones. What a failed scan learned is passed on.
 
 use super::near_sorted::repair_ascending_from_with;
-use crate::v2::runs::verge::{explore_forward_asc, explore_forward_desc};
+use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
 
 /// From this size the direction of a descending-ended array is first
 /// checked on spread pairs (below, a direct scan costs less).
@@ -89,7 +89,7 @@ pub(crate) fn presorted<T: Copy + PartialOrd>(arr: &mut [T]) -> Result<(), Unsor
 pub(crate) fn presorted_by<const B: usize, const FUSED: u8, T: Copy + PartialOrd + 'static>(
     arr: &mut [T],
 ) -> Result<(), Unsorted> {
-    use crate::v2::runs::verge::scan::{explore_forward_asc_by, explore_forward_desc_by};
+    use crate::v2::detectors::verge::scan::{explore_forward_asc_by, explore_forward_desc_by};
     let scan_asc = |arr: &[T], from: usize, probes| {
         let prefix = explore_forward_asc_by::<B, T>(arr, from);
         if prefix == arr.len() {

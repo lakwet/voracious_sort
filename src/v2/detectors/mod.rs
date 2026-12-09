@@ -5,6 +5,9 @@
 //!   sorted and its repair (`near_sorted`);
 //! - `special`: distributions sorted faster than by a radix sort (narrow
 //!   ranges, few values, heavy hitters, dense ranges, plateaus, floats);
+//! - `shape`: ordered keys and tight clusters, read on samples;
+//! - `verge`: the run search of Verge (long sorted runs kept, the chunks
+//!   between them handed to the chain's engine);
 //! - `chain32`, `char`, `chain64`, `narrow16`: the detectors proper to one
 //!   chain of `devour` (probes, equal and order tests, few values, a
 //!   dominant value, the chain's `detect`), as macros invoked in the chain's
@@ -23,5 +26,7 @@ pub(crate) mod inspect;
 mod narrow16;
 #[macro_use]
 mod shared;
+pub(crate) mod shape;
 #[macro_use]
 pub(crate) mod special;
+pub(crate) mod verge;

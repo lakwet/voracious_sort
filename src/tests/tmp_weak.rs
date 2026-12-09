@@ -4,7 +4,7 @@ use super::super::generators as g;
 use super::super::v2::ravenous::ravenous_sort2;
 use super::super::v2::devour::devour_sort2;
 use super::super::v2::detectors::inspect::presorted::Unsorted;
-use super::super::v2::decide::path::radix_path;
+use super::super::v2::pipelines::path::radix_path;
 use std::cell::RefCell;
 
 fn best(reps: usize, a: &[f32], f: &dyn Fn(&mut [f32])) -> f64 {
@@ -67,7 +67,7 @@ fn teeth_seps<T: PartialOrd>(a: &[T]) -> Vec<usize> {
 #[test]
 #[ignore]
 fn tmp_weak_saw_paths() {
-    use super::super::v2::runs::merge::{merge_runs, merge_runs_simd};
+    use super::super::v2::engines::merge::{merge_runs, merge_runs_simd};
     macro_rules! go {
         ($t:ty, $gen:expr, $sort:expr) => {
             for &n in &[10_000usize, 100_000, 1_000_000, 10_000_000] {
@@ -170,7 +170,7 @@ fn batch_ns<T: Clone>(a: &[T], f: &dyn Fn(&mut [T])) -> f64 {
 #[test]
 #[ignore]
 fn tmp_weak_saw_batch() {
-    use super::super::v2::runs::merge::{merge_runs, merge_runs_simd};
+    use super::super::v2::engines::merge::{merge_runs, merge_runs_simd};
     for &n in &[10_000usize, 100_000, 1_000_000, 10_000_000] {
         for kind in 0..3 {
             let mut a = match kind {
@@ -224,7 +224,7 @@ fn tmp_weak_saw_f64_engines() {
 #[test]
 #[ignore]
 fn tmp_weak_organ() {
-    use super::super::v2::runs::merge::merge_runs;
+    use super::super::v2::engines::merge::merge_runs;
     for &n in &[10_000usize, 100_000, 1_000_000, 10_000_000] {
         let a = g::unsigned_u32::helper_random_array_pipe_organ_u32(n);
         let m = n / 2;
@@ -331,7 +331,7 @@ fn tmp_weak_v1_f64() {
 #[test]
 #[ignore]
 fn tmp_weak_bidir_native() {
-    use super::super::v2::runs::merge::bidir_pub;
+    use super::super::v2::engines::merge::bidir_pub;
     let n = 100_000;
     let a = g::float_64::helper_random_array_asc_sawtooth_f64(n);
     let s = teeth_seps(&a);
@@ -443,7 +443,7 @@ fn tmp_weak_u128_tail() {
         let tail_sort = batch_ns(&a, &|x| devour_sort2(&mut x[cut..]));
         let mut b = a.clone();
         b[cut..].sort_unstable();
-        let merge = batch_ns(&b, &|x| super::super::v2::runs::merge::merge_runs(x, &mut vec![0, cut, x.len()]));
+        let merge = batch_ns(&b, &|x| super::super::v2::engines::merge::merge_runs(x, &mut vec![0, cut, x.len()]));
         let path = batch_ns(&a, &|x| radix_path(x, Unsorted::default(), true, &|_, _| false, &|c: &mut [u128]| devour_sort2(c)));
         let e: Vec<u128> = equal(n);
         println!("n {:>8}: tail v2 {:.2} v1 {:.2} | presorted {:.2} tail sort {:.2} merge {:.2} radix_path {:.2} || equal v2 {:.2} v1 {:.2} presorted {:.2}", n, v2, v1, pre, tail_sort, merge, path,

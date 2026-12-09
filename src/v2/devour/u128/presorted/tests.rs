@@ -9,7 +9,7 @@ fn forward_asc_matches_scan() {
             let mut a: Vec<u128> = (0..n as u128).collect();
             a[bad] = 1000;
             if bad + 1 < n {
-                let want = crate::v2::runs::verge::explore_forward_asc(&a, 0);
+                let want = crate::v2::detectors::verge::explore_forward_asc(&a, 0);
                 assert_eq!(forward_asc(&a), want, "n {} bad {}", n, bad);
             }
         }

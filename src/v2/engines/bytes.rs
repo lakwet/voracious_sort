@@ -23,7 +23,7 @@
 
 use std::mem::MaybeUninit;
 
-use crate::v2::runs::verge::{explore_forward_asc, explore_forward_desc};
+use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
 
 /// Whether every key equals `first`: blocks of 64 compared without early
 /// exit inside a block (vectorized), an exit between blocks.

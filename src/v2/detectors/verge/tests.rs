@@ -1,7 +1,7 @@
-//! Unit tests of `v2/runs/verge/mod.rs` (a child module: sees its private items).
+//! Unit tests of `v2/detectors/verge/mod.rs` (a child module: sees its private items).
 
 use super::*;
-use crate::v2::runs::merge::merge_runs;
+use crate::v2::engines::merge::merge_runs;
 use crate::v2::testing::*;
 
 /// Verge preprocessing then the merge of its runs sorts every shape,

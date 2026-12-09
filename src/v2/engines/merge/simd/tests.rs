@@ -1,4 +1,4 @@
-//! Unit tests of `v2/runs/merge/simd/mod.rs` (a child module: sees its private items).
+//! Unit tests of `v2/engines/merge/simd/mod.rs` (a child module: sees its private items).
 
 use super::*;
 use crate::v2::testing::*;

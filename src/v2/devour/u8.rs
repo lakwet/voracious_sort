@@ -10,18 +10,18 @@
 
 use std::mem::MaybeUninit;
 
-use crate::v2::decide::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
 use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
 use crate::v2::detectors::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
 use crate::v2::detectors::special::plateaus::plateaus;
 use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};
+use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
 use crate::v2::devour::keys::*;
 use crate::v2::devour::DevourSort;
 use crate::v2::engines::bytes;
 use crate::v2::engines::lsd::wu8;
+use crate::v2::engines::merge::{self, merge_runs};
 use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-use crate::v2::runs::merge::{self, merge_runs};
-use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+use crate::v2::pipelines::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
 
 /// The rollercoaster from this size (never: 8 and 16 bits).
 fn roller_min() -> usize { usize::MAX }
@@ -114,7 +114,7 @@ fn sort_chunk(bits: &mut [u8], _: &mut Vec<MaybeUninit<u8>>) {
     wu8::lsd(bits);
 }
 
-/// The radix path (copy of `decide::path`); the first matching
+/// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
     arr: &mut [u8],

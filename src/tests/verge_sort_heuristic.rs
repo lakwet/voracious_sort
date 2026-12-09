@@ -321,14 +321,14 @@ fn test_verge_sort_heuristic_verge_sort_preprocessing() {
     }
 }
 
-/// The Verge variant of v2 (`v2::runs::verge`) must take exactly the same
+/// The Verge variant of v2 (`v2::detectors::verge`) must take exactly the same
 /// decisions as the original one: same explorations, same separators, same array (stable).
 #[test]
 fn test_verge_fast_same_as_original() {
     use super::super::generators::float_32::generators_f32;
     use crate::v1::algo::verge_sort_heuristic as orig;
-    use crate::v2::runs::verge as fast;
-    use crate::v2::runs::verge::scan;
+    use crate::v2::detectors::verge as fast;
+    use crate::v2::detectors::verge::scan;
 
     // Explorations on every start position of patterned arrays.
     let patterns: Vec<Vec<u64>> = vec![
@@ -406,13 +406,13 @@ fn test_verge_fast_same_as_original() {
     }
 }
 
-/// The merge of runs of v2 (`v2::runs::merge::merge_runs`) must give exactly
+/// The merge of runs of v2 (`v2::engines::merge::merge_runs`) must give exactly
 /// the result of the original k-way merge
 /// (stable merge: equal keys keep their order).
 #[test]
 fn test_v2_merge_runs_same_as_original() {
     use crate::v1::algo::k_way_merge::k_way_merge;
-    use crate::v2::runs::merge::merge_runs;
+    use crate::v2::engines::merge::merge_runs;
 
     #[derive(Clone, Copy, Debug)]
     struct S {

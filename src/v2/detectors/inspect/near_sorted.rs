@@ -15,7 +15,7 @@
 //! prefix is sorted), so the caller sorts it as usual. On random data it
 //! gives up after a few dozen elements.
 
-use crate::v2::runs::verge::explore_forward_asc;
+use crate::v2::detectors::verge::explore_forward_asc;
 
 /// Close moves of long blocks by our own loop on Windows x86 only: the
 /// `memmove` of Windows on x86 (`rep movsb`) is several times slower when

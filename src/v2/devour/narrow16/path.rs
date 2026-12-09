@@ -39,7 +39,7 @@ fn short_lsd_max() -> usize { if cfg!(target_arch = "aarch64") { 600 } else { 10
 fn can_skip_verge16(arr: &[u16]) -> bool {
     const PROBE: usize = 8;
     let n = arr.len();
-    let step = crate::v2::runs::verge::compute_big_enough_run(n) / 2;
+    let step = crate::v2::detectors::verge::compute_big_enough_run(n) / 2;
     if step <= PROBE {
         return false;
     }
@@ -73,7 +73,7 @@ fn merge_two_trimmed(arr: &mut [u16], mid: usize) {
     merge_runs(keys_of(&mut arr[lo..hi]), &mut vec![0, mid - lo, hi - lo]);
 }
 
-/// The radix path (copy of `decide::path`); the first matching
+/// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
     arr: &mut [u16],

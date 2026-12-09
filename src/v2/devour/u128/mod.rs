@@ -9,14 +9,14 @@
 //!    128-bit keys, the rollercoaster above the cache.
 
 use crate::v2::cache::{budget, Budget};
-use crate::v2::decide::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
+use crate::v2::pipelines::path::{can_skip_verge, merges_unpredictable, starts_with_random_runs};
 mod presorted;
 use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
 use crate::v2::detectors::special::heavy::heavy_from_spread;
 use crate::v2::detectors::special::spread;
+use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
 use crate::v2::devour::wide128::{bits_of, few, narrow, Key128};
-use crate::v2::runs::merge::{self, merge_runs};
-use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+use crate::v2::engines::merge::{self, merge_runs};
 
 /// Up to this size: `sort_unstable`.
 const SMALL: usize = 64;
@@ -83,7 +83,7 @@ pub(crate) fn sort(arr: &mut [u128]) {
     );
 }
 
-/// The radix path (copy of `decide::path`); the first matching
+/// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
     arr: &mut [u128],

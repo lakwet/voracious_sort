@@ -3,7 +3,7 @@
 //! 8-byte records nearly sorted or in saws.)
 
 use super::merge::{merge_all, merge_two};
-use crate::v2::runs::verge::compute_big_enough_run;
+use crate::v2::detectors::verge::compute_big_enough_run;
 
 /// Verge on the elements: runs of at least n / log2(n) keys (ascending, or
 /// strictly descending and then reversed: still stable) are kept, the gaps

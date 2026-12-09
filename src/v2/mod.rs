@@ -34,7 +34,7 @@ pub(crate) mod dev;
 pub(crate) mod detectors;
 pub(crate) mod cache;
 #[macro_use]
-pub(crate) mod decide;
+pub(crate) mod pipelines;
 pub(crate) mod devour;
 pub(crate) mod engines;
 pub(crate) mod famished;
@@ -42,5 +42,4 @@ pub(crate) mod famished;
 #[cfg_attr(not(feature = "argsort"), allow(dead_code))]
 pub(crate) mod gluttonous;
 pub(crate) mod ravenous;
-pub(crate) mod runs;
 #[cfg(test)] pub(crate) mod testing;

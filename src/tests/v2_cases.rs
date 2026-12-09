@@ -277,8 +277,8 @@ fn test_v2_devour_sort_window() {
 /// keeps no run (one chunk, the whole array, left untouched).
 #[test]
 fn test_v2_skip_verge_exact() {
-    use crate::v2::decide::path::can_skip_verge as skip_verge;
-    use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+    use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
+    use crate::v2::pipelines::path::can_skip_verge as skip_verge;
     fn check<T: Copy + PartialOrd + std::fmt::Debug>(
         gens: Vec<(&dyn Fn(usize) -> Vec<T>, &str)>,
         ty: &str,
