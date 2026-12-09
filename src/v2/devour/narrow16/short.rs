@@ -136,6 +136,9 @@ fn run_win<const DESC: bool>(a: &[u16]) -> usize {
 /// keys, three picks seen once rule out few values, and a majority value
 /// is among them (Zen 2 at 1500 keys: Zipf, Clusters, Heavy 4 0.2 ns per
 /// key faster).
+// The trailing `if` keeps its trace label (clippy sees it as a bool return
+// in builds without traces).
+#[allow(clippy::needless_bool)]
 fn light_detectors(arr: &mut [u16]) -> bool {
     let sample = spread(arr);
     if few_compare(arr, &sample) {
