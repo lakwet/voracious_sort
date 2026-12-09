@@ -28,8 +28,8 @@ macro_rules! dlsd_min_max_var {
 }
 
 macro_rules! dlsd_sort_stack32 {
-    ($uint:ty, $alias_min:path) => {
-        dlsd_stack_parts!($uint, $alias_min, true);
+    ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
+        dlsd_stack_parts!($uint, $alias_min, true $(; tf $tf)?);
         dlsd_min_max_var!($uint);
 
         /// ARM: the sorted sample from this many keys only (the gap cut wins
@@ -52,7 +52,15 @@ macro_rules! dlsd_sort_stack32 {
         const PLAN_SMALL_MAX: usize = 8192;
 
         /// Sorts raw bits.
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd(bits: &mut [$uint]) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd(bits) };
+                }
+            )?
             if bits.len() > u32::MAX as usize {
                 w::lsd(bits);
                 return;
@@ -94,6 +102,7 @@ macro_rules! dlsd_sort_stack32 {
         /// Two narrow packs far apart (Bimodal): cut at the middle of the
         /// widest gap of the sample, each side sorted alone on its own
         /// narrow range (Surface: Bimodal i32 0.54-0.87; Ryzen 0.66-0.96).
+        $(#[target_feature(enable = $tf)])?
         fn gap_split(bits: &mut [$uint], scratch: &mut Scratch, sample: &[$uint]) -> bool {
             let (smin, smax) = (sample[0], sample[sample.len() - 1]);
             if smax == smin {
@@ -121,6 +130,7 @@ macro_rules! dlsd_sort_stack32 {
 
         /// Branch-free partition: keys whose encoding is at most `t` first;
         /// returns their count.
+        $(#[target_feature(enable = $tf)])?
         fn partition_at(bits: &mut [$uint], t: $uint) -> usize {
             let mut j = 0;
             for i in 0..bits.len() {
@@ -137,6 +147,7 @@ macro_rules! dlsd_sort_stack32 {
         /// composite keys (seen on this sample, taken anyway: the DLSD sizes
         /// its prefix for the tenants, 1.1-1.25x slower), an exact prefix
         /// over nearly the whole key.
+        $(#[target_feature(enable = $tf)])?
         fn sample_to_lsd(bits: &mut [$uint], sample: &mut [$uint]) -> bool {
             let n = bits.len();
             if COMPOSITE.contains(&n) && composite_sample(sample) {
@@ -201,6 +212,7 @@ macro_rules! dlsd_sort_stack32 {
 
         /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
         /// `pre`: the sorted spread sample of the encoded keys, when taken.
+        $(#[target_feature(enable = $tf)])?
         fn dlsd_rec<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -331,6 +343,7 @@ macro_rules! dlsd_sort_stack32 {
         /// 8192 keys, two packed passes at most); dense keys above 65 536
         /// stay (the DLSD's one wide pass). EightDup 0.55-0.91, Bitfield,
         /// multiples.
+        $(#[target_feature(enable = $tf)])?
         fn try_pack<const RAW: bool>(keys: &mut [$uint], var: $uint) -> bool {
             let n = keys.len();
             let dense = n > 65_536 && var.count_ones() <= usize::BITS - n.leading_zeros();
@@ -362,7 +375,15 @@ macro_rules! dlsd_sort_stack32 {
         /// The packed bits where the chain takes the LSD (beyond the DLSD's
         /// sizes): the packed LSD when it makes fewer passes, up to
         /// `PACK_MAX` keys; `false`: nothing done (one read for the mask).
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn packed_big(bits: &mut [$uint]) -> bool {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::packed_big(bits) };
+                }
+            )?
             if bits.len() > PACK_MAX {
                 return false;
             }
@@ -382,6 +403,7 @@ macro_rules! dlsd_sort_stack32 {
         }
 
         /// The packed LSD on the encoded keys, output raw.
+        $(#[target_feature(enable = $tf)])?
         fn packed<const RAW: bool>(keys: &mut [$uint], var: $uint) {
             for k in keys.iter_mut() {
                 *k = enc::<RAW>(*k);
@@ -401,6 +423,7 @@ macro_rules! dlsd_sort_stack32 {
         /// the best engine). Up to `PLAN_SMALL_MAX` keys (x86) at least two
         /// keys per bucket (700-1000 keys with 2048 buckets lost 1.1-1.6x);
         /// above, dense keys (at most log2(n) + 1 varying bits) stay.
+        $(#[target_feature(enable = $tf)])?
         fn try_plan<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,

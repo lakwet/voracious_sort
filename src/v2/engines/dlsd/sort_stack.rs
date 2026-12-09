@@ -11,7 +11,7 @@
 //! adds the library's entry.
 
 macro_rules! dlsd_stack_parts {
-    ($uint:ty, $alias_min:path, $four_lanes:expr) => {
+    ($uint:ty, $alias_min:path, $four_lanes:expr $(; tf $tf:literal)?) => {
         /// Keys of the scratch buffer kept on the stack.
         #[allow(dead_code)]
         const STACK_KEYS: usize = 4096;
@@ -42,12 +42,15 @@ macro_rules! dlsd_stack_parts {
         /// Sorts raw bits with a scratch on the stack.
         #[inline(always)]
         #[allow(dead_code)]
+        #[allow(unused_unsafe)]
         fn with_scratch(bits: &mut [$uint]) {
             let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
             let n = bits.len().min(STACK_KEYS);
             let mut heap = Vec::new();
             let mut scratch = Scratch { stack: &mut stack[..n], heap: &mut heap };
-            dlsd_rec::<true>(bits, &mut scratch, None, None);
+            // SAFETY (BMI2 twin, `tf`): this helper is inlined into the twin's
+            // functions only, all compiled with the target feature.
+            unsafe { dlsd_rec::<true>(bits, &mut scratch, None, None) };
         }
 
         /// The key of a stored value: encoded when `RAW`.
@@ -167,6 +170,7 @@ macro_rules! dlsd_stack_parts {
         /// Sorts by the prefix `layout` of `key - min`: histograms, scatter
         /// passes, then the finish when the prefix is inexact.
         #[inline(always)]
+        #[allow(unused_unsafe)]
         fn sort_prefix<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -181,7 +185,8 @@ macro_rules! dlsd_stack_parts {
                 && RAW
                 && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
-                && sort_gapped::<RAW>(keys, scratch, layout)
+                // SAFETY: see `passes_and_finish`.
+                && unsafe { sort_gapped::<RAW>(keys, scratch, layout) }
             {
                 return;
             }
@@ -201,7 +206,8 @@ macro_rules! dlsd_stack_parts {
                 let top = layout.base + layout.digits as u32 * layout.width;
                 let digits = layout.digits;
                 let base = top.saturating_sub(8 * digits as u32);
-                sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits);
+                // SAFETY: see `passes_and_finish`.
+                unsafe { sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits) };
                 return;
             }
             let (prep, dig) = (layout.prep(min), layout.dig());
@@ -254,6 +260,7 @@ macro_rules! dlsd_stack_parts {
         /// OR of the XORs confirms (cold, Fields 64: see `GAPPED_MIN`; other
         /// inputs level, no run among the 16 keys). Returns whether it
         /// sorted.
+        $(#[target_feature(enable = $tf)])?
         fn sort_gapped<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -332,6 +339,7 @@ macro_rules! dlsd_stack_parts {
         /// `sort_prefix` with byte digits (width 8, mask 255 as constants)
         /// over `key - min` from bit `base`.
         #[inline(never)]
+        $(#[target_feature(enable = $tf)])?
         fn sort_prefix_bytes<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -364,6 +372,7 @@ macro_rules! dlsd_stack_parts {
         /// The scatter passes of the prefix `layout` (its histograms counted in
         /// `tables`), then the finish when it is inexact.
         #[inline(always)]
+        #[allow(unused_unsafe)]
         fn passes_and_finish<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -384,7 +393,11 @@ macro_rules! dlsd_stack_parts {
             let skip = super::FORCED_TOP.with(|f| f.replace(false));
             #[cfg(feature = "ab")]
             let t1 = std::time::Instant::now();
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact);
+            // SAFETY (BMI2 twin, `tf`): this helper is inlined into the twin's
+            // functions only, all compiled with the target feature.
+            unsafe {
+                scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact)
+            };
             #[cfg(feature = "ab")]
             crate::v2::devour::ab_prof(4, t1);
             if layout.exact {
@@ -392,7 +405,8 @@ macro_rules! dlsd_stack_parts {
             }
             #[cfg(feature = "ab")]
             let t6 = std::time::Instant::now();
-            let done = !skip && finish_by_insertion(keys);
+            // SAFETY: as above.
+            let done = !skip && unsafe { finish_by_insertion(keys) };
             #[cfg(feature = "ab")]
             crate::v2::devour::ab_prof(6, t6);
             #[cfg(feature = "ab")]
@@ -404,7 +418,8 @@ macro_rules! dlsd_stack_parts {
             }
             if !done {
                 let base = layout.base;
-                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
+                // SAFETY: as above.
+                unsafe { finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base) };
             }
         }
 
@@ -540,6 +555,7 @@ macro_rules! dlsd_stack_parts {
 
         /// Small arrays: insertion sort or `sort_unstable` on the encoded keys;
         /// 128-bit keys within a 64-bit range first narrowed.
+        $(#[target_feature(enable = $tf)])?
         fn sort_small<const RAW: bool>(keys: &mut [$uint]) {
             let n = keys.len();
             if <$uint>::BITS == 128 && n > GROUP_INSERTION {
@@ -623,6 +639,7 @@ macro_rules! dlsd_stack_parts {
         /// the key, its shift computed once per pass (one body, as the hot loop
         /// of the original: split, it cost the LSD 5-24 % on the Ryzen).
         #[allow(clippy::too_many_arguments)]
+        $(#[target_feature(enable = $tf)])?
         fn scatter_passes_by<const RAW: bool, G: Fn($uint) -> usize + Copy>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -716,6 +733,7 @@ macro_rules! dlsd_stack_parts {
         /// block of 16 keys already in order is passed in one vectorized test.
         /// Gives up (returns false) beyond `INSERTION_BUDGET` moves per key;
         /// returns true once every key is in place, decoded.
+        $(#[target_feature(enable = $tf)])?
         fn finish_by_insertion(keys: &mut [$uint]) -> bool {
             let n = keys.len();
             let budget = INSERTION_BUDGET * n;
@@ -759,6 +777,7 @@ macro_rules! dlsd_stack_parts {
         /// The groups of keys equal on `group_of` (encoded keys, sorted up to
         /// them) finished one by one: insertion sort, or the DLSD again at
         /// the scale of the group (its own min and max).
+        $(#[target_feature(enable = $tf)])?
         fn finish_groups_by(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -779,6 +798,7 @@ macro_rules! dlsd_stack_parts {
 
         /// One group of keys equal on the prefix (encoded), decoded.
         #[inline(always)]
+        #[allow(unused_unsafe)]
         fn finish_group(g: &mut [$uint], scratch: &mut Scratch) {
             if g.len() == 1 {
                 g[0] = w::decode_key(g[0]);
@@ -786,7 +806,8 @@ macro_rules! dlsd_stack_parts {
                 insertion(g);
                 decode_all(g);
             } else {
-                dlsd_rec::<false>(g, scratch, None, None);
+                // SAFETY: see `passes_and_finish`.
+                unsafe { dlsd_rec::<false>(g, scratch, None, None) };
             }
         }
     };

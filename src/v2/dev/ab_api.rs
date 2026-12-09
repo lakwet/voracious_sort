@@ -41,6 +41,14 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        // x86 generic builds: the library's sort without the BMI2 twin of
+        // the 32-bit stack DLSD (`AB_NO_BMI2`).
+        "nobmi" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
+            v2::devour::chain32::cu32::sort(keys);
+            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
+        },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -280,6 +288,14 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             ravenous_sort(keys);
             AB_LSD_AUTO.store(0, Relaxed);
             AB_NO_ACROSS.store(0, Relaxed);
+        },
+        // x86 generic builds: the library's sort without the BMI2 twin of
+        // the 32-bit stack DLSD (`AB_NO_BMI2`).
+        "nobmi" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
+            ravenous_sort(keys);
+            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
         },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {
@@ -891,6 +907,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        // x86 generic builds: the library's sort without the BMI2 twin of
+        // the 32-bit stack DLSD (`AB_NO_BMI2`).
+        "nobmi" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
+            v2::devour::chain32::ci32::sort(keys);
+            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
+        },
         // v2netd and its base at the same harness cost (the same stores,
         // all off for `v2off`): the per-call switch stores cost ~20 ns,
         // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.

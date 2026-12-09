@@ -228,6 +228,11 @@ dlsd_width!(u32, wu32, du32_float_alias, alias_min_bytes);
 
 #[cfg(test)] mod tests;
 
+#[cfg(feature = "ab")] mod ab_flags;
+#[cfg(feature = "ab")]
+#[allow(unused_imports)]
+pub(crate) use ab_flags::*;
+
 /// The DLSD with its scratch on the stack (`sort_stack.rs`): `su64`, `si64`
 /// (the u64 / i64 chain on ARM), `su32`, `si32` (dev only).
 #[cfg(any(feature = "ab", target_arch = "aarch64"))]
@@ -287,7 +292,10 @@ dlsd_width_stack!(u64, wi64, si64, alias_min_bytes_int, 16);
 
 /// The stack DLSD of the u32 / i32 chain (`sort_stack32.rs`).
 macro_rules! dlsd_width_stack32 {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+    (
+        $uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr
+        $(; twin $twin:ident)? $(; tf $tf:literal)?
+    ) => {
         pub(crate) mod $m {
             use super::super::lsd::$w as w;
             use super::*;
@@ -298,7 +306,7 @@ macro_rules! dlsd_width_stack32 {
             /// Keys per staging slot (one 64-byte cache line).
             const WB: usize = 64 / std::mem::size_of::<$uint>();
 
-            dlsd_sort_stack32!($uint, $alias_min);
+            dlsd_sort_stack32!($uint, $alias_min $(; twin $twin)? $(; tf $tf)?);
             dlsd_prefix!($uint);
             dlsd_kernels!($uint);
         }
@@ -330,8 +338,29 @@ macro_rules! dlsd_width_stack32x64 {
     };
 }
 
-dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16);
-dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16);
+dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16; twin s32u_bmi2);
+dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16; twin s32i_bmi2);
+// x86-64 builds without BMI2 (generic builds): the same engines compiled
+// with BMI2, taken when the CPU has it (`bmi2`).
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width_stack32!(u32, wu32, s32u_bmi2, alias_min_bytes_int, 16; tf "bmi2");
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
+
+/// x86-64 generic builds: whether the CPU has BMI2 (read once by std). Its
+/// shifts by a register (`shrx`) cost 1 uop where `shr r, cl` costs 3 on
+/// Intel cores: the DLSD's digits are shifted by run-time amounts (i5-4690K,
+/// generic build: 18-27 % of the DLSD's and LSD's hot-loop samples on
+/// them; the whole build with BMI2 0.80-0.82 of the time at 1k keys).
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[inline(always)]
+pub(crate) fn bmi2() -> bool {
+    #[cfg(feature = "ab")]
+    if AB_NO_BMI2.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    std::arch::is_x86_feature_detected!("bmi2")
+}
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
 // (the packed LSD `p64`), to port them one by one.
 #[cfg(feature = "ab")]
