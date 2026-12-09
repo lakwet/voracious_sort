@@ -203,10 +203,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
-      RUSTFLAGS: -Zsanitizer=address
+      # Line tables: the reports name functions and lines (addresses only
+      # without them), and the leak suppressions can match them.
+      RUSTFLAGS: -Zsanitizer=address -Cdebuginfo=line-tables-only
+      # The test generators leak their adapted closures on purpose (`Box::leak`
+      # to `&'static dyn Fn`, a few bytes per call): suppressed by their source
+      # path; any other leak still fails the job.
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/lsan.supp:print_suppressions=1
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src
+      # The symbolizer that turns the reports' addresses into names.
+      - run: |
+          sudo apt-get install -y --no-install-recommends llvm > /dev/null
+          echo "ASAN_SYMBOLIZER_PATH=$(command -v llvm-symbolizer)" >> "$GITHUB_ENV"
       # The sanitizer's shadow memory needs the address space layout of the
       # older kernels (fewer random bits).
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
@@ -318,8 +328,8 @@ jobs:
         arch: [ x86-64, ARM64 ]
         group: [ narrow, mid, wide ]
         include:
-          - { arch: x86-64, os: ubuntu-latest }
-          - { arch: ARM64, os: ubuntu-24.04-arm }
+          - { arch: x86-64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { arch: ARM64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
           - { group: narrow, targets: "sort_u8 sort_u16 sort_i16 sort_char" }
           - { group: mid, targets: "sort_u32 sort_i32 sort_f32 sort_u64" }
           - { group: wide, targets: "sort_i64 sort_f64 sort_u128 sort_i128" }
@@ -332,13 +342,16 @@ jobs:
         with:
           tool: cargo-fuzz
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
-      - run: cargo +nightly fuzz build
+      # The target named: cargo-fuzz otherwise builds for the triple it was
+      # compiled for, and the prebuilt one is musl (static libc, which the
+      # sanitizer refuses).
+      - run: cargo +nightly fuzz build --target ${{ matrix.target }}
       - name: Fuzz 10 minutes per target
         run: |
           status=0
           for t in ${{ matrix.targets }}; do
             echo "::group::$t"
-            if ! cargo +nightly fuzz run "$t" -- -max_total_time=600 -max_len=4096 -timeout=60; then
+            if ! cargo +nightly fuzz run --target ${{ matrix.target }} "$t" -- -max_total_time=600 -max_len=4096 -timeout=60; then
               status=1
               echo "- $t (${{ matrix.arch }}): failed, crashing input in the artifacts" \
                 >> "$GITHUB_STEP_SUMMARY"

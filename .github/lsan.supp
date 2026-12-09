@@ -1,0 +1,5 @@
+# LeakSanitizer suppressions of the deep checks' AddressSanitizer job.
+# The test generators turn adapted closures into `&'static dyn Fn` with
+# `Box::leak` (src/generators/): deliberate, a few bytes per call.
+leak:/src/generators/
+leak:voracious_radix_sort::generators::
