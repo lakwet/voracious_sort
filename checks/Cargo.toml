@@ -1,0 +1,15 @@
+[package]
+name = "voracious-checks"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Property tests of voracious_radix_sort (proptest; deep CI only, not published)"
+
+# Its own workspace: never part of the library's package or of the PR CI
+# (proptest is not a dependency of the library, not even a dev one).
+[workspace]
+
+[dependencies]
+# The single-thread v2 public API only (no feature voracious_multithread).
+voracious_radix_sort = { path = ".." }
+proptest = "1"
