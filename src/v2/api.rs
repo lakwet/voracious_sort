@@ -1,7 +1,9 @@
 //! The public trait of 2.0: `voracious_sort` and its variants as methods of
 //! slices (and of `Vec` through `Deref`).
 
-use crate::v2::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
+use crate::v2::pipelines::famished::{
+    famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
+};
 
 mod sealed {
     pub trait Sealed {}
@@ -37,7 +39,7 @@ macro_rules! sortable {
     )*};
 }
 sortable!(
-    crate::v2::devour::devour_sort,
+    crate::v2::pipelines::devour::devour_sort,
     bool,
     char,
     u8,
@@ -53,7 +55,7 @@ sortable!(
     i128,
     isize
 );
-sortable!(crate::v2::ravenous::ravenous_sort, f32, f64);
+sortable!(crate::v2::pipelines::ravenous::ravenous_sort, f32, f64);
 
 /// Radix sorts of a slice.
 ///

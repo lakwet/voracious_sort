@@ -86,10 +86,10 @@ mod tests;
 mod v2;
 
 pub use v2::api::{RadixSort, Sortable};
-pub use v2::devour::{devour_sort, DevourSort};
-pub use v2::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
-#[cfg(feature = "argsort")] pub use v2::gluttonous::voracious_argsort;
-pub use v2::ravenous::{ravenous_sort, RavenousSort};
+pub use v2::pipelines::devour::{devour_sort, DevourSort};
+pub use v2::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
+#[cfg(feature = "argsort")] pub use v2::pipelines::gluttonous::voracious_argsort;
+pub use v2::pipelines::ravenous::{ravenous_sort, RavenousSort};
 
 /// Dev only (feature `bench_api`, no dependency): what the benchmarks of
 /// `bench-vora/` read and override, as the unit tests see it: the cache sizes
@@ -107,10 +107,10 @@ pub mod bench_api {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
     /// Records: 11-bit digits in the LSD of `famished` (sweep switch).
-    pub fn lsd11() -> &'static AtomicBool { &crate::v2::famished::LSD11 }
+    pub fn lsd11() -> &'static AtomicBool { &crate::v2::pipelines::famished::LSD11 }
 
     /// Records: the four-way merge threshold (sweep switch).
-    pub fn four_way_min() -> &'static AtomicUsize { &crate::v2::famished::FOUR_WAY_MIN }
+    pub fn four_way_min() -> &'static AtomicUsize { &crate::v2::pipelines::famished::FOUR_WAY_MIN }
 
     /// The rule under test of `v2::dev::ab` (column "v2 new").
     pub fn new_rule() -> &'static AtomicBool { &crate::v2::dev::ab::NEW_RULE }

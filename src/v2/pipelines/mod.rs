@@ -1,5 +1,7 @@
-//! What the pipelines (the chains per key type: `devour`, `ravenous`,
-//! `famished`, `gluttonous`) share: the `chain!` macro they are written
+//! The pipelines: the chains per key family, which order the detectors and
+//! the engines: `devour` (integers, `char`, `bool`), `ravenous` (floats),
+//! `famished` (records by key), `gluttonous` (argsort, feature `argsort`).
+//! Here too what they share: the `chain!` macro they are written
 //! with (one line per rule, the first matching one wins), and the radix path
 //! every key type goes through (`path`: presorted check, near-sorted repair,
 //! detectors, Verge, merges). Sizes are compared with the caches
@@ -47,4 +49,10 @@ macro_rules! chain {
     };
 }
 
+pub(crate) mod devour;
+pub(crate) mod famished;
+#[cfg(any(feature = "argsort", test))]
+#[cfg_attr(not(feature = "argsort"), allow(dead_code))]
+pub(crate) mod gluttonous;
 pub(crate) mod path;
+pub(crate) mod ravenous;

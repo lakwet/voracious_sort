@@ -82,7 +82,7 @@ macro_rules! chain32_engines {
             #[cfg(feature = "ab")]
             // At most 2 keys per value on average (Small1, Pipe Organ;
             // Int 0..100 at 500, 5 per value: 1.08-1.13).
-            if crate::v2::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed)
+            if crate::v2::pipelines::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed)
                 && n <= 2 * width
             {
                 let mut d = 0;
@@ -299,7 +299,7 @@ macro_rules! chain32_engines {
         /// widen the span past the limit.
         fn reduced_lsd(bits: &mut [u32]) -> bool {
             let n = bits.len();
-            if crate::v2::cache::old_intel() || crate::v2::devour::narrow64::narrowed() {
+            if crate::v2::cache::old_intel() || crate::v2::pipelines::devour::narrow64::narrowed() {
                 return false;
             }
             let step = n / 16;

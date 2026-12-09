@@ -19,7 +19,9 @@ macro_rules! chain32_detectors {
                 return false;
             }
             #[cfg(feature = "ab")]
-            if crate::v2::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed) == 1 {
+            if crate::v2::pipelines::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed)
+                == 1
+            {
                 return all_equal_wide(b, f);
             }
             let (blocks, rest) = b.as_chunks::<256>();
@@ -69,7 +71,8 @@ macro_rules! chain32_detectors {
 
         fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
             #[cfg(feature = "ab")]
-            if crate::v2::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+            if crate::v2::pipelines::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 return few4_k32::<KN>(arr, reps);
             }
             let mut c = [0usize; KN];
@@ -239,7 +242,9 @@ macro_rules! chain32_detectors {
             if top >= 5 && top + (k - 1) == 8 {
                 trace!("short32_dominant");
                 #[cfg(feature = "ab")]
-                if crate::v2::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+                if crate::v2::pipelines::devour::AB_DOM_ASIDE
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
                     let j = (0..k).max_by_key(|&j| cnt[j]).unwrap();
                     dominant_aside(arr, vals[j]);
                     return true;

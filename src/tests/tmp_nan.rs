@@ -20,8 +20,8 @@ fn tmp_nan() {
                         "v1 f32" => { let mut a: Vec<f32> = data(n, every).iter().map(|&x| x as f32).collect(); a.voracious_sort(); check(&a.iter().map(|&x| x as f64).collect::<Vec<f64>>()) }
                         "v1 f64 stable" => { let mut a = data(n, every); a.voracious_stable_sort(); check(&a) }
                         "v1 f64 mt" => { let mut a = data(n, every); a.voracious_mt_sort(4); check(&a) }
-                        "v2 f64" => { let mut a = data(n, every); super::super::v2::ravenous::ravenous_sort2(&mut a); check(&a) }
-                        _ => { let mut a: Vec<f32> = data(n, every).iter().map(|&x| x as f32).collect(); super::super::v2::ravenous::ravenous_sort2(&mut a); check(&a.iter().map(|&x| x as f64).collect::<Vec<f64>>()) }
+                        "v2 f64" => { let mut a = data(n, every); super::super::v2::pipelines::ravenous::ravenous_sort2(&mut a); check(&a) }
+                        _ => { let mut a: Vec<f32> = data(n, every).iter().map(|&x| x as f32).collect(); super::super::v2::pipelines::ravenous::ravenous_sort2(&mut a); check(&a.iter().map(|&x| x as f64).collect::<Vec<f64>>()) }
                     }
                 });
                 match r {

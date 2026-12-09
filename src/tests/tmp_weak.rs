@@ -1,8 +1,8 @@
 //! Weak points of the short bench (2026-11-15): where the time goes.
 
 use super::super::generators as g;
-use super::super::v2::ravenous::ravenous_sort2;
-use super::super::v2::devour::devour_sort2;
+use super::super::v2::pipelines::ravenous::ravenous_sort2;
+use super::super::v2::pipelines::devour::devour_sort2;
 use super::super::v2::detectors::inspect::presorted::Unsorted;
 use super::super::v2::pipelines::path::radix_path;
 use std::cell::RefCell;
@@ -246,7 +246,7 @@ fn tmp_weak_organ() {
 fn tmp_weak_organ_detectors() {
     use super::super::v2::detectors::special::{plateaus::plateaus, spread, DENSE_MIN};
     use super::super::v2::detectors::special::heavy::heavy_sorted_by;
-    use super::super::v2::devour::detect_u32 as d;
+    use super::super::v2::pipelines::devour::detect_u32 as d;
     for &n in &[100_000usize, 1_000_000] {
         let a = g::unsigned_u32::helper_random_array_pipe_organ_u32(n);
         let r = |f: &dyn Fn(&mut [u32]) -> bool| {
@@ -640,7 +640,7 @@ fn tmp_weak_middle16() {
 /// `shifts`, low one first), the other bytes being equal in all keys: one
 /// read for both histograms, then keys to a buffer by the first byte and
 /// back by the second.
-pub(crate) fn bytes_lsd2<U: super::super::v2::devour::keys::Key, E: Fn(U) -> U + Copy>(keys: &mut [U], shifts: [u32; 2], encode: E) {
+pub(crate) fn bytes_lsd2<U: super::super::v2::pipelines::devour::keys::Key, E: Fn(U) -> U + Copy>(keys: &mut [U], shifts: [u32; 2], encode: E) {
     let n = keys.len();
     let [s0, s1] = shifts;
     let d0 = move |k: U| (encode(k).to_u64() >> s0) as usize & 0xFF;
@@ -666,7 +666,7 @@ pub(crate) fn bytes_lsd2<U: super::super::v2::devour::keys::Key, E: Fn(U) -> U +
 
 /// Bit offsets of the bytes that differ among the encoded keys (OR of
 /// `key ^ first key`, one read), when there are exactly two.
-pub(crate) fn two_varying_bytes<U: super::super::v2::devour::keys::Key, E: Fn(U) -> U + Copy>(keys: &[U], encode: E) -> Option<[u32; 2]> {
+pub(crate) fn two_varying_bytes<U: super::super::v2::pipelines::devour::keys::Key, E: Fn(U) -> U + Copy>(keys: &[U], encode: E) -> Option<[u32; 2]> {
     let e0 = encode(keys[0]).to_u64();
     let diff = keys.iter().fold(0u64, |d, &k| d | (encode(k).to_u64() ^ e0));
     let mut shifts = (0..64).step_by(8).filter(|&s| (diff >> s) & 0xFF != 0);
@@ -729,7 +729,7 @@ fn tmp_weak_u16_clusters() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_few() {
-    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::special::spread; use super::super::v2::pipelines::devour::detect_u16;
     for &n in &[30_000usize, 50_000, 100_000] {
         let a = g::narrow_extra::extra_u16::clusters(n);
         let mut b = a.clone();
@@ -745,7 +745,7 @@ fn tmp_weak_u16_few() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_parts() {
-    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::special::spread; use super::super::v2::pipelines::devour::detect_u16;
     use super::super::v2::detectors::inspect::presorted::presorted;
     for &n in &[30_000usize, 50_000, 100_000, 200_000] {
         let a = g::narrow_extra::extra_u16::clusters(n);
@@ -761,7 +761,7 @@ fn tmp_weak_u16_parts() {
 #[test]
 #[ignore]
 fn tmp_weak_u16_few_var() {
-    use super::super::v2::detectors::special::spread; use super::super::v2::devour::detect_u16;
+    use super::super::v2::detectors::special::spread; use super::super::v2::pipelines::devour::detect_u16;
     for _ in 0..8 {
         let a = g::narrow_extra::extra_u16::clusters(100_000);
         let few = (0..5).map(|_| batch_ns(&a, &|x| { let s = spread(x); detect_u16::few(x, &s); })).fold(f64::MAX, f64::min);
@@ -844,7 +844,7 @@ fn tmp_weak_detect_parts() {
     use super::super::v2::detectors::special::{spread, DENSE_MIN};
     use super::super::v2::engines::dlsd::du64;
     use super::super::v2::engines::lsd::wu32;
-    use super::super::v2::devour::{detect_u32, detect_u64};
+    use super::super::v2::pipelines::devour::{detect_u32, detect_u64};
     use super::super::v2::detectors::inspect::presorted::presorted;
     let sizes: Vec<usize> = std::env::var("PO_SIZES").ok().map(|s| s.split(',').map(|x| x.parse().unwrap()).collect()).unwrap_or(vec![1_000, 3_000, 10_000, 30_000, 100_000]);
     macro_rules! parts {

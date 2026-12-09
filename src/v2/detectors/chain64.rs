@@ -27,7 +27,7 @@ macro_rules! chain64_detectors {
         /// and the bounds read shows a span of at most 32 bits.
         #[inline(never)]
         fn narrow_big(bits: &mut [u64]) -> bool {
-            use crate::v2::devour::narrow64::{bounds, narrow_known};
+            use crate::v2::pipelines::devour::narrow64::{bounds, narrow_known};
             spread_span(bits) <= 1 << 33 && narrow_known(bits, bounds(bits, code), code, code)
         }
 
@@ -36,7 +36,7 @@ macro_rules! chain64_detectors {
         #[inline(never)]
         fn narrow_trend(bits: &mut [u64]) -> bool {
             use crate::v2::detectors::shape::{globally_ordered, locally_ordered};
-            use crate::v2::devour::narrow64::{bounds, narrow_known};
+            use crate::v2::pipelines::devour::narrow64::{bounds, narrow_known};
             spread_span(bits) <= u32::MAX as u64
                 && globally_ordered(bits)
                 && !locally_ordered(bits)

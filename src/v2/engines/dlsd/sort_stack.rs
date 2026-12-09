@@ -220,7 +220,7 @@ macro_rules! dlsd_stack_parts {
             let t5 = std::time::Instant::now();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(5, t5);
+            crate::v2::pipelines::devour::ab_prof(5, t5);
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
@@ -399,7 +399,7 @@ macro_rules! dlsd_stack_parts {
                 scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact)
             };
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(4, t1);
+            crate::v2::pipelines::devour::ab_prof(4, t1);
             if layout.exact {
                 return;
             }
@@ -408,7 +408,7 @@ macro_rules! dlsd_stack_parts {
             // SAFETY: as above.
             let done = !skip && unsafe { finish_by_insertion(keys) };
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(6, t6);
+            crate::v2::pipelines::devour::ab_prof(6, t6);
             #[cfg(feature = "ab")]
             {
                 static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
