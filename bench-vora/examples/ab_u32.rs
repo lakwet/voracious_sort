@@ -2,16 +2,17 @@
 //! in a binary that builds in seconds (the test crate takes minutes).
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
-//! Env: T=u32|i32|char (default u32; char: `copy` is the u32 chain on the code points); SORTS="v2,lsd,std,blz" (`v2` the library,
+//! Env: T=u32|i32|char (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
 //! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
 //! ends in the LSD is what the chain's failed questions cost);
-//! `copy` the A/B copy of the chain (`ab_copy32.rs`);
+//! `copy` (f32 only) the u32 chain on the encoded keys;
 //! DOM_SIZES="300,1000,..."; TOTAL (keys per measure, default 4M);
 //! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as printed); CHECK=1 (every sort
 //! against `sort_unstable` first); FRESH=1 (new pages for every allocation
 //! of 128 KiB or more: `common/fresh_pages.rs`).
 //! TRACE build (feature `v2_trace`): the decision labels of v2 per cell.
-//! Output: ns per key, copy subtracted, median of REPS (7), random order.
+//! Output: ns per key, each sort timed alone (its fresh copy outside the
+//! timer), median of REPS (7), random order; the last column: the copy alone.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -22,10 +23,7 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{
-    ab_i32_copy, ab_i32_engine, ab_i32_lsd, ab_set_char_trial, ab_set_dv, ab_set_unroll,
-    ab_u32_copy, ab_u32_engine, ab_u32_lsd, devour_sort,
-};
+use voracious_radix_sort::{ab_i32_engine, ab_i32_lsd, ab_u32_engine, ab_u32_lsd, devour_sort};
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
@@ -42,8 +40,20 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     /// voracious 1.2.2 (the last v1 release, bug fixes only; external crate).
     fn v1(w: &mut [Self]);
     fn turbo(w: &mut [Self]);
+    /// radsort (LSD radix sort crate; wired for u32, i32 and f32 only).
+    fn rads(_w: &mut [Self]) { unimplemented!("radsort column: u32, i32 and f32 only") }
+    /// std / glidesort at their best on floats: the keys encoded to u32 in
+    /// one pass, sorted as integers, decoded (f32 only).
+    fn std_enc(_w: &mut [Self]) { unimplemented!("std_enc column: f32 only") }
+    fn glide_enc(_w: &mut [Self]) { unimplemented!("glide_enc column: f32 only") }
+    /// std unstable by `partial_cmp` (the float comparison itself; panics
+    /// on NaN, generators without NaN only; f32 only).
+    fn std_pcmp(_w: &mut [Self]) { unimplemented!("std_pcmp column: f32 only") }
     fn engine(name: &str, w: &mut [Self]);
-    fn copy(w: &mut [Self]);
+    /// An A/B copy of the chain (none at the moment: one is regenerated from
+    /// the library's chain when a trial needs it; f32: the u32 chain on the
+    /// encoded keys).
+    fn copy(_w: &mut [Self]) { unimplemented!("copy column: no A/B copy (f32 only)") }
     fn enc(k: Self) -> u32;
 }
 
@@ -61,8 +71,8 @@ impl Key for u32 {
     fn blz(w: &mut [u32]) { blazing_radix::radix_sort::<u32>(w) }
     fn v1(w: &mut [u32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [u32]) { turbosort::sort(w) }
+    fn rads(w: &mut [u32]) { radsort::sort(w) }
     fn engine(name: &str, w: &mut [u32]) { ab_u32_engine(name, w) }
-    fn copy(w: &mut [u32]) { ab_u32_copy(w) }
     fn enc(k: u32) -> u32 { k }
 }
 
@@ -78,10 +88,10 @@ impl Key for i32 {
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
     fn blz(w: &mut [i32]) { blazing_radix::radix_sort::<i32>(w) }
+    fn rads(w: &mut [i32]) { radsort::sort(w) }
     fn v1(w: &mut [i32]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [i32]) { turbosort::sort(w) }
     fn engine(name: &str, w: &mut [i32]) { ab_i32_engine(name, w) }
-    fn copy(w: &mut [i32]) { ab_i32_copy(w) }
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
 
@@ -108,8 +118,6 @@ impl Key for char {
     fn v1(w: &mut [char]) { voracious_v1::RadixSort::voracious_sort(w) }
     fn turbo(w: &mut [char]) { turbosort::sort(codes(w)) }
     fn engine(name: &str, w: &mut [char]) { ab_u32_engine(name, codes(w)) }
-    /// The u32 chain on the code points (the trial: `char` through `chain32`).
-    fn copy(w: &mut [char]) { ab_u32_copy(codes(w)) }
     fn enc(k: char) -> u32 { k as u32 }
 }
 
@@ -151,7 +159,6 @@ macro_rules! other_key {
             fn v1(w: &mut [$t]) { $v2(w) }
             fn turbo(w: &mut [$t]) { $v2(w) }
             fn engine(_: &str, w: &mut [$t]) { $v2(w) }
-            fn copy(w: &mut [$t]) { $v2(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -182,7 +189,6 @@ macro_rules! key8 {
                     devour_sort(w)
                 }
             }
-            fn copy(w: &mut [$t]) { devour_sort(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -195,10 +201,10 @@ key8!(
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
 /// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
-/// `narrow`, `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
+/// `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
 /// the 64-bit distributions (`wide64_extra`).
 macro_rules! key64 {
-    ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path, $copy:path) => {
+    ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {
         impl Key for $t {
             fn v2(w: &mut [$t]) { devour_sort(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
@@ -221,7 +227,6 @@ macro_rules! key64 {
                     $engine(name, w)
                 }
             }
-            fn copy(w: &mut [$t]) { $copy(w) }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -232,16 +237,14 @@ key64!(
     generators::unsigned_u64::generators_u64(),
     generators::int_extra::extra_u64::generators(),
     generators::wide64_extra::generators_u64(),
-    voracious_radix_sort::ab_u64_engine,
-    voracious_radix_sort::ab_u64_copy
+    voracious_radix_sort::ab_u64_engine
 );
 key64!(
     i64,
     generators::signed_i64::generators_i64(),
     generators::int_extra::extra_i64::generators(),
     generators::wide64_extra::generators_i64(),
-    voracious_radix_sort::ab_i64_engine,
-    voracious_radix_sort::ab_i64_copy
+    voracious_radix_sort::ab_i64_engine
 );
 
 other_key!(
@@ -253,18 +256,39 @@ other_key!(
 other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
 // f32: the library against its rivals (blazing sorts f32 natively; glidesort
 // with the total order), unlike the other keys of `other_key`.
+/// f32 keys encoded in place to u32 in the float total order, sorted by
+/// `sort` as integers, decoded: how a user who knows the trick calls a
+/// comparison sort on floats.
+fn f32_as_u32(w: &mut [f32], sort: impl Fn(&mut [u32])) {
+    // SAFETY: f32 and u32 have the same size and alignment.
+    let u = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<u32>(), w.len()) };
+    u.iter_mut().for_each(|k| *k ^= (((*k as i32) >> 31) as u32) | 0x8000_0000);
+    sort(u);
+    u.iter_mut().for_each(|k| *k ^= ((!*k as i32 >> 31) as u32) | 0x8000_0000);
+}
+
 impl Key for f32 {
     fn v2(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn reference(w: &mut [f32]) { w.sort_by(f32::total_cmp) }
+    // std as the official bench calls it (unstable, total_cmp); same
+    // output as the stable sort (total_cmp is a total order on the bits).
+    fn reference(w: &mut [f32]) { w.sort_unstable_by(f32::total_cmp) }
     fn glide(w: &mut [f32]) { glidesort::sort_by(w, f32::total_cmp) }
     fn gens() -> Gens<f32> { generators::float_32::generators_f32() }
-    fn lsd(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn lsd(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("lsd", w) }
     fn blz(w: &mut [f32]) { blazing_radix::radix_sort::<f32>(w) }
-    fn v1(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn turbo(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn engine(_: &str, w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn copy(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
-    fn enc(_: f32) -> u32 { 0 }
+    fn v1(w: &mut [f32]) { voracious_v1::RadixSort::voracious_sort(w) }
+    fn turbo(w: &mut [f32]) { turbosort::sort(w) }
+    fn rads(w: &mut [f32]) { radsort::sort(w) }
+    fn std_enc(w: &mut [f32]) { f32_as_u32(w, |u| u.sort_unstable()) }
+    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, |u| glidesort::sort(u)) }
+    fn std_pcmp(w: &mut [f32]) { w.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap()) }
+    fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
+    // The whole u32 chain on the encoded keys.
+    fn copy(w: &mut [f32]) { voracious_radix_sort::ab_f32_engine("u_chain", w) }
+    fn enc(k: f32) -> u32 {
+        let b = k.to_bits();
+        b ^ ((((b as i32) >> 31) as u32) | 0x8000_0000)
+    }
 }
 other_key!(
     f64,
@@ -274,45 +298,12 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `c32_N`: the 32-bit copy chain with the trial mask N.
-    if let Some(v) = name.strip_prefix("c32_") {
-        voracious_radix_sort::ab_set_trial32(v.parse().unwrap());
-        T::copy(w);
-        voracious_radix_sort::ab_set_trial32(0);
-        return;
-    }
-    // `bmi_<sort>`: <sort> with the DLSD's prefix sort compiled for AVX2 + BMI2.
-    if let Some(sort) = name.strip_prefix("bmi_") {
-        voracious_radix_sort::ab_set_bmi2(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_bmi2(false);
-        return;
-    }
-    // `oopN_<sort>`: <sort> with the out-of-place rollercoaster's mode N
-    // (`ab_set_oop`).
-    if let Some(rest) = name.strip_prefix("oop") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_oop(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_oop(0);
-            return;
-        }
-    }
-    // `sxN_<sort>`: <sort> with the 64-bit small sort engine's mode N.
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
         if let Some((v, sort)) = rest.split_once('_') {
             voracious_radix_sort::ab_set_sep(v.parse().unwrap());
             run(sort, w);
             voracious_radix_sort::ab_set_sep(0);
-            return;
-        }
-    }
-    if let Some(rest) = name.strip_prefix("sx") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_small(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_small(0);
             return;
         }
     }
@@ -325,15 +316,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `rbmN_<sort>`: <sort> with the 32-bit chain's reduced-buffer mode N.
-    if let Some(rest) = name.strip_prefix("rbm") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_rb32(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_rb32(0);
-            return;
-        }
-    }
     // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
     if let Some(rest) = name.strip_prefix("mid") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -343,121 +325,36 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `rfromN_<sort>`: <sort> with the 64-bit chain's rollercoaster from N keys.
-    if let Some(rest) = name.strip_prefix("rfrom") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_from(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_from(0);
-            return;
-        }
-    }
-    // `noseparate_<sort>`: <sort> with the light chain instead of the 64-bit
-    // separate small sort.
-    if let Some(sort) = name.strip_prefix("noseparate_") {
-        voracious_radix_sort::ab_set_no_separate(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_separate(false);
-        return;
-    }
-    // `nospread_<sort>`: <sort> without the rollercoaster's spread pass.
-    if let Some(sort) = name.strip_prefix("nospread_") {
-        voracious_radix_sort::ab_set_no_spread(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_spread(false);
-        return;
-    }
-    // `mbN_<sort>`: <sort> with at most N buckets per rollercoaster MSD pass.
-    if let Some(rest) = name.strip_prefix("mb") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_buckets(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_buckets(0);
-            return;
-        }
-    }
-    // `nogap_<sort>`, `nostack_<sort>`, `tmN_<sort>`: <sort> without the
-    // DLSD's gapped digits, with the heap DLSD on ARM, with the 64-bit
-    // trend narrowing from N keys.
-    if let Some(sort) = name.strip_prefix("nogap_") {
-        voracious_radix_sort::ab_set_no_gapped(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_gapped(false);
-        return;
-    }
-    if let Some(sort) = name.strip_prefix("nostack_") {
-        voracious_radix_sort::ab_set_no_stack(true);
-        run(sort, w);
-        voracious_radix_sort::ab_set_no_stack(false);
-        return;
-    }
-    if let Some(rest) = name.strip_prefix("tm") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_trend_min(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_trend_min(0);
-            return;
-        }
-    }
-    // `mdN_<sort>`: <sort> with the DLSD's widest digit N bits.
-    if let Some(rest) = name.strip_prefix("md") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_dlsd_digit(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_dlsd_digit(0);
-            return;
-        }
-    }
-    // `rbN_<sort>`: <sort> with the rollercoaster's widest digit N bits.
-    if let Some(rest) = name.strip_prefix("rb") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_roller_bits(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_roller_bits(0);
-            return;
-        }
-    }
-    // `c64_N`: the 64-bit copy chain with the trial mask N.
-    if let Some(v) = name.strip_prefix("c64_") {
-        voracious_radix_sort::ab_set_trial64(v.parse().unwrap());
-        T::copy(w);
-        voracious_radix_sort::ab_set_trial64(0);
-        return;
-    }
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
+        "rads" => T::rads(w),
+        "std_enc" => T::std_enc(w),
+        "glide_enc" => T::glide_enc(w),
+        "std_pcmp" => T::std_pcmp(w),
         "v1" => T::v1(w),
         "turbo" => T::turbo(w),
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "rb" | "rbf" | "sm" | "dlsd32p" | "dlsdk" | "rollo"
-        | "roller" | "sr" | "srd" | "srm" | "srx" | "merge" | "msn3" | "msn4" | "msn5"
-        | "msnb3" | "msnb4" | "sr2" | "lsd8" | "pack" | "narrow" | "reduced" | "rdst" => {
+        "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk"
+        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("smc") => T::engine(name, w),
-        d if d.starts_with("lsdv") || d.starts_with("dlsdw") => T::engine(name, w),
-        // `v2u1`, `v2u2`: the library with the trial counting loops (8 keys
-        // per round on 4 lanes, on 8 lanes); `v2u3`: the DLSD histograms at
-        // 8 keys per round.
-        // `v2c1` .. `v2c3`: the char chain with the engine trial
-        // (`ab_set_char_trial`).
-        d if d.starts_with("v2c") => {
-            ab_set_char_trial(d[3..].parse().unwrap_or(0));
-            T::v2(w);
-            ab_set_char_trial(0);
+        // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
+            T::engine(name, w)
         },
-        d if d.starts_with("v2u") => {
-            ab_set_unroll(d[3..].parse().unwrap_or(0));
-            T::v2(w);
-            ab_set_unroll(0);
+        "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
+        a if a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
+        "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0" | "raw_hook2"
+        | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf" | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf" | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc" | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2"
+        | "raw_chain_s3" => {
+            T::engine(name, w)
         },
-        d if d.starts_with("cdv") => {
-            ab_set_dv(d[3..].parse().unwrap_or(0));
-            T::copy(w);
-            ab_set_dv(0);
+        d if d.starts_with("lsdnt") => {
+            T::engine(name, w)
         },
         _ => T::v2(w),
     }
@@ -499,6 +396,17 @@ fn gens_wanted<T: Key>() -> Gens<T> {
         .collect()
 }
 
+/// The same keys bit for bit (floats: NaN equals itself, -0.0 differs from
+/// +0.0, as the total order sorts them); every key type here is a primitive
+/// without padding.
+fn same_bits<T: Copy>(a: &[T], b: &[T]) -> bool {
+    let bytes = |s: &[T]| {
+        // SAFETY: primitive keys without padding, every byte initialised.
+        unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
+    };
+    a.len() == b.len() && bytes(a) == bytes(b)
+}
+
 fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
     for &n in sizes {
         for (gen, title) in gens_wanted::<T>().iter() {
@@ -508,7 +416,7 @@ fn check<T: Key>(sorts: &[String], sizes: &[usize]) {
             for s in sorts {
                 let mut w = a.clone();
                 run(s, &mut w);
-                assert!(w == r, "n {} {} sort {}", n, title, s);
+                assert!(same_bits(&w, &r), "n {} {} sort {}", n, title, s);
             }
         }
     }
@@ -544,7 +452,7 @@ fn trace<T: Key>(sizes: &[usize]) {
 
 fn bench<T: Key>(sorts: &[String], sizes: &[usize]) {
     // COLD=1: below 1M keys every sort on a fresh copy (allocated, page
-    // faults paid, the copy subtracted), 32M keys per measure by default
+    // faults paid, outside the timer), 32M keys per measure by default
     // (inputs far beyond the last cache); from 1M keys the work arrays are
     // reused (already out of cache). As `ab_u16`.
     let cold = std::env::var("COLD").is_ok();
@@ -564,7 +472,7 @@ fn bench<T: Key>(sorts: &[String], sizes: &[usize]) {
             f,
             "== machine
 cpu,{}
-settings,ab_u32 example: median of {} interleaved, random order, copy subtracted, {} keys per \
+settings,ab_u32 example: median of {} interleaved, random order, each sort timed alone, {} keys per \
              measure{}",
             cpu,
             reps,
@@ -579,6 +487,10 @@ settings,ab_u32 example: median of {} interleaved, random order, copy subtracted
                 "v2" => "voracious",
                 "std" => "std",
                 "blz" => "blazing",
+                "rads" => "radsort",
+                "std_enc" => "std on encoded u32",
+                "glide_enc" => "glidesort on encoded u32",
+                "std_pcmp" => "std unstable by partial_cmp",
                 "v1" => "voracious v1",
                 "turbo" => "turbosort",
                 "glide" => "glidesort",
@@ -601,34 +513,55 @@ cols,{},size,gen,{}",
             let count = (total / n).max(1);
             let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
             let mut work = arrays.clone();
-            // The sorts, then the copy alone (subtracted).
+            // Each sort timed on its own, the fresh copy of its array made
+            // just before it, outside the timer (as the official bench since
+            // 2.1.7: subtracting a copy timed apart read 0.00 or less on
+            // sorts as fast as a copy). The last column times the copy
+            // alone, for reference.
             let k = sorts.len() + 1;
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
                     let v = order(rep, j, k);
-                    let t = Instant::now();
+                    let mut ns = 0u128;
                     if cold && n < 1_000_000 {
                         for a in arrays.iter() {
-                            let mut w = a.clone();
                             if v < sorts.len() {
-                                run(&sorts[v], &mut w);
+                                let mut w = a.clone();
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
+                                run(&sorts[v], w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let t = Instant::now();
+                                let w = a.clone();
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
                             }
-                            std::hint::black_box(&w);
                         }
                     } else {
                         for (w, a) in work.iter_mut().zip(arrays.iter()) {
-                            w.copy_from_slice(a);
                             if v < sorts.len() {
+                                w.copy_from_slice(a);
+                                let w = std::hint::black_box(&mut w[..]);
+                                let t = Instant::now();
                                 run(&sorts[v], w);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
+                            } else {
+                                let t = Instant::now();
+                                w.copy_from_slice(a);
+                                ns += t.elapsed().as_nanos();
+                                std::hint::black_box(&w);
                             }
                         }
                     }
-                    times[v].push(t.elapsed().as_nanos() as f64 / (count * n) as f64);
+                    times[v].push(ns as f64 / (count * n) as f64);
                     if !cold && rep == 0 && v < sorts.len() {
                         let mut r = arrays[0].clone();
                         T::reference(&mut r);
-                        assert!(work[0] == r, "{} {} {}", sorts[v], n, title);
+                        assert!(same_bits(&work[0], &r), "{} {} {}", sorts[v], n, title);
                     }
                 }
             }
@@ -639,12 +572,12 @@ cols,{},size,gen,{}",
             };
             let copy = med(&times[k - 1]);
             let cells: String =
-                (0..sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]) - copy)).collect();
+                (0..sorts.len()).map(|v| format!(" {:8.3}", med(&times[v]))).collect();
             println!("{:>9} {:14}{} {:8.3}", n, name_of(title), cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
                 let vals: Vec<String> = (0..sorts.len())
-                    .map(|v| format!("{:.4}", (med(&times[v]) - copy).max(0.001)))
+                    .map(|v| format!("{:.4}", med(&times[v])))
                     .collect();
                 let gen_name = title.trim_start_matches("--").trim_end_matches(':').trim();
                 writeln!(f, "row,{},{},{},{}", label, n, gen_name, vals.join(",")).unwrap();

@@ -2,7 +2,7 @@
 //! 3000 keys; `chain64`): the stack DLSD (`dlsd_stack_parts!`: min / max,
 //! the prefix from its sample, histograms, finishes, the groups' recursion)
 //! with its own top level. Its choices (bits of a mode, fixed per
-//! architecture in `library_mode`; dev only, feature `ab`: `ab_set_small`):
+//! architecture in `library_mode`):
 //! - 1: a prefix of at most two digits sorted on two byte digits whose mask
 //!   is a constant, the bucket heads in an array local to the pass (the
 //!   stack DLSD's pass reloads its table pointer, `min` and the mask from
@@ -40,24 +40,9 @@ macro_rules! dlsd_sort_small {
             }
         }
 
-        /// Dev only (feature `ab`): the mode of the next sorts
-        /// (`ab_set_small`; 0: `library_mode`).
-        #[cfg(feature = "ab")]
-        pub(crate) static AB_SMALL: std::sync::atomic::AtomicU32 =
-            std::sync::atomic::AtomicU32::new(0);
-
         /// The mode of this sort.
         #[inline(always)]
-        fn mode() -> u32 {
-            #[cfg(feature = "ab")]
-            {
-                let m = AB_SMALL.load(std::sync::atomic::Ordering::Relaxed);
-                if m != 0 {
-                    return m;
-                }
-            }
-            library_mode()
-        }
+        fn mode() -> u32 { library_mode() }
 
         /// Dev only (`dlsd_unless_dups`): the duplicate gate after the span
         /// count.

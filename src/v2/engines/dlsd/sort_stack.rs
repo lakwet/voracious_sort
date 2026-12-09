@@ -84,28 +84,9 @@ macro_rules! dlsd_stack_parts {
             /// paid for (smaller groups left to the finish).
             fn new(prefix: u32, top: u32, n: usize) -> Self {
                 let log_n = usize::BITS - n.leading_zeros();
-                // Digit width cap: log2(n) - 4 (at least 8). Dev only (feature
-                // `ab`, `AB_W=1`): log2(n) - 3, wider digits below 4096 keys.
-                #[allow(unused_mut)]
-                let mut slack = 4;
-                #[cfg(feature = "ab")]
-                {
-                    static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                    if *W.get_or_init(|| std::env::var("AB_W").is_ok_and(|v| v == "1")) {
-                        slack = 3;
-                    }
-                }
-                #[allow(unused_mut)]
-                let mut max_digit = MAX_DIGIT_BITS;
-                // Dev only (feature `ab`): the digit cap of the next sorts
-                // (`ab_set_max_digit`, 0: the library's).
-                #[cfg(feature = "ab")]
-                {
-                    let v = super::AB_MAX_DIGIT.load(std::sync::atomic::Ordering::Relaxed);
-                    if v != 0 {
-                        max_digit = v;
-                    }
-                }
+                // Digit width cap: log2(n) - 4 (at least 8).
+                let slack = 4;
+                let max_digit = MAX_DIGIT_BITS;
                 let widest = max_digit.min(log_n.saturating_sub(slack).max(8));
                 let mut bits = prefix;
                 if <$uint>::BITS == 128 {
@@ -183,38 +164,6 @@ macro_rules! dlsd_stack_parts {
                 && top + 4 >= <$uint>::BITS
         }
 
-        /// Dev only (feature `ab`, `ab_set_bmi2(true)`): `sort_prefix`
-        /// compiled for AVX2 + BMI2 (variable shifts without the `cl`
-        /// register) when the CPU has them.
-        #[cfg(feature = "ab")]
-        #[allow(dead_code)]
-        fn sort_prefix_dispatch<const RAW: bool>(
-            keys: &mut [$uint],
-            scratch: &mut Scratch,
-            min: $uint,
-            layout: &Layout,
-        ) {
-            #[cfg(target_arch = "x86_64")]
-            if super::AB_BMI2.load(std::sync::atomic::Ordering::Relaxed)
-                && std::arch::is_x86_feature_detected!("bmi2")
-                && std::arch::is_x86_feature_detected!("avx2")
-            {
-                #[target_feature(enable = "avx2,bmi2")]
-                unsafe fn go<const RAW: bool>(
-                    keys: &mut [$uint],
-                    scratch: &mut Scratch,
-                    min: $uint,
-                    layout: &Layout,
-                ) {
-                    sort_prefix::<RAW>(keys, scratch, min, layout)
-                }
-                // SAFETY: AVX2 and BMI2 detected.
-                unsafe { go::<RAW>(keys, scratch, min, layout) };
-                return;
-            }
-            sort_prefix::<RAW>(keys, scratch, min, layout)
-        }
-
         /// Sorts by the prefix `layout` of `key - min`: histograms, scatter
         /// passes, then the finish when the prefix is inexact.
         #[inline(always)]
@@ -232,7 +181,6 @@ macro_rules! dlsd_stack_parts {
                 && RAW
                 && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
-                && gapped_on()
                 && sort_gapped::<RAW>(keys, scratch, layout)
             {
                 return;
@@ -262,21 +210,12 @@ macro_rules! dlsd_stack_parts {
             // zeroed), else on the heap.
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
-            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
-            passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
-        }
-
-        /// Gapped digits allowed (dev only, feature `ab`: `ab_set_no_gapped`).
-        #[inline(always)]
-        fn gapped_on() -> bool {
             #[cfg(feature = "ab")]
-            {
-                !super::AB_NO_GAPPED.load(std::sync::atomic::Ordering::Relaxed)
-            }
-            #[cfg(not(feature = "ab"))]
-            {
-                true
-            }
+            let t5 = std::time::Instant::now();
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(5, t5);
+            passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
         /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
@@ -443,11 +382,19 @@ macro_rules! dlsd_stack_parts {
             // to the groups, the insertion attempt would fail (Clusters:
             // 1.06-1.5 with it, 0.91-0.95 without).
             let skip = super::FORCED_TOP.with(|f| f.replace(false));
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(4, t1);
             if layout.exact {
                 return;
             }
+            #[cfg(feature = "ab")]
+            let t6 = std::time::Instant::now();
             let done = !skip && finish_by_insertion(keys);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(6, t6);
             #[cfg(feature = "ab")]
             {
                 static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -481,25 +428,6 @@ macro_rules! dlsd_stack_parts {
                 && digits <= 4
                 && 4 * size <= STACK_COUNTERS;
             let tables = zeroed_counters(stack, heap, if four { 4 } else { 2 } * size);
-            // Trial (feature `ab`, `ab_set_unroll(3)`): 8 keys per round on the
-            // same lanes.
-            #[cfg(feature = "ab")]
-            if crate::v2::engines::counting::ab::UNROLL.load(std::sync::atomic::Ordering::Relaxed)
-                == 3
-                && digits <= 4
-            {
-                match (four, digits) {
-                    (true, 1) => hist8_by::<1, 4, RAW>(keys, prep, dig, r, tables),
-                    (true, 2) => hist8_by::<2, 4, RAW>(keys, prep, dig, r, tables),
-                    (true, 3) => hist8_by::<3, 4, RAW>(keys, prep, dig, r, tables),
-                    (true, _) => hist8_by::<4, 4, RAW>(keys, prep, dig, r, tables),
-                    (false, 1) => hist8_by::<1, 2, RAW>(keys, prep, dig, r, tables),
-                    (false, 2) => hist8_by::<2, 2, RAW>(keys, prep, dig, r, tables),
-                    (false, 3) => hist8_by::<3, 2, RAW>(keys, prep, dig, r, tables),
-                    (false, _) => hist8_by::<4, 2, RAW>(keys, prep, dig, r, tables),
-                }
-                return &mut tables[..size];
-            }
             if four {
                 match digits {
                     1 => hist4_by::<1, RAW>(keys, prep, dig, r, tables),
@@ -552,56 +480,6 @@ macro_rules! dlsd_stack_parts {
             }
             for i in 0..size {
                 t0[i] += t1[i] + t2[i] + t3[i];
-            }
-        }
-
-        /// Trial (feature `ab`): histograms of `K` digits at 8 keys per round,
-        /// key `j` of a round on lane `j % L` (`L` = 4 or 2 tables of `K * r`
-        /// counters, one slice each, summed into the first).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        fn hist8_by<const K: usize, const L: usize, const RAW: bool>(
-            keys: &[$uint],
-            prep: impl Fn($uint) -> $uint + Copy,
-            dig: impl Fn(usize, $uint) -> usize + Copy,
-            r: usize,
-            tables: &mut [u32],
-        ) {
-            let size = K * r;
-            let mut it = tables.chunks_exact_mut(size);
-            let lanes: [&mut [u32]; L] = std::array::from_fn(|_| it.next().unwrap());
-            let p: [*mut u32; L] = lanes.map(|x| x.as_mut_ptr());
-            let [p0, p1, p2, p3, p4, p5, p6, p7]: [*mut u32; 8] = std::array::from_fn(|j| p[j % L]);
-            let (blocks, tail) = keys.as_chunks::<8>();
-            for b in blocks {
-                let k: [$uint; 8] = std::array::from_fn(|j| prep(enc::<RAW>(b[j])));
-                for t in 0..K {
-                    let o = t * r;
-                    // SAFETY: digits are below `r` (the caller's digit); each
-                    // pointer starts a table of `K * r` counters.
-                    unsafe {
-                        *p0.add(o + dig(t, k[0])) += 1;
-                        *p1.add(o + dig(t, k[1])) += 1;
-                        *p2.add(o + dig(t, k[2])) += 1;
-                        *p3.add(o + dig(t, k[3])) += 1;
-                        *p4.add(o + dig(t, k[4])) += 1;
-                        *p5.add(o + dig(t, k[5])) += 1;
-                        *p6.add(o + dig(t, k[6])) += 1;
-                        *p7.add(o + dig(t, k[7])) += 1;
-                    }
-                }
-            }
-            let (t0, rest) = tables.split_at_mut(size);
-            for &v in tail {
-                let a = prep(enc::<RAW>(v));
-                for t in 0..K {
-                    t0[t * r + dig(t, a)] += 1;
-                }
-            }
-            for l in 0..L - 1 {
-                for i in 0..size {
-                    t0[i] += rest[l * size + i];
-                }
             }
         }
 
@@ -1001,9 +879,6 @@ macro_rules! dlsd_sort_stack {
                 w::lsd(keys);
                 return;
             }
-            #[cfg(feature = "ab")]
-            sort_prefix_dispatch::<RAW>(keys, scratch, min, &layout);
-            #[cfg(not(feature = "ab"))]
             sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };

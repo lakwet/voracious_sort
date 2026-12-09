@@ -29,69 +29,21 @@ const MAX_BITS_INT64: u32 = 12;
 /// log2 of the average number of keys per digit value.
 const KEYS_PER_DIGIT_LOG: u32 = 7;
 
-/// Dev only (feature `ab`): widest MSD digit (`ab_set_roller_bits`; 0:
-/// `MAX_BITS`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MAX_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Widest MSD digit (`library`: the width's own, `MAX_BITS` or
-/// `MAX_BITS_INT64`).
-#[inline]
-fn max_bits(library: u32) -> u32 {
-    #[cfg(feature = "ab")]
-    {
-        let b = AB_MAX_BITS.load(std::sync::atomic::Ordering::Relaxed);
-        if b != 0 {
-            return b;
-        }
-    }
-    library
-}
-
-/// Dev only (feature `ab`): most buckets per MSD pass (`ab_set_roller_buckets`;
-/// 0: `MAX_BUCKETS`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MAX_BUCKETS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
 /// The spread pass (x86-64, 64-bit integer keys; `spread_pass`): from this
-/// many times the largest cache (2^23 u64 keys on the Ryzen's 16 MiB L3,
-/// 3M on the Haswell's 6 MiB), its digit width (1024 buckets), its sample
-/// and its block of keys.
-const SPREAD_CACHES: usize = 4;
+/// many times the largest cache (2^22 u64 keys on the Ryzen's 16 MiB L3,
+/// 1.5M on the Haswell's 6 MiB), its digit width (1024 buckets), its sample
+/// and its block of keys. Two caches instead of four, cold, 3 rounds, won /
+/// tied / lost against the best rival: Haswell u64 2M-3M lost 23 -> 9, i64
+/// 17 -> 7, nothing lost elsewhere; Ryzen u64 / i64 1M-5M unchanged (within
+/// one cell); Core Ultra 185H neutral.
+const SPREAD_CACHES: usize = 2;
 const SPREAD_BITS: u32 = 10;
 const SPREAD_SAMPLE: usize = 1024;
 const SPREAD_BLOCK: usize = 256;
 
-/// Dev only (feature `ab`): no spread pass in the next sorts
-/// (`ab_set_no_spread`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_NO_SPREAD: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Whether the spread pass may run (dev only, feature `ab`: switched off by
-/// `ab_set_no_spread`).
+/// Whether the spread pass may run: x86-64.
 #[inline(always)]
-fn spread_on() -> bool {
-    #[cfg(feature = "ab")]
-    if AB_NO_SPREAD.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
-    }
-    cfg!(target_arch = "x86_64")
-}
-
-/// Most buckets made by one MSD pass.
-#[inline]
-fn max_buckets() -> usize {
-    #[cfg(feature = "ab")]
-    {
-        let b = AB_MAX_BUCKETS.load(std::sync::atomic::Ordering::Relaxed);
-        if b != 0 {
-            return b;
-        }
-    }
-    MAX_BUCKETS
-}
+fn spread_on() -> bool { cfg!(target_arch = "x86_64") }
 
 /// The rollercoaster of one key width and codec, in module `$m` (DLSD
 /// leaves `$d`, codec of the LSD module `$w`; `$spread`: the spread pass
@@ -141,10 +93,8 @@ macro_rules! roller_width {
                 let range = max - min;
                 let top = <$uint>::BITS - range.leading_zeros();
                 let log_n = usize::BITS - keys.len().leading_zeros();
-                let width = log_n
-                    .saturating_sub(KEYS_PER_DIGIT_LOG)
-                    .clamp(MIN_BITS, max_bits($max_bits))
-                    .min(top);
+                let width =
+                    log_n.saturating_sub(KEYS_PER_DIGIT_LOG).clamp(MIN_BITS, $max_bits).min(top);
                 let shift = top - width;
                 let t1 = Instant::now();
                 let counts = histogram(keys, min, shift, 1 << width);
@@ -198,10 +148,8 @@ macro_rules! roller_width {
                 // `key - min` fits in `top` bits; the digit takes the top `width`.
                 let top = <$uint>::BITS - range.leading_zeros();
                 let log_n = usize::BITS - keys.len().leading_zeros();
-                let width = log_n
-                    .saturating_sub(KEYS_PER_DIGIT_LOG)
-                    .clamp(MIN_BITS, max_bits($max_bits))
-                    .min(top);
+                let width =
+                    log_n.saturating_sub(KEYS_PER_DIGIT_LOG).clamp(MIN_BITS, $max_bits).min(top);
                 let shift = top - width;
                 let counts = histogram(keys, min, shift, 1 << width);
                 let (map, ends) = group_digits(&counts, keys.len());
@@ -237,7 +185,7 @@ macro_rules! roller_width {
             /// 12-14 (0.78-0.81), 100M 20, TwoDup / EightDup 1.05. ARM level
             /// (Surface 10M-100M: 0.96-1.03, Clusters 1.15 at 10M): x86-64
             /// only. `false`: not taken, nothing done.
-            fn spread_pass(
+            pub(super) fn spread_pass(
                 keys: &mut [$uint],
                 min: $uint,
                 range: $uint,
@@ -313,7 +261,7 @@ macro_rules! roller_width {
             /// value holding more keys is a bucket on its own). Returns the
             /// bucket of each digit value and the end of each bucket.
             fn group_digits(counts: &[usize], n: usize) -> (Vec<u32>, Vec<usize>) {
-                let target = LEAF_KEYS.max(n.div_ceil(max_buckets()));
+                let target = LEAF_KEYS.max(n.div_ceil(MAX_BUCKETS));
                 let mut map = vec![0u32; counts.len()];
                 let mut ends: Vec<usize> = Vec::new();
                 let (mut sum, mut open) = (0usize, 0usize);
@@ -380,6 +328,9 @@ macro_rules! roller_width {
 }
 
 roller_width!(u64, w64, d64, r64, MAX_BITS, false);
+// The f32 encoded-key rollercoaster: tests and dev measures only (f32
+// sorts its raw bits through the i32 engines).
+#[cfg(any(test, feature = "ab"))]
 roller_width!(u32, w32, d32, r32, MAX_BITS, false);
 roller_width!(u64, wu64, du64, ru64, MAX_BITS_INT64, true);
 roller_width!(u32, wu32, du32, ru32, MAX_BITS, false);

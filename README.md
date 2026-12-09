@@ -22,7 +22,9 @@ at a time: each family has its own code path, so improving one cannot slow
 down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
 2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`),
 2.1.4 one for `char`; 2.1.5 fixes an undefined behaviour in the SIMD code of
-small arrays (2.1.3 and 2.1.4); the other sizes follow, one small release each, listed in [RELEASES.md](RELEASES.md).
+small arrays (2.1.3 and 2.1.4); 2.1.6 brings `u64` and `i64`, 2.1.7 reads the
+caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`;
+the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 Benchmark results are published family by family as they are reworked, in
 `resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
@@ -106,8 +108,8 @@ memory. A strictly in-place sort (no buffer at all) will be added later.
 The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
 131 072 keys or more (a table of counters over the whole 16-bit domain,
 faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters) for `u32`, `i32` and `char` arrays below 4096
-keys. The
+few tens of KiB (buffers and counters) for `u32`, `i32`, `f32` and `char` arrays below
+4096 keys. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.

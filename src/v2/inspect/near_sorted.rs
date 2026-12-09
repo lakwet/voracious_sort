@@ -93,12 +93,32 @@ fn misplaced_tail<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) 
 /// Repairs `arr` if it is ascending except for a few misplaced elements.
 /// Returns `true` if `arr` is sorted, `false` if the repair gave up (`arr`
 /// is then a permutation of the input).
+#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
 pub fn repair_ascending<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     repair_ascending_from(arr, 0)
 }
 
 /// `repair_ascending` when `arr[..sorted]` is already known to be ascending.
+#[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
 pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize) -> bool {
+    repair_ascending_from_with::<T, false>(arr, sorted)
+}
+
+/// `repair_ascending_from`; with `LOCAL`, local noise is handled in place
+/// (no hole): a key below the last kept one is set aside only when it, or
+/// the last kept one, is a far outlier (`far_outlier`); otherwise the two
+/// are swapped or the key inserted within `LOCAL_REACH` keys back
+/// (`local_slot`). A key set aside leaves a hole that moves every later
+/// run, then the insertion moves the array again: on keys with noise at
+/// every step of their values (Timestamps as f32: 234 values at 3M, a few
+/// keys out of place at each step) that was 2 extra passes, 1.8-2.4 times
+/// blazing; with `LOCAL` 0.36-0.77 of that time (Surface 10k-3M). Only f32
+/// takes it: no other type gained a cell, and Almost Asc / Desc (far
+/// swaps) cost 1.05-1.18 more.
+pub fn repair_ascending_from_with<T: Copy + PartialOrd, const LOCAL: bool>(
+    arr: &mut [T],
+    sorted: usize,
+) -> bool {
     let n = arr.len();
     let mut aside: Vec<T> = Vec::new();
     // The sorted prefix is found by the fast (vectorizable) scan: nothing is
@@ -114,11 +134,23 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
             arr[kept] = x;
             kept += 1;
             true
-        } else if kept >= 2 && arr[kept - 2] <= x {
+        } else if kept >= 2 && arr[kept - 2] <= x && (!LOCAL || far_outlier(arr, kept, i)) {
             // The last kept element is the misplaced one (too large).
             aside.push(arr[kept - 1]);
             arr[kept - 1] = x;
             true
+        } else if LOCAL && kept >= 2 && arr[kept - 2] <= x {
+            // Local noise: `x` goes before the last kept element.
+            arr[kept] = arr[kept - 1];
+            arr[kept - 1] = x;
+            kept += 1;
+            false
+        } else if let Some(j) = if LOCAL { local_slot(arr, kept, i, x) } else { None } {
+            // Local noise: `x` inserted within `LOCAL_REACH` keys back.
+            arr.copy_within(j..kept, j + 1);
+            arr[j] = x;
+            kept += 1;
+            false
         } else if let Some(k) = misplaced_tail(arr, kept, i, x) {
             // The last `k` kept elements are the misplaced ones.
             aside.extend_from_slice(&arr[kept - k..kept]);
@@ -160,6 +192,39 @@ pub fn repair_ascending_from<T: Copy + PartialOrd>(arr: &mut [T], sorted: usize)
         insert_from_end(arr, kept, &aside);
     }
     true
+}
+
+/// Keys after a key below the last kept one that tell a far outlier from
+/// local noise, and how far back local noise is inserted.
+const OUTLIER_REACH: usize = 16;
+const LOCAL_REACH: usize = 16;
+
+/// The last kept key is a far outlier when the next `OUTLIER_REACH` keys
+/// all stay below it (Almost Asc: a large key swapped far ahead): set aside
+/// as without `LOCAL`; otherwise the keys below it are local noise.
+fn far_outlier<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize) -> bool {
+    let last = arr[kept - 1];
+    let end = (i + 1 + OUTLIER_REACH).min(arr.len());
+    end > i + 1 && arr[i + 1..end].iter().all(|&y| y < last)
+}
+
+/// Where `x = arr[i]`, below the last two kept keys, goes when it is local
+/// noise: the last kept key is not a far outlier and a kept key `<= x` lies
+/// within `LOCAL_REACH` keys back; the slot after it.
+fn local_slot<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) -> Option<usize> {
+    if far_outlier(arr, kept, i) {
+        return None;
+    }
+    let lo = kept.saturating_sub(LOCAL_REACH);
+    let mut j = kept - 1;
+    while j > lo && arr[j - 1] > x {
+        j -= 1;
+    }
+    if j == 0 || arr[j - 1] <= x {
+        Some(j)
+    } else {
+        None
+    }
 }
 
 /// The repair gives up: the elements set aside go back behind the kept ones

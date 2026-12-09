@@ -3,5 +3,7 @@
 
 #[macro_use]
 pub(crate) mod trace;
-#[macro_use]
 pub(crate) mod ab;
+/// Dev only (feature `ab`): the A/B entry points of bench-vora's examples.
+#[cfg(feature = "ab")]
+pub(crate) mod ab_api;

@@ -19,6 +19,12 @@
 
 macro_rules! chain32 {
     ($name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident) => {
+        chain32!(@chain $name, $t, $c, $ls, $st, $ro, crate::v2::devour::profile32::int32);
+    };
+    // `$p`: the profile of the instance (`profile32`): the choices proper to
+    // a key type, constants and small functions compiled in (the integers'
+    // profile changes nothing; f32 on raw bits: `ravenous::f32::profile`).
+    (@chain $name:ident, $t:ty, $c:ident, $ls:ident, $st:ident, $ro:ident, $($p:ident)::+) => {
         pub(crate) mod $name {
             use crate::v2::cache::{budget, Budget};
             use crate::v2::decide::path::{
@@ -33,7 +39,7 @@ macro_rules! chain32 {
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
             use crate::v2::engines::{lsd::$ls, roller::$ro};
             use crate::v2::inspect::presorted::{
-                presorted, probe_pairs, repair_nearly_sorted, Unsorted,
+                presorted, probe_pairs, repair_nearly_sorted_with, Unsorted,
             };
             use crate::v2::runs::merge::{self, merge_runs};
             use crate::v2::runs::verge::verge_sort_preprocessing_runs;
@@ -268,6 +274,11 @@ macro_rules! chain32 {
                 if b[n - 1] != f || b[n / 2] != f {
                     return false;
                 }
+                #[cfg(feature = "ab")]
+                match crate::v2::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+                    1 => return all_equal_wide(b, f),
+                    _ => {},
+                }
                 let (blocks, rest) = b.as_chunks::<256>();
                 for block in blocks {
                     if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
@@ -277,6 +288,26 @@ macro_rules! chain32 {
                 rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
             }
 
+            /// Dev only (feature `ab`): `all_equal_xor` with 16 independent
+            /// accumulators (4 NEON / 2 AVX2 registers: the single
+            /// accumulator's OR chain read 40 KB in 600 ns, blazing 360 ns).
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn all_equal_wide(b: &[u32], f: u32) -> bool {
+                let (blocks, rest) = b.as_chunks::<256>();
+                for block in blocks {
+                    let mut acc = [0u32; 16];
+                    for c in block.as_chunks::<16>().0 {
+                        for j in 0..16 {
+                            acc[j] |= c[j] ^ f;
+                        }
+                    }
+                    if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                        return false;
+                    }
+                }
+                rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+            }
 
             /// The rollercoaster from this size (the L2 bytes; for its memory, n instead of 2n).
             fn roller_min() -> usize { budget(Budget::Roller32) }
@@ -304,6 +335,11 @@ macro_rules! chain32 {
                 let Some(known) = order_steps(arr) else {
                     return;
                 };
+                // The type's own steps after the order steps (f32: signed
+                // zeros, integer values, the split by sign).
+                if $($p)::+::hook(arr) {
+                    return;
+                }
                 // A sorted head of half the array: its tail first, then one
                 // merge (the whole path).
                 let head = known.ascending_prefix >= n / 2;
@@ -328,6 +364,105 @@ macro_rules! chain32 {
                 let sort_chunk =
                     |chunk: &mut [$t]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
                 path(arr, known, &detect, &sort_chunk);
+            }
+
+            /// Dev only (feature `ab`): one test of the chain alone on `arr`
+            /// (the cost inventory of the detectors: each timed on inputs
+            /// where it does not fire); a test that fires may sort `arr`.
+            #[cfg(feature = "ab")]
+            pub(crate) fn ab_step(step: &str, arr: &mut [$t]) {
+                use std::hint::black_box;
+                match step {
+                    "eqxor" => {
+                        black_box(all_equal_xor(bits_of(arr)));
+                    },
+                    "presorted" => {
+                        black_box(presorted(arr).is_ok());
+                    },
+                    "order" => {
+                        black_box(order_steps(arr).is_some());
+                    },
+                    "scan" => {
+                        black_box(short_scan(bits_of(arr)));
+                    },
+                    "probe8" => {
+                        black_box(probe8(arr));
+                    },
+                    "pairs" => {
+                        black_box(probe_pairs(arr).ascending);
+                    },
+                    "spread" => {
+                        black_box(spread(arr));
+                    },
+                    "few4" => {
+                        let sample = spread(arr);
+                        black_box(few4(arr, &sample));
+                    },
+                    "range" => {
+                        let sample = spread(arr);
+                        black_box(detectors::range(arr, &sample));
+                    },
+                    "few" => {
+                        let sample = spread(arr);
+                        black_box(distinct16(&sample) <= 6 && few_sampled(arr, &sample));
+                    },
+                    // `few_sampled` as the light chain calls it from 512 keys
+                    // (no distinct16 gate).
+                    "fewalways" => {
+                        let sample = spread(arr);
+                        black_box(few_sampled(arr, &sample));
+                    },
+                    "dominant16" => {
+                        let sample = spread(arr);
+                        black_box(dominant16(&sample[..16]));
+                    },
+                    // The spread sample's statistics, printed (choosing the
+                    // network / DLSD switch from data): distinct values, distinct
+                    // high halves, distinct top bytes, span bits, sorted-sample
+                    // gaps above the mean span.
+                    "sstat" => {
+                        let s = spread(arr);
+                        // SAFETY: the 32-bit key types are plain 32-bit integers.
+                        let raw = unsafe {
+                            std::slice::from_raw_parts(s.as_ptr().cast::<u32>(), s.len())
+                        };
+                        let mut e: Vec<u32> = raw.iter().map(|&b| $c(b)).collect();
+                        e.sort_unstable();
+                        let distinct = |f: &dyn Fn(u32) -> u32| {
+                            let mut v: Vec<u32> = e.iter().map(|&x| f(x)).collect();
+                            v.dedup();
+                            v.len()
+                        };
+                        let span = e[e.len() - 1] - e[0];
+                        let mean = span / (e.len() as u32 - 1).max(1);
+                        let big_gaps = e.windows(2).filter(|w| w[1] - w[0] > 4 * mean.max(1)).count();
+                        eprintln!(
+                            "SSTAT {} distinct {} hi16 {} top8 {} spanbits {} biggaps {}",
+                            arr.len(),
+                            distinct(&|x| x),
+                            distinct(&|x| x >> 16),
+                            distinct(&|x| x >> 24),
+                            32 - span.leading_zeros(),
+                            big_gaps
+                        );
+                        black_box(&e);
+                    },
+                    // The two small-array engines alone (they sort): the
+                    // direct SIMD networks, and `short32` (its switches as
+                    // set: AB_SKIP_SCAN, AB_BOUNDS_FIX).
+                    "direct" => direct(arr),
+                    "short32" => short32(arr),
+                    "lightall" => {
+                        // The light chain's tests without the sort at the end.
+                        let sample = spread(arr);
+                        black_box(probe_pairs(arr).ascending);
+                        black_box(few4(arr, &sample));
+                        black_box(detectors::range(arr, &sample));
+                        black_box(dominant16(&sample[..16]));
+                        black_box(few_sampled(arr, &sample));
+                    },
+                    _ => {},
+                }
             }
 
             /// The order steps of the head, in one place: constant (ARM),
@@ -463,7 +598,7 @@ macro_rules! chain32 {
                 // about 28): the near-sorted repair alone (no Verge: saw teeth
                 // and runs cost 1.2-3x on the whole path).
                 if (probes.ascending >= 30 || probes.descending >= 30)
-                    && repair_nearly_sorted(arr, known).0
+                    && repair_nearly_sorted_with::<_, { $($p)::+::REPAIR_LOCAL }>(arr, known).0
                 {
                     trace!("light_repaired");
                     return;
@@ -480,13 +615,18 @@ macro_rules! chain32 {
                 // One dominant value (Sparse): the std partition (as `detect`).
                 if dominant16(&sample[..16]) {
                     trace!("light_dominant");
+                    #[cfg(feature = "ab")]
+                    if crate::v2::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+                        dominant_aside(arr, vote16(&sample[..16]));
+                        return;
+                    }
                     arr.sort_unstable();
                     return;
                 }
                 // Below 512 keys `few` only when the first 16 sample keys hold
                 // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
                 // values at 300 keys, 1.5x slower than the DLSD).
-                if (distinct16(&sample) <= 6 || n >= 512) && few_sampled(arr, &sample) {
+                if few_gate(n, distinct16(&sample)) && few_sampled(arr, &sample) {
                     trace!("light_few");
                     return;
                 }
@@ -500,6 +640,9 @@ macro_rules! chain32 {
                         trace!("light_dense");
                         return;
                     }
+                }
+                if $($p)::+::small_engine(bits_of(arr)) {
+                    return;
                 }
                 sort_chunk(bits_of(arr), &mut Vec::new());
             }
@@ -520,6 +663,47 @@ macro_rules! chain32 {
                 }
                 let count = |u: $t| s16.iter().filter(|&&x| x == u).count();
                 count(v) >= 8 && s16.iter().all(|&u| u == v || count(u) < 3)
+            }
+
+            /// Whether the light chain tries `few`: below 512 keys when the
+            /// first 16 sample keys hold at most 6 values, from 512 always.
+            #[inline(always)]
+            fn few_gate(n: usize, distinct: usize) -> bool {
+                distinct <= 6 || n >= 512
+            }
+
+            /// Dev only (feature `ab`): the majority vote of 16 sample keys.
+            #[cfg(feature = "ab")]
+            #[inline(always)]
+            fn vote16(s16: &[$t]) -> $t {
+                let (mut v, mut votes) = (s16[0], 0usize);
+                for &x in s16 {
+                    if votes == 0 {
+                        v = x;
+                    }
+                    votes = if x == v { votes + 1 } else { votes - 1 };
+                }
+                v
+            }
+
+            /// Dev only (feature `ab`): `v` set aside (one branchless pass:
+            /// the other keys compacted to the front), the others sorted by
+            /// the chain, then `v`'s block put back between the smaller and
+            /// the larger ones.
+            #[cfg(feature = "ab")]
+            fn dominant_aside(arr: &mut [$t], v: $t) {
+                let n = arr.len();
+                let mut r = 0;
+                for j in 0..n {
+                    let x = arr[j];
+                    arr[r] = x;
+                    r += usize::from(x != v);
+                }
+                sort(&mut arr[..r]);
+                let lt = arr[..r].partition_point(|&x| x < v);
+                let c = n - r;
+                arr.copy_within(lt..r, lt + c);
+                arr[lt..lt + c].fill(v);
             }
 
             /// Distinct values among the first 16 sample keys.
@@ -560,6 +744,10 @@ macro_rules! chain32 {
             }
 
             fn few4_k<const KN: usize>(arr: &mut [$t], reps: &[$t; 4]) -> bool {
+                #[cfg(feature = "ab")]
+                if crate::v2::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+                    return few4_k32::<KN>(arr, reps);
+                }
                 let mut c = [0usize; KN];
                 for &x in arr.iter() {
                     for j in 0..KN {
@@ -577,6 +765,42 @@ macro_rules! chain32 {
                 true
             }
 
+            /// Dev only (feature `ab`): `few4_k` with 32-bit counters on the
+            /// keys' bits, 4 lanes per value (the 64-bit counters halve the
+            /// vector lanes; one counter per value chains its adds).
+            #[cfg(feature = "ab")]
+            #[inline(never)]
+            fn few4_k32<const KN: usize>(arr: &mut [$t], reps: &[$t; 4]) -> bool {
+                let r: [u32; KN] = std::array::from_fn(|j| bits_of_one(reps[j]));
+                let tot = {
+                    let bits: &[u32] = bits_of(arr);
+                    let mut c = [[0u32; 8]; KN];
+                    let (blocks, rest) = bits.as_chunks::<8>();
+                    for b in blocks {
+                        for j in 0..KN {
+                            for l in 0..8 {
+                                c[j][l] += (b[l] == r[j]) as u32;
+                            }
+                        }
+                    }
+                    let mut tot = [0usize; KN];
+                    for j in 0..KN {
+                        tot[j] = c[j].iter().map(|&x| x as usize).sum::<usize>()
+                            + rest.iter().filter(|&&x| x == r[j]).count();
+                    }
+                    tot
+                };
+                if tot.iter().sum::<usize>() != arr.len() {
+                    return false;
+                }
+                let mut at = 0;
+                for j in 0..KN {
+                    arr[at..at + tot[j]].fill(reps[j]);
+                    at += tot[j];
+                }
+                true
+            }
+
             /// The short sort (up to `SHORT32_MAX` keys), few questions. One
             /// pass: the descents and the bounds (ORs of the distances to the
             /// first key); sorted or reversed (no descent, or all); a range of
@@ -585,6 +809,26 @@ macro_rules! chain32 {
             /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
             fn short32(arr: &mut [$t]) {
                 let n = arr.len();
+                if ($($p)::+::NET_NARROW || ab_flag!(AB_NET_NARROW))
+                    && n <= simd::SIMD_MAX
+                    && simd::available()
+                    && net_narrow(bits_of(arr))
+                {
+                    trace!("short32_net");
+                    direct(arr);
+                    return;
+                }
+                if cfg!(target_arch = "aarch64")
+                    && ($($p)::+::SKIP_SCAN || ab_flag!(AB_SKIP_SCAN))
+                    && probes_wide(bits_of(arr))
+                {
+                    if probe8(arr) {
+                        return;
+                    }
+                    trace!("short32_dlsd");
+                    small_dlsd(bits_of(arr));
+                    return;
+                }
                 let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
                 if desc == 0 {
                     trace!("short32_sorted");
@@ -630,7 +874,51 @@ macro_rules! chain32 {
                     }
                 }
                 trace!("short32_dlsd");
-                $st::dlsd(bits_of(arr));
+                small_dlsd(bits_of(arr));
+            }
+
+            /// The DLSD of the small arrays (or the type's own engine).
+            #[inline(always)]
+            fn small_dlsd(bits: &mut [u32]) {
+                if $($p)::+::small_engine(bits) {
+                    return;
+                }
+                $st::dlsd(bits);
+            }
+
+            /// Rule A on 8 spread probes: a span under 1024 values (the SIMD
+            /// networks beat `short32` there up to 512 keys: Composite 0.72-0.78,
+            /// Clusters 0.76-0.84, Exponential 0.68-0.74).
+            #[inline(always)]
+            pub(crate) fn net_narrow(bits: &[u32]) -> bool { (probes_span(bits) as usize) < 1024 }
+
+            /// Span of 8 spread keys (encoded).
+            #[inline(always)]
+            fn probes_span(bits: &[u32]) -> u32 {
+                let step = bits.len() / 8;
+                let (mut lo, mut hi) = ($c(bits[0]), $c(bits[0]));
+                for i in 1..8 {
+                    let e = $c(bits[i * step]);
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+                hi - lo
+            }
+
+            /// 8 spread keys (encoded) spanning at
+            /// least n values: the whole array does too (the sample's span is
+            /// a lower bound), so no count path of `short32` can apply.
+            #[inline(always)]
+            pub(crate) fn probes_wide(bits: &[u32]) -> bool {
+                let n = bits.len();
+                let step = n / 8;
+                let (mut lo, mut hi) = ($c(bits[0]), $c(bits[0]));
+                for i in 1..8 {
+                    let e = $c(bits[i * step]);
+                    lo = lo.min(e);
+                    hi = hi.max(e);
+                }
+                (hi - lo) as usize >= n
             }
 
             /// The one pass of `short32` on raw bits: the ORs of the distances
@@ -654,7 +942,12 @@ macro_rules! chain32 {
             /// Bounds of the encoded keys from the scan of `short32` (powers of
             /// two around the first key); `None` beyond 30 bits either side.
             #[inline(always)]
-            fn short_bounds(up: u32, down: u32, e0: u32, any_below: bool) -> Option<(u32, u32)> {
+            pub(crate) fn short_bounds(
+                up: u32,
+                down: u32,
+                e0: u32,
+                any_below: bool,
+            ) -> Option<(u32, u32)> {
                 let tp = 32 - up.leading_zeros();
                 let tn = 32 - down.leading_zeros();
                 // No key below the first one: the low bound is the first key
@@ -662,7 +955,12 @@ macro_rules! chain32 {
                 // 0..n starting at their minimum).
                 let below = if !any_below { 0 } else { 1u32 << tn };
                 if tp < 31 && tn < 31 {
-                    match (e0.checked_sub(below), e0.checked_add((1u32 << tp) - 1)) {
+                    let low = if $($p)::+::BOUNDS_FIX || ab_flag!(AB_BOUNDS_FIX) {
+                        Some(e0.saturating_sub(below))
+                    } else {
+                        e0.checked_sub(below)
+                    };
+                    match (low, e0.checked_add((1u32 << tp) - 1)) {
                         (Some(l), Some(h)) => Some((l, h)),
                         _ => None,
                     }
@@ -706,6 +1004,48 @@ macro_rules! chain32 {
                 // the next runs), as `exact_count`.
                 let n = bits.len();
                 let mut at = 0;
+                // Dev only (feature `ab`, `AB_COUNT4`): blocks of 4 keys (one
+                // 16-byte store), at least one per value (no test on the
+                // count), while 4 keys fit before the end (Small1 / Pipe
+                // Organ at 500: ~2 keys per value, 64-byte blocks wrote 8x).
+                #[cfg(feature = "ab")]
+                // At most 2 keys per value on average (Small1, Pipe Organ;
+                // Int 0..100 at 500, 5 per value: 1.08-1.13).
+                if crate::v2::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed)
+                    && n <= 2 * width
+                {
+                    let mut d = 0;
+                    while d < width {
+                        let c = (a[d] + b[d]) as usize;
+                        let v = $c(lo + d as u32);
+                        let end = at + c;
+                        if end + 16 > n || at + 8 > n {
+                            break;
+                        }
+                        // 8 keys always (two 16-byte stores, no test: a loop
+                        // of 1 or 2 rounds mispredicted per value, Int 0..100
+                        // at 500 1.75x), blocks of 16 past 8 keys (a test
+                        // predictable per shape).
+                        bits[at..at + 8].copy_from_slice(&[v; 8]);
+                        if c > 8 {
+                            let block = [v; 16];
+                            let mut p = at + 8;
+                            while p < end {
+                                bits[p..p + 16].copy_from_slice(&block);
+                                p += 16;
+                            }
+                        }
+                        at = end;
+                        d += 1;
+                    }
+                    while d < width {
+                        let c = (a[d] + b[d]) as usize;
+                        bits[at..at + c].fill($c(lo + d as u32));
+                        at += c;
+                        d += 1;
+                    }
+                    return;
+                }
                 for d in 0..width {
                     let c = (a[d] + b[d]) as usize;
                     if c != 0 {
@@ -755,6 +1095,12 @@ macro_rules! chain32 {
                 let top = *cnt[..k].iter().max().unwrap();
                 if top >= 5 && top + (k - 1) == 8 {
                     trace!("short32_dominant");
+                    #[cfg(feature = "ab")]
+                    if crate::v2::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+                        let j = (0..k).max_by_key(|&j| cnt[j]).unwrap();
+                        dominant_aside(arr, vals[j]);
+                        return true;
+                    }
                     arr.sort_unstable();
                     return true;
                 }
@@ -1020,9 +1366,12 @@ macro_rules! chain32 {
                     trace!("reduced_lsd");
                     return;
                 }
-                #[cfg(feature = "ab")]
-                if reduced_trial(bits) {
-                    trace!("reduced_lsd");
+                if $($p)::+::chunk_engine(bits) {
+                    return;
+                }
+                if n >= $($p)::+::ROLLER_MIN {
+                    trace!("roller_profile");
+                    $ro::roller(bits);
                     return;
                 }
                 // Below `DLSD_MAX` keys the DLSD, except: a global trend under
@@ -1038,7 +1387,11 @@ macro_rules! chain32 {
                     $ls::lsd(bits);
                 } else if n < DLSD_MAX {
                     trace!("dlsd");
-                    $st::dlsd(bits);
+                    if n <= 2048 {
+                        small_dlsd(bits);
+                    } else {
+                        $st::dlsd(bits);
+                    }
                 } else if n >= roller_min() && (locally_ordered(bits) || globally_ordered(bits)) {
                     trace!("roller");
                     $ro::roller(bits);
@@ -1088,77 +1441,6 @@ macro_rules! chain32 {
                 true
             }
 
-            /// Dev only (feature `ab`, `ab_set_rb32`): the reduced-buffer LSD
-            /// at the engine step, after every detector, when the span of the
-            /// encoded keys fits: bit 1 a span within 2^16 but not below n
-            /// (8 + 8 bits, u8 buffer) from 10 000 keys, bit 2 the same from
-            /// 50 000; bit 4 a span within 2^24 (12 + 12 bits, u16 buffer)
-            /// from 50 000 keys, bit 8 the same from 500 000. Gated by 16
-            /// spread keys (their span over 2^24: no full read); a full read
-            /// that finds the span too wide is lost (`Int late out` measures
-            /// it). Bit 16: balanced digits; bit 32: no dense keys (span < 2n).
-            #[cfg(feature = "ab")]
-            fn reduced_trial(bits: &mut [u32]) -> bool {
-                let m = super::AB_RB32.load(std::sync::atomic::Ordering::Relaxed);
-                let n = bits.len();
-                let small_min = if m & 1 != 0 { 10_000 } else if m & 2 != 0 { 50_000 } else { usize::MAX };
-                let wide_min = if m & 4 != 0 { 50_000 } else if m & 8 != 0 { 500_000 } else { usize::MAX };
-                if n < small_min.min(wide_min) {
-                    return false;
-                }
-                let step = n / 16;
-                let (mut lo, mut hi) = (u32::MAX, 0u32);
-                for i in 0..16 {
-                    let k = $c(bits[i * step]);
-                    lo = lo.min(k);
-                    hi = hi.max(k);
-                }
-                // Bit 256: wide spans up to 22 bits only (11 + 11 at most: 12 + 12
-                // lost on uniform 24-bit keys, Small3 / Timestamps, gros intel
-                // 1.07-1.43 from 100k, Ryzen 1.19 at 5M).
-                let wide_bits = if m & 256 != 0 { 22 } else { 24 };
-                if (hi - lo) >> wide_bits != 0 {
-                    return false;
-                }
-                // Bit 64: decline on the spread keys before the full read,
-                // which was lost on dense keys (Int 0..n, EightDup: Ryzen
-                // 1.03-1.05). Their span is at most the true span: a span
-                // below 2n there only gives up a gain, never wastes work.
-                if m & 64 != 0 {
-                    let s = (hi - lo) as usize;
-                    let need = if s >> 16 == 0 { small_min } else { wide_min };
-                    if (m & 32 != 0 && s < 2 * n) || n < need {
-                        return false;
-                    }
-                }
-                let (min, max) =
-                    bits.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min($c(k)), h.max($c(k))));
-                let span = max - min;
-                let small = span >> 16 == 0;
-                let fits = if small {
-                    n >= small_min && span as usize >= n
-                } else {
-                    span >> wide_bits == 0 && n >= wide_min
-                };
-                // Bit 32: dense keys (a span below 2n: Int 0..n, EightDup) stay
-                // with the DLSD, 1.4-3.7x faster there (Surface).
-                if !fits || (m & 32 != 0 && (span as usize) < 2 * n) {
-                    return false;
-                }
-                bits.iter_mut().for_each(|k| *k = $c(*k));
-                // Bit 128: spans of 17-24 bits by one MSD pass then buckets in
-                // cache; bit 16: digits balanced on the span's bits.
-                if m & 128 != 0 {
-                    crate::v2::engines::lsd::reduced_ab::sort_known_msd(bits, min, span);
-                } else if m & 16 != 0 {
-                    crate::v2::engines::lsd::reduced_ab::sort_known_balanced(bits, min, span);
-                } else {
-                    crate::v2::engines::lsd::reduced_ab::sort_known(bits, min, span);
-                }
-                bits.iter_mut().for_each(|k| *k = $c(*k));
-                true
-            }
-
             /// The radix path (as `decide::path`); the first matching rule wins.
             fn path(
                 arr: &mut [$t],
@@ -1179,7 +1461,7 @@ macro_rules! chain32 {
                 let (sorted, equal_pairs) = if random_runs {
                     (false, known.probes.map_or(0, |p| p.equal()))
                 } else {
-                    repair_nearly_sorted(arr, known)
+                    repair_nearly_sorted_with::<_, { $($p)::+::REPAIR_LOCAL }>(arr, known)
                 };
                 if random_runs {
                     trace!("random_runs");
@@ -1268,9 +1550,7 @@ macro_rules! chain32 {
     };
 }
 
-/// Dev only (feature `ab`): the reduced-buffer trial mode (`ab_set_rb32`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_RB32: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 chain32!(cu32, u32, id32, wu32, s32u, ru32);
 chain32!(ci32, i32, flip32, wi32, s32i, ri32);
+// The i32 chain on f32 raw bits, with the float profile (`ravenous::f32`).
+chain32!(@chain cf32, i32, flip32, wi32, s32i, ri32, crate::v2::ravenous::f32::profile);

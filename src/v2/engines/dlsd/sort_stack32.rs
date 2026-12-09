@@ -212,10 +212,14 @@ macro_rules! dlsd_sort_stack32 {
                 sort_small::<RAW>(keys);
                 return;
             }
+            #[cfg(feature = "ab")]
+            let t0 = std::time::Instant::now();
             let (min, max, var) = match known {
                 Some((a, b)) => (a, b, 0),
                 None => min_max_var::<RAW>(keys),
             };
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(0, t0);
             let range = max - min;
             if range == 0 {
                 if !RAW {
@@ -229,13 +233,97 @@ macro_rules! dlsd_sort_stack32 {
             if try_pack::<RAW>(keys, var) || try_plan::<RAW>(keys, scratch, min, low, top) {
                 return;
             }
-            let layout = Layout::above(prefix_bits::<RAW>(keys, min, top, pre), top, n, low);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(1, t0);
+            let prefix = prefix_bits::<RAW>(keys, min, top, pre);
+            #[cfg(feature = "ab")]
+            let prefix = ab_prefix_var(prefix, var, top, low, n);
+            let layout = Layout::above(prefix, top, n, low);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(2, t0);
+            #[cfg(feature = "ab")]
+            if ab_whole_small::<RAW>(&layout, top, n) {
+                trace!("dlsd_to_lsd_small");
+                use std::sync::atomic::Ordering::Relaxed;
+                crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
+                if n <= 1024 {
+                    w::lsd_stack(keys);
+                } else {
+                    w::lsd(keys);
+                }
+                crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
+                if !RAW {
+                    decode_all(keys);
+                }
+                return;
+            }
             if whole_key_to_lsd::<RAW>(&layout, top) {
                 trace!("dlsd_to_lsd");
                 w::lsd(keys);
                 return;
             }
             sort_prefix::<RAW>(keys, scratch, min, &layout);
+            #[cfg(feature = "ab")]
+            crate::v2::devour::ab_prof(3, t0);
+        }
+
+        /// Dev only (feature `ab`, `AB_PREFIX_VAR`): the prefix lengthened
+        /// by the bits equal in every key inside it (they separate nothing:
+        /// Bitfield 26, 8 bits at 24 and 18 at 0, had a 14-bit prefix of 8
+        /// useful bits, buckets of 16-31 keys left to the finish at 4000-
+        /// 8000 keys: 2.0-2.3x the LSD).
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        fn ab_prefix_var(prefix: u32, var: $uint, top: u32, low: u32, n: usize) -> u32 {
+            if !crate::v2::devour::AB_PREFIX_VAR.load(std::sync::atomic::Ordering::Relaxed) {
+                return prefix;
+            }
+            // Bits that vary inside the prefix, then more bits below it
+            // until log2(n) + 2 of them vary (enough to separate the keys:
+            // Bitfield's 23-bit prefix holds 15, left as it is).
+            let target = usize::BITS - n.leading_zeros() + 1;
+            let mut p = prefix.min(top - low);
+            let varying = |p: u32| (0..p).filter(|&i| var >> (top - 1 - i) & 1 == 1).count() as u32;
+            let mut useful = varying(p);
+            // Only a prefix holding constant bits (Timestamps 4000, no
+            // constant bit, lengthened: 1.55x).
+            if useful == p {
+                return prefix;
+            }
+            while useful < target && p < top - low {
+                p += 1;
+                useful += (var >> (top - p) & 1) as u32;
+            }
+            if crate::v2::devour::AB_WHOLE_DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "PVAR prefix {} top {} low {} useful {} -> {}",
+                    prefix, top, low, useful, p
+                );
+            }
+            p
+        }
+
+        /// Dev only (feature `ab`): `whole_key_to_lsd` on every CPU up to
+        /// `AB_WHOLE_MAX` keys (0: off), the byte LSD on the stack up to 1024
+        /// keys (Surface 500-1k: Composite LSD 1.06 vs DLSD 1.52, Clusters
+        /// 1.02 vs 1.23, Exponential 0.91 vs 1.11 of the rival).
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        fn ab_whole_small<const RAW: bool>(layout: &Layout, top: u32, n: usize) -> bool {
+            use std::sync::atomic::Ordering::Relaxed;
+            let max = crate::v2::devour::AB_WHOLE_MAX.load(Relaxed);
+            if crate::v2::devour::AB_WHOLE_DEBUG.load(Relaxed) {
+                eprintln!(
+                    "WHOLE n {} top {} digits {} width {} base {} exact {}",
+                    n, top, layout.digits, layout.width, layout.base, layout.exact
+                );
+            }
+            // Mode 2: any prefix of two passes or more (Composite: a 20-bit
+            // inexact prefix, two passes of 1024 buckets).
+            if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
+                return RAW && n <= max && layout.digits >= 2;
+            }
+            RAW && n <= max && layout.exact && layout.digits >= 3 && top + 4 >= <$uint>::BITS
         }
 
         /// The varying bits form pieces such that packing them in the

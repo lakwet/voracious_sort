@@ -440,8 +440,8 @@ fn measure<T: Clone>(
 }
 
 /// `measure` cold (see `cold.rs`): `cfg.reps` repetitions over arrays that
-/// do not fit in the caches, each sorted once on a fresh copy, the copies'
-/// time subtracted; the median per key.
+/// do not fit in the caches, each sorted once on a fresh copy made outside
+/// the timer (each sort timed alone, nothing subtracted); the median per key.
 fn measure_cold<T: Clone>(
     report: &mut Report,
     cfg: &Config,
@@ -1179,7 +1179,7 @@ pub fn run() {
                     let variants: Vec<Variant<$t>> = vec![
                         variant("v2", |a: &mut [$t]| devour_sort(a)),
                         variant("v2 new", |a: &mut [$t]| ab_new(|| devour_sort(a))),
-                        variant("std", |a: &mut [$t]| a.sort_unstable()),
+                        variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("glidesort", |a: &mut [$t]| glidesort::sort(a)),
                         $($extra),*
@@ -1270,7 +1270,7 @@ pub fn run() {
     if cfg.wants("float", "f32") {
         let variants: Vec<Variant<f32>> = vec![
             variant("v2", |a: &mut [f32]| ravenous_sort(a)),
-            variant("std", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
+            variant("std unstable", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f32]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f32]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
             variant("blazing", |a: &mut [f32]| blazing_radix::radix_sort::<f32>(a)),
@@ -1290,7 +1290,7 @@ pub fn run() {
     if cfg.wants("float", "f64") {
         let variants: Vec<Variant<f64>> = vec![
             variant("v2", |a: &mut [f64]| ravenous_sort(a)),
-            variant("std", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
+            variant("std unstable", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f64]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
             variant("radsort", |a: &mut [f64]| radsort::sort(a)),
@@ -1315,7 +1315,7 @@ pub fn run() {
                 if cfg.wants("wide", stringify!($t)) {
                     let variants: Vec<Variant<$t>> = vec![
                         variant("v2", |a: &mut [$t]| devour_sort(a)),
-                        variant("std", |a: &mut [$t]| a.sort_unstable()),
+                        variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("radsort", |a: &mut [$t]| radsort::sort(a)),
                         variant("rdst", |a: &mut [$t]| a.radix_sort_unstable()),
@@ -1738,15 +1738,6 @@ pub fn run() {
                         |a: &u128, b: &u128| a <= b
                     );
                 },
-                Budget::RollerF32 => {
-                    tune!(
-                        f32,
-                        "f32",
-                        g::float_32::generators_f32(),
-                        |a: &mut [f32]| ravenous_sort(a),
-                        ord_total_f32
-                    );
-                },
                 Budget::RollerF64 | Budget::AliasFloat => {
                     tune!(
                         f64,
@@ -1897,7 +1888,7 @@ pub fn run() {
             devour_sort,
             |a: &u64, b: &u64| a <= b
         );
-        big!(f32, g::float_32::generators_f32(), B::RollerF32, ravenous_sort, ord_total_f32);
+        big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
         big!(f64, g::float_64::generators_f64(), B::RollerF64, ravenous_sort, ord_total_f64);
     }
 

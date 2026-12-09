@@ -137,3 +137,19 @@ pub(crate) fn for_each_case<T: FromRaw>(mut f: impl FnMut(&str, Vec<T>)) {
         }
     }
 }
+
+/// A cache size forced for the current thread until dropped (also on a
+/// failing assertion): `l2_bytes`, `largest_bytes` and `old_intel` read it
+/// first, other test threads are not affected.
+pub(crate) struct ForcedCache;
+
+impl ForcedCache {
+    pub(crate) fn new(bytes: usize) -> Self {
+        crate::v2::cache::TEST_CACHE.with(|c| c.set(bytes));
+        ForcedCache
+    }
+}
+
+impl Drop for ForcedCache {
+    fn drop(&mut self) { crate::v2::cache::TEST_CACHE.with(|c| c.set(0)); }
+}

@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "voracious_radix_sort"
-version = "2.1.7"
+version = "2.1.8"
 dependencies = [
  "rand",
  "rand_distr",

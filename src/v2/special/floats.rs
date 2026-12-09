@@ -312,15 +312,9 @@ macro_rules! float_detect {
     };
 }
 
-mod w32 {
-    use super::*;
-    float_detect!(f32, u32, i32, 23, 127, range, grid, few, constant, detect);
-}
-
 mod w64 {
     use super::*;
     float_detect!(f64, u64, i64, 52, 1023, range, grid, few, constant, detect);
 }
 
-pub(crate) use w32::{detect as detect32, few as few32};
 pub(crate) use w64::{detect as detect64, few as few64};

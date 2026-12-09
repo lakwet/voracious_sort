@@ -39,8 +39,6 @@ pub enum Budget {
     Roller64,
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
-    /// f32: rollercoaster instead of the fused LSD (`floats`).
-    RollerF32,
     /// f64: rollercoaster instead of the DLSD (`floats`).
     RollerF64,
     /// DLSD on floats: from which size bucket starts are checked for aliasing.
@@ -61,12 +59,11 @@ pub enum Budget {
 
 /// Every budget with its name (benchmarks and the threshold test).
 #[cfg(any(test, feature = "bench_api"))]
-pub const BUDGETS: [(Budget, &str); 13] = [
+pub const BUDGETS: [(Budget, &str); 12] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),
     (Budget::Roller64, "roller64"),
     (Budget::Roller128, "roller128"),
-    (Budget::RollerF32, "rollerf32"),
     (Budget::RollerF64, "rollerf64"),
     (Budget::AliasFloat, "aliasfloat"),
     (Budget::AliasInt, "aliasint"),
@@ -99,14 +96,21 @@ pub(crate) fn budget(b: Budget) -> usize {
 /// Benchmarks: one decision's budget forced (0: the default), the others
 /// untouched, to find which cache level each decision should follow.
 #[cfg(any(test, feature = "bench_api"))]
-pub static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 13] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 13];
+pub static BUDGET_OVERRIDE: [std::sync::atomic::AtomicUsize; 12] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 12];
 
 static SIZES: OnceLock<CacheSizes> = OnceLock::new();
 
 /// L2 size in bytes.
 #[inline]
 pub fn l2_bytes() -> usize {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(feature = "ab")]
     {
         let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
@@ -128,6 +132,13 @@ pub fn l2_bytes() -> usize {
 /// above it. For the decisions measured to follow it on three machines.
 #[inline]
 pub(crate) fn largest_bytes() -> usize {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced;
+        }
+    }
     #[cfg(feature = "ab")]
     {
         let forced = AB_L2.load(std::sync::atomic::Ordering::Relaxed);
@@ -146,6 +157,14 @@ pub(crate) fn largest_bytes() -> usize {
     *LARGEST.get_or_init(|| sizes().l2.max(os::levels()[2].unwrap_or(0)))
 }
 
+// Tests only: a cache size forced for the current thread (0: none), read
+// before `L2_OVERRIDE`, so that tests running in parallel threads do not
+// change each other's cache (`testing::ForcedCache` sets and restores it).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CACHE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// An older Intel core: Intel x86-64 with an L2 under 512 KiB (the client
 /// cores of 2013-2019, Haswell to Comet Lake: 256 KiB). Their front end is
 /// bound by uops (4 per cycle, indexed read-modify-writes split in two), not
@@ -154,6 +173,13 @@ pub(crate) fn largest_bytes() -> usize {
 /// that force a small L2 (`L2_OVERRIDE`) take these paths on any CPU.
 #[inline]
 pub(crate) fn old_intel() -> bool {
+    #[cfg(test)]
+    {
+        let forced = TEST_CACHE.with(|c| c.get());
+        if forced != 0 {
+            return forced < 512 << 10;
+        }
+    }
     #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);

@@ -17,9 +17,6 @@ fn main() {
     };
     let arrays: Vec<Vec<u64>> = (0..64).map(|_| (0..n).map(|_| next()).collect()).collect();
     let mut work = vec![0u64; n];
-    if std::env::var("BMI").is_ok() {
-        voracious_radix_sort::ab_set_bmi2(true);
-    }
     let t = std::time::Instant::now();
     let rounds = total / n;
     for r in 0..rounds {

@@ -22,7 +22,7 @@ mod sort_stack32x64;
 mod sort_small64;
 #[cfg(feature = "ab")]
 #[macro_use]
-mod sort_stack_ab;
+mod sort_packed_ab;
 #[macro_use]
 mod prefix;
 #[macro_use]
@@ -36,10 +36,6 @@ const SMALL: usize = 64;
 const SMALL_128: usize = 256;
 /// Widest digit (4096 buckets: their write streams still fit in L1/L2).
 const MAX_DIGIT_BITS: u32 = 12;
-/// Dev only (feature `ab`): the digit cap of the next sorts (0: the
-/// library's `MAX_DIGIT_BITS`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MAX_DIGIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Min / max of 64-bit keys `^ flip` compiled for AVX2: its 64-bit compares
 /// vectorise them; the generic (SSE2) build has none, so its min / max is a
 /// chain of conditional moves, each waiting on the previous key (aarch64
@@ -93,15 +89,6 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// Dev only (feature `ab`): no gapped digits in the next sorts
-/// (`ab_set_no_gapped`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_NO_GAPPED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-/// Dev only (feature `ab`): the DLSD's prefix sort compiled for AVX2 + BMI2.
-#[cfg(feature = "ab")]
-pub(crate) static AB_BMI2: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 /// From `GAPPED_MIN` to `GAPPED_MAX` keys, 64-bit integer keys whose varying
 /// bits hold a constant run of `GAP_BITS` bits or more take digits placed
 /// on the varying bits (`sort_gapped`). Cold, Fields 64 against the plain
@@ -222,6 +209,9 @@ macro_rules! dlsd_width {
 }
 
 dlsd_width!(u64, w64, d64, alias_min_bytes);
+// The f32 encoded-key DLSD: tests and dev measures only (f32 sorts its raw bits
+// through the i32 engines).
+#[cfg(any(test, feature = "ab"))]
 dlsd_width!(u32, w32, d32, alias_min_bytes);
 dlsd_width!(u64, wu64, du64, alias_min_bytes_int);
 dlsd_width!(u32, wu32, du32, alias_min_bytes_int);
@@ -229,6 +219,12 @@ dlsd_width!(u64, wi64, di64, alias_min_bytes_int);
 dlsd_width!(u32, wi32, di32, alias_min_bytes_int);
 dlsd_width!(u128, wu128, du128, alias_min_bytes_int);
 dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
+// Dev only (feature `ab`): the f32 DLSD with the integer aliasing bound, and
+// the u32 DLSD with the float one (which of codec and bound makes the gap).
+#[cfg(feature = "ab")]
+dlsd_width!(u32, w32, d32_int_alias, alias_min_bytes_int);
+#[cfg(feature = "ab")]
+dlsd_width!(u32, wu32, du32_float_alias, alias_min_bytes);
 
 #[cfg(test)] mod tests;
 
@@ -334,31 +330,6 @@ macro_rules! dlsd_width_stack32x64 {
     };
 }
 
-/// Dev only (feature `ab`): the A/B copy of the stack DLSD of the u32 / i32
-/// chain (`sort_stack_ab.rs`), its trials switched from the env.
-#[cfg(feature = "ab")]
-macro_rules! dlsd_width_stack_ab {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
-        pub(crate) mod $m {
-            /// The A/B copy: switches from the env (unset: the library's).
-            #[allow(dead_code)]
-            const PACKAGED: bool = false;
-            use super::super::lsd::$w as w;
-            use super::*;
-
-            /// Smallest sample for the prefix length (shadows the engine's).
-            const SAMPLE_MIN: usize = $smin;
-
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
-
-            dlsd_sort_stack_ab!($uint, $alias_min);
-            dlsd_prefix!($uint);
-            dlsd_kernels!($uint);
-        }
-    };
-}
-
 dlsd_width_stack32!(u32, wu32, s32u, alias_min_bytes_int, 16);
 dlsd_width_stack32!(u32, wi32, s32i, alias_min_bytes_int, 16);
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
@@ -373,10 +344,6 @@ dlsd_width_stack32x64!(u64, wi64, s64i, alias_min_bytes_int, 16, p64, wu64, 15, 
 dlsd_width_stack32x64!(u64, wu64, k64u, alias_min_bytes_int, 16, p64, wu64, 2, false);
 #[cfg(feature = "ab")]
 dlsd_width_stack32x64!(u64, wi64, k64i, alias_min_bytes_int, 16, p64, wu64, 2, false);
-#[cfg(feature = "ab")]
-dlsd_width_stack_ab!(u32, wu32, su32x, alias_min_bytes_int, 16);
-#[cfg(feature = "ab")]
-dlsd_width_stack_ab!(u32, wi32, si32x, alias_min_bytes_int, 16);
 
 /// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
 #[cfg(feature = "ab")]

@@ -1,6 +1,6 @@
 [package]
 name = "voracious_radix_sort"
-version = "2.1.7"
+version = "2.1.8"
 authors = ["Axelle Piot <axelle.piot@lyart.fr>"]
 edition = "2018"
 # Minimum Rust: 1.88 (std::hint::select_unpredictable in the v2 merges; 1.87 fails).
@@ -21,6 +21,12 @@ include = [
     "src/v2/**/*.rs",
     "!src/v2/testing.rs",
     "!src/**/tests.rs",
+    # Dev only (feature `ab`, declared under it): the A/B copies, the trials'
+    # switches and the entry points of bench-vora's examples.
+    "!src/**/ab_copy*.rs",
+    "!src/**/*_ab.rs",
+    "!src/**/ab_flags.rs",
+    "!src/v2/dev/ab_api.rs",
     "/README.md",
     "/LICENSE",
 ]

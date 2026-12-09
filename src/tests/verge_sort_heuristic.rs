@@ -371,6 +371,11 @@ fn test_verge_fast_same_as_original() {
     for size in [200usize, 1_000, 10_000, 100_000].iter() {
         for (gen, name) in generators_f32().iter() {
             let input = gen(*size);
+            // Verge compares with `partial_cmp`: inputs holding NaN skipped
+            // (the chains set NaN aside or sort raw bits before it).
+            if input.iter().any(|x| x.is_nan()) {
+                continue;
+            }
             let mut a = input.clone();
             let mut b = input.clone();
             let mut c = input.clone();

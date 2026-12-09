@@ -11,7 +11,6 @@ use std::convert::TryFrom;
 
 include!("networks.rs");
 
-#[cfg(feature = "ab")] pub(crate) mod short64;
 pub(crate) mod windows64;
 
 /// Largest length sorted by a network.
@@ -100,45 +99,6 @@ pub(crate) fn block_merge_sort<K: Copy + Ord>(keys: &mut [K]) {
     // SAFETY: each round reads the `n` keys of one side (all written: the
     // keys at first, then the previous round's output) and writes all `n`
     // slots of the other; runs are clipped to `n`.
-    unsafe {
-        while width < n {
-            let (src, dst) = if in_keys { (a as *const K, b) } else { (b as *const K, a) };
-            let mut start = 0;
-            while start < n {
-                let mid = (start + width).min(n);
-                let end = (start + 2 * width).min(n);
-                merge(src.add(start), dst.add(start), mid - start, end - start);
-                start = end;
-            }
-            in_keys = !in_keys;
-            width *= 2;
-        }
-        if !in_keys {
-            std::ptr::copy_nonoverlapping(b as *const K, a, n);
-        }
-    }
-}
-
-/// Dev only (feature `ab`): `block_merge_sort` with a stack buffer of `M`
-/// keys (M a multiple of `BLOCK`), to measure the merge beyond `MERGE_MAX`.
-#[cfg(feature = "ab")]
-#[inline(never)]
-pub(crate) fn block_merge_sort_m<K: Copy + Ord, const M: usize>(keys: &mut [K]) {
-    let n = keys.len();
-    assert!(n <= M);
-    for block in keys.chunks_mut(BLOCK) {
-        if block.len() >= 2 {
-            network_any(block);
-        }
-    }
-    if n <= BLOCK {
-        return;
-    }
-    let mut buf = [std::mem::MaybeUninit::<K>::uninit(); M];
-    let (a, b) = (keys.as_mut_ptr(), buf.as_mut_ptr() as *mut K);
-    let mut in_keys = true;
-    let mut width = BLOCK;
-    // SAFETY: as `block_merge_sort`.
     unsafe {
         while width < n {
             let (src, dst) = if in_keys { (a as *const K, b) } else { (b as *const K, a) };

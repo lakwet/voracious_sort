@@ -33,6 +33,13 @@ fn record_sizes(record: usize, max: usize) -> Vec<usize> {
     sizes
 }
 
+/// The same records in the same order: equal by `==`, or, for records whose
+/// float fields hold NaN (never equal to itself), printed the same.
+fn same_records<T: PartialEq + std::fmt::Debug>(a: &[T], b: &[T]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| x == y || format!("{:?}", x) == format!("{:?}", y))
+}
+
 /// `famished_sort_by_key` checked against the stable `sort_by` on the key
 /// (records carry their original index, so any reordering of equal keys
 /// fails).
@@ -48,7 +55,7 @@ fn check_by_key<T: Clone + PartialEq + std::fmt::Debug + Send, K: voracious_radi
             let mut expected = arr.clone();
             expected.par_sort_by(|a, b| key(a).encode().cmp(&key(b).encode()));
             arr.voracious_sort_by_key(key);
-            assert!(arr == expected, "{} {} size {}", ty, name, size);
+            assert!(same_records(&arr, &expected), "{} {} size {}", ty, name, size);
         }
     }
 }
@@ -70,7 +77,11 @@ fn check_records<
         key(a)
             .encode()
             .cmp(&key(b).encode())
-            .then(a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+            // Records holding NaN do not compare: their printed form decides
+            // (it holds the payload, so both sides get one order).
+            .then_with(|| {
+                a.partial_cmp(b).unwrap_or_else(|| format!("{:?}", a).cmp(&format!("{:?}", b)))
+            })
     };
     for &size in sizes.iter().filter(|&&n| n <= quick_max()) {
         for (gen, name) in gens.iter() {
@@ -79,7 +90,7 @@ fn check_records<
             expected.par_sort_by(|a, b| key(a).encode().cmp(&key(b).encode()));
             let mut stable = arr.clone();
             stable.voracious_sort_by_key(key);
-            assert!(stable == expected, "stable {} {} size {}", ty, name, size);
+            assert!(same_records(&stable, &expected), "stable {} {} size {}", ty, name, size);
             let mut unstable = arr;
             unstable.voracious_sort_unstable_by_key(key);
             assert!(
@@ -91,7 +102,13 @@ fn check_records<
             );
             unstable.par_sort_by(total);
             expected.par_sort_by(total);
-            assert!(unstable == expected, "unstable records {} {} size {}", ty, name, size);
+            assert!(
+                same_records(&unstable, &expected),
+                "unstable records {} {} size {}",
+                ty,
+                name,
+                size
+            );
         }
     }
 }

@@ -19,9 +19,9 @@ pub(crate) mod i64;
 pub(crate) mod i8;
 #[macro_use]
 pub(crate) mod narrow16;
-#[cfg(feature = "ab")] pub(crate) mod ab_copy;
-#[cfg(feature = "ab")] pub(crate) mod ab_copy32;
-#[cfg(feature = "ab")] pub(crate) mod ab_copy64;
+
+#[macro_use]
+pub(crate) mod profile32;
 #[macro_use]
 pub(crate) mod chain32;
 pub(crate) mod chain64;
@@ -105,3 +105,11 @@ pointer_width!(isize, i32);
 pointer_width!(usize, u16);
 #[cfg(target_pointer_width = "16")]
 pointer_width!(isize, i16);
+
+/// Dev only (feature `ab`): the switches and helpers of the A/B trials of this
+/// module (`ab_flags.rs`), re-exported here so that their paths stay the same.
+#[cfg(feature = "ab")]
+mod ab_flags;
+#[cfg(feature = "ab")]
+#[allow(unused_imports)]
+pub(crate) use ab_flags::*;

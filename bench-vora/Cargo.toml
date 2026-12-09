@@ -48,9 +48,5 @@ name = "ab_u32"
 required-features = ["ab"]
 
 [[example]]
-name = "ab_radix"
-required-features = ["ab"]
-
-[[example]]
 name = "small_prof"
 required-features = ["ab"]
