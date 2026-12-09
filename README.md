@@ -223,6 +223,36 @@ The results can be explored online, with nothing to install, in the bench viewer
 **[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
 losses, one type across machines.
 
+### Results of 2.1.8: `f32`, and `u64` / `i64` on x86
+
+Cells won / tied / lost by voracious 2.1.8 against the best other sort of each
+cell, out of 870 per machine and build for `f32` (58 distributions: the usual
+shapes plus float ones: NaN, signed zeros, infinities and subnormals, half
+precision converted up, integer-valued floats, grids; 15 sizes, 500 to 30
+million keys, cold calls). A cell is a tie when the gap is within 3 % or under
+2 ns per sort. The other sorts: `slice::sort_unstable_by(f32::total_cmp)`
+(Rust 1.100.1), voracious_radix_sort 1.2.2, glidesort 0.1.2, blazing-radix
+0.1.0, turbosort 0.2.2.
+
+| Machine | `f32` generic | `f32` native |
+|---|---|---|
+| AMD Ryzen 9 3950X | 683 / 133 / 54 | 686 / 126 / 58 |
+| Intel Core Ultra 9 185H | 712 / 77 / 81 | 755 / 50 / 65 |
+| Intel Core i5-4690K | 663 / 46 / 161 | 752 / 54 / 64 |
+| Apple M2 | 647 / 70 / 153 | 653 / 75 / 142 |
+| Snapdragon X Elite X1E80100 | SURFACE_GENERIC | 721 / 79 / 70 |
+
+2.1.8 also changes how `u64` / `i64` are distributed on x86 beyond twice the
+largest cache; their generic builds, out of 930 cells (62 distributions, 15
+sizes; the other sorts as above, rdst 0.20.14 instead of turbosort):
+
+| Machine | `u64` generic | `i64` generic |
+|---|---|---|
+| AMD Ryzen 9 3950X | 631 / 148 / 151 | 587 / 153 / 175 |
+| Intel Core Ultra 9 185H | 569 / 161 / 200 | 587 / 101 / 227 |
+
+The files are in [`resultsbenchs/benchmark_2_1_8/`](resultsbenchs/benchmark_2_1_8/).
+
 ### Results of 2.1.4: `char`
 
 Cells won / tied / lost by voracious 2.1.4 against the best other sort of each
