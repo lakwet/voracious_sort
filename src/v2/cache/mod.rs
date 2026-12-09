@@ -1,9 +1,11 @@
 //! Cache sizes, read once at run time: the thresholds of the sorts are
 //! derived from them (L2: smallest level-2 data or unified cache reported;
-//! page: virtual memory page size). Defaults when they cannot be read.
+//! page: virtual memory page size; line: the cache line). Defaults when they
+//! cannot be read.
 
 mod aliasing;
 mod os;
+#[cfg(test)] mod tests;
 
 pub(crate) use aliasing::crowded;
 
@@ -17,11 +19,16 @@ const DEFAULT_PAGE: usize = 4096;
 const L2_RANGE: (usize, usize) = (128 << 10, 256 << 20);
 /// The same for the page size.
 const PAGE_RANGE: (usize, usize) = (4096, 1 << 20);
+/// Cache line assumed when it cannot be read (x86, most ARM cores).
+const DEFAULT_LINE: usize = 64;
+/// The same bounds for the line (powers of two only).
+const LINE_RANGE: (usize, usize) = (32, 512);
 
 #[derive(Clone, Copy, Debug)]
 struct CacheSizes {
     l2: usize,
     page: usize,
+    line: usize,
 }
 
 /// The decisions taken from the cache size, one budget each, so that each
@@ -230,6 +237,11 @@ pub fn reported_levels() -> [Option<usize>; 3] { os::levels() }
 #[inline]
 pub fn page_bytes() -> usize { sizes().page }
 
+/// Cache line size in bytes (Apple Silicon: 128; x86 and the Snapdragon X:
+/// 64).
+#[inline]
+pub(crate) fn line_bytes() -> usize { sizes().line }
+
 /// Pages from this size count as large (Apple Silicon: 16 KiB).
 const LARGE_PAGE_BYTES: usize = 16 << 10;
 
@@ -245,5 +257,11 @@ fn detect() -> CacheSizes {
     let (l2, page) = os::query();
     let l2 = l2.filter(|&v| v >= L2_RANGE.0 && v <= L2_RANGE.1);
     let page = page.filter(|&v| v >= PAGE_RANGE.0 && v <= PAGE_RANGE.1 && v.is_power_of_two());
-    CacheSizes { l2: l2.unwrap_or(DEFAULT_L2), page: page.unwrap_or(DEFAULT_PAGE) }
+    let line = os::line();
+    let line = line.filter(|&v| v >= LINE_RANGE.0 && v <= LINE_RANGE.1 && v.is_power_of_two());
+    CacheSizes {
+        l2: l2.unwrap_or(DEFAULT_L2),
+        page: page.unwrap_or(DEFAULT_PAGE),
+        line: line.unwrap_or(DEFAULT_LINE),
+    }
 }

@@ -40,6 +40,26 @@ mod imp {
     /// The L1 data, L2 and L3 of the fastest cores, in bytes.
     pub(crate) fn levels() -> [Option<usize>; 3] { [fastest(1), fastest(2), fastest(3)] }
 
+    /// The line size of the L1 data caches, in bytes (the largest reported:
+    /// CACHE_RELATIONSHIP's LineSize, see `fastest`).
+    pub(crate) fn line() -> Option<usize> {
+        let b = entries(RELATION_CACHE)?;
+        let mut line: Option<usize> = None;
+        let mut off = 0;
+        while off + 20 <= b.len() {
+            let (rel, size) = (u32_at(&b, off)?, u32_at(&b, off + 4)? as usize);
+            if size == 0 {
+                break;
+            }
+            if rel == RELATION_CACHE && b[off + 8] == 1 && u32_at(&b, off + 16)? == CACHE_DATA {
+                let l = u16_at(&b, off + 10)? as usize;
+                line = Some(line.map_or(l, |s| s.max(l)));
+            }
+            off += size;
+        }
+        line
+    }
+
     fn page() -> Option<usize> {
         let mut info = std::mem::MaybeUninit::<SystemInfo>::zeroed();
         // SAFETY: GetSystemInfo fills the whole structure, whose layout
@@ -171,6 +191,12 @@ mod imp {
     /// The smallest L1, L2 and L3 (data or unified), in bytes.
     pub(crate) fn levels() -> [Option<usize>; 3] { [smallest(1), smallest(2), smallest(3)] }
 
+    /// The line size of the first CPU's first cache, in bytes.
+    pub(crate) fn line() -> Option<usize> {
+        let path = "/sys/devices/system/cpu/cpu0/cache/index0/coherency_line_size";
+        std::fs::read_to_string(path).ok()?.trim().parse().ok()
+    }
+
     /// Sizes like "1024K" or "12M".
     fn parse_size(s: &str) -> Option<usize> {
         let s = s.trim();
@@ -269,6 +295,9 @@ mod imp {
         let l1 = sysctl(b"hw.perflevel0.l1dcachesize\0").or_else(|| sysctl(b"hw.l1dcachesize\0"));
         [l1, query().0, sysctl(b"hw.l3cachesize\0")]
     }
+
+    /// The cache line size, in bytes (Apple Silicon: 128).
+    pub(crate) fn line() -> Option<usize> { sysctl(b"hw.cachelinesize\0") }
 }
 
 // Other systems, and Miri (no foreign calls): the default sizes.
@@ -279,6 +308,9 @@ mod imp {
 
     /// The smallest L1, L2 and L3 (data or unified), in bytes.
     pub(crate) fn levels() -> [Option<usize>; 3] { [None, None, None] }
+
+    /// The cache line size, in bytes.
+    pub(crate) fn line() -> Option<usize> { None }
 }
 
-pub(super) use imp::{levels, query};
+pub(super) use imp::{levels, line, query};
