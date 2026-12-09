@@ -107,8 +107,8 @@ macro_rules! lsd_scatters {
         /// staging lines of 2048 buckets would not fit in L1 themselves.
         const ALIAS_MIN: usize = 32_768;
 
-        /// Elements per staging slot: one 64-byte cache line.
-        const WB: usize = 64 / std::mem::size_of::<$uint>();
+        /// Elements per staging slot (`STAGING_LINE`).
+        const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
         /// Whether the starts of the buckets of a pass (exclusive prefix
         /// sums `heads`) crowd on a few positions inside a 4 KiB page.

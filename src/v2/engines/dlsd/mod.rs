@@ -198,8 +198,8 @@ macro_rules! dlsd_width {
             use super::super::lsd::$w as w;
             use super::*;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort!($uint, $alias_min);
             dlsd_prefix!($uint);
@@ -240,8 +240,8 @@ macro_rules! dlsd_width_stack {
             /// Smallest sample for the prefix length (shadows the engine's).
             const SAMPLE_MIN: usize = $smin;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_stack!($uint, $alias_min);
             dlsd_prefix!($uint);
@@ -260,8 +260,8 @@ macro_rules! dlsd_width_small {
             /// Smallest sample for the prefix length (shadows the engine's).
             const SAMPLE_MIN: usize = $smin;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_small!($uint, $alias_min);
             dlsd_prefix!($uint);
@@ -298,8 +298,8 @@ macro_rules! dlsd_width_stack32 {
             /// Smallest sample for the prefix length (shadows the engine's).
             const SAMPLE_MIN: usize = $smin;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_stack32!($uint, $alias_min $(; twin $twin)? $(; tf $tf)?);
             dlsd_prefix!($uint);
@@ -323,8 +323,8 @@ macro_rules! dlsd_width_stack32x64 {
             /// Smallest sample for the prefix length (shadows the engine's).
             const SAMPLE_MIN: usize = $smin;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_stack32x64!($uint, $alias_min, $pack, $plain, $rules, $dev);
             dlsd_prefix!($uint);
@@ -374,8 +374,8 @@ macro_rules! dlsd_width_packed {
             use super::super::lsd::$w as w;
             use super::*;
 
-            /// Keys per staging slot (one 64-byte cache line).
-            const WB: usize = 64 / std::mem::size_of::<$uint>();
+            /// Keys per staging slot (`STAGING_LINE`).
+            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_packed!($uint, $alias_min);
             dlsd_prefix!($uint);

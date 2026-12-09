@@ -53,7 +53,7 @@ fn few_sampled(values: &mut [Key], sample: &[Key; crate::v2::special::SAMPLE]) -
         return false;
     }
     if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-        detectors::few_count::<{ 4 * FEW_TABLE }>(values)
+        detectors::few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(values)
     } else {
         detectors::few_count::<FEW_TABLE>(values)
     }
@@ -109,7 +109,7 @@ fn order_tail(arr: &mut [Key], known: Unsorted) -> bool {
 
 
 /// Beyond `DLSD_MAX` keys (the LSD's range): `key - min` within
-/// `BIG_BITS` on 256 spread keys (one bit of margin) → the DLSD;
+/// `big_bits()` on 256 spread keys (one bit of margin) → the DLSD;
 /// `true` when the keys are sorted.
 fn big_to_dlsd(bits: &mut [u32]) -> bool {
     if crate::v2::cache::old_intel() {
@@ -120,7 +120,7 @@ fn big_to_dlsd(bits: &mut [u32]) -> bool {
         let e = codec(bits[i * step]);
         (l.min(e), h.max(e))
     });
-    if 32 - (hi - lo).leading_zeros() + 1 > BIG_BITS {
+    if 32 - (hi - lo).leading_zeros() + 1 > big_bits() {
         return false;
     }
     st_eng::dlsd(bits);

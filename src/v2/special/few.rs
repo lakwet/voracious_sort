@@ -47,7 +47,7 @@ macro_rules! int_few {
             // collisions). Below `FEW_BIG_MIN` keys, zeroing it costs more
             // than it saves.
             if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-                few_count::<{ 4 * FEW_TABLE }>(values)
+                few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(values)
             } else {
                 few_count::<FEW_TABLE>(values)
             }

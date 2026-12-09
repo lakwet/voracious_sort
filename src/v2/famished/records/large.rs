@@ -46,10 +46,7 @@ const UNSTABLE_MSD_MIN: usize = 64;
 /// library's unstable sort (in place: no buffer to fault in, presorted data
 /// found as it goes).
 const UNSTABLE_PDQ_MAX: usize = 32768;
-/// Unstable sort, small records: the rules toward the standard library's
-/// unstable sort from this many (below, the radix sort in the cache is
-/// faster).
-const UNSTABLE_PDQ_MIN: usize = 65536;
+use super::UNSTABLE_PDQ_MIN;
 /// Unstable sort of small records in disorder: keys wider than this many
 /// bits go to the standard library's unstable sort.
 const UNSTABLE_WIDE_BITS: u32 = 40;

@@ -94,11 +94,7 @@ macro_rules! chain_char {
             /// Below this many keys a chunk goes to the DLSD.
             const DLSD_MAX: usize = 262_144;
 
-            /// Beyond `DLSD_MAX` keys, keys whose `key - min` fits this many
-            /// bits on a sample go to the DLSD (two exact digits), except on
-            /// older Intel cores (Ryzen: Normale 16, EightDup, Bimodal
-            /// 0.62-0.70; Haswell: Prefix 20b, Int 0..n 1.12-1.21).
-            const BIG_BITS: u32 = 22;
+            use crate::v2::devour::big_bits;
 
             /// Tails of at most this many keys after a sorted head are
             /// inserted key by key (Front / Middle move one key; a tail of 30
