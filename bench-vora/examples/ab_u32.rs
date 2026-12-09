@@ -347,7 +347,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             T::engine(name, w)
         },
         "dlsd_ia" | "dlsd_fa" | "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
-        a if a == "nobmi" || a == "ilp" || a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32t") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
+        a if a == "ilp" || a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32t") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
         "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0" | "raw_hook2"
         | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf" | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf" | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc" | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2"
         | "raw_chain_s3" => {

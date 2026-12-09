@@ -49,14 +49,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::devour::chain32::cu32::sort(keys);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
         },
-        // x86 generic builds: the library's sort without the BMI2 twin of
-        // the 32-bit stack DLSD (`AB_NO_BMI2`).
-        "nobmi" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
-            v2::devour::chain32::cu32::sort(keys);
-            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
-        },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -284,19 +276,8 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     use v2::ravenous::f32_bits::{bits, decode, encode};
     let b = bits(keys);
     match name {
-        // The f32 trials: `f32t_auto` (x86: the gate's LSD with its own digit
-        // choice beyond the stack buffer), `f32t_noacross` (no `across_zero`
-        // step), `f32t` (the library).
-        t if t.starts_with("f32t") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            use v2::ravenous::f32::ab_flags::AB_LSD_AUTO;
-            use v2::ravenous::f32::ab_flags::AB_NO_ACROSS;
-            AB_LSD_AUTO.store((t == "f32t_auto") as usize, Relaxed);
-            AB_NO_ACROSS.store((t == "f32t_noacross") as usize, Relaxed);
-            ravenous_sort(keys);
-            AB_LSD_AUTO.store(0, Relaxed);
-            AB_NO_ACROSS.store(0, Relaxed);
-        },
+        // The library's sort (`f32t`: the name used by the f32 trials' runs).
+        "f32t" => ravenous_sort(keys),
         // The library's sort with the LSD's prefix sums of all its digits in
         // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
         "ilp" => {
@@ -304,14 +285,6 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
             ravenous_sort(keys);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
-        },
-        // x86 generic builds: the library's sort without the BMI2 twin of
-        // the 32-bit stack DLSD (`AB_NO_BMI2`).
-        "nobmi" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
-            ravenous_sort(keys);
-            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
         },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {
@@ -930,14 +903,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
             v2::devour::chain32::ci32::sort(keys);
             v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
-        },
-        // x86 generic builds: the library's sort without the BMI2 twin of
-        // the 32-bit stack DLSD (`AB_NO_BMI2`).
-        "nobmi" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::engines::dlsd::AB_NO_BMI2.store(true, Relaxed);
-            v2::devour::chain32::ci32::sort(keys);
-            v2::engines::dlsd::AB_NO_BMI2.store(false, Relaxed);
         },
         // v2netd and its base at the same harness cost (the same stores,
         // all off for `v2off`): the per-call switch stores cost ~20 ns,

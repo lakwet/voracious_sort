@@ -228,11 +228,6 @@ dlsd_width!(u32, wu32, du32_float_alias, alias_min_bytes);
 
 #[cfg(test)] mod tests;
 
-#[cfg(feature = "ab")] mod ab_flags;
-#[cfg(feature = "ab")]
-#[allow(unused_imports)]
-pub(crate) use ab_flags::*;
-
 /// The DLSD with its scratch on the stack (`sort_stack.rs`): `su64`, `si64`
 /// (the u64 / i64 chain on ARM), `su32`, `si32` (dev only).
 #[cfg(any(feature = "ab", target_arch = "aarch64"))]
@@ -349,18 +344,15 @@ dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
 /// x86-64 generic builds: whether the CPU has BMI2 (read once by std). Its
 /// shifts by a register (`shrx`) cost 1 uop where `shr r, cl` costs 3 on
-/// Intel cores: the DLSD's digits are shifted by run-time amounts (i5-4690K,
-/// generic build: 18-27 % of the DLSD's and LSD's hot-loop samples on
-/// them; the whole build with BMI2 0.80-0.82 of the time at 1k keys).
+/// Intel cores, and the DLSD's digits are shifted by run-time amounts
+/// (i5-4690K, generic build: 18-27 % of the DLSD's and LSD's hot-loop
+/// samples on them). With the twin, lost cells against blazing at 1k keys:
+/// i5-4690K f32 27 -> 16, u32 36 -> 20, i32 39 -> 26 (10k u32 12 -> 4);
+/// Core Ultra 185H u32 25 -> 15, i32 25 -> 18, f32 16 -> 13; Ryzen 9 3950X
+/// (AMD: `shr r, cl` is 1 uop) neutral.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
-pub(crate) fn bmi2() -> bool {
-    #[cfg(feature = "ab")]
-    if AB_NO_BMI2.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
-    }
-    std::arch::is_x86_feature_detected!("bmi2")
-}
+pub(crate) fn bmi2() -> bool { std::arch::is_x86_feature_detected!("bmi2") }
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
 // (the packed LSD `p64`), to port them one by one.
 #[cfg(feature = "ab")]

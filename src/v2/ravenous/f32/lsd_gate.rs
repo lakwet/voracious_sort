@@ -18,15 +18,15 @@ const SMALL_MIN: usize = 257;
 /// engines: the DLSD's prefix pays again, the rollercoaster on ARM).
 const MAX_KEYS: usize = 1 << 18;
 
-/// ARM: beyond the stack buffer, the LSD with its own digit choice (11-bit
-/// digits when they save a pass and their streams fit the caches) instead
-/// of byte digits. With byte digits the gate had to wait for 64k keys on
-/// the Surface (10k-30k 1.04-1.10 slower than the DLSD); with its own
-/// digits it pays at every size: Surface 10k-200k lost cells 3-6 -> 1-2
-/// (two-sign shapes 0.79-0.92 of the time), M2 20k-200k likewise. x86
-/// keeps byte digits pending the Core Ultra 185H (Ryzen 20k-200k lost or
-/// tied 5-9 -> 0-4; Haswell 10k-50k 1.10-1.30 slower).
-const OWN_DIGITS: bool = cfg!(target_arch = "aarch64");
+/// Beyond the stack buffer, the LSD with its own digit choice (11-bit digits
+/// when they save a pass and their streams fit the caches) instead of byte
+/// digits. With byte digits the gate had to wait for 64k keys on the
+/// Surface (10k-30k 1.04-1.10 slower than the DLSD); with its own digits it
+/// pays at every size. Lost cells against the best rival: Surface 10k-200k
+/// 3-6 -> 1-2 (two-sign shapes 0.79-0.92 of the time), M2 20k-200k 7-9 ->
+/// 1-2, Ryzen 20k-200k lost or tied 5-9 -> 0-4, Core Ultra 185H 10k 9 -> 3
+/// and 20k-200k ties 2-6 -> 0-2; the Haswell alone loses at 10k-50k
+/// (1.10-1.30).
 
 /// The byte LSD's stack buffer (`wi32::lsd_bytes`).
 const STACK_KEYS: usize = 1024;
@@ -50,26 +50,16 @@ pub(super) fn small(bits: &mut [u32]) -> bool {
 pub(super) fn chunk(bits: &mut [u32]) -> bool { small(bits) }
 
 /// The LSD: byte digits, their buffer on the stack up to `STACK_KEYS` keys;
-/// beyond, on ARM, its own digit choice. Always true.
+/// beyond, its own digit choice. Always true.
 pub(super) fn sorted(bits: &mut [u32]) -> bool {
     trace!("f32_lsd");
-    if own_digits() && bits.len() > STACK_KEYS {
+    if bits.len() > STACK_KEYS {
         trace!("f32_lsd_own_digits");
         wi32::lsd(bits);
     } else {
         wi32::lsd_bytes(bits);
     }
     true
-}
-
-/// `OWN_DIGITS` (dev builds: the x86 trial, `AB_LSD_AUTO`).
-#[inline(always)]
-fn own_digits() -> bool {
-    #[cfg(feature = "ab")]
-    if super::ab_flags::AB_LSD_AUTO.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-        return true;
-    }
-    OWN_DIGITS
 }
 
 /// The first 64 keys (contiguous: 64 keys spread over a cold array touch

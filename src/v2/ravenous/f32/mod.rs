@@ -18,7 +18,6 @@
 //!    signed keys of few exponents (`lsd_gate`), the nearly sorted repair
 //!    without holes, ARM: the rollercoaster from 2^21 keys.
 
-#[cfg(feature = "ab")] pub(crate) mod ab_flags;
 mod hook;
 mod integers;
 mod lsd_gate;
@@ -100,10 +99,6 @@ fn all_equal(b: &[u32]) -> bool {
 pub(super) fn across_zero(b: &mut [u32]) -> bool {
     let n = b.len();
     if n < 2 || (b[0] ^ b[n - 1]) >> 31 == 0 {
-        return false;
-    }
-    #[cfg(feature = "ab")]
-    if ab_flags::AB_NO_ACROSS.load(std::sync::atomic::Ordering::Relaxed) != 0 {
         return false;
     }
     let up = b[0] >> 31 == 1;
