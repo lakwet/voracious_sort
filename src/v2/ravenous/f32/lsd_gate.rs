@@ -18,12 +18,18 @@ const SMALL_MIN: usize = 257;
 /// engines: the DLSD's prefix pays again, the rollercoaster on ARM).
 const MAX_KEYS: usize = 1 << 18;
 
-/// The large arrays' gate at every size on x86 (10k-30k 0.89-0.95, NaN 5 %
-/// 0.65-0.78 on the Ryzen, the Core Ultra 185H and the Haswell), on ARM
-/// from `CHUNK_MIN_ARM` keys (10k-30k Normale / Small / Unif +- 1.04-1.10
-/// slower through the LSD on the Surface).
-const CHUNK_ANY_SIZE: bool = !cfg!(target_arch = "aarch64");
-const CHUNK_MIN_ARM: usize = 1 << 16;
+/// ARM: beyond the stack buffer, the LSD with its own digit choice (11-bit
+/// digits when they save a pass and their streams fit the caches) instead
+/// of byte digits. With byte digits the gate had to wait for 64k keys on
+/// the Surface (10k-30k 1.04-1.10 slower than the DLSD); with its own
+/// digits it pays at every size: Surface 10k-200k lost cells 3-6 -> 1-2
+/// (two-sign shapes 0.79-0.92 of the time), M2 20k-200k likewise. x86
+/// keeps byte digits pending the Core Ultra 185H (Ryzen 20k-200k lost or
+/// tied 5-9 -> 0-4; Haswell 10k-50k 1.10-1.30 slower).
+const OWN_DIGITS: bool = cfg!(target_arch = "aarch64");
+
+/// The byte LSD's stack buffer (`wi32::lsd_bytes`).
+const STACK_KEYS: usize = 1024;
 
 /// Widest range of exponents taken (zeros, subnormals, infinities and NaNs
 /// left out).
@@ -38,29 +44,32 @@ pub(super) fn small(bits: &mut [u32]) -> bool {
     (SMALL_MIN..=MAX_KEYS).contains(&bits.len()) && takes(bits) && sorted(bits)
 }
 
-/// Large arrays (the engine point of each chunk): x86 at every size, ARM from
-/// `CHUNK_MIN_ARM` keys or when the sample holds a NaN (NaN 5 %: the NaNs
-/// stretch the raw span, the DLSD's prefix saves nothing; 10k-30k 1.33-1.55
-/// -> 1.06-1.09).
-pub(super) fn chunk(bits: &mut [u32]) -> bool {
-    let n = bits.len();
-    (SMALL_MIN..=MAX_KEYS).contains(&n)
-        && (CHUNK_ANY_SIZE || n >= CHUNK_MIN_ARM || has_nan(bits))
-        && takes(bits)
-        && sorted(bits)
-}
+/// Large arrays (the engine point of each chunk, x86 and ARM at every
+/// size: x86 10k-30k 0.89-0.95, NaN 5 % 0.65-0.78 on the Ryzen, the Core
+/// Ultra 185H and the Haswell): the same gate.
+pub(super) fn chunk(bits: &mut [u32]) -> bool { small(bits) }
 
-/// The byte LSD, its buffer on the stack up to 1024 keys; always true.
-fn sorted(bits: &mut [u32]) -> bool {
+/// The LSD: byte digits, their buffer on the stack up to `STACK_KEYS` keys;
+/// beyond, on ARM, its own digit choice. Always true.
+pub(super) fn sorted(bits: &mut [u32]) -> bool {
     trace!("f32_lsd");
-    wi32::lsd_bytes(bits);
+    if own_digits() && bits.len() > STACK_KEYS {
+        trace!("f32_lsd_own_digits");
+        wi32::lsd(bits);
+    } else {
+        wi32::lsd_bytes(bits);
+    }
     true
 }
 
-/// A NaN among the first 64 keys.
+/// `OWN_DIGITS` (dev builds: the x86 trial, `AB_LSD_AUTO`).
 #[inline(always)]
-fn has_nan(bits: &[u32]) -> bool {
-    bits.len() >= 64 && bits[..64].iter().any(|&x| x & 0x7FFF_FFFF > 0x7F80_0000)
+fn own_digits() -> bool {
+    #[cfg(feature = "ab")]
+    if super::ab_flags::AB_LSD_AUTO.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        return true;
+    }
+    OWN_DIGITS
 }
 
 /// The first 64 keys (contiguous: 64 keys spread over a cold array touch

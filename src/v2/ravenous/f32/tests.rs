@@ -19,7 +19,7 @@ const STEP_SIZES: &[usize] = &[
 
 /// Sizes of the whole sort: the steps' limits, plus the chain's own routing
 /// points (network 32, merge 64, short32 600, light chain 8192, the
-/// rollercoaster 2^21 on ARM).
+/// rollercoaster from 2^21 on ARM).
 const SORT_SIZES: &[usize] = &[
     0,
     1,
@@ -419,11 +419,19 @@ fn lsd_gate_contract() {
         gate(1 << 18, false, lsd_gate::small) && !gate((1 << 18) + 1, false, lsd_gate::small),
         "small at 2^18"
     );
-    let arm = cfg!(target_arch = "aarch64");
-    assert_eq!(gate(257, false, lsd_gate::chunk), !arm, "chunk at 257");
-    assert_eq!(gate(65_535, false, lsd_gate::chunk), !arm, "chunk at 65 535");
+    assert!(gate(257, false, lsd_gate::chunk), "chunk at 257");
     assert!(gate(65_536, false, lsd_gate::chunk), "chunk at 65 536");
     assert!(gate(1000, true, lsd_gate::chunk), "chunk with a NaN");
+    // The LSD itself on both sides of its stack buffer (byte digits up to
+    // 1024 keys, beyond on ARM its own digits): random bits of both signs.
+    for &n in &[1023usize, 1024, 1025, 4096, 70_000] {
+        let mut r = Rng(n as u64);
+        let a: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+        let mut got = a.clone();
+        assert!(lsd_gate::sorted(&mut got), "lsd n={}", n);
+        assert!(sorted_by(&got, |b: u32| b ^ 1 << 31), "lsd n={}: not sorted", n);
+        assert!(same_values(&got, &a), "lsd n={}: values changed", n);
+    }
 }
 
 #[test]

@@ -1369,7 +1369,7 @@ macro_rules! chain32 {
                 if $($p)::+::chunk_engine(bits) {
                     return;
                 }
-                if n >= $($p)::+::ROLLER_MIN {
+                if n >= $($p)::+::roller_min() {
                     trace!("roller_profile");
                     $ro::roller(bits);
                     return;

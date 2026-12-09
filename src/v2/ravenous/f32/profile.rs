@@ -8,13 +8,26 @@ pub(crate) const SKIP_SCAN: bool = true;
 /// `short32`: the low bound clamped at 0 (saws, ranges from their minimum).
 pub(crate) const BOUNDS_FIX: bool = true;
 
-/// ARM: every chunk of at least this many keys to the rollercoaster
+/// ARM: every chunk of at least `roller_keys` keys to the rollercoaster
 /// (Surface 3M-10M: 3.65-4.16 ns per key against the LSD's 4.3-6.8 and
 /// blazing's 4.7-6.5; Saw 0.60-0.64 of the time). Not on x86: the MSD's key
 /// by key permutation hits the TLB there (Core Ultra 185H 10M: 42/3/1 won /
 /// tied / lost against the best rival without, 34/4/8 with it).
-pub(crate) const ROLLER_MIN: usize =
-    if cfg!(target_arch = "aarch64") { 1 << 21 } else { usize::MAX };
+pub(crate) fn roller_min() -> usize {
+    if cfg!(target_arch = "aarch64") {
+        roller_keys(crate::v2::cache::l2_bytes(), crate::v2::cache::page_bytes())
+    } else {
+        usize::MAX
+    }
+}
+
+/// Keys whose 4 bytes fill two thirds of the L2, times the page's multiple of
+/// 4 KiB: the LSD stays ahead while its buffer and write streams fit, longer
+/// when each page covers more bytes (the TLB reaches further). Surface (12 MiB
+/// L2, 4 KiB pages): 2^21, its measured best (1M-30M: 2^22, 2^23 or never no
+/// better); M2 (16 MiB, 16 KiB pages): 11.2M, where the fixed 2^21 lost 5M
+/// 12 -> 4 and 10M 9 -> 3 cells against the LSD.
+pub(crate) fn roller_keys(l2: usize, page: usize) -> usize { l2 / 3 * 2 * (page / 4096).max(1) / 4 }
 
 /// The nearly sorted repair without holes (Timestamps: noise at every step
 /// of the values; `inspect::near_sorted::repair_ascending_from_with`).

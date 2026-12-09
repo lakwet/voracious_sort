@@ -16,6 +16,7 @@
 //!    signed keys of few exponents (`lsd_gate`), the nearly sorted repair
 //!    without holes, ARM: the rollercoaster from 2^21 keys.
 
+#[cfg(feature = "ab")] pub(crate) mod ab_flags;
 mod hook;
 mod integers;
 mod lsd_gate;

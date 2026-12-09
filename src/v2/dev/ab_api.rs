@@ -268,6 +268,16 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     use v2::ravenous::f32_bits::{bits, decode, encode};
     let b = bits(keys);
     match name {
+        // The x86 trial of the gate's LSD digits: `f32t_auto` (its own digit
+        // choice beyond the stack buffer), `f32t` (the library), then the
+        // library's sort.
+        t if t.starts_with("f32t") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            use v2::ravenous::f32::ab_flags::AB_LSD_AUTO;
+            AB_LSD_AUTO.store((t == "f32t_auto") as usize, Relaxed);
+            ravenous_sort(keys);
+            AB_LSD_AUTO.store(0, Relaxed);
+        },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {
             std::hint::black_box(&b);
