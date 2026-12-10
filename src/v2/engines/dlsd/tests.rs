@@ -66,6 +66,11 @@ fn bmi2_twins() {
         return;
     }
     for_each_case::<u32>(|shape, v| {
+        // The chains call these engines on non-empty arrays only (the
+        // short sorts take the small ones first).
+        if v.is_empty() {
+            return;
+        }
         let mut want = v.clone();
         want.sort_unstable();
         let mut got = v.clone();
