@@ -181,6 +181,22 @@ macro_rules! float_extra {
                     .collect()
             }
 
+            // Both signs, sorted in the float order: a series kept sorted
+            // (deltas, temperatures, coordinates) sorted again. The raw bits
+            // read as signed integers run the other way on the negatives.
+            pub fn asc_signed(size: usize) -> Vec<$t> {
+                let mut v = unif_signed(size);
+                v.par_sort_unstable_by(|a, b| a.total_cmp(b));
+                v
+            }
+
+            // The same in decreasing order.
+            pub fn desc_signed(size: usize) -> Vec<$t> {
+                let mut v = asc_signed(size);
+                v.reverse();
+                v
+            }
+
             pub fn generators() -> Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> {
                 let mut v: Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> = Vec::new();
                 // The full Pareto set where the type's own list lacks it.
@@ -201,6 +217,8 @@ macro_rules! float_extra {
                     (&bf16_up, "-- BF16 up    :"),
                     (&bits, "-- Unif bits  :"),
                     (&unif_signed, "-- Unif +-    :"),
+                    (&asc_signed, "-- Asc +-     :"),
+                    (&desc_signed, "-- Desc +-    :"),
                     (&edges, "-- Inf subn   :"),
                 ]);
                 v

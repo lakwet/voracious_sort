@@ -8,7 +8,9 @@
 //! search). No encoding pass. The total order comes out: -NaN, -inf, ...,
 //! -0.0, +0.0, ..., +inf, +NaN.
 //!
-//! 1. all keys equal: nothing to do (`all_equal`);
+//! 1. all keys equal: nothing to do (`all_equal`); sorted or reversed across
+//!    zero (`across_zero`: the chain's order steps, in the i32 order, see a
+//!    descent then a rise there);
 //! 2. the chain's order steps, then the float steps (`hook`): signed zeros
 //!    set aside, integer-valued keys sorted as integers (`integers`), the
 //!    split by sign (`split`);
@@ -16,7 +18,6 @@
 //!    signed keys of few exponents (`lsd_gate`), the nearly sorted repair
 //!    without holes, ARM: the rollercoaster from 2^21 keys.
 
-#[cfg(feature = "ab")] pub(crate) mod ab_flags;
 mod hook;
 mod integers;
 mod lsd_gate;
@@ -41,6 +42,9 @@ pub(crate) fn sort(arr: &mut [f32]) { sort_bits(f32_bits::bits(arr)) }
 pub(super) fn sort_bits(b: &mut [u32]) {
     if all_equal(b) {
         trace!("f32_equal");
+        return;
+    }
+    if across_zero(b) {
         return;
     }
     FLOAT_ORDER.with(|f| f.set(false));
@@ -84,6 +88,56 @@ fn all_equal(b: &[u32]) -> bool {
         }
     }
     rest.iter().all(|&k| k == first)
+}
+
+/// Keys of both signs at the ends, sorted in the float order (first key
+/// negative) or reversed (first key positive; then reversed here): in the
+/// i32 order the negatives run the other way, so the chain's order steps
+/// see neither (1k: the DLSD, 4.5 ns per key against 0.1 sorted; 10k-1M
+/// reversed: the runs merge, 0.95-1.17). Pairs compared in blocks of 64,
+/// one exit per block: random keys leave at the first block.
+pub(super) fn across_zero(b: &mut [u32]) -> bool {
+    let n = b.len();
+    if n < 2 || (b[0] ^ b[n - 1]) >> 31 == 0 {
+        return false;
+    }
+    let up = b[0] >> 31 == 1;
+    if !(if up { float_ordered::<true>(b) } else { float_ordered::<false>(b) }) {
+        return false;
+    }
+    if !up {
+        b.reverse();
+    }
+    trace!("f32_across_zero");
+    true
+}
+
+/// Neighbours in the float order (`UP`) or its reverse: blocks of 64 keys,
+/// their order keys computed once, the 63 pairs inside and the one to the
+/// next block compared without an exit (so it vectorises), an exit per
+/// block.
+#[inline(always)]
+fn float_ordered<const UP: bool>(b: &[u32]) -> bool {
+    let pair = |x: u32, y: u32| if UP { x <= y } else { x >= y };
+    let (blocks, rest) = b.as_chunks::<64>();
+    let mut prev = total_order_key(b[0]);
+    for block in blocks {
+        let k: [u32; 64] = std::array::from_fn(|j| total_order_key(block[j]));
+        let mut all = pair(prev, k[0]);
+        for j in 0..63 {
+            all &= pair(k[j], k[j + 1]);
+        }
+        if !all {
+            return false;
+        }
+        prev = k[63];
+    }
+    rest.iter().all(|&x| {
+        let k = total_order_key(x);
+        let ok = pair(prev, k);
+        prev = k;
+        ok
+    })
 }
 
 /// The raw bits as i32 (the chain's key type).

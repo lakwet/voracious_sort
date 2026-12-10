@@ -41,6 +41,14 @@ thread_local! {
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
+            v2::devour::chain32::cu32::sort(keys);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+        },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -268,15 +276,15 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     use v2::ravenous::f32_bits::{bits, decode, encode};
     let b = bits(keys);
     match name {
-        // The x86 trial of the gate's LSD digits: `f32t_auto` (its own digit
-        // choice beyond the stack buffer), `f32t` (the library), then the
-        // library's sort.
-        t if t.starts_with("f32t") => {
+        // The library's sort (`f32t`: the name used by the f32 trials' runs).
+        "f32t" => ravenous_sort(keys),
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
             use std::sync::atomic::Ordering::Relaxed;
-            use v2::ravenous::f32::ab_flags::AB_LSD_AUTO;
-            AB_LSD_AUTO.store((t == "f32t_auto") as usize, Relaxed);
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
             ravenous_sort(keys);
-            AB_LSD_AUTO.store(0, Relaxed);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
         },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {
@@ -888,6 +896,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
     let bits = v2::devour::keys::bits_of(keys);
     match name {
+        // The library's sort with the LSD's prefix sums of all its digits in
+        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
+        "ilp" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::devour::AB_PREFIX_ILP.store(true, Relaxed);
+            v2::devour::chain32::ci32::sort(keys);
+            v2::devour::AB_PREFIX_ILP.store(false, Relaxed);
+        },
         // v2netd and its base at the same harness cost (the same stores,
         // all off for `v2off`): the per-call switch stores cost ~20 ns,
         // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.

@@ -53,3 +53,41 @@ fn signed() {
     check!(di64, wi64, u64, |b| b ^ 1 << 63);
     check!(di128, wi128, u128, |b| b ^ 1 << 127);
 }
+
+/// x86-64 generic builds on a CPU with BMI2: the twins of the 32-bit stack
+/// DLSD, called directly (the plain modules take them on such a CPU), sort
+/// every case and every size limit: `s32u_bmi2` in the unsigned order,
+/// `s32i_bmi2` in the signed order of the raw bits, `packed_big` likewise
+/// when it takes the keys.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[test]
+fn bmi2_twins() {
+    if !super::bmi2() {
+        return;
+    }
+    for_each_case::<u32>(|shape, v| {
+        // The chains call these engines on non-empty arrays only (the
+        // short sorts take the small ones first).
+        if v.is_empty() {
+            return;
+        }
+        let mut want = v.clone();
+        want.sort_unstable();
+        let mut got = v.clone();
+        // SAFETY: the CPU has BMI2 (checked above).
+        unsafe { super::s32u_bmi2::dlsd(&mut got) };
+        assert!(got == want, "s32u_bmi2 {} n={}", shape, v.len());
+        let mut got = v.clone();
+        // SAFETY: as above.
+        unsafe { super::s32i_bmi2::dlsd(&mut got) };
+        assert!(sorted_by(&got, |b: u32| b ^ 1 << 31), "s32i_bmi2 {} n={}", shape, v.len());
+        assert!(same_values(&got, &v), "s32i_bmi2 {} n={}: values", shape, v.len());
+        let mut got = v.clone();
+        // SAFETY: as above.
+        if unsafe { super::s32u_bmi2::packed_big(&mut got) } {
+            assert!(got == want, "s32u_bmi2::packed_big {} n={}", shape, v.len());
+        } else {
+            assert!(got == v, "s32u_bmi2::packed_big {} n={}: refused but changed", shape, v.len());
+        }
+    });
+}
