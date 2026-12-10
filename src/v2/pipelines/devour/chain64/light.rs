@@ -1,4 +1,4 @@
-// Part of the `chain64` macro body (`mod.rs`), included there: The light chain and the small sorts of the A/B runs.
+// Part of the `chain64` macro body (`mod.rs`), included there: The light chain.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -74,85 +74,6 @@ fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
     }
     trace!("light_engine");
     sort_chunk(arr);
-}
-
-/// Dev only (feature `ab`): the separate small sort (150 to 3000
-/// keys) on the engine `engine` (raw bits), its detectors one by
-/// one behind the bits of `m`: 1 all equal, 2 presorted, 4 the
-/// ordered shapes to the path (needs 2; with 512 only on a
-/// `global_trend`), 8 few4, 16 range, 32 the full pass, 64 a
-/// dominant value, 128 few, 256 dense; the
-/// head (network, merge, `sort_unstable` to `SMALL`) as the chain.
-#[cfg(feature = "ab")]
-pub(crate) fn small_ab(arr: &mut [Key], engine: &dyn Fn(&mut [u64]), m: u32) {
-    let n = arr.len();
-    if n <= NETWORK_MAX {
-        network_sort(bits_of(arr), enc64, enc64);
-        return;
-    }
-    if n <= MERGE_MAX {
-        merge_sort(bits_of(arr), enc64, enc64);
-        return;
-    }
-    if m & 1 != 0 && all_equal_xor(bits_of(arr)) {
-        return;
-    }
-    let mut known = None;
-    if m & 2 != 0 {
-        match presorted64(arr) {
-            Ok(()) => return,
-            Err(k) => known = Some(k),
-        }
-    }
-    if n <= SMALL {
-        arr.sort_unstable();
-        return;
-    }
-    let chunk = |c: &mut [Key]| engine(bits_of(c));
-    if m & 4 != 0 {
-        if let Some(k) = known {
-            if !light_takes(arr, k) && (m & 512 == 0 || global_trend(arr)) {
-                path(arr, k, &detect, &chunk);
-                return;
-            }
-        }
-    }
-    if m & 0x1f8 != 0 {
-        let sample = spread(arr);
-        if m & 8 != 0 && few4(arr, &sample) {
-            return;
-        }
-        let bounds = detectors::sample_bounds(arr[0], &sample);
-        if m & 16 != 0 && detectors::range_by(arr, &sample, Some(&bounds)) {
-            return;
-        }
-        let (lo, hi) = (code(bounds.lo as u64), code(bounds.hi as u64));
-        if m & 32 != 0
-            && n <= FULL_PASS_MAX
-            && proposes_full_pass(lo, hi, bounds.var as u64, n)
-            && full_pass(arr)
-        {
-            return;
-        }
-        if m & 64 != 0 && dominant16(&sample[..16]) {
-            arr.sort_unstable();
-            return;
-        }
-        if m & 128 != 0
-            && (distinct16(&sample) <= 6 || n >= 512)
-            && detectors::few(arr, &sample)
-        {
-            return;
-        }
-        if m & 256 != 0 && n >= DENSE_MIN {
-            let mut sorted = sample;
-            sorted.sort_unstable();
-            if detectors::dense(arr, &sorted) {
-                return;
-            }
-        }
-    }
-    chunk(arr);
 }
 
 /// Up to this size the light chain reads every key once when the

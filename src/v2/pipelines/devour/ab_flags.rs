@@ -28,18 +28,6 @@ pub(crate) static AB_NET_NARROW: std::sync::atomic::AtomicBool =
 pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the 32-bit stack DLSD's whole-key handover to
-/// the byte LSD on every CPU up to this many keys (0: off).
-pub(crate) static AB_WHOLE_MAX: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-/// Dev only (feature `ab`): `AB_WHOLE_MAX`'s rule (1: exact whole key; 2:
-/// any prefix of two passes or more) and its layout print.
-pub(crate) static AB_WHOLE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
-
-pub(crate) static AB_WHOLE_DEBUG: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

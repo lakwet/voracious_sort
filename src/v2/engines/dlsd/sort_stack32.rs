@@ -253,22 +253,6 @@ macro_rules! dlsd_sort_stack32 {
             let layout = Layout::above(prefix, top, n, low);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(2, t0);
-            #[cfg(feature = "ab")]
-            if ab_whole_small::<RAW>(&layout, top, n) {
-                trace!("dlsd_to_lsd_small");
-                use std::sync::atomic::Ordering::Relaxed;
-                crate::v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
-                if n <= 1024 {
-                    w::lsd_stack(keys);
-                } else {
-                    w::lsd(keys);
-                }
-                crate::v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
-                if !RAW {
-                    decode_all(keys);
-                }
-                return;
-            }
             if whole_key_to_lsd::<RAW>(&layout, top) {
                 trace!("dlsd_to_lsd");
                 w::lsd(keys);
@@ -306,36 +290,7 @@ macro_rules! dlsd_sort_stack32 {
                 p += 1;
                 useful += (var >> (top - p) & 1) as u32;
             }
-            if crate::v2::pipelines::devour::AB_WHOLE_DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
-                eprintln!(
-                    "PVAR prefix {} top {} low {} useful {} -> {}",
-                    prefix, top, low, useful, p
-                );
-            }
             p
-        }
-
-        /// Dev only (feature `ab`): `whole_key_to_lsd` on every CPU up to
-        /// `AB_WHOLE_MAX` keys (0: off), the byte LSD on the stack up to 1024
-        /// keys (Surface 500-1k: Composite LSD 1.06 vs DLSD 1.52, Clusters
-        /// 1.02 vs 1.23, Exponential 0.91 vs 1.11 of the rival).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        fn ab_whole_small<const RAW: bool>(layout: &Layout, top: u32, n: usize) -> bool {
-            use std::sync::atomic::Ordering::Relaxed;
-            let max = crate::v2::pipelines::devour::AB_WHOLE_MAX.load(Relaxed);
-            if crate::v2::pipelines::devour::AB_WHOLE_DEBUG.load(Relaxed) {
-                eprintln!(
-                    "WHOLE n {} top {} digits {} width {} base {} exact {}",
-                    n, top, layout.digits, layout.width, layout.base, layout.exact
-                );
-            }
-            // Mode 2: any prefix of two passes or more (Composite: a 20-bit
-            // inexact prefix, two passes of 1024 buckets).
-            if crate::v2::pipelines::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
-                return RAW && n <= max && layout.digits >= 2;
-            }
-            RAW && n <= max && layout.exact && layout.digits >= 3 && top + 4 >= <$uint>::BITS
         }
 
         /// The varying bits form pieces such that packing them in the

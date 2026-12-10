@@ -81,31 +81,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // v2netd and its base at the same harness cost (the same stores,
         // all off for `v2off`): the per-call switch stores cost ~20 ns,
         // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
-        // v2on + the DLSD's whole-key LSD handover up to <max> keys
-        // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
-        // printed (`v2onp<max>`).
-        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp"))
-            && m[5..].parse::<usize>().is_ok() =>
-        {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
-            v2::pipelines::devour::AB_WHOLE_MODE
-                .store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
-            v2::pipelines::devour::AB_PREFIX_VAR.store(m.starts_with("v2onp"), Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(true, Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_MAX.store(0, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
-            v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
-        },
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
         m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
@@ -173,7 +148,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::pipelines::devour::chain32::cu32::ab_step(&st[5..], keys)
         },
         "dlsd" => du32::dlsd(keys),
-        "dlsd_fa" => v2::engines::dlsd::du32_float_alias::dlsd(keys),
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
@@ -314,7 +288,6 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         },
         "lsd" => w32::lsd(b),
         "dlsd" => d32::dlsd(b),
-        "dlsd_ia" => v2::engines::dlsd::d32_int_alias::dlsd(b),
         "roller" => r32::roller(b),
         // An i32 engine alone on the raw bits (no chain, no encoding), the
         // negative block reversed after: `raw_e_<engine>` (ab_i32_engine).
@@ -937,31 +910,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
         // v2netd and its base at the same harness cost (the same stores,
         // all off for `v2off`): the per-call switch stores cost ~20 ns,
         // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
-        // v2on + the DLSD's whole-key LSD handover up to <max> keys
-        // (`v2onw<max>`), any 2-pass prefix (`v2onv<max>`), with the layout
-        // printed (`v2onp<max>`).
-        m if (m.starts_with("v2onw") || m.starts_with("v2onv") || m.starts_with("v2onp"))
-            && m[5..].parse::<usize>().is_ok() =>
-        {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_WHOLE_MAX.store(m[5..].parse().unwrap(), Relaxed);
-            v2::pipelines::devour::AB_WHOLE_MODE
-                .store(if m.starts_with("v2onw") { 1 } else { 2 }, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_DEBUG.store(m.starts_with("v2onp"), Relaxed);
-            v2::pipelines::devour::AB_PREFIX_VAR.store(m.starts_with("v2onp"), Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(true, Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_MAX.store(0, Relaxed);
-            v2::pipelines::devour::AB_WHOLE_DEBUG.store(false, Relaxed);
-            v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
-        },
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
         m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
@@ -1052,12 +1000,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
 pub fn ab_u64_engine(name: &str, keys: &mut [u64]) {
     match name {
         "dv6" => v2::engines::dlsd::du64x::dlsd(keys),
-        // The separate small sort, its detectors masked (`smcM`).
-        d if d.starts_with("smc") => v2::pipelines::devour::chain64::cu64::small_ab(
-            keys,
-            &|b| v2::engines::dlsd::mu64::dlsd(b),
-            d[3..].parse().unwrap_or(0),
-        ),
         _ => ab_bits64_engine(name, keys, false),
     }
 }
@@ -1100,14 +1042,6 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
 /// Dev only (feature `ab`): i64 engines alone (see `ab_u64_engine`).
 #[doc(hidden)]
 pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
-    if let Some(m) = name.strip_prefix("smc") {
-        v2::pipelines::devour::chain64::ci64::small_ab(
-            keys,
-            &|b| v2::engines::dlsd::mi64::dlsd(b),
-            m.parse().unwrap_or(0),
-        );
-        return;
-    }
     let bits = v2::pipelines::devour::keys::bits_of(keys);
     match name {
         "dv6" => v2::engines::dlsd::di64x::dlsd(bits),
@@ -1145,16 +1079,11 @@ pub fn ab_set_sep(m: u32) {
 #[doc(hidden)]
 pub fn ab_roller_prof(bits: &mut [u64]) -> [f64; 4] { v2::engines::roller::ru64::prof(bits) }
 
-/// Dev only: one argsort engine alone (`fixed`, `window`, `fused`, `roller`,
-/// `roller_pdq`, `words_pdq`, `words_devour`).
+/// Dev only: one argsort variant alone (`words_pdq`, `words_devour`,
+/// `words_local`, `words_ord`, `words_inplace`, `heads`, `keys`, `runs`).
 pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
     use v2::pipelines::gluttonous::WordSort as W;
     match name {
-        "fixed" => v2::pipelines::gluttonous::argsort_fixed(bytes),
-        "window" => v2::pipelines::gluttonous::argsort_window(bytes),
-        "fused" => v2::pipelines::gluttonous::argsort_fused(bytes),
-        "roller" => v2::pipelines::gluttonous::argsort_words(bytes, W::Roller { pdq: false }),
-        "roller_pdq" => v2::pipelines::gluttonous::argsort_words(bytes, W::Roller { pdq: true }),
         "words_pdq" => v2::pipelines::gluttonous::argsort_words(bytes, W::Pdq),
         "words_devour" => v2::pipelines::gluttonous::argsort_words(bytes, W::Devour),
         "words_local" => v2::pipelines::gluttonous::argsort_words(bytes, W::DevourLocal),
