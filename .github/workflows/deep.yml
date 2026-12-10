@@ -146,7 +146,8 @@ jobs:
 
   # Coverage (cargo-llvm-cov) of the whole test suite (unit tests, public
   # API tests) with the multithread feature, in parallel parts (one runner
-  # each: on ARM the whole suite took more than the 330 minutes of a job),
+  # each: on ARM the whole suite took more than the 330 minutes of a job,
+  # and the record tests alone 5 h 30, so records by key and stability apart),
   # merged by `coverage-report`: totals in the job summary, lcov files as
   # artifacts.
   coverage:
@@ -155,7 +156,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86-64, ARM64]
-        part: [unit, keys, floats, records]
+        part: [unit, keys, floats, records, stability]
         include:
           - { arch: x86-64, os: ubuntu-latest }
           - { arch: ARM64, os: ubuntu-24.04-arm }
@@ -186,7 +187,8 @@ jobs:
           case "${{ matrix.part }}" in
             keys) filter="keys::" ;;
             floats) filter="floats:: api:: generators::" ;;
-            records) filter="records::" ;;
+            records) filter="records::records_by_key" ;;
+            stability) filter="records::sort_by_key_stability" ;;
           esac
           cargo +nightly llvm-cov --no-report --branch --release \
             --features voracious_multithread --test correctness -- $filter
@@ -227,7 +229,7 @@ jobs:
           ls parts
           python3 .github/scripts/merge_lcov.py lcov.info parts/lcov-part-*.info > coverage.md
           {
-            echo "### Coverage (${{ matrix.arch }}, parts: $(ls parts/lcov-part-*.info | wc -l) of 4)"
+            echo "### Coverage (${{ matrix.arch }}, parts: $(ls parts/lcov-part-*.info | wc -l) of 5)"
             cat coverage.md
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage of the changes
