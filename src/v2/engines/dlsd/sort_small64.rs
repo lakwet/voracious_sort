@@ -11,7 +11,7 @@
 //!   `- min` per key and per pass) when every key shares the bits above.
 //!   Cold, random keys against blazing: Ryzen 1.01-1.04 at 500-3000 (the
 //!   stack DLSD 1.23-1.31), Haswell 1.16-1.24 (1.49-1.57);
-//! - 4: 16-bit counters and heads (ARM and older Intel cores, `old_intel`:
+//! - 4: 16-bit counters and heads (ARM and older Intel cores, `small_l2`:
 //!   Haswell 27-37 cells of 62 faster at 300-3000, none slower beyond 1.09,
 //!   two code placements; the Ryzen 1.3-1.5x slower on ordered inputs);
 //! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max,
@@ -33,7 +33,7 @@ macro_rules! dlsd_sort_small {
         fn library_mode() -> u32 {
             if cfg!(target_arch = "aarch64") {
                 31
-            } else if crate::v2::cache::old_intel() {
+            } else if crate::v2::cache::small_l2() {
                 63
             } else {
                 59

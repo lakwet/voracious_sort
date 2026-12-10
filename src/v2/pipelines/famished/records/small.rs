@@ -21,7 +21,7 @@ const ENDS_MIN_N: usize = 64;
 const MANY_DISTINCT: usize = 500;
 /// Shortest array tried for Verge on the records.
 const VERGE_MIN: usize = 4096;
-use super::UNSTABLE_PDQ_MIN;
+use super::UNSTABLE_STD_MIN;
 /// Shortest array tried for Verge in the small path.
 const SMALL_VERGE_MIN: usize = 4096;
 
@@ -48,7 +48,7 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     chain! {
         "ends" if n >= ENDS_MIN_N => try bk::ends(arr, enc, &mut start, &again);
         "std_unstable_dups" if bk::unstable()
-            && n >= UNSTABLE_PDQ_MIN
+            && n >= UNSTABLE_STD_MIN
             && bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
         "heavy" => try heavy_keys(arr, enc, &sample, &again);

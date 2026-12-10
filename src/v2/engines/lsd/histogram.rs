@@ -58,7 +58,8 @@ macro_rules! lsd_histograms {
             let mut lanes = vec![[[C::ZERO; R]; P]; L];
             // Digits constant on 16 spread keys: counted by blocks of 8
             // keys sharing the digit (one addition of 8 instead of 8
-            // increments waiting on each other); the others key by key.
+            // increments waiting on each other); the others key by key. 8:
+            // an unrolling that every lane count used (1, 2, 4) divides.
             let first = encode(bits[0]);
             let diff = bits
                 .iter()

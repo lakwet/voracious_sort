@@ -38,3 +38,11 @@ pub(crate) mod small;
 /// array lengths fixed at compile time, so following the line read at run
 /// time needs a choice between two instances, to measure on the M2.
 pub(crate) const STAGING_LINE: usize = 64;
+
+/// Bytes of an engine's scratch buffer kept on the stack (the LSD's, the
+/// 16-bit short LSD's): a stack array has a size fixed at compile time, so
+/// it is a structural budget, not a cache read. 16 KiB stays within the L1
+/// data cache of every CPU measured (32-128 KiB) and far below a thread's
+/// stack. A stack buffer beat a heap one by 2-4 % at 500-1k keys (Surface,
+/// u32); the sizes beyond were never measured: to measure.
+pub(crate) const STACK_BUDGET: usize = 16 << 10;

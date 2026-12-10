@@ -18,7 +18,9 @@ pub(crate) mod plateaus;
 pub(crate) const SAMPLE: usize = 64;
 /// From this size the few-distinct-values counting and the ranges are tried.
 pub(crate) const FEW_MIN: usize = 129;
-/// Narrow-range counting: at most this many integers spanned...
+/// Narrow-range counting: at most this many integers spanned (2^16: the
+/// whole domain of 16-bit keys, the only stage of 8- and 16-bit keys; wider
+/// keys go on to the wide stage, sized from the cache)...
 pub(crate) const RANGE_MAX: usize = 1 << 16;
 /// ...and at most one counter per this many keys (the table is zeroed,
 /// scanned and written on top of the keys; u16 random: 21 % slower than the

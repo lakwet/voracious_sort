@@ -172,47 +172,36 @@ thread_local! {
     pub(crate) static TEST_CACHE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// An older Intel core: Intel x86-64 with an L2 under 512 KiB (the client
-/// cores of 2013-2019, Haswell to Comet Lake: 256 KiB). Their front end is
-/// bound by uops (4 per cycle, indexed read-modify-writes split in two), not
-/// by loads as Zen or the ARM cores measured: they get their own counting
-/// paths. AMD and ARM cores with a small L2 keep the common ones. Tests
-/// that force a small L2 (`L2_OVERRIDE`) take these paths on any CPU.
+/// An L2 under 512 KiB (Haswell to Comet Lake: 256 KiB). What does not fit
+/// there: the 16-bit domain count's 256 KiB table in half the L2, the large
+/// keys' two exact 11-bit digits of the DLSD, the reduced LSD's digits; on
+/// such an L2 the chains take their own paths (Haswell: 16-bit counters
+/// 15-38 % faster, Prefix 20b / Int 0..n 1.12-1.21 slower through the DLSD,
+/// Timestamps 50k 1.06-1.18 slower through the reduced LSD). A cache size,
+/// not a vendor: AMD and ARM cores with such an L2 take these paths too
+/// (none measured). Tests that force a small L2 (`L2_OVERRIDE`,
+/// `TEST_CACHE`) take them on any CPU.
 #[inline]
-pub(crate) fn old_intel() -> bool {
+pub(crate) fn small_l2() -> bool {
     #[cfg(test)]
     {
         let forced = TEST_CACHE.with(|c| c.get());
         if forced != 0 {
-            return forced < 512 << 10;
+            return forced < SMALL_L2;
         }
     }
     #[cfg(any(test, feature = "bench_api"))]
     {
         let forced = L2_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
         if forced != 0 {
-            return forced < 512 << 10;
+            return forced < SMALL_L2;
         }
     }
-    intel() && l2_bytes() < 512 << 10
+    l2_bytes() < SMALL_L2
 }
 
-/// Whether the CPU is an Intel one (CPUID vendor string), read once.
-fn intel() -> bool {
-    #[cfg(all(target_arch = "x86_64", not(miri)))]
-    {
-        static INTEL: OnceLock<bool> = OnceLock::new();
-        *INTEL.get_or_init(|| {
-            // SAFETY: CPUID leaf 0 exists on every x86-64 CPU.
-            #[allow(unused_unsafe)]
-            let r = unsafe { std::arch::x86_64::__cpuid(0) };
-            // "GenuineIntel" in EBX, EDX, ECX.
-            r.ebx == 0x756e_6547 && r.edx == 0x4965_6e69 && r.ecx == 0x6c65_746e
-        })
-    }
-    #[cfg(not(all(target_arch = "x86_64", not(miri))))]
-    false
-}
+/// The L2 size under which `small_l2` holds.
+const SMALL_L2: usize = 512 << 10;
 
 /// Dev only (feature `ab`, `ab_set_l2`): L2 and largest cache forced (0:
 /// detected), to trace the decisions a cache size changes.

@@ -214,8 +214,8 @@ macro_rules! lsd_passes {
             }
         }
 
-        /// Bits varying among 16 spread encoded keys (blazing's sample).
-        fn variation(bits: &[$uint]) -> u32 {
+        /// The bits varying among 16 spread encoded keys (blazing's sample).
+        fn variation(bits: &[$uint]) -> $uint {
             // Also used on encoded keys: `encode` then flips either all
             // bits or the top one only, so the count barely changes.
             let first = encode(bits[0]);
@@ -223,12 +223,11 @@ macro_rules! lsd_passes {
                 .step_by((bits.len() / 16).max(1))
                 .take(16)
                 .fold(0, |acc, &v| acc | (encode(v) ^ first))
-                .count_ones()
         }
 
         /// 11-bit digits when they save a pass and stay in the cache.
         #[inline(always)]
-        fn wide_pays<const ENC: bool>(bits: &[$uint]) -> bool {
+        pub(super) fn wide_pays<const ENC: bool>(bits: &[$uint]) -> bool {
             // Dev only (feature `ab`): byte digits forced (`FORCE_BYTES`).
             #[cfg(feature = "ab")]
             if super::FORCE_BYTES.load(std::sync::atomic::Ordering::Relaxed) {
@@ -245,7 +244,14 @@ macro_rules! lsd_passes {
                         passes_of(diff, 11) < passes_of(diff, 8)
                     }
                 },
-                () => fits && variation(bits) >= WIDE_BITS,
+                // Raw input: the same rule on the sample's varying bits
+                // (they hold at most the true ones: a miss keeps bytes).
+                () => {
+                    fits && {
+                        let diff = variation(bits);
+                        passes_of(diff, 11) < passes_of(diff, 8)
+                    }
+                },
             }
         }
 
@@ -258,8 +264,10 @@ macro_rules! lsd_passes {
             (0..BITS).step_by(step as usize).filter(|s| (diff >> s) & mask != 0).count()
         }
 
-        /// Keys whose LSD buffer goes on the stack (`lsd_bytes`).
-        const STACK_LSD_KEYS: usize = 1024;
+        /// Keys whose LSD buffer goes on the stack (`lsd_bytes`): the
+        /// engines' stack budget (`STACK_BUDGET`).
+        pub(crate) const STACK_LSD_KEYS: usize =
+            crate::v2::engines::STACK_BUDGET / std::mem::size_of::<$uint>();
 
         /// Sorts with 11-bit digits when they save a pass and stay in the
         /// cache (and their passes are not aliased), else bytes.
@@ -282,6 +290,9 @@ macro_rules! lsd_passes {
         ) -> bool {
             const P: usize = BITS.div_ceil(11) as usize;
             let digits: [Shift; P] = std::array::from_fn(|t| Shift(11 * t as u32));
+            // 2 lanes of counters (4 would double the tables to 96 KiB for
+            // 32-bit keys): never compared with 4, to measure (the M2's L1
+            // holds 128 KiB, the Haswell's 32).
             let mut tables = hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32));
             if wide_aliased(&tables, bits.len()) {
                 return false;
@@ -304,6 +315,9 @@ macro_rules! lsd_passes {
                 let mut tables = hist_stack::<C, P, ENC, _, _>(bits, |t| Shift(8 * t as u32));
                 sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
             } else {
+                // 4 lanes: consecutive keys of one digit do not wait on the
+                // same counter (histogram 2.3 -> 0.75 ns per key; 1 lane
+                // slower from 600 keys); 16 KiB of tables, within every L1.
                 let mut tables =
                     hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32));
                 sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);

@@ -44,7 +44,9 @@ macro_rules! char_detectors {
         }
 
         /// x86: the long-block constant scan from this many keys (3M: a
-        /// tie; 10M: 0.92-0.94).
+        /// tie; 10M: 0.92-0.94 on the Ryzen and the Haswell: measured
+        /// experimentally; 4M x 4 bytes is the Ryzen's L3, maybe a cache
+        /// rule, untested).
         const EQUAL_LONG_MIN: usize = 4_000_000;
 
         /// Every key equal to the first (ends and middle checked first).

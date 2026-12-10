@@ -45,8 +45,9 @@ fn simd_flip<T>() -> Option<(u32, u8)> {
 pub(crate) const SIMD_F64: bool = false;
 
 /// The smallest array of 64-bit keys whose unpredictable merges are merged
-/// by vector blocks: below, the radix sort in the cache wins. Measured on
-/// ARM only.
+/// by vector blocks: below, the radix sort in the cache wins. Measured
+/// experimentally on ARM only: to measure on x86 and the M2 with the f64 /
+/// 64-bit integers work (`SIMD_F64`).
 pub(crate) const SIMD_MIN_ARRAY_SIZE: usize = 1 << 16;
 
 /// Whether unpredictable merges of `n` keys of type `T` are merged by

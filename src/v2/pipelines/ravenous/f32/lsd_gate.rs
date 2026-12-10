@@ -19,7 +19,7 @@ const SMALL_MIN: usize = 257;
 const MAX_KEYS: usize = 1 << 18;
 
 /// The byte LSD's stack buffer (`wi32::lsd_bytes`).
-const STACK_KEYS: usize = 1024;
+const STACK_KEYS: usize = wi32::STACK_LSD_KEYS;
 
 /// Widest range of exponents taken (zeros, subnormals, infinities and NaNs
 /// left out).

@@ -171,7 +171,7 @@ macro_rules! detectors_32_char {
         /// `big_bits()` on 256 spread keys (one bit of margin) → the DLSD;
         /// `true` when the keys are sorted.
         fn big_to_dlsd(bits: &mut [u32]) -> bool {
-            if crate::v2::cache::old_intel() {
+            if crate::v2::cache::small_l2() {
                 return false;
             }
             let step = bits.len() / 256;
