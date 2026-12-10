@@ -405,6 +405,5 @@ macro_rules! packed_lsd {
 }
 
 packed_lsd!(p32, u32, wu32);
-// Dev only (feature `ab`): the 64-bit stack DLSD (`sort_stack32x64.rs`).
 #[cfg(feature = "ab")]
 packed_lsd!(p64, u64, wu64);

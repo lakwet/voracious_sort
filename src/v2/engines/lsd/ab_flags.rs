@@ -78,6 +78,15 @@ pub(crate) fn ab_packed(keys: &mut [u32]) {
     }
 }
 
+/// Dev only (feature `ab`): the packed-bits LSD on u64 keys in sort order.
+pub(crate) fn ab_packed64(keys: &mut [u64]) {
+    let first = keys.first().copied().unwrap_or(0);
+    let mask = keys.iter().fold(0u64, |a, &k| a | (k ^ first));
+    if !pack::p64::lsd(keys, mask) {
+        wu64::lsd(keys);
+    }
+}
+
 /// Dev only (feature `ab`): the BMI2 twins of the 32-bit LSDs off (x86-64
 /// generic builds), for the A/B examples (`nobmil`).
 pub(crate) static AB_NO_BMI2_LSD: std::sync::atomic::AtomicBool =

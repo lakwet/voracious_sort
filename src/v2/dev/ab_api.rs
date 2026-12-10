@@ -994,10 +994,15 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     }
 }
 
-/// Dev only (feature `ab`): u64 engines alone, by name (`lsd`, `dlsd`,
-/// `roller`... see `ab_bits64_engine`), else `sort_unstable`.
+/// Dev only (feature `ab`): u64 engines alone: `lsd` the library's LSD,
+/// `pack` the packed-bits LSD trial, else the library's sort.
 #[doc(hidden)]
-pub fn ab_u64_engine(name: &str, keys: &mut [u64]) { ab_bits64_engine(name, keys, false) }
+pub fn ab_u64_engine(name: &str, keys: &mut [u64]) {
+    match name {
+        "dv6" => v2::engines::dlsd::du64x::dlsd(keys),
+        _ => ab_bits64_engine(name, keys, false),
+    }
+}
 
 /// The engines of `ab_u64_engine` on encoded bits (`signed`: i64 keys, the
 /// roller and the LSD of i64 decode them themselves).
@@ -1029,6 +1034,7 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         ("std", true) => bits.sort_unstable_by_key(|&k| k ^ (1 << 63)),
         ("roller", false) => roller::ru64::roller(bits),
         ("roller", true) => roller::ri64::roller(bits),
+        ("pack", false) => lsd::ab_packed64(bits),
         _ => bits.sort_unstable(),
     }
 }
@@ -1036,7 +1042,16 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
 /// Dev only (feature `ab`): i64 engines alone (see `ab_u64_engine`).
 #[doc(hidden)]
 pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
-    ab_bits64_engine(name, v2::pipelines::devour::keys::bits_of(keys), true)
+    let bits = v2::pipelines::devour::keys::bits_of(keys);
+    match name {
+        "dv6" => v2::engines::dlsd::di64x::dlsd(bits),
+        "pack" => {
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+            v2::engines::lsd::ab_packed64(bits);
+            bits.iter_mut().for_each(|k| *k ^= 1 << 63);
+        },
+        _ => ab_bits64_engine(name, bits, true),
+    }
 }
 
 /// Dev only (feature `ab`): L2 and largest cache forced to `bytes` (0: the
@@ -1044,6 +1059,19 @@ pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
 #[doc(hidden)]
 pub fn ab_set_l2(bytes: usize) {
     v2::cache::AB_L2.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the 64-bit chain's mid-size trial mode (0: the
+/// library's).
+#[doc(hidden)]
+pub fn ab_set_mid(m: u32) {
+    v2::pipelines::devour::chain64::AB_MID.store(m, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the 64-bit separate small sort's trial mode.
+#[doc(hidden)]
+pub fn ab_set_sep(m: u32) {
+    v2::pipelines::devour::chain64::AB_SEP.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): seconds in the u64 rollercoaster's encode,

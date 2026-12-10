@@ -20,6 +20,13 @@ fn sort_large(arr: &mut [Key]) {
     chain! {
         "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), enc64, enc64) };
     }
+    // Dev only (`ab_set_mid` 8): from `SEPARATE_MAX` to `MID_MAX`
+    // keys the engine step at once, no order check either.
+    if mid_mode() & 8 != 0 && n > SEPARATE_MAX && n <= MID_MAX {
+        trace!("mid_bare");
+        sort_chunk(bits_of(arr), &mut Vec::new());
+        return;
+    }
     // A constant array found by the OR of the XORs with the
     // first key, per block of `CONSTANT_BLOCK` (vectorised),
     // before the comparisons of `presorted`.
@@ -44,6 +51,17 @@ fn sort_large(arr: &mut [Key]) {
     let buffer = std::cell::RefCell::new(Vec::new());
     let sort_chunk =
         |chunk: &mut [Key]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
+    // Dev only (feature `ab`, `ab_set_mid`): 1 up to `LIGHT_MAX`
+    // keys, 2 from there to `MID_MAX`, the engine at once after
+    // the order check (the detectors' cost, as a bound).
+    let mid = mid_mode();
+    if (mid & 1 != 0 && n <= LIGHT_MAX)
+        || (mid & 2 != 0 && n > LIGHT_MAX && n <= MID_MAX)
+    {
+        trace!("mid_engine");
+        sort_chunk(arr);
+        return;
+    }
     if n <= LIGHT_MAX && light_takes(arr, known) {
         light(arr, &sort_chunk);
         return;
