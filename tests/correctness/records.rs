@@ -114,68 +114,81 @@ fn check_records<
 }
 
 /// `records`, stable and unstable, on the key distributions: keys of 16 to
-/// 64 bits and char, records of 8 to 128 bytes, key first or last, a
-/// `String` record, a composite key; up to 1M.
-#[test]
-fn records_by_key() {
-    use crate::generators::records::*;
-    macro_rules! sizes {
-        ($keys:expr, $k:ty, $w8:literal, $w16:literal, $w32:literal, $w128:literal, $name:literal) => {{
+/// 64 bits and char, records of 8 to 128 bytes (none of 8 bytes when `$w8`
+/// is 0), key first or last; up to 1M. One test per key
+/// type, so that they run in parallel (in one test they took 3 h under the
+/// coverage instrumentation of the CI's deep checks).
+macro_rules! records_by_key {
+    (
+        $test:ident, $keys:ident, $k:ty,
+        $w8:literal, $w16:literal, $w32:literal, $w128:literal, $name:literal
+    ) => {
+        #[test]
+        fn $test() {
+            use crate::generators::records::*;
             if $w8 > 0 {
                 check_records(
-                    &wrap($keys, rec::<$k, $w8>),
+                    &wrap($keys(), rec::<$k, $w8>),
                     |r| r.key,
                     &record_sizes(8, 1_000_000),
                     concat!($name, " 8 B"),
                 );
             }
             check_records(
-                &wrap($keys, rec::<$k, $w16>),
+                &wrap($keys(), rec::<$k, $w16>),
                 |r| r.key,
                 &record_sizes(16, 1_000_000),
                 concat!($name, " 16 B"),
             );
             check_records(
-                &wrap($keys, rec::<$k, $w32>),
+                &wrap($keys(), rec::<$k, $w32>),
                 |r| r.key,
                 &record_sizes(32, 1_000_000),
                 concat!($name, " 32 B"),
             );
             check_records(
-                &wrap($keys, rec::<$k, $w128>),
+                &wrap($keys(), rec::<$k, $w128>),
                 |r| r.key,
                 &record_sizes(128, 1_000_000),
                 concat!($name, " 128 B"),
             );
             check_records(
-                &wrap($keys, rec_end::<$k, 3>),
+                &wrap($keys(), rec_end::<$k, 3>),
                 |r| r.key,
                 &record_sizes(16, 1_000_000),
                 concat!($name, " key last"),
             );
-        }};
-    }
-    sizes!(keys_u16(), u16, 1, 3, 7, 31, "u16");
-    sizes!(keys_i16(), i16, 1, 3, 7, 31, "i16");
-    sizes!(keys_u32(), u32, 1, 3, 7, 31, "u32");
-    sizes!(keys_i32(), i32, 1, 3, 7, 31, "i32");
-    sizes!(keys_f32(), f32, 1, 3, 7, 31, "f32");
-    sizes!(keys_char(), char, 1, 3, 7, 31, "char");
-    sizes!(keys_u64(), u64, 0, 2, 6, 30, "u64");
-    sizes!(keys_i64(), i64, 0, 2, 6, 30, "i64");
-    sizes!(keys_f64(), f64, 0, 2, 6, 30, "f64");
+        }
+    };
+}
+
+records_by_key!(records_by_key_u16, keys_u16, u16, 1, 3, 7, 31, "u16");
+records_by_key!(records_by_key_i16, keys_i16, i16, 1, 3, 7, 31, "i16");
+records_by_key!(records_by_key_u32, keys_u32, u32, 1, 3, 7, 31, "u32");
+records_by_key!(records_by_key_i32, keys_i32, i32, 1, 3, 7, 31, "i32");
+records_by_key!(records_by_key_f32, keys_f32, f32, 1, 3, 7, 31, "f32");
+records_by_key!(records_by_key_char, keys_char, char, 1, 3, 7, 31, "char");
+records_by_key!(records_by_key_u64, keys_u64, u64, 0, 2, 6, 30, "u64");
+records_by_key!(records_by_key_i64, keys_i64, i64, 0, 2, 6, 30, "i64");
+records_by_key!(records_by_key_f64, keys_f64, f64, 0, 2, 6, 30, "f64");
+
+/// `records` on a `String` record and on a composite key.
+#[test]
+fn records_by_key_string_pair() {
+    use crate::generators::records::*;
     check_records(&wrap(keys_u64(), rec_string), |r| r.key, &record_sizes(32, 1_000_000), "string");
     check_records(&wrap(keys_u64(), rec_pair), |r| r.key(), &record_sizes(16, 1_000_000), "pair");
 }
 
 /// Stability on keys built for it (many equal keys in every shape the sort
-/// treats apart), every key type and record size, every size up to 1M.
-#[test]
-fn sort_by_key_stability() {
-    use crate::generators::records::stability::as_keys;
-    use crate::generators::records::*;
-    macro_rules! stab {
-        ($k:ty, $conv:expr, $w8:literal, $w32:literal, $w128:literal, $name:literal) => {{
+/// treats apart), every key type and record size, every size up to 1M. One
+/// test per key type, as `records_by_key`.
+macro_rules! sort_by_key_stability {
+    ($test:ident, $k:ty, $conv:expr, $w8:literal, $w32:literal, $w128:literal, $name:literal) => {
+        #[test]
+        fn $test() {
+            use crate::generators::records::stability::as_keys;
+            use crate::generators::records::*;
             let keys = || as_keys::<$k>($conv);
             if $w8 > 0 {
                 check_by_key(
@@ -203,17 +216,41 @@ fn sort_by_key_stability() {
                 &record_sizes(16, 1_000_000),
                 concat!($name, " key last"),
             );
-        }};
-    }
-    stab!(u16, |v| v as u16, 1, 7, 31, "u16");
-    stab!(i16, |v| (v as i16).wrapping_sub(1000), 1, 7, 31, "i16");
-    stab!(u32, |v| v as u32, 1, 7, 31, "u32");
-    stab!(i32, |v| v as i32 - 1000, 1, 7, 31, "i32");
-    stab!(f32, |v| v as f32 - 0.5, 1, 7, 31, "f32");
-    stab!(char, |v| char::from_u32((v % 0xD000) as u32).unwrap(), 1, 7, 31, "char");
-    stab!(u64, |v| v, 0, 6, 30, "u64");
-    stab!(i64, |v| v as i64 - 1000, 0, 6, 30, "i64");
-    stab!(f64, |v| v as f64 * -0.25, 0, 6, 30, "f64");
+        }
+    };
+}
+
+sort_by_key_stability!(sort_by_key_stability_u16, u16, |v| v as u16, 1, 7, 31, "u16");
+sort_by_key_stability!(
+    sort_by_key_stability_i16,
+    i16,
+    |v| (v as i16).wrapping_sub(1000),
+    1,
+    7,
+    31,
+    "i16"
+);
+sort_by_key_stability!(sort_by_key_stability_u32, u32, |v| v as u32, 1, 7, 31, "u32");
+sort_by_key_stability!(sort_by_key_stability_i32, i32, |v| v as i32 - 1000, 1, 7, 31, "i32");
+sort_by_key_stability!(sort_by_key_stability_f32, f32, |v| v as f32 - 0.5, 1, 7, 31, "f32");
+sort_by_key_stability!(
+    sort_by_key_stability_char,
+    char,
+    |v| char::from_u32((v % 0xD000) as u32).unwrap(),
+    1,
+    7,
+    31,
+    "char"
+);
+sort_by_key_stability!(sort_by_key_stability_u64, u64, |v| v, 0, 6, 30, "u64");
+sort_by_key_stability!(sort_by_key_stability_i64, i64, |v| v as i64 - 1000, 0, 6, 30, "i64");
+sort_by_key_stability!(sort_by_key_stability_f64, f64, |v| v as f64 * -0.25, 0, 6, 30, "f64");
+
+/// Stability on a `String` record and on a composite key.
+#[test]
+fn sort_by_key_stability_string_pair() {
+    use crate::generators::records::stability::as_keys;
+    use crate::generators::records::*;
     check_by_key(
         &wrap(as_keys::<u64>(|v| v), rec_string),
         |r| r.key,
