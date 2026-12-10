@@ -54,10 +54,16 @@ fn check_total_order_f64(sort: &dyn Fn(&mut [f64])) {
     }
 }
 
+// One test per type and entry, so that they run in parallel.
+
 #[test]
-fn floats() {
-    check_total_order_f32(&|a| ravenous_sort(a));
-    check_total_order_f64(&|a| ravenous_sort(a));
-    check_total_order_f32(&|a| a.voracious_sort());
-    check_total_order_f64(&|a| a.voracious_sort());
-}
+fn floats_f32() { check_total_order_f32(&|a| ravenous_sort(a)); }
+
+#[test]
+fn floats_f64() { check_total_order_f64(&|a| ravenous_sort(a)); }
+
+#[test]
+fn floats_f32_trait() { check_total_order_f32(&|a| a.voracious_sort()); }
+
+#[test]
+fn floats_f64_trait() { check_total_order_f64(&|a| a.voracious_sort()); }
