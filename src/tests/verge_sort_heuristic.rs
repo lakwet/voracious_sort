@@ -321,14 +321,14 @@ fn test_verge_sort_heuristic_verge_sort_preprocessing() {
     }
 }
 
-/// The Verge variant of v2 (`v2::runs::verge`) must take exactly the same
+/// The Verge variant of v2 (`v2::detectors::verge`) must take exactly the same
 /// decisions as the original one: same explorations, same separators, same array (stable).
 #[test]
 fn test_verge_fast_same_as_original() {
     use super::super::generators::float_32::generators_f32;
     use crate::v1::algo::verge_sort_heuristic as orig;
-    use crate::v2::runs::verge as fast;
-    use crate::v2::runs::verge::scan;
+    use crate::v2::detectors::verge as fast;
+    use crate::v2::detectors::verge::scan;
 
     // Explorations on every start position of patterned arrays.
     let patterns: Vec<Vec<u64>> = vec![
@@ -368,6 +368,8 @@ fn test_verge_fast_same_as_original() {
 
     // Whole pre-processing on every f32 distribution and several sizes.
     let fallback = |a: &mut [f32], _r: usize| a.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    // The v2 preprocessing takes no radix.
+    let fallback2 = |a: &mut [f32]| fallback(a, 8);
     for size in [200usize, 1_000, 10_000, 100_000].iter() {
         for (gen, name) in generators_f32().iter() {
             let input = gen(*size);
@@ -380,8 +382,8 @@ fn test_verge_fast_same_as_original() {
             let mut b = input.clone();
             let mut c = input.clone();
             let sa = orig::verge_sort_preprocessing(&mut a, 8, &fallback);
-            let sb = fast::verge_sort_preprocessing_fast::<_, true>(&mut b, 8, &fallback);
-            let sc = fast::verge_sort_preprocessing_fast::<_, false>(&mut c, 8, &fallback);
+            let sb = fast::verge_sort_preprocessing_fast::<_, true>(&mut b, &fallback2);
+            let sc = fast::verge_sort_preprocessing_fast::<_, false>(&mut c, &fallback2);
             assert_eq!(sa, sb, "{} {} separators (stable)", name, size);
             assert_eq!(sa, sc, "{} {} separators (unstable)", name, size);
             let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
@@ -404,13 +406,13 @@ fn test_verge_fast_same_as_original() {
     }
 }
 
-/// The merge of runs of v2 (`v2::runs::merge::merge_runs`) must give exactly
+/// The merge of runs of v2 (`v2::engines::merge::merge_runs`) must give exactly
 /// the result of the original k-way merge
 /// (stable merge: equal keys keep their order).
 #[test]
 fn test_v2_merge_runs_same_as_original() {
     use crate::v1::algo::k_way_merge::k_way_merge;
-    use crate::v2::runs::merge::merge_runs;
+    use crate::v2::engines::merge::merge_runs;
 
     #[derive(Clone, Copy, Debug)]
     struct S {
@@ -469,7 +471,7 @@ fn test_v2_merge_runs_same_as_original() {
 /// input in every case.
 #[test]
 fn test_v2_near_sorted_repair() {
-    use crate::v2::inspect::near_sorted::repair_ascending;
+    use crate::v2::detectors::inspect::near_sorted::repair_ascending;
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = move || {
         seed ^= seed << 13;

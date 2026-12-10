@@ -231,7 +231,7 @@ macro_rules! dlsd_sort_stack32 {
                 None => min_max_var::<RAW>(keys),
             };
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(0, t0);
+            crate::v2::pipelines::devour::ab_prof(0, t0);
             let range = max - min;
             if range == 0 {
                 if !RAW {
@@ -246,13 +246,13 @@ macro_rules! dlsd_sort_stack32 {
                 return;
             }
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(1, t0);
+            crate::v2::pipelines::devour::ab_prof(1, t0);
             let prefix = prefix_bits::<RAW>(keys, min, top, pre);
             #[cfg(feature = "ab")]
             let prefix = ab_prefix_var(prefix, var, top, low, n);
             let layout = Layout::above(prefix, top, n, low);
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(2, t0);
+            crate::v2::pipelines::devour::ab_prof(2, t0);
             #[cfg(feature = "ab")]
             if ab_whole_small::<RAW>(&layout, top, n) {
                 trace!("dlsd_to_lsd_small");
@@ -276,7 +276,7 @@ macro_rules! dlsd_sort_stack32 {
             }
             sort_prefix::<RAW>(keys, scratch, min, &layout);
             #[cfg(feature = "ab")]
-            crate::v2::devour::ab_prof(3, t0);
+            crate::v2::pipelines::devour::ab_prof(3, t0);
         }
 
         /// Dev only (feature `ab`, `AB_PREFIX_VAR`): the prefix lengthened
@@ -287,7 +287,7 @@ macro_rules! dlsd_sort_stack32 {
         #[cfg(feature = "ab")]
         #[inline(always)]
         fn ab_prefix_var(prefix: u32, var: $uint, top: u32, low: u32, n: usize) -> u32 {
-            if !crate::v2::devour::AB_PREFIX_VAR.load(std::sync::atomic::Ordering::Relaxed) {
+            if !crate::v2::pipelines::devour::AB_PREFIX_VAR.load(std::sync::atomic::Ordering::Relaxed) {
                 return prefix;
             }
             // Bits that vary inside the prefix, then more bits below it
@@ -306,7 +306,7 @@ macro_rules! dlsd_sort_stack32 {
                 p += 1;
                 useful += (var >> (top - p) & 1) as u32;
             }
-            if crate::v2::devour::AB_WHOLE_DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
+            if crate::v2::pipelines::devour::AB_WHOLE_DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
                 eprintln!(
                     "PVAR prefix {} top {} low {} useful {} -> {}",
                     prefix, top, low, useful, p
@@ -323,8 +323,8 @@ macro_rules! dlsd_sort_stack32 {
         #[inline(always)]
         fn ab_whole_small<const RAW: bool>(layout: &Layout, top: u32, n: usize) -> bool {
             use std::sync::atomic::Ordering::Relaxed;
-            let max = crate::v2::devour::AB_WHOLE_MAX.load(Relaxed);
-            if crate::v2::devour::AB_WHOLE_DEBUG.load(Relaxed) {
+            let max = crate::v2::pipelines::devour::AB_WHOLE_MAX.load(Relaxed);
+            if crate::v2::pipelines::devour::AB_WHOLE_DEBUG.load(Relaxed) {
                 eprintln!(
                     "WHOLE n {} top {} digits {} width {} base {} exact {}",
                     n, top, layout.digits, layout.width, layout.base, layout.exact
@@ -332,7 +332,7 @@ macro_rules! dlsd_sort_stack32 {
             }
             // Mode 2: any prefix of two passes or more (Composite: a 20-bit
             // inexact prefix, two passes of 1024 buckets).
-            if crate::v2::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
+            if crate::v2::pipelines::devour::AB_WHOLE_MODE.load(Relaxed) == 2 {
                 return RAW && n <= max && layout.digits >= 2;
             }
             RAW && n <= max && layout.exact && layout.digits >= 3 && top + 4 >= <$uint>::BITS

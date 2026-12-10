@@ -512,9 +512,9 @@ at [voracioussort.fr](https://voracioussort.fr/)):
 
 ## How we change the code
 
-Each key type or family has its own chain of decisions (`src/v2/devour/`
-for the integers, `src/v2/ravenous/` for the floats, `src/v2/famished/` for
-the structs), so a change for one cannot move another. A change goes through three steps, with
+Each key type or family has its own chain of decisions
+(`src/v2/pipelines/devour/` for the integers, `src/v2/pipelines/ravenous/`
+for the floats, `src/v2/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through three steps, with
 the tools below, before it is kept.
 
 1. **The decision trace** (`make trace`, `make trace-ab`, `make trace-write`;

@@ -1,17 +1,35 @@
 //! The radix engines: fused LSD, diverting LSD (DLSD) and the in-place
 //! rollercoaster MSD, one module per key width and codec; the in-place MSD
 //! (`msd`: records by a key, and the bucket permutation shared with the
-//! rollercoaster); sorting networks and merges for short arrays (`small`).
+//! rollercoaster); sorting networks and merges for short arrays (`small`);
+//! the merges of sorted runs (`merge`: after Verge, the engines of ordered
+//! data); the engines proper to one chain of `devour` (`chain32`, `char`,
+//! `chain64`, `narrow16`: the counting on the stack, the short radix sort,
+//! the reduced-buffer LSD, the 16-bit LSD and domain count...), as macros
+//! invoked in the chain's module (they use its aliases: `Key`, `codec`...),
+//! the identical ones once in `shared`.
 
 #[macro_use]
 mod codec;
 pub(crate) mod bytes;
+#[macro_use]
+mod chain32;
+#[macro_use]
+mod chain64;
+#[macro_use]
+pub(crate) mod char;
 pub(crate) mod counter;
 pub(crate) mod counting;
 pub(crate) mod dlsd;
 pub(crate) mod lsd;
+pub(crate) mod merge;
 pub(crate) mod msd;
+#[macro_use]
+mod narrow16;
 pub(crate) mod roller;
+#[macro_use]
+mod shared;
+pub(crate) mod simd32;
 pub(crate) mod small;
 
 /// Bytes of a staging slot of the scatter passes (LSD, DLSD): one cache line,

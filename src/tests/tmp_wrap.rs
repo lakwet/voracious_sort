@@ -1,4 +1,4 @@
-use crate::v2::devour::devour_sort2;
+use crate::v2::pipelines::devour::devour_sort2;
 use rand::RngExt;
 
 #[test]

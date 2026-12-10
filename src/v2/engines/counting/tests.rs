@@ -1,12 +1,12 @@
 //! Unit tests of `v2/engines/counting.rs` (a child module: sees its private items).
 
 use super::*;
-use crate::v2::devour::keys::{flip16, flip32, flip64, flip8, id16, id32, id64, id8};
+use crate::v2::pipelines::devour::keys::{flip16, flip32, flip64, flip8, id16, id32, id64, id8};
 use crate::v2::testing::*;
 
 /// The detectors count from `FEW_MIN` keys on: shorter arrays never
 /// reach these sorts.
-const MIN: usize = crate::v2::special::FEW_MIN;
+const MIN: usize = crate::v2::detectors::special::FEW_MIN;
 
 /// `domain_count` on 8- and 16-bit keys, unsigned and signed codecs.
 macro_rules! domain {

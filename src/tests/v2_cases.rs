@@ -6,8 +6,8 @@
 
 use super::super::generators::float_32::*;
 use super::super::generators::unsigned_u32::generators_u32;
-use super::super::v2::devour::{devour_sort, DevourSort};
-use super::super::v2::ravenous::ravenous_sort;
+use super::super::v2::pipelines::devour::{devour_sort, DevourSort};
+use super::super::v2::pipelines::ravenous::ravenous_sort;
 
 /// Array sizes of the benchmarks: every correctness test covers them too.
 const BENCH_SIZES: [usize; 10] =
@@ -277,8 +277,8 @@ fn test_v2_devour_sort_window() {
 /// keeps no run (one chunk, the whole array, left untouched).
 #[test]
 fn test_v2_skip_verge_exact() {
-    use crate::v2::decide::path::can_skip_verge as skip_verge;
-    use crate::v2::runs::verge::verge_sort_preprocessing_fast;
+    use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
+    use crate::v2::pipelines::path::can_skip_verge as skip_verge;
     fn check<T: Copy + PartialOrd + std::fmt::Debug>(
         gens: Vec<(&dyn Fn(usize) -> Vec<T>, &str)>,
         ty: &str,
@@ -342,7 +342,7 @@ fn test_v2_skip_verge_exact() {
 /// and a permutation of the input when it succeeds, a permutation otherwise.
 #[test]
 fn test_v2_repair_near_sorted() {
-    use crate::v2::inspect::near_sorted::repair_ascending as repair_near_sorted;
+    use crate::v2::detectors::inspect::near_sorted::repair_ascending as repair_near_sorted;
     use rand::RngExt;
     let mut rng = rand::rng();
     for &n in [64usize, 100, 1_000, 10_000, 100_000].iter() {

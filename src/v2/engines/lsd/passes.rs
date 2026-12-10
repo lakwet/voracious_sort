@@ -71,7 +71,8 @@ macro_rules! lsd_passes {
             // one sweep, independent running sums (`AB_PREFIX_ILP`).
             #[cfg(feature = "ab")]
             let interleaved = passes.len() <= 16
-                && crate::v2::devour::AB_PREFIX_ILP.load(std::sync::atomic::Ordering::Relaxed);
+                && crate::v2::pipelines::devour::AB_PREFIX_ILP
+                    .load(std::sync::atomic::Ordering::Relaxed);
             #[cfg(not(feature = "ab"))]
             let interleaved = false;
             if interleaved {

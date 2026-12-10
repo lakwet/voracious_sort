@@ -1,6 +1,6 @@
 # How to benchmark a sort without fooling yourself
 
-*Last updated: 29 November 2026. voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 10 December 2026. voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 This post is not about results. It is about the measuring itself: every
 way our benchmarks lied to us while we rebuilt the sorts of voracious, how
@@ -496,7 +496,7 @@ floor applied.
 | `make bench-type-placed` + `tools/bench_placements.py` | The official bench over six code placements, a range per cell | Tell a real difference from the placement lottery |
 | `make abench-align` + `tools/ab_align.py` | An A/B over six placements | Keep a change only if it wins in all of them |
 | `examples/ab_u16.rs`, `ab_i16.rs` (feature `ab`) | Fast measuring binary: variants by name, cold mode, CSV for the viewer, profiling mode, decision trace per cell | 20-40 s per round instead of 6-10 min |
-| `src/v2/devour/ab_copy.rs` (feature `ab`) | A second instance of the 16-bit chain, the one we edit | A/B without switches in the shipped code |
+| `src/v2/pipelines/devour/ab_copy.rs` (feature `ab`) | A second instance of the 16-bit chain, the one we edit | A/B without switches in the shipped code |
 | `make trace`, `trace-write` | Decision trace against the reference of this CPU | Know what a change moves, without timing |
 | `make sentinel` | Rule off / on on the moved cells and control cells | Minutes instead of a night |
 | `bench_viewer/` | Static page reading bench CSV files | Look at a whole bench at once, with the noise rules applied |
