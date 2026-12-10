@@ -48,19 +48,9 @@ macro_rules! lsd_passes {
                     if c != 0 {
                         let v = decode(rest | ((b as $uint) << shift));
                         let end = start + c;
-                        if c <= 64 && end + 16 <= size {
-                            // Short runs by fixed blocks of 16 (the extra
-                            // copies are overwritten by the next runs):
-                            // a fill call per run costs more.
-                            let block = [v; 16];
-                            let mut p = start;
-                            while p < end {
-                                bits[p..p + 16].copy_from_slice(&block);
-                                p += 16;
-                            }
-                        } else {
-                            bits[start..end].fill(v);
-                        }
+                        // Short runs by fixed blocks of 16 (a fill call
+                        // per run costs more).
+                        crate::v2::engines::counting::fill_run(bits, start, c, v);
                         start = end;
                     }
                 }

@@ -36,7 +36,6 @@ macro_rules! char_engines {
                     *p[0].add(off(k)) += 1;
                 }
             }
-            let n = bits.len();
             let mut at = 0;
             for d in 0..width {
                 // SAFETY: d < width.
@@ -45,16 +44,7 @@ macro_rules! char_engines {
                 if c != 0 {
                     let v = codec(lo + d as u32);
                     let end = at + c;
-                    if c <= 64 && end + 16 <= n {
-                        let block = [v; 16];
-                        let mut q = at;
-                        while q < end {
-                            bits[q..q + 16].copy_from_slice(&block);
-                            q += 16;
-                        }
-                    } else {
-                        bits[at..end].fill(v);
-                    }
+                    crate::v2::engines::counting::fill_run(bits, at, c, v);
                     at = end;
                 }
             }
@@ -100,23 +90,13 @@ macro_rules! char_engines {
             }
             // Short runs by blocks of 16 (the extra copies overwritten by
             // the next runs), as `exact_count`.
-            let n = bits.len();
             let mut at = 0;
             for d in 0..width {
                 let c = (a[d] + b[d]) as usize;
                 if c != 0 {
                     let v = codec(lo + d as u32);
                     let end = at + c;
-                    if c <= 64 && end + 16 <= n {
-                        let block = [v; 16];
-                        let mut p = at;
-                        while p < end {
-                            bits[p..p + 16].copy_from_slice(&block);
-                            p += 16;
-                        }
-                    } else {
-                        bits[at..end].fill(v);
-                    }
+                    crate::v2::engines::counting::fill_run(bits, at, c, v);
                     at = end;
                 }
             }

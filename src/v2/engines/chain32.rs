@@ -73,8 +73,9 @@ macro_rules! chain32_engines {
             }
             // Short runs by blocks of 16 (the extra copies overwritten by
             // the next runs), as `exact_count`.
-            let n = bits.len();
             let mut at = 0;
+            #[cfg(feature = "ab")]
+            let n = bits.len();
             // Dev only (feature `ab`, `AB_COUNT4`): blocks of 4 keys (one
             // 16-byte store), at least one per value (no test on the
             // count), while 4 keys fit before the end (Small1 / Pipe
@@ -122,16 +123,7 @@ macro_rules! chain32_engines {
                 if c != 0 {
                     let v = codec(lo + d as u32);
                     let end = at + c;
-                    if c <= 64 && end + 16 <= n {
-                        let block = [v; 16];
-                        let mut p = at;
-                        while p < end {
-                            bits[p..p + 16].copy_from_slice(&block);
-                            p += 16;
-                        }
-                    } else {
-                        bits[at..end].fill(v);
-                    }
+                    crate::v2::engines::counting::fill_run(bits, at, c, v);
                     at = end;
                 }
             }

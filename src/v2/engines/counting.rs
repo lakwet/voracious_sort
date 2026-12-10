@@ -173,7 +173,7 @@ fn lanes_for(width: usize, n: usize) -> usize {
 /// following runs, written later in order; longer runs and runs near the
 /// end of the slice by a plain fill (wide stores).
 #[inline(always)]
-fn fill_run<U: Copy>(keys: &mut [U], start: usize, c: usize, v: U) {
+pub(crate) fn fill_run<U: Copy>(keys: &mut [U], start: usize, c: usize, v: U) {
     let end = start + c;
     if c <= 64 && end + 16 <= keys.len() {
         let block = [v; 16];
