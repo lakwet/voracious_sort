@@ -3,10 +3,11 @@
 //! passes alternating between the keys and a buffer.
 
 macro_rules! lsd_passes {
-    ($uint:ty) => {
+    ($uint:ty $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
         /// `ENC`: the input holds raw bits (encoded by the first pass);
         /// otherwise it holds encoded keys. The output is always raw
         /// bits. `buffer` is the scratch space, grown when needed.
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn sort_digits<C: Counter, const R: usize, const ENC: bool, D: Digit<$uint>>(
             bits: &mut [$uint],
             all_shifts: &[D],
@@ -261,6 +262,7 @@ macro_rules! lsd_passes {
 
         /// Sorts with 11-bit digits when they save a pass and stay in the
         /// cache (and their passes are not aliased), else bytes.
+        $(#[target_feature(enable = $tf)])?
         fn sort_with<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
             buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
@@ -274,6 +276,7 @@ macro_rules! lsd_passes {
         /// 11-bit digits; `false` (nothing done) when a pass would be
         /// aliased (the aliasing fix exists for byte digits only).
         #[inline(always)]
+        #[allow(unused_unsafe)]
         fn sort_wide<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
             buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
@@ -283,16 +286,20 @@ macro_rules! lsd_passes {
             // 2 lanes of counters (4 would double the tables to 96 KiB for
             // 32-bit keys): never compared with 4, to measure (the M2's L1
             // holds 128 KiB, the Haswell's 32).
-            let mut tables = hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32));
+            // SAFETY (twin): reached from its BMI2 functions only.
+            let mut tables = unsafe {
+                hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32))
+            };
             if wide_aliased(&tables, bits.len()) {
                 return false;
             }
-            sort_digits::<C, 2048, ENC, Shift>(bits, &digits, &mut tables, buffer);
+            unsafe { sort_digits::<C, 2048, ENC, Shift>(bits, &digits, &mut tables, buffer) };
             true
         }
 
         /// Byte digits.
         #[inline(always)]
+        #[allow(unused_unsafe)]
         fn sort_bytes<C: Counter, const ENC: bool>(
             bits: &mut [$uint],
             buffer: &mut impl crate::v2::engines::lsd::Slots<$uint>,
@@ -303,19 +310,29 @@ macro_rules! lsd_passes {
                 // Short arrays: one lane on the stack (4 lanes on the heap
                 // cost more than the passes there).
                 let mut tables = hist_stack::<C, P, ENC, _, _>(bits, |t| Shift(8 * t as u32));
-                sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
+                // SAFETY (twin): reached from its BMI2 functions only.
+                unsafe { sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer) };
             } else {
                 // 4 lanes: consecutive keys of one digit do not wait on the
                 // same counter (histogram 2.3 -> 0.75 ns per key; 1 lane
                 // slower from 600 keys); 16 KiB of tables, within every L1.
+                // SAFETY (twin): reached from its BMI2 functions only.
                 let mut tables =
-                    hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32));
-                sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer);
+                    unsafe { hist_const::<C, 256, P, 4, ENC, _, _>(bits, |t| Shift(8 * t as u32)) };
+                unsafe { sort_digits::<C, 256, ENC, Shift>(bits, &digits, &mut tables, buffer) };
             }
         }
 
         /// Sorts raw bits (in the order of the codec).
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn lsd(bits: &mut [$uint]) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::lsd(bits) };
+                }
+            )?
             if bits.len() <= LSD_MIN {
                 bits.iter_mut().for_each(|b| *b = encode(*b));
                 bits.sort_unstable();
@@ -330,7 +347,15 @@ macro_rules! lsd_passes {
         /// Dev only (feature `ab`): `lsd` with its buffer on the stack up to
         /// `STACK_LSD_KEYS` keys (beyond: `lsd`).
         #[cfg(feature = "ab")]
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn lsd_stack(bits: &mut [$uint]) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::lsd_stack(bits) };
+                }
+            )?
             if bits.len() <= LSD_MIN || bits.len() > STACK_LSD_KEYS {
                 lsd(bits);
                 return;
@@ -344,7 +369,15 @@ macro_rules! lsd_passes {
         /// on the stack up to `STACK_LSD_KEYS` keys (a heap buffer cost 2-4 %
         /// at 500-1k: Surface, u32 500 0.964 of the time on the stack).
         #[allow(dead_code)]
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn lsd_bytes(bits: &mut [$uint]) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::lsd_bytes(bits) };
+                }
+            )?
             if bits.len() <= LSD_MIN {
                 lsd(bits);
             } else if bits.len() <= STACK_LSD_KEYS {
@@ -361,7 +394,15 @@ macro_rules! lsd_passes {
         /// Sorts already encoded keys and writes them back decoded,
         /// `buffer` as scratch space (grown when needed, kept).
         #[allow(dead_code)]
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn lsd_encoded(keys: &mut [$uint], buffer: &mut Vec<MaybeUninit<$uint>>) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::lsd_encoded(keys, buffer) };
+                }
+            )?
             if keys.len() <= LSD_MIN {
                 keys.sort_unstable();
                 keys.iter_mut().for_each(|b| *b = decode(*b));
