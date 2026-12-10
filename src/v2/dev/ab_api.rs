@@ -249,7 +249,8 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
-        _ => ru32::roller(keys),
+        "roller" => ru32::roller(keys),
+        other => panic!("ab_u32_engine: unknown engine {}", other),
     }
 }
 
@@ -323,7 +324,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
         "nop_last" => {
             std::hint::black_box(&b);
         },
-        _ => ravenous_sort(keys),
+        other => panic!("ab_f32_engine: unknown engine {}", other),
     }
 }
 
@@ -990,7 +991,11 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::lsd::ab_packed(bits);
             bits.iter_mut().for_each(|k| *k ^= 1 << 31);
         },
-        _ => ri32::roller(bits),
+        "roller" => ri32::roller(bits),
+        // The i32 LSD alone (the `raw_e_lsd` f32 column used to fall to the
+        // rollercoaster: no `lsd` arm).
+        "lsd" => v2::engines::lsd::wi32::lsd(bits),
+        other => panic!("ab_i32_engine: unknown engine {}", other),
     }
 }
 
@@ -1035,7 +1040,7 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         ("roller", false) => roller::ru64::roller(bits),
         ("roller", true) => roller::ri64::roller(bits),
         ("pack", false) => lsd::ab_packed64(bits),
-        _ => bits.sort_unstable(),
+        (other, _) => panic!("ab_bits64_engine: unknown engine {}", other),
     }
 }
 

@@ -152,13 +152,15 @@ macro_rules! other_key {
         impl Key for $t {
             fn v2(w: &mut [$t]) { $v2(w) }
             fn reference(w: &mut [$t]) { $reference(w) }
-            fn glide(w: &mut [$t]) { $v2(w) }
+            fn glide(_: &mut [$t]) { panic!("ab_u32: no glide column for this key type") }
             fn gens() -> Gens<$t> { $gens }
-            fn lsd(w: &mut [$t]) { $v2(w) }
-            fn blz(w: &mut [$t]) { $v2(w) }
-            fn v1(w: &mut [$t]) { $v2(w) }
-            fn turbo(w: &mut [$t]) { $v2(w) }
-            fn engine(_: &str, w: &mut [$t]) { $v2(w) }
+            fn lsd(_: &mut [$t]) { panic!("ab_u32: no lsd column for this key type") }
+            fn blz(_: &mut [$t]) { panic!("ab_u32: no blz column for this key type") }
+            fn v1(_: &mut [$t]) { panic!("ab_u32: no v1 column for this key type") }
+            fn turbo(_: &mut [$t]) { panic!("ab_u32: no turbo column for this key type") }
+            fn engine(name: &str, _: &mut [$t]) {
+                panic!("ab_u32: no engine column {} for this key type", name)
+            }
             fn enc(_: $t) -> u32 { 0 }
         }
     };
@@ -186,7 +188,7 @@ macro_rules! key8 {
                     use rdst::RadixSort as _;
                     w.radix_sort_unstable();
                 } else {
-                    devour_sort(w)
+                    panic!("ab_u32: no engine column {} for 8-bit keys", name)
                 }
             }
             fn enc(_: $t) -> u32 { 0 }
@@ -356,7 +358,10 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
         },
-        _ => T::v2(w),
+        "v2" => T::v2(w),
+        // An unknown name used to run another sort silently (a run of new
+        // columns measured the library; `raw_e_lsd` was the rollercoaster).
+        other => panic!("ab_u32: unknown sort column {}", other),
     }
 }
 
@@ -706,6 +711,7 @@ fn main2() {
         Ok("i128") => go::<i128>(),
         Ok("f32") => go::<f32>(),
         Ok("f64") => go::<f64>(),
-        _ => go::<u32>(),
+        Ok("u32") | Err(_) => go::<u32>(),
+        Ok(other) => panic!("ab_u32: unknown key type T={}", other),
     }
 }
