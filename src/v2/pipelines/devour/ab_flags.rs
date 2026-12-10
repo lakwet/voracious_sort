@@ -84,3 +84,19 @@ pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` (the
+/// `v2eq<mask>` columns, `ab_set_bytes8`): the all-equal check by large
+/// blocks (`AB_EQ8`), the order scan by blocks of 1024 from 4096 keys
+/// (`AB_ORD8`), the fill by fixed blocks (`AB_FILL8`) and its shapes (`T` a
+/// first tier of 16 bytes, `N` fixed blocks from 4096 keys only (with `T`:
+/// the tier below), `C` runs of 65-256 by the blocks they need, `B` only the
+/// present values of each block of 16), the histogram's variant (`AB_HIST8`).
+pub(crate) static AB_EQ8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_ORD8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FILL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FILL8T: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FILL8N: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FILL8C: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_FILL8B: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);

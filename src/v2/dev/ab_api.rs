@@ -1095,3 +1095,23 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
         o => panic!("unknown argsort engine {}", o),
     }
 }
+
+/// Dev only (feature `ab`): every 8-bit trial from a mask (1 all-equal by
+/// large blocks, 2 fill by fixed blocks, 4 order scan by large blocks; with
+/// 2: 32 a first tier of 16 bytes, 64 the fixed blocks from 4096 keys only
+/// (with 32: the tier below, the fixed blocks from it), 128 runs of 65-256 by
+/// the blocks they need, 256 only the present values of each block of 16;
+/// bits 9-11: the histogram's variant, `AB_HIST8`).
+#[doc(hidden)]
+pub fn ab_set_bytes8(k: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    use v2::pipelines::devour as d;
+    d::AB_EQ8.store(k & 1 != 0, Relaxed);
+    d::AB_FILL8.store(k & 2 != 0, Relaxed);
+    d::AB_ORD8.store(k & 4 != 0, Relaxed);
+    d::AB_FILL8T.store(k & 32 != 0, Relaxed);
+    d::AB_FILL8N.store(k & 64 != 0, Relaxed);
+    d::AB_FILL8C.store(k & 128 != 0, Relaxed);
+    d::AB_FILL8B.store(k & 256 != 0, Relaxed);
+    d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
+}

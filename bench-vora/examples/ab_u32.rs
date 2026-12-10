@@ -166,6 +166,29 @@ macro_rules! other_key {
 
 /// 8-bit keys: the library, the rivals (`blz`, `glide`, `turbo`, `rdst`,
 /// `v1`) and the distributions of the type plus `narrow_extra`.
+/// Dev only: the adversaries of the 8-bit few-values histogram (its guess is
+/// the values of the first 64 keys): those keys on 3 values, then every value
+/// (`Few64_all`), or then 8 other values (`Few64_8`).
+fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
+    fn make<T: Copy>(n: usize, conv: fn(u8) -> T, rest: &dyn Fn(u64) -> u8) -> Vec<T> {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        (0..n)
+            .map(|i| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let r = x >> 33;
+                let v = if i < 64 { [7u8, 99, 200][(r % 3) as usize] } else { rest(r) };
+                conv(v)
+            })
+            .collect()
+    }
+    let all: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n| make(n, conv, &|r| r as u8)));
+    let eight: &'static dyn Fn(usize) -> Vec<T> =
+        Box::leak(Box::new(move |n| {
+        make(n, conv, &|r| [1u8, 40, 77, 120, 150, 180, 230, 250][(r % 8) as usize])
+    }));
+    vec![(all, "-- Few64 all   :"), (eight, "-- Few64 8     :")]
+}
+
 macro_rules! key8 {
     ($t:ty, $gens:expr, $extra:expr) => {
         impl Key for $t {
@@ -175,6 +198,7 @@ macro_rules! key8 {
             fn gens() -> Gens<$t> {
                 let mut g = $gens;
                 g.extend($extra);
+                g.extend(adversary8::<$t>(|v| v as $t));
                 g
             }
             fn lsd(w: &mut [$t]) { devour_sort(w) }
@@ -298,6 +322,14 @@ other_key!(
 );
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
+    // `v2eq<mask>`: the library with the 8-bit trials of `mask`
+    // (`ab_set_bytes8`; 0 the library itself, same switch stores).
+    if let Some(v) = name.strip_prefix("v2eq") {
+        voracious_radix_sort::ab_set_bytes8(v.parse().unwrap());
+        T::v2(w);
+        voracious_radix_sort::ab_set_bytes8(0);
+        return;
+    }
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
         if let Some((v, sort)) = rest.split_once('_') {
