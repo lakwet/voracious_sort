@@ -2,7 +2,7 @@
 //! digit `t` (a plain window in the library, see `digit.rs`).
 
 macro_rules! lsd_histograms {
-    ($uint:ty) => {
+    ($uint:ty $(; tf $tf:literal)?) => {
         /// Byte histograms of the `P` digits of the keys, on the stack, in
         /// 2 lanes (consecutive keys alternate, so that the near-constant
         /// top byte of floats does not chain every increment on one
@@ -42,6 +42,7 @@ macro_rules! lsd_histograms {
         }
 
         /// Histograms (the original single-function body, digit as a parameter).
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn hist_const<
             C: Counter,
             const R: usize,

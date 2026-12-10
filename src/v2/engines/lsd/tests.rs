@@ -142,3 +142,51 @@ fn wide_digits_rule() {
         assert!(got == sorted, "lsd, {} varying bits", b);
     }
 }
+
+/// x86-64 generic builds on a CPU with BMI2: the twins of the 32-bit LSDs,
+/// called directly (the plain modules take them on such a CPU). Every case
+/// through `lsd`, `lsd_bytes` and `lsd_encoded` (as `check!`), and random
+/// keys around `WIDE_MIN` (8191, 8192, 8193) and beyond, varying on 20 and
+/// 32 bits with a large L2 forced, so that the 11-bit digits are taken too.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[test]
+fn bmi2_twins() {
+    if !super::bmi2() {
+        return;
+    }
+    macro_rules! twin {
+        ($m:ident, $key:expr) => {{
+            use super::$m as w;
+            let key: fn(u32) -> u32 = $key;
+            let check = |what: String, a: &[u32]| {
+                let mut got = a.to_vec();
+                // SAFETY: the CPU has BMI2 (checked above).
+                unsafe { w::lsd(&mut got) };
+                assert!(sorted_by(&got, key), "{} lsd {}: not sorted", stringify!($m), what);
+                assert!(same_values(&got, a), "{} lsd {}: values", stringify!($m), what);
+                let mut bytes = a.to_vec();
+                // SAFETY: as above.
+                unsafe { w::lsd_bytes(&mut bytes) };
+                assert!(bytes == got, "{} lsd_bytes {}: differs", stringify!($m), what);
+                let mut buffer: Vec<MaybeUninit<u32>> = Vec::new();
+                let mut keys: Vec<u32> = a.iter().map(|&b| w::encode_key(b)).collect();
+                // SAFETY: as above.
+                unsafe { w::lsd_encoded(&mut keys, &mut buffer) };
+                assert!(keys == got, "{} lsd_encoded {}: differs", stringify!($m), what);
+            };
+            for_each_case::<u32>(|shape, a| check(format!("{} n={}", shape, a.len()), &a));
+            let _cache = ForcedCache::new(16 << 20);
+            let mut r = Rng(23);
+            for &n in [8191usize, 8192, 8193, 30_000].iter() {
+                for &b in [20u32, 32].iter() {
+                    let mask = if b == 32 { u32::MAX } else { (1u32 << b) - 1 };
+                    let a: Vec<u32> = (0..n).map(|_| r.next() as u32 & mask).collect();
+                    check(format!("random {} bits n={}", b, n), &a);
+                }
+            }
+        }};
+    }
+    twin!(w32_bmi2, float_key_32);
+    twin!(wu32_bmi2, |b| b);
+    twin!(wi32_bmi2, |b| b ^ 1 << 31);
+}

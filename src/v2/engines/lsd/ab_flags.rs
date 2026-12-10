@@ -86,3 +86,8 @@ pub(crate) fn ab_packed64(keys: &mut [u64]) {
         wu64::lsd(keys);
     }
 }
+
+/// Dev only (feature `ab`): the BMI2 twins of the 32-bit LSDs off (x86-64
+/// generic builds), for the A/B examples (`nobmil`).
+pub(crate) static AB_NO_BMI2_LSD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
