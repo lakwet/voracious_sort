@@ -1101,7 +1101,8 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// 2: 32 a first tier of 16 bytes, 64 the fixed blocks from 4096 keys only
 /// (with 32: the tier below, the fixed blocks from it), 128 runs of 65-256 by
 /// the blocks they need, 256 only the present values of each block of 16;
-/// bits 9-11: the histogram's variant, `AB_HIST8`).
+/// bits 9-11: the histogram's variant, `AB_HIST8`; 4096 the tier from the
+/// keys per present value).
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1114,4 +1115,5 @@ pub fn ab_set_bytes8(k: u32) {
     d::AB_FILL8C.store(k & 128 != 0, Relaxed);
     d::AB_FILL8B.store(k & 256 != 0, Relaxed);
     d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
+    d::AB_FILL8A.store(k & 4096 != 0, Relaxed);
 }

@@ -315,11 +315,14 @@ where
     *counts
 }
 
-/// Most values `histogram_few` compares the keys with.
-const FEW_VALUES: usize = 8;
+/// Most values `histogram_few` compares the keys with: each costs a compare
+/// and an add per block of 16 keys. Measured (Surface, cold): 2 values 0.45 of
+/// the tables' time, 4 values 0.62; with up to 8, inputs whose first keys
+/// hold few values but whose rest does not (a long tail) lost 1.1-1.4.
+const FEW_VALUES: usize = 4;
 
 /// Dev only (feature `ab`, `AB_HIST8` = 4; Axelle's vectorized histogram):
-/// the counts by vector compares when the first 64 keys hold at most
+/// the counts by vector compares when 64 spread keys hold at most
 /// `FEW_VALUES` values: each block of 16 keys compared with every such value
 /// (an equal key adds one to its value's byte lane: compares and adds the
 /// compiler vectorises), the lanes summed into totals every 255 blocks.
@@ -336,7 +339,13 @@ where
     let n = bytes.len();
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
-    for &x in &bytes[..n.min(64)] {
+    // The values of 64 keys spread over the array at the golden-ratio
+    // positions (`special::spread`; Axelle: not the first keys alone, which
+    // an adversary shapes, nor a fixed stride, which aliases with periodic
+    // keys). Deterministic, so the traces stay reproducible: robustness to an
+    // adversary that knows these positions comes from the resume below.
+    let sample = crate::v2::detectors::special::spread(bytes);
+    for &x in sample.iter() {
         if !cand[..k].contains(&x) {
             if k == FEW_VALUES {
                 return histogram::<FLIP, C, TABLES, false>(bytes);
@@ -438,6 +447,18 @@ fn count_fill_with<const FLIP: u8, C, const TB: usize, const BYTES: bool, const 
     // from it (the tier chosen per array, not per value: its test per value
     // mispredicts at 5k, Unif 1.13 against blazing, Surface).
     let tier16 = ab8!(AB_FILL8T) && !(ab8!(AB_FILL8N) && n >= FIXED_MIN);
+    // Dev only (`AB_FILL8A`): the tier from the keys per present value
+    // instead of the array's size: the 16-byte tier's test (count up to 16)
+    // mispredicts when the counts lie around 16 (64 values in 1k keys: 1.25
+    // against blazing; 32 values in 500: 1.16): the tier when the average
+    // count is at most half of 16, the fixed blocks otherwise.
+    #[cfg(feature = "ab")]
+    let tier16 = if ab8!(AB_FILL8A) {
+        let present = counts.iter().fold(0usize, |p, &c| p + (c != C::default()) as usize);
+        ab8!(AB_FILL8T) && n <= 8 * present
+    } else {
+        tier16
+    };
     // Read once, out of the loop (an atomic load per value slowed every
     // fixed fill 1.3-2x at 500 keys, Surface).
     let chunked = ab8!(AB_FILL8C);

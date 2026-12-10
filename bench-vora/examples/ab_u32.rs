@@ -168,7 +168,8 @@ macro_rules! other_key {
 /// `v1`) and the distributions of the type plus `narrow_extra`.
 /// Dev only: the adversaries of the 8-bit few-values histogram (its guess is
 /// the values of the first 64 keys): those keys on 3 values, then every value
-/// (`Few64_all`), or then 8 other values (`Few64_8`).
+/// (`Few64_all`), or then 8 other values (`Few64_8`); the spread sample's
+/// positions on 3 values, the rest random (`Spread64`).
 fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
     fn make<T: Copy>(n: usize, conv: fn(u8) -> T, rest: &dyn Fn(u64) -> u8) -> Vec<T> {
         let mut x = 0x9E37_79B9_7F4A_7C15u64;
@@ -186,7 +187,20 @@ fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
         Box::leak(Box::new(move |n| {
         make(n, conv, &|r| [1u8, 40, 77, 120, 150, 180, 230, 250][(r % 8) as usize])
     }));
-    vec![(all, "-- Few64 all   :"), (eight, "-- Few64 8     :")]
+    // The spread sample's own positions (frac(i x golden ratio) x n, as
+    // `special::spread`) on 3 values, every other key random: the adversary
+    // of a sample taken there.
+    let spread: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n: usize| {
+        let mut v: Vec<T> = make(n, conv, &|r| r as u8);
+        for i in 0..64u64 {
+            let at = ((((i.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 32) * n as u64) >> 32) as usize;
+            if at < n {
+                v[at] = conv([7u8, 99, 200][(i % 3) as usize]);
+            }
+        }
+        v
+    }));
+    vec![(all, "-- Few64 all   :"), (eight, "-- Few64 8     :"), (spread, "-- Spread64    :")]
 }
 
 macro_rules! key8 {
