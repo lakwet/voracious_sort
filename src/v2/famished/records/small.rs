@@ -19,9 +19,7 @@ const ENDS_MIN_N: usize = 64;
 const MANY_DISTINCT: usize = 500;
 /// Shortest array tried for Verge on the records.
 const VERGE_MIN: usize = 4096;
-/// Unstable sort: the rules toward the standard library's unstable sort from
-/// this many (below, the radix sort in the cache is faster).
-const UNSTABLE_PDQ_MIN: usize = 65536;
+use super::UNSTABLE_PDQ_MIN;
 /// Shortest array tried for Verge in the small path.
 const SMALL_VERGE_MIN: usize = 4096;
 

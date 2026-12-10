@@ -334,7 +334,7 @@ fn few16_under(values: &mut [u16], sample: &[u16; SAMPLE], limit: usize) -> bool
         return false;
     }
     if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-        detectors::few_count::<{ 4 * FEW_TABLE }>(keys_of(values))
+        detectors::few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(keys_of(values))
     } else {
         detectors::few_count::<FEW_TABLE>(keys_of(values))
     }

@@ -21,3 +21,8 @@ pub(crate) fn sort<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, unstable: bool)
         large::sort_stable(arr, enc)
     }
 }
+
+/// Unstable sort (small and large records): the rules toward the standard
+/// library's unstable sort from this many records (below, the radix sort in
+/// the cache is faster).
+const UNSTABLE_PDQ_MIN: usize = 65536;

@@ -13,3 +13,10 @@ pub(crate) mod lsd;
 pub(crate) mod msd;
 pub(crate) mod roller;
 pub(crate) mod small;
+
+/// Bytes of a staging slot of the scatter passes (LSD, DLSD): one cache line,
+/// the unit the slots are flushed by. 64 bytes on x86 and the Snapdragon X;
+/// Apple M has 128-byte lines (`cache::line_bytes`): the slot sizes are
+/// array lengths fixed at compile time, so following the line read at run
+/// time needs a choice between two instances, to measure on the M2.
+pub(crate) const STAGING_LINE: usize = 64;

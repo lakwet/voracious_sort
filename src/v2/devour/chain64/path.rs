@@ -126,7 +126,7 @@ fn path(
     let chunks: std::cell::RefCell<Vec<(usize, usize)>> =
         std::cell::RefCell::new(Vec::new());
     let mut separators =
-        verge_sort_preprocessing_fast::<_, false>(arr, 8, &|chunk: &mut [Key], _| {
+        verge_sort_preprocessing_fast::<_, false>(arr, &|chunk: &mut [Key]| {
             let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<Key>();
             chunks.borrow_mut().push((start, chunk.len()));
         });

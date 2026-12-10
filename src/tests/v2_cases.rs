@@ -302,11 +302,10 @@ fn test_v2_skip_verge_exact() {
                     skipped += 1;
                     let mut work = arr.clone();
                     let chunks = std::cell::RefCell::new(Vec::new());
-                    let seps = verge_sort_preprocessing_fast::<_, false>(
-                        &mut work,
-                        8,
-                        &|c: &mut [T], _| chunks.borrow_mut().push(c.len()),
-                    );
+                    let seps =
+                        verge_sort_preprocessing_fast::<_, false>(&mut work, &|c: &mut [T]| {
+                            chunks.borrow_mut().push(c.len())
+                        });
                     assert_eq!(seps, vec![0, n], "{} {} {}", ty, name, n);
                     assert_eq!(chunks.into_inner(), vec![n], "{} {} {}", ty, name, n);
                     assert!(

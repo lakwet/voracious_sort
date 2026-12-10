@@ -35,6 +35,10 @@ pub(crate) const DENSE_MIN: usize = 4096;
 pub(crate) const FEW_MAX: usize = 256;
 pub(crate) const FEW_TABLE_BITS: u32 = 9;
 pub(crate) const FEW_TABLE: usize = 1 << FEW_TABLE_BITS;
+/// The larger table taken when the sample already shows many values (from
+/// `FEW_BIG_MIN` keys): four times `FEW_TABLE`. No measure stated: to derive
+/// from the L1 (2048 slots of key and count, about 16-24 KiB).
+pub(crate) const FEW_TABLE_BIG: usize = 4 * FEW_TABLE;
 /// Fewest keys for the 4-times larger few table (many values in the sample).
 pub(crate) const FEW_BIG_MIN: usize = 16384;
 

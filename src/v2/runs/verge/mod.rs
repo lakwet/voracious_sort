@@ -50,11 +50,10 @@ fn keep_run<T: Copy + PartialOrd, const STABLE: bool>(
     reverse: bool,
     last_sorted: usize,
     separators: &mut Vec<usize>,
-    radix: usize,
-    fallback_sort: &dyn Fn(&mut [T], usize),
+    fallback_sort: &dyn Fn(&mut [T]),
 ) {
     if start > last_sorted {
-        fallback_sort(&mut arr[last_sorted..start], radix);
+        fallback_sort(&mut arr[last_sorted..start]);
         separators.push(start);
     }
     separators.push(end);
@@ -77,20 +76,10 @@ fn handle_part<T: Copy + PartialOrd, const STABLE: bool>(
     last_sorted: usize,
     big_enough: usize,
     separators: &mut Vec<usize>,
-    radix: usize,
-    fallback_sort: &dyn Fn(&mut [T], usize),
+    fallback_sort: &dyn Fn(&mut [T]),
 ) -> (usize, usize) {
     let mut keep = |start: usize, end: usize, reverse: bool| {
-        keep_run::<T, STABLE>(
-            arr,
-            start,
-            end,
-            reverse,
-            last_sorted,
-            separators,
-            radix,
-            fallback_sort,
-        )
+        keep_run::<T, STABLE>(arr, start, end, reverse, last_sorted, separators, fallback_sort)
     };
     match get_growth_pattern(b_pattern, f_pattern) {
         GrowthPattern::AscThenDesc => {
@@ -142,13 +131,12 @@ fn handle_part<T: Copy + PartialOrd, const STABLE: bool>(
 /// restoration of equal elements order in reversed runs.
 pub fn verge_sort_preprocessing_fast<T, const STABLE: bool>(
     arr: &mut [T],
-    radix: usize,
-    fallback_sort: &dyn Fn(&mut [T], usize),
+    fallback_sort: &dyn Fn(&mut [T]),
 ) -> Vec<usize>
 where
     T: Copy + PartialOrd,
 {
-    preprocessing::<T, STABLE>(arr, radix, fallback_sort, false)
+    preprocessing::<T, STABLE>(arr, fallback_sort, false)
 }
 
 /// `verge_sort_preprocessing_fast` of the u32 / i32 chain: on x86, runs from
@@ -156,19 +144,17 @@ where
 /// more SIMD merge levels in the chain).
 pub(crate) fn verge_sort_preprocessing_runs<T>(
     arr: &mut [T],
-    radix: usize,
-    fallback_sort: &dyn Fn(&mut [T], usize),
+    fallback_sort: &dyn Fn(&mut [T]),
 ) -> Vec<usize>
 where
     T: Copy + PartialOrd,
 {
-    preprocessing::<T, false>(arr, radix, fallback_sort, short_runs_on())
+    preprocessing::<T, false>(arr, fallback_sort, short_runs_on())
 }
 
 fn preprocessing<T, const STABLE: bool>(
     arr: &mut [T],
-    radix: usize,
-    fallback_sort: &dyn Fn(&mut [T], usize),
+    fallback_sort: &dyn Fn(&mut [T]),
     short_runs: bool,
 ) -> Vec<usize>
 where
@@ -197,7 +183,6 @@ where
             last_sorted,
             big_enough,
             &mut separators,
-            radix,
             fallback_sort,
         );
 
@@ -206,7 +191,7 @@ where
     }
 
     if last_sorted < size {
-        fallback_sort(&mut arr[last_sorted..size], radix);
+        fallback_sort(&mut arr[last_sorted..size]);
         separators.push(size);
     }
 

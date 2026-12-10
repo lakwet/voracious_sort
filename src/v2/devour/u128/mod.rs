@@ -125,11 +125,10 @@ fn path(
     // Verge: the unsorted chunks are recorded, sorted after the merge rule.
     let base = arr.as_ptr() as usize;
     let chunks: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
-    let mut separators =
-        verge_sort_preprocessing_fast::<_, false>(arr, 8, &|chunk: &mut [u128], _| {
-            let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<u128>();
-            chunks.borrow_mut().push((start, chunk.len()));
-        });
+    let mut separators = verge_sort_preprocessing_fast::<_, false>(arr, &|chunk: &mut [u128]| {
+        let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<u128>();
+        chunks.borrow_mut().push((start, chunk.len()));
+    });
     let chunks = chunks.into_inner();
     // SIMD merges: merging beats the radix sort up to a few merge levels.
     let segments = separators.len().saturating_sub(1);

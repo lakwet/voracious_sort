@@ -133,10 +133,7 @@ fn narrow_to<T: Key128, U: Narrow>(arr: &mut [T], lo: u128, tz: u32) {
     }
 }
 
-/// Most distinct values counted, and the hash table size (at most half full).
-const FEW_MAX: usize = 256;
-const FEW_TABLE_BITS: u32 = 9;
-const FEW_TABLE: usize = 1 << FEW_TABLE_BITS;
+#[allow(unused_imports)] use crate::v2::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 /// From this size the few-values counting is tried.
 const FEW_MIN: usize = 129;
 

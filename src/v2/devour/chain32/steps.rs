@@ -53,7 +53,7 @@ fn few_sampled(values: &mut [Key], sample: &[Key; crate::v2::special::SAMPLE]) -
         return false;
     }
     if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-        detectors::few_count::<{ 4 * FEW_TABLE }>(values)
+        detectors::few_count::<{ crate::v2::special::FEW_TABLE_BIG }>(values)
     } else {
         detectors::few_count::<FEW_TABLE>(values)
     }

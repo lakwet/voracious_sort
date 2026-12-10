@@ -13,11 +13,7 @@ use super::SAMPLE;
 
 /// From this size the detectors are tried.
 pub(crate) const DETECT_MIN: usize = 129;
-/// Most distinct values sorted by counting (`few`), and its hash table size
-/// (at most half full).
-const FEW_MAX: usize = 256;
-const FEW_TABLE_BITS: u32 = 9;
-const FEW_TABLE: usize = 1 << FEW_TABLE_BITS;
+#[allow(unused_imports)] use crate::v2::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
 /// Validation blocks: a short head rejects misleading samples early, then
 /// larger blocks amortize the checks.

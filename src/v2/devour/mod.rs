@@ -113,3 +113,29 @@ mod ab_flags;
 #[cfg(feature = "ab")]
 #[allow(unused_imports)]
 pub(crate) use ab_flags::*;
+
+// The 32-bit chains (u32 / i32 / f32 and char): the large keys back to the
+// DLSD.
+/// Beyond `DLSD_MAX` keys, keys whose `key - min` fits this many
+/// bits on a sample go to the DLSD (two exact digits), except on
+/// older Intel cores (Ryzen: Normale 16, EightDup, Bimodal
+/// 0.62-0.70; Haswell: Prefix 20b, Int 0..n 1.12-1.21).
+pub(crate) const BIG_BITS: u32 = 22;
+
+/// With large pages (Apple), spans up to 24 bits: two exact 12-bit
+/// digits, their 4096 write streams within reach of the TLB. M2,
+/// cold, against the rivals: Timestamps 1M 0.84-0.90 of the time,
+/// Int 0..n 5M-10M 0.54-0.60; u32 / i32 lost cells at 5M-10M
+/// 3-5 -> 2-4.
+pub(crate) const BIG_BITS_LARGE_PAGES: u32 = 25;
+
+/// The span limit of `big_to_dlsd`: `BIG_BITS_LARGE_PAGES` with
+/// large pages, else `BIG_BITS`.
+#[inline(always)]
+pub(crate) fn big_bits() -> u32 {
+    if crate::v2::cache::large_pages() {
+        BIG_BITS_LARGE_PAGES
+    } else {
+        BIG_BITS
+    }
+}

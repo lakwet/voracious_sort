@@ -107,19 +107,22 @@ macro_rules! lsd_scatters {
         /// staging lines of 2048 buckets would not fit in L1 themselves.
         const ALIAS_MIN: usize = 32_768;
 
-        /// Elements per staging slot: one 64-byte cache line.
-        const WB: usize = 64 / std::mem::size_of::<$uint>();
+        /// Elements per staging slot (`STAGING_LINE`).
+        const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
         /// Whether the starts of the buckets of a pass (exclusive prefix
         /// sums `heads`) crowd on a few positions inside a 4 KiB page.
         /// Integer-valued or grid floats give bucket sizes that are
         /// multiples of powers of two, so up to ~150 of the 256 write
         /// streams then map to the same cache sets and evict each other
-        /// (a scatter pass measured 5-12x slower). Criterion: one of the
-        /// 64 line positions holds more than 16 bucket starts and more
-        /// than 4 times the average (random data: at most ~11; the few
-        /// buckets of a top digit never reach it). The 16 relates to the
-        /// cache associativity: machine dependent, measured on ARM only.
+        /// (a scatter pass measured 5-12x slower). Criterion
+        /// (`cache::crowded`): one line position of the page holds more
+        /// than `CROWD_MIN` (8, the ways of an L1 set on many cores) bucket
+        /// starts and more than 4 times the average. With 256 streams on a
+        /// 4 KiB page of 64-byte lines (64 positions, 4 per position on
+        /// average) that is more than 16 (random data: at most ~11; the few
+        /// buckets of a top digit never reach it); with larger pages the
+        /// floor of 8 decides. Machine dependent, measured on ARM only.
         fn aliased<C: Counter, const R: usize>(heads: &[C; R], size: usize) -> bool {
             crate::v2::cache::crowded((0..R).map(|b| {
                 let start = heads[b].get();

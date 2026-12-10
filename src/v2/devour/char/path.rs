@@ -227,7 +227,7 @@ fn verge(arr: &mut [Key], simd_rule: bool, sort: &dyn Fn(&mut [Key])) {
     let chunks: std::cell::RefCell<Vec<(usize, usize)>> =
         std::cell::RefCell::new(Vec::new());
     let mut separators =
-        verge_sort_preprocessing_runs(arr, 8, &|chunk: &mut [Key], _| {
+        verge_sort_preprocessing_runs(arr, &|chunk: &mut [Key]| {
             let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<Key>();
             chunks.borrow_mut().push((start, chunk.len()));
         });
