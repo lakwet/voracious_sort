@@ -44,25 +44,6 @@ macro_rules! dlsd_sort_small {
         #[inline(always)]
         fn mode() -> u32 { library_mode() }
 
-        /// Dev only (`dlsd_unless_dups`): the duplicate gate after the span
-        /// count.
-        pub(crate) const DUPS_LATE: usize = 1 << 16;
-
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
-        /// generic prefix takes `d` digits or more, `d` in these bits (`d <<
-        /// 17`; skewed keys: Clusters, Exponential, Bimodal take 7-8 at 500
-        /// keys, a whole-key LSD, 1.5-1.9x `sort_unstable`; Unif 3).
-        pub(crate) const DECLINE_PREFIX: usize = 1 << 17;
-
-        /// Dev only (`dlsd_unless_dups`): the prefix decline decided on the
-        /// sorted sample alone, before the min / max pass.
-        pub(crate) const PREFIX_EARLY: usize = 1 << 21;
-
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
-        /// sorted sample has one value on 1 / `k` of its keys or more, `k` in
-        /// these bits (`k << 22`).
-        pub(crate) const DECLINE_DOMINANT: usize = 1 << 22;
-
         /// Sorts raw bits.
         pub(crate) fn dlsd(bits: &mut [$uint]) {
             let n = bits.len();
@@ -74,59 +55,15 @@ macro_rules! dlsd_sort_small {
             let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
             let mut heap = Vec::new();
             let mut scratch = Scratch { stack: &mut stack[..n], heap: &mut heap };
-            top_level(bits, &mut scratch, mode, 0);
+            top_level(bits, &mut scratch, mode);
         }
 
-        /// `dlsd`, unless the prefix's sorted sample shows `dups` repeated
-        /// keys or more (and is not a few values' count): `false`, nothing
-        /// done (the caller's detectors take those arrays).
-        pub(crate) fn dlsd_unless_dups(bits: &mut [$uint], dups: usize) -> bool {
-            let n = bits.len();
-            if n > STACK_KEYS {
-                with_scratch(bits);
-                return true;
-            }
-            let mut stack = [MaybeUninit::<$uint>::uninit(); STACK_KEYS];
-            let mut heap = Vec::new();
-            let mut scratch = Scratch { stack: &mut stack[..n], heap: &mut heap };
-            top_level(bits, &mut scratch, mode(), dups)
-        }
-
-        /// Dev only: the longest run of equal keys in the sorted `sample`.
-        fn longest_run(sample: &[$uint]) -> usize {
-            let (mut best, mut run) = (1, 1);
-            for w in sample.windows(2) {
-                run = if w[0] == w[1] { run + 1 } else { 1 };
-                best = best.max(run);
-            }
-            best
-        }
-
-        /// Dev only: the digits of the generic prefix estimated on the sorted
-        /// `sample` alone (its own range for the keys'): a wider true range
-        /// only lengthens the prefix, so a decline on it is never wrong.
-        fn sample_digits(sample: &[$uint], n: usize) -> usize {
-            let s = sample.len();
-            let top = <$uint>::BITS - (sample[0] ^ sample[s - 1]).leading_zeros();
-            if top == 0 || s > STACK_SAMPLE {
-                return 0;
-            }
-            let mut copy = [0 as $uint; STACK_SAMPLE];
-            copy[..s].copy_from_slice(sample);
-            Layout::new(prefix_from_sample(&mut copy[..s], n, top), top, n).digits
-        }
-
-        /// Keys of the sorted `sample` equal to their predecessor.
-        #[inline(always)]
-        fn repeats(sample: &[$uint]) -> usize { sample.windows(2).filter(|w| w[0] == w[1]).count() }
-
-        /// The top level of the DLSD on raw bits (`dups`: see
-        /// `dlsd_unless_dups`, 0: none; `false`: declined).
-        fn top_level(keys: &mut [$uint], scratch: &mut Scratch, mode: u32, dups: usize) -> bool {
+        /// The top level of the DLSD on raw bits.
+        fn top_level(keys: &mut [$uint], scratch: &mut Scratch, mode: u32) {
             let n = keys.len();
             if n <= small_limit() {
                 sort_small::<true>(keys);
-                return true;
+                return;
             }
             // The prefix's sorted sample, taken first: at most 4 values in it
             // (each seen twice) propose a count of those values, one pass
@@ -141,28 +78,12 @@ macro_rules! dlsd_sort_small {
             }
             sort_sample(sample);
             if mode & 16 != 0 && few_values(keys, sample) {
-                return true;
-            }
-            // `dups` with `DUPS_LATE`: the gate after the span count (arrays
-            // of a short span stay counted here).
-            let late = dups & DUPS_LATE != 0;
-            let prefix_out = (dups / DECLINE_PREFIX) & 15;
-            let early = dups & PREFIX_EARLY != 0;
-            let dominant = (dups / DECLINE_DOMINANT) & 7;
-            let dups = dups & (DUPS_LATE - 1);
-            if dups != 0 && !late && repeats(sample) >= dups {
-                return false;
-            }
-            if dominant != 0 && longest_run(sample) * dominant >= sample.len() {
-                return false;
-            }
-            if early && prefix_out != 0 && sample_digits(sample, n) >= prefix_out {
-                return false;
+                return;
             }
             let (min, max) = min_max::<true>(keys);
             let range = max - min;
             if range == 0 {
-                return true;
+                return;
             }
             // A span below n / 2 (below n up to 1024 keys), known from min /
             // max: counted (Surface cold: Int 0..n counted at 2000-3000 keys
@@ -176,10 +97,7 @@ macro_rules! dlsd_sort_small {
                     w::encode_key,
                     w::decode_key,
                 );
-                return true;
-            }
-            if dups != 0 && late && repeats(sample) >= dups {
-                return false;
+                return;
             }
             let top = <$uint>::BITS - range.leading_zeros();
             let layout = Layout::new(prefix_bits::<true>(keys, min, top, Some(sample)), top, n);
@@ -196,16 +114,12 @@ macro_rules! dlsd_sort_small {
                 )
                 .into_boxed_str()
             ));
-            // Before the whole-key LSD of x86, which takes the same arrays.
-            if !early && prefix_out != 0 && layout.digits >= prefix_out {
-                return false;
-            }
             // An outlier the sample did not see (one top digit forced): the
             // library's path, which skips the insertion attempt.
             let forced = super::FORCED_TOP.with(|f| f.get());
             if whole_key_to_lsd::<true>(&layout, top) {
                 w::lsd(keys);
-                return true;
+                return;
             }
             let gapped = (GAPPED_MIN..=GAPPED_MAX).contains(&n);
             if mode & 1 != 0 && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
@@ -220,10 +134,9 @@ macro_rules! dlsd_sort_small {
                     (true, false) => two_bytes::<false, u32>(keys, scratch, min, base, one),
                     (true, true) => two_bytes::<false, u16>(keys, scratch, min, base, one),
                 }
-                return true;
+                return;
             }
             sort_prefix::<true>(keys, scratch, min, &layout);
-            true
         }
 
         /// Raw keys taking at most 4 values, all in the sorted sample

@@ -142,13 +142,5 @@ macro_rules! chain64 {
     };
 }
 
-/// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Dev only (feature `ab`): the separate small sort's trial mode
-/// (`ab_set_sep`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_SEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 chain64!(cu64, u64, id64, du64, su64, wu64, ru64, mu64);
 chain64!(ci64, i64, flip64, di64, si64, wi64, ri64, mi64);

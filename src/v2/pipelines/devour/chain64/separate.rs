@@ -1,4 +1,4 @@
-// Part of the `chain64` macro body (`mod.rs`), included there: The separate small sort and its trial modes (repeated keys, mid-size mode).
+// Part of the `chain64` macro body (`mod.rs`), included there: The separate small sort.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -18,147 +18,20 @@
 fn separate(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     let engine = |c: &mut [Key]| sm_eng::dlsd(bits_of(c));
-    let m = sep_mode();
-    let path_from = if m & 1 != 0 { 0 } else { PATH_FROM };
-    let half = m & 2 != 0
-        && (known.ascending_prefix >= n / 2
-            || (m & 2048 != 0
-                && (m & 4096 == 0 || n < PATH_FROM)
-                && sorted_end_half(
-                    arr,
-                    m & 4096 != 0 && known.ascending_prefix > 0,
-                    m & 8192 != 0,
-                )));
-    if half || (n >= path_from && !light_takes(arr, known) && global_trend(arr)) {
+    // A sorted half to the path: the ascending prefix (known), else, below
+    // `PATH_FROM`, either end either way (`sorted_end_half`; the ascending
+    // prefix already known not scanned again). Cold, against the best rival
+    // per cell, 300 / 500 keys: Ryzen u64 +3 / +3 cells (two code placements
+    // +2 / +3), i64 +1 / +2; Surface +2 / +3 (u64), +2 / +1 (i64); Core
+    // Ultra level (Asc / Desc 10pct st 0.27-0.43 of the time, the rivals
+    // still ahead). 1000 keys and more unchanged.
+    let half = known.ascending_prefix >= n / 2
+        || (n < PATH_FROM && sorted_end_half(arr, known.ascending_prefix > 0));
+    if half || (n >= PATH_FROM && !light_takes(arr, known) && global_trend(arr)) {
         trace!("separate_path");
         path(arr, known, &detect, &engine);
-        return;
-    }
-    let light_from = match m {
-        m if m & 4 != 0 => 0,
-        m if m & 8 != 0 => 1000,
-        m if m & 16 != 0 => 2000,
-        _ => usize::MAX,
-    };
-    if n >= light_from {
-        trace!("separate_light");
-        light(arr, &engine);
-        return;
-    }
-    let dups = match m {
-        m if m & 32 != 0 => 2,
-        m if m & 64 != 0 => 4,
-        _ => 0,
-    };
-    // 32768 / 65536 / 131072: the arrays whose generic prefix
-    // takes 5 / 4 / 6 digits or more declined too; 16384: the
-    // declined arrays to `sort_unstable` (repeated or skewed
-    // keys, 500 keys: std 1.4-2.2 ns per key on Sparse / FakeZipf
-    // against 3.6-4.0, 6.2 on Clusters against 10.6).
-    let prefix_out = match m {
-        m if m & 65536 != 0 => 4,
-        m if m & 32768 != 0 => 5,
-        m if m & 131072 != 0 => 6,
-        _ => 0,
-    };
-    // 262144: the prefix decided on the sample, before min / max;
-    // 2097152: the prefix decline up to 1024 keys only; 524288 /
-    // 1048576: one value on 1 / 2 or 1 / 4 of the sample declined.
-    let prefix_out = if m & 2097152 != 0 && n > 1024 { 0 } else { prefix_out };
-    let dominant = match m {
-        m if m & 524288 != 0 => 2,
-        m if m & 1048576 != 0 => 4,
-        _ => 0,
-    };
-    if (dups != 0 || prefix_out != 0 || dominant != 0) && (m & 256 == 0 || n >= 1000) {
-        trace!("separate");
-        use self::sm_eng::{
-            DECLINE_DOMINANT, DECLINE_PREFIX, DUPS_LATE, PREFIX_EARLY,
-        };
-        let late = if m & 1024 != 0 { DUPS_LATE } else { 0 };
-        let out = prefix_out * DECLINE_PREFIX;
-        let early = if m & 262144 != 0 { PREFIX_EARLY } else { 0 };
-        let flags = dups | late | out | early | (dominant * DECLINE_DOMINANT);
-        if !sm_eng::dlsd_unless_dups(bits_of(arr), flags) {
-            trace!("separate_dups");
-            if m & 16384 != 0 {
-                trace!("separate_std");
-                arr.sort_unstable();
-            } else if m & 128 != 0 {
-                repeated(arr, &engine);
-            } else {
-                light(arr, &engine);
-            }
-        }
         return;
     }
     trace!("separate");
     engine(arr);
 }
-
-/// Dev only (feature `ab`): the arrays the small engine declines
-/// (repeated keys in its sample): the light chain's detectors of
-/// repeated values only (few4, a dominant value, few), then the
-/// engine.
-fn repeated(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
-    let n = arr.len();
-    let sample = spread(arr);
-    if few4(arr, &sample) {
-        trace!("light_few4");
-        return;
-    }
-    if dominant16(&sample[..16]) {
-        trace!("light_dominant");
-        arr.sort_unstable();
-        return;
-    }
-    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
-        trace!("light_few");
-        return;
-    }
-    trace!("light_engine");
-    engine(arr);
-}
-
-/// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`;
-/// 0 in the library), see `sort_large`.
-#[inline(always)]
-fn mid_mode() -> u32 {
-    #[cfg(feature = "ab")]
-    {
-        super::AB_MID.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        0
-    }
-}
-
-/// Dev only: the upper size of the mid-size trial's bit 2.
-#[cfg_attr(not(feature = "ab"), allow(dead_code))]
-const MID_MAX: usize = 1 << 15;
-
-/// The mode of the separate small sort: `LIBRARY_SEP`, or (dev
-/// only, feature `ab`) the trial mode set by `ab_set_sep`.
-#[inline(always)]
-fn sep_mode() -> u32 {
-    #[cfg(feature = "ab")]
-    {
-        let m = super::AB_SEP.load(std::sync::atomic::Ordering::Relaxed);
-        if m != 0 {
-            return m;
-        }
-    }
-    LIBRARY_SEP
-}
-
-/// The library's mode of the separate small sort (bits of
-/// `separate`): 2 a sorted half to the path, 2048 at either end and
-/// either way (`sorted_end_half`), 4096 that scan only below
-/// `PATH_FROM`, the ascending prefix already known not scanned
-/// again. Cold, against the best rival per cell, 300 / 500 keys:
-/// Ryzen u64 +3 / +3 cells (two code placements +2 / +3), i64
-/// +1 / +2; Surface +2 / +3 (u64), +2 / +1 (i64); Core Ultra
-/// level (Asc / Desc 10pct st 0.27-0.43 of the time, the rivals
-/// still ahead). 1000 keys and more unchanged.
-const LIBRARY_SEP: u32 = 2 | 2048 | 4096;

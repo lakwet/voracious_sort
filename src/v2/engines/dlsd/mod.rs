@@ -20,9 +20,6 @@ mod sort_stack32;
 mod sort_stack32x64;
 #[macro_use]
 mod sort_small64;
-#[cfg(feature = "ab")]
-#[macro_use]
-mod sort_packed_ab;
 #[macro_use]
 mod prefix;
 #[macro_use]
@@ -219,12 +216,6 @@ dlsd_width!(u64, wi64, di64, alias_min_bytes_int);
 dlsd_width!(u32, wi32, di32, alias_min_bytes_int);
 dlsd_width!(u128, wu128, du128, alias_min_bytes_int);
 dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
-// Dev only (feature `ab`): the f32 DLSD with the integer aliasing bound, and
-// the u32 DLSD with the float one (which of codec and bound makes the gap).
-#[cfg(feature = "ab")]
-dlsd_width!(u32, w32, d32_int_alias, alias_min_bytes_int);
-#[cfg(feature = "ab")]
-dlsd_width!(u32, wu32, du32_float_alias, alias_min_bytes);
 
 #[cfg(test)] mod tests;
 
@@ -365,26 +356,3 @@ dlsd_width_stack32x64!(u64, wi64, s64i, alias_min_bytes_int, 16, p64, wu64, 15, 
 dlsd_width_stack32x64!(u64, wu64, k64u, alias_min_bytes_int, 16, p64, wu64, 2, false);
 #[cfg(feature = "ab")]
 dlsd_width_stack32x64!(u64, wi64, k64i, alias_min_bytes_int, 16, p64, wu64, 2, false);
-
-/// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
-#[cfg(feature = "ab")]
-macro_rules! dlsd_width_packed {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path) => {
-        pub(crate) mod $m {
-            use super::super::lsd::$w as w;
-            use super::*;
-
-            /// Keys per staging slot (`STAGING_LINE`).
-            const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
-
-            dlsd_sort_packed!($uint, $alias_min);
-            dlsd_prefix!($uint);
-            dlsd_kernels!($uint);
-        }
-    };
-}
-
-#[cfg(feature = "ab")]
-dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
-#[cfg(feature = "ab")]
-dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);

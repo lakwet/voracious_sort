@@ -27,10 +27,6 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
     if n >= roller_from() {
         trace!("roller");
         rr::roller(bits);
-    } else if n >= DENSE_MIN && mid_mode() & 4 != 0 {
-        // Dev only: the DLSD without its cluster check.
-        trace!("dlsd");
-        dd::dlsd_with(bits, buffer);
     } else if n >= DENSE_MIN {
         // The DLSD, unless its own sorted sample shows tight
         // clusters.
