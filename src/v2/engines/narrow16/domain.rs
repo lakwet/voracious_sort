@@ -307,16 +307,7 @@ macro_rules! narrow16_domain {
                             if c != 0 {
                                 let v = (d as u16) ^ F;
                                 let end = start + c;
-                                if c <= 64 && end + 16 <= n {
-                                    let block = [v; 16];
-                                    let mut p = start;
-                                    while p < end {
-                                        keys[p..p + 16].copy_from_slice(&block);
-                                        p += 16;
-                                    }
-                                } else {
-                                    keys[start..end].fill(v);
-                                }
+                                crate::v2::engines::counting::fill_run(keys, start, c, v);
                                 start = end;
                             }
                         }
@@ -327,16 +318,7 @@ macro_rules! narrow16_domain {
                         if c != 0 {
                             let v = (d as u16) ^ F;
                             let end = start + c;
-                            if c <= 64 && end + 16 <= n {
-                                let block = [v; 16];
-                                let mut p = start;
-                                while p < end {
-                                    keys[p..p + 16].copy_from_slice(&block);
-                                    p += 16;
-                                }
-                            } else {
-                                keys[start..end].fill(v);
-                            }
+                            crate::v2::engines::counting::fill_run(keys, start, c, v);
                             start = end;
                         }
                     }

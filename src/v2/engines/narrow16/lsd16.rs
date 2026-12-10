@@ -265,7 +265,6 @@ macro_rules! narrow16_lsd16 {
         /// Keys with one varying byte (at `shift`, the other byte `rest` in every
         /// key): written in order from the counts of that byte.
         fn write_counts16<C: Count16>(keys: &mut [u16], counts: &[C; 256], rest: u16, shift: u32) {
-            let n = keys.len();
             let rot = if shift == 8 { (F >> 8) as usize } else { 0 };
             let mut start = 0;
             for b0 in 0..256 {
@@ -274,16 +273,7 @@ macro_rules! narrow16_lsd16 {
                 if c != 0 {
                     let v = rest | ((b as u16) << shift);
                     let end = start + c;
-                    if c <= 64 && end + 16 <= n {
-                        let block = [v; 16];
-                        let mut p = start;
-                        while p < end {
-                            keys[p..p + 16].copy_from_slice(&block);
-                            p += 16;
-                        }
-                    } else {
-                        keys[start..end].fill(v);
-                    }
+                    crate::v2::engines::counting::fill_run(keys, start, c, v);
                     start = end;
                 }
             }

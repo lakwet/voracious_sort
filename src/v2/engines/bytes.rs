@@ -24,6 +24,7 @@
 use std::mem::MaybeUninit;
 
 use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
+use crate::v2::engines::counting::fill_run;
 
 /// Whether every key equals `first`: blocks of 64 compared without early
 /// exit inside a block (vectorized), an exit between blocks.
@@ -212,25 +213,6 @@ where
         }
     }
     debug_assert_eq!(start, n);
-}
-
-/// Writes `c` copies of `v` from `start` (the fill of `domain_count`): runs
-/// of at most 64 by blocks of 16 copies, the copies past `start + c`
-/// overwritten by the following runs; longer runs and runs near the end by
-/// `fill`.
-#[inline(always)]
-fn fill_run(keys: &mut [u8], start: usize, c: usize, v: u8) {
-    let end = start + c;
-    if c <= 64 && end + 16 <= keys.len() {
-        let block = [v; 16];
-        let mut p = start;
-        while p < end {
-            keys[p..p + 16].copy_from_slice(&block);
-            p += 16;
-        }
-    } else {
-        keys[start..end].fill(v);
-    }
 }
 
 #[cfg(test)] mod tests;
