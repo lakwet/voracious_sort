@@ -344,6 +344,10 @@ other_key!(
 /// function; the others keep `run`, whose prefixes set a trial switch around
 /// the sort.
 fn resolve<T: Key>(name: &str) -> Box<dyn Fn(&mut [T])> {
+    if name.starts_with("v2eq") {
+        // Its 8-bit switches are set outside the timer (`bytes8_mask`).
+        return Box::new(T::v2);
+    }
     match name {
         "v2" => Box::new(T::v2),
         "std" => Box::new(T::reference),
@@ -362,6 +366,12 @@ fn resolve<T: Key>(name: &str) -> Box<dyn Fn(&mut [T])> {
             Box::new(move |w: &mut [T]| run(&other, w))
         },
     }
+}
+
+/// The 8-bit switches a column runs with (`v2eq<mask>`; 0 for the others),
+/// stored before each sort, outside the timer.
+fn bytes8_mask(name: &str) -> u32 {
+    name.strip_prefix("v2eq").map_or(0, |v| v.parse().unwrap())
 }
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
@@ -596,6 +606,7 @@ cols,{},size,gen,{}",
             let k = sorts.len() + 1;
             let fns: Vec<Box<dyn Fn(&mut [T])>> =
                 sorts.iter().map(|s| resolve::<T>(s)).collect();
+            let masks: Vec<u32> = sorts.iter().map(|s| bytes8_mask(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
@@ -606,6 +617,7 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 let mut w = a.clone();
                                 let w = std::hint::black_box(&mut w[..]);
+                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -622,6 +634,7 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 w.copy_from_slice(a);
                                 let w = std::hint::black_box(&mut w[..]);
+                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -674,6 +687,7 @@ fn prof<T: Key>(which: &str) {
     let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
     let mut work = arrays.clone();
     let sort = resolve::<T>(which);
+    voracious_radix_sort::ab_set_bytes8(bytes8_mask(which));
     let t = Instant::now();
     let mut sorts = 0usize;
     while t.elapsed().as_secs_f64() < secs {
