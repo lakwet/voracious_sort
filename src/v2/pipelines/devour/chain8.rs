@@ -27,10 +27,14 @@ pub(crate) fn sort(arr: &mut [Key]) {
     // Dev only (`AB_RANK8`): tiny arrays by the rank sort.
     #[cfg(feature = "ab")]
     {
+        use crate::v2::pipelines::devour as d;
         use std::sync::atomic::Ordering::Relaxed;
-        if arr.len() <= crate::v2::pipelines::devour::AB_RANK8.load(Relaxed) {
+        let floor = if d::AB_RANK8F.load(Relaxed) { 32 } else { 0 };
+        let n = arr.len();
+        if n >= floor && n <= d::AB_RANK8.load(Relaxed) {
+            let guard = !d::AB_RANK8D.load(Relaxed);
             trace!("rank8");
-            crate::v2::engines::small::rank::rank_sort(bits_of(arr), FLIP8);
+            crate::v2::engines::small::rank::rank_sort(bits_of(arr), FLIP8, guard);
             return;
         }
     }

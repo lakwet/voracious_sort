@@ -1121,4 +1121,6 @@ pub fn ab_set_bytes8(k: u32) {
     d::AB_PLACE8F.store(k & 16384 != 0, Relaxed);
     // Bits 15-17: the rank sort up to 32 / 48 / 64 / 96 / 128 / 192 / 256 keys.
     d::AB_RANK8.store([0, 32, 48, 64, 96, 128, 192, 256][(k >> 15 & 7) as usize], Relaxed);
+    d::AB_RANK8F.store(k & (1 << 18) != 0, Relaxed);
+    d::AB_RANK8D.store(k & (1 << 19) != 0, Relaxed);
 }

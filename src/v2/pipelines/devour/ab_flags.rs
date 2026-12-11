@@ -109,3 +109,7 @@ pub(crate) static AB_PLACE8F: std::sync::atomic::AtomicBool = std::sync::atomic:
 /// Dev only: 8-bit arrays of at most this many keys go to the rank sort
 /// (`engines::small::rank`; 0: never). Bits 15-17 of `ab_set_bytes8`.
 pub(crate) static AB_RANK8: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The rank sort from two full blocks (32 keys) only (bit 18).
+pub(crate) static AB_RANK8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The rank sort without its order guard (bit 19).
+pub(crate) static AB_RANK8D: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
