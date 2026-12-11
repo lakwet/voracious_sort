@@ -36,8 +36,16 @@ pub(crate) fn sort(arr: &mut [Key]) {
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
+    // Dev only (`AB_SMALL8`): the byte count from `NETWORK_MAX` keys, the
+    // small merge skipped (33-64 keys lost 1.1-1.7 against blazing, which
+    // counts at every size).
+    #[cfg(feature = "ab")]
+    let small_merge =
+        !crate::v2::pipelines::devour::AB_SMALL8.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "ab"))]
+    let small_merge = true;
     chain! {
-        "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec8, codec8) };
+        "merge_small" if small_merge && n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec8, codec8) };
     }
     // Beyond the small merge: the order check that writes nothing unless
     // reversed, then the byte counting sort (`engines::bytes`, u32 counters).

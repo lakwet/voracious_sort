@@ -102,3 +102,7 @@ pub(crate) static AB_FILL8B: std::sync::atomic::AtomicBool = std::sync::atomic::
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// `A`: the fill's tier from the keys per present value (with `T`).
 pub(crate) static AB_FILL8A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The byte count from 33 keys (no small merge).
+pub(crate) static AB_SMALL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `place` fills the values back when few are distinct.
+pub(crate) static AB_PLACE8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

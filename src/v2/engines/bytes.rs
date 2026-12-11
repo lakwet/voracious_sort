@@ -188,6 +188,26 @@ fn place<const FLIP: u8>(bytes: &mut [u8]) {
     for (v, c) in counts.iter_mut().enumerate() {
         *c = tables.iter().map(|t| t[v] as u16).sum();
     }
+    // Dev only (`AB_PLACE8F`): few distinct values (at most one block of 16
+    // filled per value: the bucket of a value fills with one fixed store):
+    // the values written again from their counts instead of each key placed
+    // (placing keys of a few values chains each placement on the previous
+    // one of its value: Binary 100-256 1.6-1.7, Plateaus 1.4-1.6 against
+    // blazing, which fills below 16 distinct values).
+    #[cfg(feature = "ab")]
+    if ab8!(AB_PLACE8F) {
+        let distinct = counts.iter().fold(0usize, |d, &c| d + (c != 0) as usize);
+        if distinct <= BLOCK {
+            let mut start = 0;
+            for (v, &c) in counts.iter().enumerate() {
+                if c != 0 {
+                    fill_run(bytes, start, c as usize, (v as u8) ^ FLIP);
+                    start += c as usize;
+                }
+            }
+            return;
+        }
+    }
     let mut starts = [starts_of(&counts); SMALL_TABLES];
     for t in 1..SMALL_TABLES {
         for v in 0..VALUES {
@@ -337,6 +357,14 @@ where
     C: Copy + Default + From<u8> + std::ops::AddAssign + TryFrom<u64>,
 {
     let n = bytes.len();
+    // Below one cache line per sampled key, the sample's scattered reads are
+    // not lines the count reads anyway, and the sample plus the counters'
+    // flushes cost more than they save (Surface, cold: 500-1k lost 1.1-2.1):
+    // the tables.
+    let sample_floor = crate::v2::detectors::special::SAMPLE * crate::v2::cache::line_bytes();
+    if n < sample_floor {
+        return histogram::<FLIP, C, TABLES, false>(bytes);
+    }
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
     // The values of 64 keys spread over the array at the golden-ratio
@@ -452,13 +480,8 @@ fn count_fill_with<const FLIP: u8, C, const TB: usize, const BYTES: bool, const 
     // mispredicts when the counts lie around 16 (64 values in 1k keys: 1.25
     // against blazing; 32 values in 500: 1.16): the tier when the average
     // count is at most half of 16, the fixed blocks otherwise.
-    #[cfg(feature = "ab")]
-    let tier16 = if ab8!(AB_FILL8A) {
-        let present = counts.iter().fold(0usize, |p, &c| p + (c != C::default()) as usize);
-        ab8!(AB_FILL8T) && n <= 8 * present
-    } else {
-        tier16
-    };
+    // (`AB_FILL8A`: decided per block of 16 values below.)
+    let per_block = ab8!(AB_FILL8A) && ab8!(AB_FILL8T);
     // Read once, out of the loop (an atomic load per value slowed every
     // fixed fill 1.3-2x at 500 keys, Surface).
     let chunked = ab8!(AB_FILL8C);
@@ -477,6 +500,19 @@ fn count_fill_with<const FLIP: u8, C, const TB: usize, const BYTES: bool, const 
             for (k, &c) in cb.iter().enumerate() {
                 mask |= ((c != C::default()) as u32) << k;
             }
+            // Dev only (`AB_FILL8A`): the tier of this block from its keys per
+            // present value (its sum against 8 per present value: the
+            // 16-byte tier's test mispredicts when the counts lie around 16;
+            // 64 values in 1k keys lost 1.25 against blazing, 32 in 500
+            // 1.16), decided per block in the pass that reads the block
+            // anyway (a pass over the 256 counts first cost 1.05-1.10 at
+            // 500-1k).
+            let tier16 = if per_block {
+                let sum = cb.iter().fold(0u64, |a, &c| a + c.into());
+                sum <= 8 * mask.count_ones() as u64
+            } else {
+                tier16
+            };
             // Half the values or more present (spread keys: Unif at 500, 14 of
             // 16): the straight loop, the bit walk (a serial chain per value)
             // costing more than the stores it saves; fewer: the walk.
