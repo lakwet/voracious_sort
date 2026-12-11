@@ -38,6 +38,27 @@ const LANE: [u8; LANES] = {
 /// XOR `flip` (0: u8; the sign bit: i8). With `guard`, ascending and
 /// descending keys first.
 pub(crate) fn rank_sort(keys: &mut [u8], flip: u8, guard: bool) {
+    // Dev only (`AB_RANK8A`): the same code compiled with AVX2 (its byte
+    // broadcast is one instruction, SSE2's a chain of shuffles).
+    #[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
+    if crate::v2::pipelines::devour::AB_RANK8A.load(std::sync::atomic::Ordering::Relaxed)
+        && std::arch::is_x86_feature_detected!("avx2")
+    {
+        // SAFETY: the CPU has AVX2 (detected at run time).
+        return unsafe { rank_sort_avx2(keys, flip, guard) };
+    }
+    rank_sort_body(keys, flip, guard);
+}
+
+/// Dev only: `rank_sort` compiled with AVX2.
+#[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8, guard: bool) {
+    rank_sort_body(keys, flip, guard);
+}
+
+#[inline(always)]
+fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool) {
     let n = keys.len();
     debug_assert!(n <= RANK_MAX);
     if n < 2 {

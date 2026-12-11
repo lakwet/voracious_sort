@@ -113,3 +113,5 @@ pub(crate) static AB_RANK8: std::sync::atomic::AtomicUsize = std::sync::atomic::
 pub(crate) static AB_RANK8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The rank sort without its order guard (bit 19).
 pub(crate) static AB_RANK8D: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The rank sort compiled with AVX2 on x86-64 CPUs that have it (bit 20).
+pub(crate) static AB_RANK8A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
