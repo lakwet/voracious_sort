@@ -147,7 +147,8 @@ jobs:
   # Coverage (cargo-llvm-cov) of the whole test suite (unit tests, public
   # API tests) with the multithread feature, in parallel parts (one runner
   # each: on ARM the whole suite took more than the 330 minutes of a job,
-  # and the record tests alone 5 h 30, so records by key and stability apart),
+  # and the records by key alone went past them again, on both machines, so
+  # they run in three parts by key type, the stability tests apart),
   # merged by `coverage-report`: totals in the job summary, lcov files as
   # artifacts.
   coverage:
@@ -156,7 +157,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86-64, ARM64]
-        part: [unit, keys, floats, records, stability]
+        part: [unit, keys, floats, records1, records2, records3, stability]
         include:
           - { arch: x86-64, os: ubuntu-latest }
           - { arch: ARM64, os: ubuntu-24.04-arm }
@@ -187,7 +188,12 @@ jobs:
           case "${{ matrix.part }}" in
             keys) filter="keys::" ;;
             floats) filter="floats:: api:: generators::" ;;
-            records) filter="records::records_by_key" ;;
+            records1) filter="records::records_by_key_u16 records::records_by_key_i16
+              records::records_by_key_char" ;;
+            records2) filter="records::records_by_key_u32 records::records_by_key_i32
+              records::records_by_key_f32" ;;
+            records3) filter="records::records_by_key_u64 records::records_by_key_i64
+              records::records_by_key_f64 records::records_by_key_string_pair" ;;
             stability) filter="records::sort_by_key_stability" ;;
           esac
           cargo +nightly llvm-cov --no-report --branch --release \
@@ -229,7 +235,7 @@ jobs:
           ls parts
           python3 .github/scripts/merge_lcov.py lcov.info parts/lcov-part-*.info > coverage.md
           {
-            echo "### Coverage (${{ matrix.arch }}, parts: $(ls parts/lcov-part-*.info | wc -l) of 5)"
+            echo "### Coverage (${{ matrix.arch }}, parts: $(ls parts/lcov-part-*.info | wc -l) of 7)"
             cat coverage.md
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Coverage of the changes
