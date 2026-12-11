@@ -299,15 +299,17 @@ other_key!(
     |w: &mut [f64]| w.sort_by(f64::total_cmp)
 );
 
+/// A column's sort, called on each work array.
+type SortFn<T> = Box<dyn Fn(&mut [T])>;
+
 /// The sort a column names, resolved once before the timed loops. Matching
 /// the name inside the timer cost the ~150 string tests of `run` on every
 /// sort (a few ns, more than the tie rule's 2 ns at 500 keys), and that cost
-/// changed whenever a column was added, so two versions of this example did
-/// not time the same work (suspected in 2.1.8 against master: +3-6 ns on the
-/// presorted cells of every type, 500 / 1k keys). Plain names map to their
-/// function; the others keep `run`, whose prefixes set a trial switch around
-/// the sort.
-fn resolve<T: Key>(name: &str) -> Box<dyn Fn(&mut [T])> {
+/// changed with the column's place in `run` and whenever a column was added,
+/// so two versions of this example did not time the same work. Plain names
+/// map to their function; the others keep `run`, whose prefixes set a trial
+/// switch around the sort.
+fn resolve<T: Key>(name: &str) -> SortFn<T> {
     match name {
         "v2" => Box::new(T::v2),
         "std" => Box::new(T::reference),
@@ -553,8 +555,7 @@ cols,{},size,gen,{}",
             // sorts as fast as a copy). The last column times the copy
             // alone, for reference.
             let k = sorts.len() + 1;
-            let fns: Vec<Box<dyn Fn(&mut [T])>> =
-                sorts.iter().map(|s| resolve::<T>(s)).collect();
+            let fns: Vec<SortFn<T>> = sorts.iter().map(|s| resolve::<T>(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
