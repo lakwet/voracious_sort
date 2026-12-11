@@ -106,3 +106,6 @@ pub(crate) static AB_FILL8A: std::sync::atomic::AtomicBool = std::sync::atomic::
 pub(crate) static AB_SMALL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `place` fills the values back when few are distinct.
 pub(crate) static AB_PLACE8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only: 8-bit arrays of at most this many keys go to the rank sort
+/// (`engines::small::rank`; 0: never). Bits 15-17 of `ab_set_bytes8`.
+pub(crate) static AB_RANK8: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

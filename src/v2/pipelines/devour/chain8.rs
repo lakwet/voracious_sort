@@ -24,6 +24,16 @@ int_detectors!(detectors, Key, u8, codec8, codec8, super::roller_min);
 
 /// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
 pub(crate) fn sort(arr: &mut [Key]) {
+    // Dev only (`AB_RANK8`): tiny arrays by the rank sort.
+    #[cfg(feature = "ab")]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        if arr.len() <= crate::v2::pipelines::devour::AB_RANK8.load(Relaxed) {
+            trace!("rank8");
+            crate::v2::engines::small::rank::rank_sort(bits_of(arr), FLIP8);
+            return;
+        }
+    }
     if arr.len() <= NETWORK_MAX {
         trace!("network");
         network_sort(bits_of(arr), codec8, codec8);
