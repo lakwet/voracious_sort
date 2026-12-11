@@ -299,6 +299,35 @@ other_key!(
     |w: &mut [f64]| w.sort_by(f64::total_cmp)
 );
 
+/// The sort a column names, resolved once before the timed loops. Matching
+/// the name inside the timer cost the ~150 string tests of `run` on every
+/// sort (a few ns, more than the tie rule's 2 ns at 500 keys), and that cost
+/// changed whenever a column was added, so two versions of this example did
+/// not time the same work (suspected in 2.1.8 against master: +3-6 ns on the
+/// presorted cells of every type, 500 / 1k keys). Plain names map to their
+/// function; the others keep `run`, whose prefixes set a trial switch around
+/// the sort.
+fn resolve<T: Key>(name: &str) -> Box<dyn Fn(&mut [T])> {
+    match name {
+        "v2" => Box::new(T::v2),
+        "std" => Box::new(T::reference),
+        "blz" => Box::new(T::blz),
+        "rads" => Box::new(T::rads),
+        "std_enc" => Box::new(T::std_enc),
+        "glide_enc" => Box::new(T::glide_enc),
+        "std_pcmp" => Box::new(T::std_pcmp),
+        "v1" => Box::new(T::v1),
+        "turbo" => Box::new(T::turbo),
+        "glide" => Box::new(T::glide),
+        "lsd" => Box::new(T::lsd),
+        "copy" => Box::new(T::copy),
+        other => {
+            let other = other.to_string();
+            Box::new(move |w: &mut [T]| run(&other, w))
+        },
+    }
+}
+
 fn run<T: Key>(name: &str, w: &mut [T]) {
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
@@ -524,6 +553,8 @@ cols,{},size,gen,{}",
             // sorts as fast as a copy). The last column times the copy
             // alone, for reference.
             let k = sorts.len() + 1;
+            let fns: Vec<Box<dyn Fn(&mut [T])>> =
+                sorts.iter().map(|s| resolve::<T>(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
@@ -535,7 +566,7 @@ cols,{},size,gen,{}",
                                 let mut w = a.clone();
                                 let w = std::hint::black_box(&mut w[..]);
                                 let t = Instant::now();
-                                run(&sorts[v], w);
+                                fns[v](w);
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
                             } else {
@@ -551,7 +582,7 @@ cols,{},size,gen,{}",
                                 w.copy_from_slice(a);
                                 let w = std::hint::black_box(&mut w[..]);
                                 let t = Instant::now();
-                                run(&sorts[v], w);
+                                fns[v](w);
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
                             } else {
@@ -601,12 +632,13 @@ fn prof<T: Key>(which: &str) {
     let count = (2_000_000 / n).max(1);
     let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
     let mut work = arrays.clone();
+    let sort = resolve::<T>(which);
     let t = Instant::now();
     let mut sorts = 0usize;
     while t.elapsed().as_secs_f64() < secs {
         for (w, a) in work.iter_mut().zip(arrays.iter()) {
             w.copy_from_slice(a);
-            run(which, w);
+            sort(w);
         }
         sorts += count;
     }
