@@ -193,7 +193,10 @@ impl WideNarrow for u128 {
 }
 
 macro_rules! dlsd_width {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path) => {
+    (
+        $uint:ty, $w:ident, $m:ident, $alias_min:path
+        $(; twin $twin:ident)? $(; tf $tf:literal)?
+    ) => {
         pub(crate) mod $m {
             use super::super::lsd::$w as w;
             use super::*;
@@ -201,7 +204,7 @@ macro_rules! dlsd_width {
             /// Keys per staging slot (`STAGING_LINE`).
             const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
-            dlsd_sort!($uint, $alias_min);
+            dlsd_sort!($uint, $alias_min $(; twin $twin)? $(; tf $tf)?);
             dlsd_prefix!($uint);
             dlsd_kernels!($uint);
         }
@@ -213,9 +216,15 @@ dlsd_width!(u64, w64, d64, alias_min_bytes);
 // through the i32 engines).
 #[cfg(any(test, feature = "ab"))]
 dlsd_width!(u32, w32, d32, alias_min_bytes);
-dlsd_width!(u64, wu64, du64, alias_min_bytes_int);
+dlsd_width!(u64, wu64, du64, alias_min_bytes_int; twin du64_bmi2);
 dlsd_width!(u32, wu32, du32, alias_min_bytes_int);
-dlsd_width!(u64, wi64, di64, alias_min_bytes_int);
+dlsd_width!(u64, wi64, di64, alias_min_bytes_int; twin di64_bmi2);
+// x86-64 builds without BMI2 (generic builds): the 64-bit DLSD compiled
+// with BMI2, taken when the CPU has it (`bmi2`).
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width!(u64, wu64, du64_bmi2, alias_min_bytes_int; tf "bmi2");
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width!(u64, wi64, di64_bmi2, alias_min_bytes_int; tf "bmi2");
 dlsd_width!(u32, wi32, di32, alias_min_bytes_int);
 dlsd_width!(u128, wu128, du128, alias_min_bytes_int);
 dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
@@ -343,7 +352,11 @@ dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 /// samples on them). With the twin, lost cells against blazing at 1k keys:
 /// i5-4690K f32 27 -> 16, u32 36 -> 20, i32 39 -> 26 (10k u32 12 -> 4);
 /// Core Ultra 185H u32 25 -> 15, i32 25 -> 18, f32 16 -> 13; Ryzen 9 3950X
-/// (AMD: `shr r, cl` is 1 uop) neutral.
+/// (AMD: `shr r, cl` is 1 uop) neutral. The 64-bit DLSD's twins (`du64_bmi2`,
+/// `di64_bmi2`): i5-4690K i64 / u64, two code placements, won 26-37 of 61-62
+/// shapes per size from 5k to 1M keys, none lost; without them, the hot
+/// loops came from the legacy decoder in three placements out of four (10 G
+/// uops against 0.9 G with the twin, i64 10k), the 2.1.9 loss on that CPU.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
 pub(crate) fn bmi2() -> bool { std::arch::is_x86_feature_detected!("bmi2") }

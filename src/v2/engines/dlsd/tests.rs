@@ -91,3 +91,19 @@ fn bmi2_twins() {
         }
     });
 }
+
+/// x86-64 generic builds on a CPU with BMI2: the twins of the 64-bit DLSD,
+/// called directly (the plain modules take them on such a CPU, and the
+/// plain bodies then run on CPUs without BMI2 only), through every entry.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[test]
+fn bmi2_twins_64() {
+    if !super::bmi2() {
+        return;
+    }
+    // SAFETY: the CPU has BMI2 (checked above).
+    unsafe {
+        check!(du64_bmi2, wu64, u64, |b| b);
+        check!(di64_bmi2, wi64, u64, |b| b ^ 1 << 63);
+    }
+}
