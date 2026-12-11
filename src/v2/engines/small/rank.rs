@@ -38,6 +38,17 @@ const LANE: [u8; LANES] = {
 /// XOR `flip` (0: u8; the sign bit: i8). With `guard`, ascending and
 /// descending keys first.
 pub(crate) fn rank_sort(keys: &mut [u8], flip: u8, guard: bool) {
+    // Dev only (`AB_RANK8K`): the order guard read straight from the keys.
+    #[cfg(feature = "ab")]
+    let on_keys = crate::v2::pipelines::devour::AB_RANK8K.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "ab"))]
+    let on_keys = false;
+    rank_sort_with(keys, flip, guard, on_keys);
+}
+
+/// `rank_sort`; `on_keys`: the order guard on the keys themselves (from 17
+/// keys), before the padded copy.
+pub(crate) fn rank_sort_with(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
     // Dev only (`AB_RANK8A`): the same code compiled with AVX2 (its byte
     // broadcast is one instruction, SSE2's a chain of shuffles).
     #[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
@@ -45,24 +56,36 @@ pub(crate) fn rank_sort(keys: &mut [u8], flip: u8, guard: bool) {
         && std::arch::is_x86_feature_detected!("avx2")
     {
         // SAFETY: the CPU has AVX2 (detected at run time).
-        return unsafe { rank_sort_avx2(keys, flip, guard) };
+        return unsafe { rank_sort_avx2(keys, flip, guard, on_keys) };
     }
-    rank_sort_body(keys, flip, guard);
+    rank_sort_body(keys, flip, guard, on_keys);
 }
 
 /// Dev only: `rank_sort` compiled with AVX2.
 #[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
 #[target_feature(enable = "avx2")]
-unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8, guard: bool) {
-    rank_sort_body(keys, flip, guard);
+unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
+    rank_sort_body(keys, flip, guard, on_keys);
 }
 
 #[inline(always)]
-fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool) {
+fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
     let n = keys.len();
     debug_assert!(n <= RANK_MAX);
     if n < 2 {
         return;
+    }
+    // On the keys: no padded copy filled for an ordered input, and loads of
+    // keys stored long before (the copy's loads follow its own stores).
+    let on_keys = guard && on_keys && n > LANES;
+    if on_keys {
+        if monotone_keys::<Simd>(keys, flip, false) {
+            return;
+        }
+        if monotone_keys::<Simd>(keys, flip, true) {
+            keys.reverse();
+            return;
+        }
     }
     // Padded with the largest key: never smaller than a real key, and equal
     // to one only at a larger index; one block more for the order scan's
@@ -71,7 +94,7 @@ fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool) {
     for (f, &k) in flat.iter_mut().zip(keys.iter()) {
         *f = k ^ flip;
     }
-    if guard {
+    if guard && !on_keys {
         if monotone::<Simd>(&flat, n, false) {
             return;
         }
@@ -114,6 +137,30 @@ fn monotone<V: Bytes16>(flat: &[u8; RANK_MAX + LANES], n: usize, down: bool) -> 
         }
     }
     true
+}
+
+/// Dev only (`AB_RANK8K`): `monotone` on the keys (more than 16): pairs
+/// `(k[i], k[i + 1])` 16 at a time by two overlapping loads, the last block
+/// moved back to end at the last pair (some pairs read twice).
+#[inline(always)]
+fn monotone_keys<V: Bytes16>(keys: &[u8], flip: u8, down: bool) -> bool {
+    let n = keys.len();
+    debug_assert!(n > LANES);
+    let f = V::count(flip);
+    let last = n - 1 - LANES;
+    let mut start = 0;
+    loop {
+        let s = start.min(last);
+        let a = V::load(keys[s..s + LANES].try_into().unwrap()).xor(f);
+        let b = V::load(keys[s + 1..s + 1 + LANES].try_into().unwrap()).xor(f);
+        if V::any(if down { b.gt(a) } else { a.gt(b) }) {
+            return false;
+        }
+        if s == last {
+            return true;
+        }
+        start += LANES;
+    }
 }
 
 /// The ranks of the block `flat[start..start + 16]` into `rank`.
@@ -173,6 +220,8 @@ trait Bytes16: Copy {
     fn eq(self, other: Self) -> Self;
     fn and(self, other: Self) -> Self;
     fn or(self, other: Self) -> Self;
+    /// Bits XOR (with a `count`: the keys' codec flip).
+    fn xor(self, other: Self) -> Self;
     fn add(self, other: Self) -> Self;
     fn sub(self, other: Self) -> Self;
     fn store(self, out: &mut [u8; LANES]);
@@ -229,6 +278,10 @@ mod neon {
         #[inline(always)]
         fn or(self, other: Self) -> Self {
             Self(unsafe { vorrq_u8(self.0, other.0) })
+        }
+        #[inline(always)]
+        fn xor(self, other: Self) -> Self {
+            Self(unsafe { veorq_u8(self.0, other.0) })
         }
         #[inline(always)]
         fn add(self, other: Self) -> Self {
@@ -301,6 +354,10 @@ mod sse2 {
             Self(unsafe { _mm_or_si128(self.0, other.0) })
         }
         #[inline(always)]
+        fn xor(self, other: Self) -> Self {
+            Self(unsafe { _mm_xor_si128(self.0, other.0) })
+        }
+        #[inline(always)]
         fn add(self, other: Self) -> Self {
             Self(unsafe { _mm_add_epi8(self.0, other.0) })
         }
@@ -359,6 +416,9 @@ mod scalar {
         }
         fn or(self, other: Self) -> Self {
             self.map(other, |x, y| x | y)
+        }
+        fn xor(self, other: Self) -> Self {
+            self.map(other, |x, y| x ^ y)
         }
         fn add(self, other: Self) -> Self {
             self.map(other, u8::wrapping_add)

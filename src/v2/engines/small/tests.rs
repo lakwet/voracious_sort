@@ -73,6 +73,9 @@ fn rank_sort_every_length() {
             let mut got = a.clone();
             rank::rank_sort(&mut got, 0, guard);
             assert!(got == expected, "rank_sort u8 {} n={} guard={}", shape, n, guard);
+            let mut got = a.clone();
+            rank::rank_sort_with(&mut got, 0, guard, true);
+            assert!(got == expected, "rank_sort on_keys u8 {} n={} guard={}", shape, n, guard);
             let s: Vec<i8> = a.iter().map(|&x| x as i8).collect();
             let mut expected = s.clone();
             expected.sort_unstable();
@@ -80,6 +83,10 @@ fn rank_sort_every_length() {
             rank::rank_sort(&mut got, 0x80, guard);
             let got: Vec<i8> = got.iter().map(|&x| x as i8).collect();
             assert!(got == expected, "rank_sort i8 {} n={} guard={}", shape, n, guard);
+            let mut got: Vec<u8> = a.clone();
+            rank::rank_sort_with(&mut got, 0x80, guard, true);
+            let got: Vec<i8> = got.iter().map(|&x| x as i8).collect();
+            assert!(got == expected, "rank_sort on_keys i8 {} n={} guard={}", shape, n, guard);
         }
     }
 }
