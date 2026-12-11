@@ -354,9 +354,10 @@ dlsd_width_stack32!(u32, wu32, s32u_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
-/// x86-64 generic builds: whether the CPU has BMI2 (read once by std). Its
-/// shifts by a register (`shrx`) cost 1 uop where `shr r, cl` costs 3 on
-/// Intel cores, and the DLSD's digits are shifted by run-time amounts
+/// x86-64 generic builds: whether the BMI2 twins run: the CPU has BMI2 and
+/// is an Intel core (read once). Its shifts by a register (`shrx`) cost 1
+/// uop where `shr r, cl` costs 3 on Intel cores, and the DLSD's digits are
+/// shifted by run-time amounts
 /// (i5-4690K, generic build: 18-27 % of the DLSD's and LSD's hot-loop
 /// samples on them). With the twin, lost cells against blazing at 1k keys:
 /// i5-4690K f32 27 -> 16, u32 36 -> 20, i32 39 -> 26 (10k u32 12 -> 4);
@@ -366,9 +367,29 @@ dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 /// shapes per size from 5k to 1M keys, none lost; without them, the hot
 /// loops came from the legacy decoder in three placements out of four (10 G
 /// uops against 0.9 G with the twin, i64 10k), the 2.1.9 loss on that CPU.
+/// AMD cores (Zen: `shr r, cl` is 1 uop) keep the plain modules: there the
+/// twin gains nothing and only moves the code (Ryzen 9 3950X, 500 / 1k
+/// 64-bit keys: 9-14 shapes lost by 3-23 % in each code placement; u32
+/// Timestamps 1M, 4 % since the 32-bit LSD's twin).
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
-pub(crate) fn bmi2() -> bool { std::arch::is_x86_feature_detected!("bmi2") }
+pub(crate) fn bmi2() -> bool {
+    static TWIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TWIN.get_or_init(|| std::arch::is_x86_feature_detected!("bmi2") && intel())
+}
+
+/// Whether the CPU's vendor string (cpuid leaf 0) is Intel's.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+fn intel() -> bool {
+    // SAFETY: cpuid leaf 0 exists on every x86-64 CPU.
+    #[allow(unused_unsafe)]
+    let id = unsafe { std::arch::x86_64::__cpuid(0) };
+    let mut vendor = [0u8; 12];
+    vendor[..4].copy_from_slice(&id.ebx.to_le_bytes());
+    vendor[4..8].copy_from_slice(&id.edx.to_le_bytes());
+    vendor[8..].copy_from_slice(&id.ecx.to_le_bytes());
+    &vendor == b"GenuineIntel"
+}
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
 // (the packed LSD `p64`), to port them one by one.
 #[cfg(feature = "ab")]

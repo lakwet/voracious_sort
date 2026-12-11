@@ -62,7 +62,7 @@ fn signed() {
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[test]
 fn bmi2_twins() {
-    if !super::bmi2() {
+    if !std::arch::is_x86_feature_detected!("bmi2") {
         return;
     }
     for_each_case::<u32>(|shape, v| {
@@ -98,7 +98,7 @@ fn bmi2_twins() {
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[test]
 fn bmi2_twins_64() {
-    if !super::bmi2() {
+    if !std::arch::is_x86_feature_detected!("bmi2") {
         return;
     }
     // SAFETY: the CPU has BMI2 (checked above).
@@ -143,7 +143,7 @@ fn small64() {
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[test]
 fn bmi2_twins_small64() {
-    if !super::bmi2() {
+    if !std::arch::is_x86_feature_detected!("bmi2") {
         return;
     }
     // SAFETY: the CPU has BMI2 (checked above).
@@ -151,4 +151,15 @@ fn bmi2_twins_small64() {
         check_small!(mu64_bmi2, |b| b);
         check_small!(mi64_bmi2, |b| b ^ 1 << 63);
     }
+}
+
+/// The twins' gate: never on a CPU without BMI2, and read once (the same
+/// answer at every call).
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[test]
+fn bmi2_gate() {
+    let first = super::bmi2();
+    assert!(!first || std::arch::is_x86_feature_detected!("bmi2"));
+    assert_eq!(first, super::intel() && std::arch::is_x86_feature_detected!("bmi2"));
+    assert_eq!(first, super::bmi2());
 }

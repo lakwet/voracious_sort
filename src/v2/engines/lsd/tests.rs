@@ -144,14 +144,14 @@ fn wide_digits_rule() {
 }
 
 /// x86-64 generic builds on a CPU with BMI2: the twins of the 32-bit LSDs,
-/// called directly (the plain modules take them on such a CPU). Every case
+/// called directly (the plain modules take them on Intel cores). Every case
 /// through `lsd`, `lsd_bytes` and `lsd_encoded` (as `check!`), and random
 /// keys around `WIDE_MIN` (8191, 8192, 8193) and beyond, varying on 20 and
 /// 32 bits with a large L2 forced, so that the 11-bit digits are taken too.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[test]
 fn bmi2_twins() {
-    if !super::bmi2() {
+    if !std::arch::is_x86_feature_detected!("bmi2") {
         return;
     }
     macro_rules! twin {
