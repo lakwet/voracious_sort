@@ -7,7 +7,8 @@ macro_rules! dlsd_sort {
     ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
         dlsd_stack_parts!($uint, $alias_min, false $(; tf $tf)?);
 
-        /// Sorts raw bits.
+        /// Sorts raw bits (the twins: called through `dlsd_with` only).
+        #[allow(dead_code)]
         $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd(bits: &mut [$uint]) {
             let mut scratch = Vec::new();

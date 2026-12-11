@@ -255,7 +255,10 @@ macro_rules! dlsd_width_stack {
 
 /// The engine of the separate small sort of 64-bit keys (`sort_small64.rs`).
 macro_rules! dlsd_width_small {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
+    (
+        $uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr
+        $(; twin $twin:ident)? $(; tf $tf:literal)?
+    ) => {
         pub(crate) mod $m {
             use super::super::lsd::$w as w;
             use super::*;
@@ -266,15 +269,21 @@ macro_rules! dlsd_width_small {
             /// Keys per staging slot (`STAGING_LINE`).
             const WB: usize = crate::v2::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
-            dlsd_sort_small!($uint, $alias_min);
+            dlsd_sort_small!($uint, $alias_min $(; twin $twin)? $(; tf $tf)?);
             dlsd_prefix!($uint);
             dlsd_kernels!($uint);
         }
     };
 }
 
-dlsd_width_small!(u64, wu64, mu64, alias_min_bytes_int, 16);
-dlsd_width_small!(u64, wi64, mi64, alias_min_bytes_int, 16);
+dlsd_width_small!(u64, wu64, mu64, alias_min_bytes_int, 16; twin mu64_bmi2);
+dlsd_width_small!(u64, wi64, mi64, alias_min_bytes_int, 16; twin mi64_bmi2);
+// x86-64 builds without BMI2: the small engine compiled with BMI2, taken
+// when the CPU has it (`bmi2`), as the 64-bit DLSD's.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width_small!(u64, wu64, mu64_bmi2, alias_min_bytes_int, 16; tf "bmi2");
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+dlsd_width_small!(u64, wi64, mi64_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
 // The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `s32u`).
 #[cfg(feature = "ab")]

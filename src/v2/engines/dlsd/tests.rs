@@ -107,3 +107,48 @@ fn bmi2_twins_64() {
         check!(di64_bmi2, wi64, u64, |b| b ^ 1 << 63);
     }
 }
+
+/// The separate small sort's engine (`mu64`, `mi64`; their BMI2 twins on
+/// x86-64 generic builds with a BMI2 CPU): `dlsd` sorts every case in the
+/// codec's order; `dlsd_unless_dups` either sorts or leaves the keys as they
+/// were (its decline: repeated keys in the sample).
+macro_rules! check_small {
+    ($m:ident, $key:expr) => {{
+        use super::$m as d;
+        let key: fn(u64) -> u64 = $key;
+        for_each_case::<u64>(|shape, a| {
+            let what = format!("{} {} n={}", stringify!($m), shape, a.len());
+            let mut got = a.clone();
+            d::dlsd(&mut got);
+            assert!(sorted_by(&got, key), "{}: not sorted", what);
+            assert!(same_values(&got, &a), "{}: values changed", what);
+            for dups in [0, 2, 4] {
+                let mut kept = a.clone();
+                if d::dlsd_unless_dups(&mut kept, dups) {
+                    assert!(kept == got, "{}: dlsd_unless_dups({}) differs", what, dups);
+                } else {
+                    assert!(kept == a, "{}: declined ({}) but changed", what, dups);
+                }
+            }
+        });
+    }};
+}
+
+#[test]
+fn small64() {
+    check_small!(mu64, |b| b);
+    check_small!(mi64, |b| b ^ 1 << 63);
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+#[test]
+fn bmi2_twins_small64() {
+    if !super::bmi2() {
+        return;
+    }
+    // SAFETY: the CPU has BMI2 (checked above).
+    unsafe {
+        check_small!(mu64_bmi2, |b| b);
+        check_small!(mi64_bmi2, |b| b ^ 1 << 63);
+    }
+}
