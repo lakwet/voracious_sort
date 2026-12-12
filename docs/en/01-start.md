@@ -12,7 +12,7 @@ voracious_radix_sort = "2.1"
 ```
 
 No dependency by default. The features `voracious_multithread` and `argsort`
-are described in [Cargo features](06-features.md).
+are described in [Cargo features](05-features.md).
 
 ## Quick start
 
@@ -45,5 +45,5 @@ arrays.
 | structs by a key, equal keys in their order | [`voracious_sort_by_key`](02-sorts.md#voracious_sort_by_key) |
 | structs by a key, equal keys in any order | [`voracious_sort_unstable_by_key`](02-sorts.md#voracious_sort_unstable_by_key) |
 | on several threads | [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort) |
-| the order of keys (indices), keys untouched | [`voracious_argsort`](05-argsort.md#voracious_argsort) |
+| the order of keys (indices), keys untouched | [`voracious_argsort`](02-sorts.md#voracious_argsort) |
 | by a key type of my own | [`SortKey`](03-keys.md#sortkey) |

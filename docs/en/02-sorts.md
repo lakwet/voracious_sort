@@ -2,7 +2,8 @@
 
 The sorts are methods of the trait `RadixSort`, implemented for slices, and
 free functions doing the same for one family of types. Every sort works in
-place and returns nothing.
+place and returns nothing, except the argsort, which returns the indices of
+the keys in order.
 
 ## `voracious_sort`
 
@@ -132,7 +133,7 @@ fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracio
 ```
 
 *Since 1.0.* Sorts the slice on `thread_n` threads; the same types as
-`voracious_sort`. Feature [`voracious_multithread`](06-features.md#voracious_multithread).
+`voracious_sort`. Feature [`voracious_multithread`](05-features.md#voracious_multithread).
 In 2.1.9 it is still the multithread sort of 1.x (peeka sort): the work of
 2.x is not in it yet, its rework is planned.
 
@@ -143,3 +144,35 @@ let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
 v.voracious_mt_sort(8);
 assert!(v.windows(2).all(|w| w[0] <= w[1]));
 ```
+
+## `voracious_argsort`
+
+```rust
+pub fn voracious_argsort(bytes: &[u8]) -> Vec<u32>   // feature argsort
+```
+
+*Since 2.1.6, experimental.* The indices of 16-byte keys (GUID / UUID
+columns, Arrow's `FixedSizeBinary(16)`), the keys one after the other in
+`bytes`, compared as bytes (`memcmp`). Equal keys may come out in any order.
+
+The indices that put the keys in order, the keys untouched: what a dataframe
+or a database needs to reorder other columns the same way. Feature
+[`argsort`](05-features.md#argsort); its API is changing (see below).
+
+**Arguments.** `bytes`: the keys, a multiple of 16 bytes, at most `u32::MAX`
+keys.
+
+**Returns.** The indices (`u32`) of the keys in ascending order.
+
+```rust
+use voracious_radix_sort::voracious_argsort;
+
+let keys: [[u8; 16]; 3] = [[9; 16], [1; 16], [5; 16]];
+assert_eq!(voracious_argsort(keys.as_flattened()), vec![1, 2, 0]);
+```
+
+**What comes next.** The next version of the argsort brings every primitive key type, keys of any
+byte width (several columns at once, encoded as one key per row), a second
+input (the indices to sort), options (descending, nulls, NaN placement, a
+limit), indices as `u32` or `u64` by the size of the array, and a stable
+order guaranteed.

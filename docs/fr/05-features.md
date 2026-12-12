@@ -18,5 +18,5 @@ rayon.
 voracious_radix_sort = { version = "2.1", features = ["argsort"] }
 ```
 
-Ajoute [`voracious_argsort`](05-argsort.md#voracious_argsort),
+Ajoute [`voracious_argsort`](02-sorts.md#voracious_argsort),
 expérimental : pas encore dans l'API stable.

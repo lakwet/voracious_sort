@@ -16,5 +16,5 @@ Adds [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort). Depends on rayon.
 voracious_radix_sort = { version = "2.1", features = ["argsort"] }
 ```
 
-Adds [`voracious_argsort`](05-argsort.md#voracious_argsort), experimental:
+Adds [`voracious_argsort`](02-sorts.md#voracious_argsort), experimental:
 not part of the stable API yet.
