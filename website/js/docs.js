@@ -2,7 +2,8 @@
 // repository's branch master (written for users, kept apart from the code's
 // own documentation), one page per file in the order of their names. The
 // menu lists each page and its `##` sections (one per function), filtered by
-// the search box; English or French. Addresses:
+// the search box; English by default (or the language chosen last on this
+// browser), French on demand. Addresses:
 // docs.html?lang=<en|fr>&page=<file name without .md>#<section>.
 
 // `?branch=<name>`: the docs of another branch (to proofread a change
@@ -80,7 +81,6 @@ function params() {
       lang = localStorage.getItem('vd-lang');
     } catch (e) {}
   }
-  if (!lang) lang = (navigator.language || 'en').startsWith('fr') ? 'fr' : 'en';
   return { lang: lang === 'fr' ? 'fr' : 'en', page: q.get('page') };
 }
 
