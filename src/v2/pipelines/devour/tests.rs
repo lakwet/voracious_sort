@@ -152,7 +152,8 @@ fn profile32_switches() {
     assert_eq!(fp::roller_keys(12 << 20, 2048), 1 << 21, "pages under 4 KiB count as 4 KiB");
     let _cache = ForcedCache::new(12 << 20);
     let page = (crate::v2::cache::page_bytes() / 4096).max(1);
-    let roller = if cfg!(target_arch = "aarch64") { (1 << 21) * page } else { usize::MAX };
+    let arm_small_pages = cfg!(target_arch = "aarch64") && !crate::v2::cache::large_pages();
+    let roller = if arm_small_pages { (1 << 21) * page } else { usize::MAX };
     assert_eq!(fp::roller_min(), roller, "f32 roller_min from the L2");
     // First key 37, keys down to 0 (distance 37: 64 after rounding) and up to
     // 99 (distance 62: 63).

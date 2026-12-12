@@ -64,9 +64,6 @@ const SHORT_MAX: usize = 4096;
 /// argument, never measured here: to measure.
 const WIDE_MIN: usize = 4 << 11;
 
-/// The 11-bit digit bound with large pages: this many times the L2 one.
-const WIDE_LARGE_PAGES: usize = 16;
-
 /// Up to this size 11-bit digits may be used on 32-bit keys whatever their
 /// passes: while keys and buffer fit in half the L2 (beyond, their 2048
 /// write streams leave the cache). On x86, an eighth of the L3 when larger
@@ -81,19 +78,25 @@ fn wide_cache_max_32() -> usize {
     }
 }
 
-/// Up to this size 11-bit digits may be used on 32-bit keys: the cache bound,
-/// 16 times further with large pages. Each 16 KiB page covers four times the
-/// bytes of a 4 KiB one, so the 2048 write streams of an 11-bit digit stay
-/// within reach of the TLB far beyond the L2 bound. M2 (its 16 MiB L2 read),
-/// cold, against the rivals, u32 / i32 lost cells at 2M / 5M / 10M keys:
-/// 12-15 -> 2-5 (x4 only fixed 2M); on the 4 KiB pages of the Snapdragon X
-/// the same x16 lost at 5M-10M (Unif 0.76 -> 0.96).
-fn wide_max_32() -> usize {
-    let base = wide_cache_max_32();
-    if crate::v2::cache::large_pages() {
-        base * WIDE_LARGE_PAGES
+/// Up to this size 11-bit digits may be used on 32-bit keys: the cache bound
+/// with 4 KiB pages, no bound with large pages (`wide_bound_32`).
+fn wide_max_32() -> usize { wide_bound_32(wide_cache_max_32(), crate::v2::cache::large_pages()) }
+
+/// The 11-bit bound from the cache bound `cache_max`: none with large pages.
+/// A pass writes one active page per bucket whatever the size: 2048 pages
+/// of 16 KiB are 32 MiB, within the TLB's reach of such machines, so the
+/// three 11-bit passes keep their lead over four byte passes at any size
+/// (blazing-radix keeps 11-bit digits on 32-bit keys at every size). M2,
+/// cold, f32 against blazing, lost cells (the former bound, 16 times the
+/// cache one, left 11 bits at ~16.7M keys): 20M 16 -> 2, 30M 19 -> 3; it
+/// was measured only up to 10M (u32 / i32 2M-10M 12-15 -> 2-5). On 4 KiB
+/// pages the cache bound stays (Snapdragon X: 16 times further lost at
+/// 5M-10M, Unif 0.76 -> 0.96).
+fn wide_bound_32(cache_max: usize, large_pages: bool) -> usize {
+    if large_pages {
+        usize::MAX
     } else {
-        base
+        cache_max
     }
 }
 
