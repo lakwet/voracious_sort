@@ -9,6 +9,9 @@
 .site-nav a:hover { background: var(--surface-2); color: var(--ink); }
 .site-nav a.current { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .site-home { color: var(--ink); text-decoration: none; }
+/* The same header height on every page, whatever it holds (the viewer's
+   select and buttons, the docs' buttons, nothing on the home page). */
+.top.site-top { box-sizing: border-box; height: 64px; padding-top: 0; padding-bottom: 0; flex-wrap: nowrap; }
 
 /* Docs: the menu on the left, the page on the right. */
 .docs { display: flex; gap: 36px; max-width: 1240px; margin: 0 auto; padding: 24px; align-items: flex-start; }
@@ -41,6 +44,7 @@
 .card p { margin: 0; color: var(--ink-2); line-height: 1.5; font-size: 14.5px; }
 
 @media (max-width: 760px) {
+  .top.site-top { height: auto; padding: 10px 16px; flex-wrap: wrap; }
   .docs { flex-direction: column; padding: 16px; gap: 12px; }
   .doc-side { width: 100%; position: static; max-height: none; }
   .doc-nav { max-height: 40vh; }
