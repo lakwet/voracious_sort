@@ -23,17 +23,17 @@ down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
 2.1.2 and 2.1.3 bring a new sort for the 32-bit integers (`u32`, `i32`),
 2.1.4 one for `char`; 2.1.5 fixes an undefined behaviour in the SIMD code of
 small arrays (2.1.3 and 2.1.4); 2.1.6 brings `u64` and `i64`, 2.1.7 reads the
-caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`;
+caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
+2.1.9 the 8-bit integers (`u8`, `i8`);
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
-Benchmark results are published family by family as they are reworked, in
-`resultsbenchs/`: those of the 16-bit integers for 2.1.2 are in
-`resultsbenchs/benchmark_2_1_2/`, those of the 32-bit integers and `bool`
-for 2.1.3 in `resultsbenchs/benchmark_2_1_3/`, those of `char` for 2.1.4 in
-`resultsbenchs/benchmark_2_1_4/` (summaries below), those of
-1.x are there too. You can run
-the benchmarks on your own machine (see below): they show how long each sort
-takes there.
+Benchmark results are in `resultsbenchs/`, one folder per release: those
+of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`) in
+`resultsbenchs/benchmark_2_1_9/`, those of `bool` (unchanged since) in
+`resultsbenchs/benchmark_2_1_3/` (summaries below). The results of older
+releases were removed: the code has changed too much since; the 64-bit types
+will be measured again with their rework. You can run the benchmarks on your
+own machine (see below): they show how long each sort takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
 > Claude Opus 5.5 (Anthropic's AI model), used as a pair programmer:
