@@ -312,9 +312,7 @@ const FEW_VALUES: usize = 4;
 /// values in the sample: `histogram` (4 tables). `SETS` copies of the
 /// vector counters (1 in the library; 2 / 4 a trial).
 #[inline(always)]
-fn histogram_few<const FLIP: u8, C, const SETS: usize>(
-    bytes: &[u8],
-) -> [C; VALUES]
+fn histogram_few<const FLIP: u8, C, const SETS: usize>(bytes: &[u8]) -> [C; VALUES]
 where
     C: Copy + Default + From<u8> + std::ops::AddAssign + TryFrom<u64>,
 {
