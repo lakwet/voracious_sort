@@ -103,3 +103,63 @@ fn size_limits() {
         }
     }
 }
+
+/// The few-values count against the tables, exact counts: around its floor
+/// (the sample's `SAMPLE` cache lines), the counters' flush (255 blocks of 16
+/// keys per copy), the resume and a tail shorter than a block; few values
+/// (the sample's guess right), five values (more than `FEW_VALUES`: the
+/// tables), the first lines on few values and the rest on all (the resume),
+/// rare keys outside the values (one per two blocks: no resume) and a key
+/// outside them in the last block only; every number of copies, u8 and i8.
+#[test]
+fn few_values_count() {
+    let floor = crate::v2::detectors::special::SAMPLE * crate::v2::cache::line_bytes();
+    let flush = 255 * 16;
+    let mut sizes = vec![floor - 1, floor, floor + 1, floor + 15, floor + 17];
+    for copies in [1, 2, 4] {
+        let at = floor.max(flush * copies);
+        sizes.extend([at - 1, at, at + 1, at + 16 * copies + 3, 3 * at + 5]);
+    }
+    sizes.push(u16::MAX as usize);
+    sizes.push(u16::MAX as usize + 1);
+    for &n in &sizes {
+        let mut x = n as u64 | 1;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut prefix: Vec<u8> = (0..n).map(|_| rnd() as u8).collect();
+        for k in prefix.iter_mut().take(floor) {
+            *k = [5u8, 6, 250][(*k % 3) as usize];
+        }
+        let mut last_out = vec![0x80u8; n];
+        last_out[n - 1] = 1;
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("binary", (0..n).map(|_| (rnd() & 1) as u8 * 0x81).collect()),
+            ("four", (0..n).map(|_| [0u8, 127, 128, 255][(rnd() % 4) as usize]).collect()),
+            ("five", (0..n).map(|_| [1u8, 2, 3, 4, 5][(rnd() % 5) as usize]).collect()),
+            ("prefix few", prefix),
+            ("rare out", (0..n).map(|i| if i % 32 == 7 { rnd() as u8 } else { 9 }).collect()),
+            ("last out", last_out),
+        ];
+        for (shape, keys) in cases {
+            macro_rules! check {
+                ($flip:expr, $sets:expr) => {
+                    let want = histogram::<$flip, u32, TABLES, false>(&keys);
+                    let got = histogram_few::<$flip, u32, $sets>(&keys);
+                    assert!(got == want, "{} n={} flip={} copies={}", shape, n, $flip, $sets);
+                };
+            }
+            check!(0, 1);
+            check!(0x80, 1);
+            check!(0, 2);
+            check!(0, 4);
+            if n <= u16::MAX as usize {
+                let want = histogram::<0, u16, TABLES, false>(&keys);
+                assert!(histogram_few::<0, u16, 1>(&keys) == want, "{} n={} u16", shape, n);
+            }
+        }
+    }
+}

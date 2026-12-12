@@ -1097,14 +1097,13 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 }
 
 /// Dev only (feature `ab`): the 8-bit trials still pending from a mask (bits
-/// 9-11, `AB_HIST8`: 2 the byte loads, 4-7 the vector count of few values;
-/// bit 22: its sample on the first cache lines, `AB_FEW8P`). The other bits of the older masks
-/// (487: the fill, equal and order trials; 15-21: the rank sort) were
-/// written into the library and are ignored.
+/// 9-11, `AB_HIST8`: 2 the byte loads, 6 / 7 copies of the vector counters).
+/// The other bits of the older masks (487: the fill, equal and order trials;
+/// 15-22: the rank sort, the few-values count's sample) were written into the
+/// library and are ignored; 4 / 5 (the few-values count) are the library now.
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
     use v2::pipelines::devour as d;
     d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
-    d::AB_FEW8P.store(k & (1 << 22) != 0, Relaxed);
 }

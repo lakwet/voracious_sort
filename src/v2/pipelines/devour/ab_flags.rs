@@ -87,10 +87,6 @@ pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
 
 /// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` still
 /// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 2 the
-/// tables filled by byte loads, 4-7 Axelle's vector count of few values
-/// (`histogram_few`'s variants); 0 the library's tables.
+/// tables filled by byte loads, 6 / 7 the vector count of few values with
+/// 2 / 4 copies of its counters; 0 the library.
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// The few-values count's sample spread over the first `SAMPLE` cache lines
-/// only, not over the whole array.
-pub(crate) static AB_FEW8P: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);

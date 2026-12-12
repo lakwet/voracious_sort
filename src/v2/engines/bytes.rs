@@ -30,20 +30,6 @@ use std::mem::MaybeUninit;
 
 use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
 
-/// Dev only (feature `ab`): a byte switch of `devour` (`AB_FEW8P`, ...).
-#[cfg(feature = "ab")]
-macro_rules! ab8 {
-    ($flag:ident) => {
-        crate::v2::pipelines::devour::$flag.load(std::sync::atomic::Ordering::Relaxed)
-    };
-}
-#[cfg(not(feature = "ab"))]
-macro_rules! ab8 {
-    ($flag:ident) => {
-        false
-    };
-}
-
 /// Keys of the all-equal test's first block: most varying arrays differ
 /// within their first keys, so they leave at once.
 const EQ_HEAD: usize = 128;
@@ -241,17 +227,16 @@ fn starts_of(counts: &[u16; VALUES]) -> [u16; VALUES] {
     starts
 }
 
-/// More keys than values: `TABLES` tables of counters, as narrow as `n`
-/// allows (`u16` up to 65535 keys: half the memory to clear and to sum),
-/// then each value written again as many times as it was counted.
+/// More keys than values: the counts (`histogram_few`, which falls back on
+/// `TABLES` tables), as narrow as `n` allows (`u16` up to 65535 keys: half
+/// the memory to clear and to sum), then each value written again as many
+/// times as it was counted.
 #[inline(never)]
 fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     // Dev only (feature `ab`, `AB_HIST8`): 2 the tables filled by byte loads
     // (i5-4690K: 1k-100k won 25-28 of 30 against the word reads; Ryzen 9
-    // 3950X: lost 22-27 of 30, 1.2-1.4: pending the Core Ultra); Axelle's
-    // vector count of few values (4: `histogram_few`; 5: the same, back to
-    // the tables when the guess was wrong; 6 / 7: with 2 / 4 copies of the
-    // vector counters).
+    // 3950X: lost 22-27 of 30, 1.2-1.4: pending the Core Ultra); 6 / 7 the
+    // vector count of few values with 2 / 4 copies of its counters.
     #[cfg(feature = "ab")]
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
@@ -260,8 +245,6 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
         ($c:ty) => {
             match mode {
                 2 => count_fill_with::<FLIP, $c, 2>(bytes),
-                4 => count_fill_with::<FLIP, $c, 4>(bytes),
-                5 => count_fill_with::<FLIP, $c, 5>(bytes),
                 6 => count_fill_with::<FLIP, $c, 6>(bytes),
                 7 => count_fill_with::<FLIP, $c, 7>(bytes),
                 _ => count_fill_with::<FLIP, $c, 0>(bytes),
@@ -318,16 +301,18 @@ where
 /// hold few values but whose rest does not (a long tail) lost 1.1-1.4.
 const FEW_VALUES: usize = 4;
 
-/// Dev only (feature `ab`, `AB_HIST8` = 4; Axelle's vectorized histogram):
-/// the counts by vector compares when 64 spread keys hold at most
-/// `FEW_VALUES` values: each block of 16 keys compared with every such value
-/// (an equal key adds one to its value's byte lane: compares and adds the
-/// compiler vectorises), the lanes summed into totals every 255 blocks.
-/// No bet: a block with a key outside these values counts that key in a
-/// table, so the pass is never lost; more values among the first 64 keys:
-/// `histogram` (4 tables).
+/// The counts by vector compares when a sample of `SAMPLE` keys holds at
+/// most `FEW_VALUES` values (Axelle's idea; few values: Binary 0.43-0.58,
+/// Few_4 0.59-0.85 of the tables' time from 5k keys, Surface): each block of
+/// 16 keys compared with every such value (an equal key adds one to its
+/// value's byte lane: compares and adds the compiler vectorises), the lanes
+/// summed into totals every 255 blocks. No bet: a block with a key outside
+/// these values counts that key in a table, and when such keys pass one per
+/// block the rest goes to the tables, the counts made so far kept; more
+/// values in the sample: `histogram` (4 tables). `SETS` copies of the
+/// vector counters (1 in the library; 2 / 4 a trial).
 #[inline(always)]
-fn histogram_few<const FLIP: u8, C, const SETS: usize, const RESUME: bool>(
+fn histogram_few<const FLIP: u8, C, const SETS: usize>(
     bytes: &[u8],
 ) -> [C; VALUES]
 where
@@ -344,18 +329,17 @@ where
     }
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
-    // The values of 64 keys spread over the array at the golden-ratio
-    // positions (`special::spread`; Axelle: not the first keys alone, which
-    // an adversary shapes, nor a fixed stride, which aliases with periodic
-    // keys). Deterministic, so the traces stay reproducible: robustness to an
-    // adversary that knows these positions comes from the resume below.
-    // Dev only (`AB_FEW8P`): the sample spread over the first `sample_floor`
-    // bytes only (about one key per cache line): lines the count reads first
-    // anyway, so the sample's misses are the count's own (spread over a cold
-    // array, its 64 scattered reads cost ~270 ns at 5k keys, Surface; the
-    // adversary Spread64 lost 1.17-1.21 there).
-    let region = if ab8!(AB_FEW8P) { &bytes[..sample_floor] } else { bytes };
-    let sample = crate::v2::detectors::special::spread(region);
+    // The values of `SAMPLE` keys at the golden-ratio positions
+    // (`special::spread`; Axelle: not the first keys in a row, which an
+    // adversary shapes, nor a fixed stride, which aliases with periodic keys)
+    // of the first `sample_floor` bytes, about one key per cache line: lines
+    // the count reads first anyway, so the sample's misses are the count's
+    // own (spread over a whole cold array, its scattered reads cost ~270 ns
+    // at 5k keys, Surface: the adversary Spread64 lost 1.17-1.21, now tied).
+    // Deterministic, so the traces stay reproducible: robustness to an
+    // adversary that knows these positions comes from the resume below
+    // (Prefix8k, the first 8192 keys on 3 values: 1.04-1.06 at 100k-1M).
+    let sample = crate::v2::detectors::special::spread(&bytes[..sample_floor]);
     for &x in sample.iter() {
         if !cand[..k].contains(&x) {
             if k == FEW_VALUES {
@@ -384,11 +368,11 @@ where
     let mut since = 0;
     // Keys outside the values, counted one by one so far: more than one per
     // block on average and the values were a wrong guess (the first keys
-    // were not like the rest): with `RESUME`, the remaining keys go to the
-    // tables, the counts made so far kept (widen and resume, never restart).
+    // were not like the rest): the remaining keys go to the tables, the
+    // counts made so far kept (widen and resume, never restart).
     let mut outside = 0usize;
     for (g, group) in groups.iter().enumerate() {
-        if RESUME && outside > g * SETS {
+        if outside > g * SETS {
             flush(&mut acc, &mut totals);
             let others = histogram::<FLIP, u32, TABLES, false>(&bytes[16 * SETS * g..]);
             for (t, &r) in totals.iter_mut().zip(others.iter()) {
@@ -450,12 +434,10 @@ where
     let n = bytes.len();
     debug_assert!(n as u64 <= u32::MAX as u64);
     let counts = &match FEW {
-        4 => histogram_few::<FLIP, C, 1, false>(bytes),
-        5 => histogram_few::<FLIP, C, 1, true>(bytes),
-        6 => histogram_few::<FLIP, C, 2, true>(bytes),
-        7 => histogram_few::<FLIP, C, 4, true>(bytes),
         2 => histogram::<FLIP, C, TABLES, true>(bytes),
-        _ => histogram::<FLIP, C, TABLES, false>(bytes),
+        6 => histogram_few::<FLIP, C, 2>(bytes),
+        7 => histogram_few::<FLIP, C, 4>(bytes),
+        _ => histogram_few::<FLIP, C, 1>(bytes),
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
