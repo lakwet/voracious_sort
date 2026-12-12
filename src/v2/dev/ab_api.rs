@@ -37,12 +37,62 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Dev only (feature `ab`): the small sorts alone on unsigned keys (the
+/// smoke test of our sorting networks against blazing-radix's): `nw_net` the
+/// scalar network (at most `NETWORK_MAX` keys), `nw_merge` the merge sort (at
+/// most `MERGE_MAX`). False for another name; a size out of the sort's range
+/// panics (the column would time another sort).
+fn ab_small<K: Copy + Ord>(name: &str, keys: &mut [K]) -> bool {
+    use v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
+    let n = keys.len();
+    match name {
+        "nw_net" => {
+            assert!(n <= NETWORK_MAX, "nw_net: at most {} keys", NETWORK_MAX);
+            network_sort(keys, |k| k, |k| k);
+        },
+        "nw_merge" => {
+            assert!(n <= MERGE_MAX, "nw_merge: at most {} keys", MERGE_MAX);
+            merge_sort(keys, |k| k, |k| k);
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Dev only (feature `ab`): `ab_small` on u8 keys, plus `nw_rank` (the rank
+/// sort, from `RANK_MIN` to `rank_max()` keys).
+#[doc(hidden)]
+pub fn ab_small_u8(name: &str, keys: &mut [u8]) {
+    use v2::engines::small::rank;
+    if name == "nw_rank" {
+        let n = keys.len();
+        assert!((rank::RANK_MIN..=rank::rank_max()).contains(&n), "nw_rank: {} keys", n);
+        rank::rank_sort(keys, 0);
+    } else {
+        assert!(ab_small(name, keys), "unknown small sort {}", name);
+    }
+}
+
+/// Dev only (feature `ab`): `ab_small` on u16 keys.
+#[doc(hidden)]
+pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
+    assert!(ab_small(name, keys), "unknown small sort {}", name);
+}
+
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
+        // The small sorts alone (`ab_small`), and `nw_simd` the SIMD
+        // networks (AVX2 / NEON, at most `SIMD_MAX` keys).
+        "nw_simd" => {
+            use v2::engines::simd32;
+            assert!(simd32::available() && keys.len() <= simd32::SIMD_MAX, "nw_simd");
+            simd32::sort(keys, 0);
+        },
+        nw if nw.starts_with("nw_") => assert!(ab_small(nw, keys), "unknown small sort {}", nw),
         // x86 generic builds: the library's sort without the BMI2 twins of
         // the 32-bit LSDs (`AB_NO_BMI2_LSD`).
         "nobmil" => {

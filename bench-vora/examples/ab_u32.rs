@@ -221,6 +221,9 @@ fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
 
 macro_rules! key8 {
     ($t:ty, $gens:expr, $extra:expr) => {
+        key8!($t, $gens, $extra, |_: &str, _: &mut [$t]| panic!("nw_ columns: unsigned keys"));
+    };
+    ($t:ty, $gens:expr, $extra:expr, $small:expr) => {
         impl Key for $t {
             fn v2(w: &mut [$t]) { devour_sort(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
@@ -239,6 +242,8 @@ macro_rules! key8 {
                 if name == "rdst" {
                     use rdst::RadixSort as _;
                     w.radix_sort_unstable();
+                } else if name.starts_with("nw_") {
+                    $small(name, w)
                 } else {
                     devour_sort(w)
                 }
@@ -251,7 +256,16 @@ macro_rules! key8 {
 key8!(
     u8,
     generators::unsigned_u8::generators_u8(),
-    generators::narrow_extra::extra_u8::generators()
+    generators::narrow_extra::extra_u8::generators(),
+    voracious_radix_sort::ab_small_u8
+);
+// Dev only: u16 here for the small sorts' smoke test (`nw_` columns); the
+// u16 chain's own A/B is `ab_u16`.
+key8!(
+    u16,
+    generators::unsigned_u16::generators_u16(),
+    generators::narrow_extra::extra_u16::generators(),
+    voracious_radix_sort::ab_small_u16
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
 /// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
@@ -442,7 +456,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
-        d if d.starts_with("dv") => T::engine(name, w),
+        d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
         d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
             T::engine(name, w)
@@ -807,6 +821,7 @@ fn main2() {
         Ok("i32") => go::<i32>(),
         Ok("char") => go::<char>(),
         Ok("u8") => go::<u8>(),
+        Ok("u16") => go::<u16>(),
         Ok("i8") => go::<i8>(),
         Ok("u64") => go::<u64>(),
         Ok("i64") => go::<i64>(),
