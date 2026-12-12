@@ -40,8 +40,6 @@ arrays.
 | I want to sort | I call |
 |---|---|
 | numbers, `char` or `bool` | [`voracious_sort`](02-sorts.md#voracious_sort) |
-| the same, in a function generic over integers | [`devour_sort`](02-sorts.md#devour_sort) |
-| the same, floats only | [`ravenous_sort`](02-sorts.md#ravenous_sort) |
 | structs by a key, equal keys in their order | [`voracious_sort_by_key`](02-sorts.md#voracious_sort_by_key) |
 | structs by a key, equal keys in any order | [`voracious_sort_unstable_by_key`](02-sorts.md#voracious_sort_unstable_by_key) |
 | on several threads | [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort) |

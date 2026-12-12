@@ -1,9 +1,9 @@
 # Sorting
 
-The sorts are methods of the trait `RadixSort`, implemented for slices, and
-free functions doing the same for one family of types. Every sort works in
-place and returns nothing, except the argsort, which returns the indices of
-the keys in order.
+The sorts are methods of the trait `RadixSort`, implemented for slices
+(`use voracious_radix_sort::RadixSort;`). Every sort works in place and
+returns nothing, except the argsort, which returns the indices of the keys in
+order.
 
 ## `voracious_sort`
 
@@ -23,6 +23,12 @@ use voracious_radix_sort::RadixSort;
 let mut v = vec![3.5f64, -1.0, 2.0];
 v.voracious_sort();
 assert_eq!(v, vec![-1.0, 2.0, 3.5]);
+
+// Floats: NaN and the sign of zero in the total_cmp order, bits kept.
+let mut w = vec![1.5f32, f32::NAN, -0.0, 0.0, -2.0];
+w.voracious_sort();
+// -2.0, -0.0, 0.0, 1.5, NaN
+assert!(w[4].is_nan() && w[1].is_sign_negative());
 ```
 
 ## `voracious_stable_sort`
@@ -33,42 +39,6 @@ fn voracious_stable_sort(&mut self)   // RadixSort
 
 *Since 1.0.* The same sort as `voracious_sort` (kept from 1.x): for these
 types every sort is stable.
-
-## `devour_sort`
-
-```rust
-pub fn devour_sort<T: DevourSort>(arr: &mut [T])
-```
-
-*Since 2.0.* The sort of `voracious_sort` for `bool`, `char` and the
-integers (`usize` / `isize` sorted as the integer of their width). For a
-function generic over integers only (bound `T: DevourSort`).
-
-```rust
-use voracious_radix_sort::devour_sort;
-
-let mut ids = vec![42u64, 7, 19];
-devour_sort(&mut ids);
-assert_eq!(ids, vec![7, 19, 42]);
-```
-
-## `ravenous_sort`
-
-```rust
-pub fn ravenous_sort<T: RavenousSort>(arr: &mut [T])
-```
-
-*Since 2.0.* The sort of `voracious_sort` for `f32` and `f64`, in the
-`total_cmp` order, every bit kept (NaN payloads, the sign of zero).
-
-```rust
-use voracious_radix_sort::ravenous_sort;
-
-let mut v = vec![1.5f32, f32::NAN, -0.0, 0.0, -2.0];
-ravenous_sort(&mut v);
-// -2.0, -0.0, 0.0, 1.5, NaN
-assert!(v[4].is_nan() && v[1].is_sign_negative());
-```
 
 ## `voracious_sort_by_key`
 
@@ -109,22 +79,6 @@ fn voracious_sort_unstable_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F)
 
 *Since 2.0.* As `voracious_sort_by_key`, but elements with equal keys may
 come out in any order; faster on some inputs.
-
-## `famished_sort_by_key`
-
-```rust
-pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F)
-```
-
-*Since 2.1.* The free function of `voracious_sort_by_key` (stable).
-
-## `famished_sort_unstable_by_key`
-
-```rust
-pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F)
-```
-
-*Since 2.1.* The free function of `voracious_sort_unstable_by_key`.
 
 ## `voracious_mt_sort`
 

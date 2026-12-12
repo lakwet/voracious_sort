@@ -14,9 +14,9 @@ A sort is stable when elements that compare equal keep their input order.
 
 | Sort | Stable |
 |---|---|
-| `voracious_sort`, `voracious_stable_sort`, `devour_sort`, `ravenous_sort`, `voracious_mt_sort` | yes: equal elements are identical bit for bit, no order between them can be seen |
-| `voracious_sort_by_key`, `famished_sort_by_key` | **yes, guaranteed** |
-| `voracious_sort_unstable_by_key`, `famished_sort_unstable_by_key` | **no** |
+| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort` | yes: equal elements are identical bit for bit, no order between them can be seen |
+| `voracious_sort_by_key` | **yes, guaranteed** |
+| `voracious_sort_unstable_by_key` | **no** |
 | `voracious_argsort` (experimental) | not guaranteed yet |
 
 ## Memory and stack

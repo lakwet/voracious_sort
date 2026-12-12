@@ -41,8 +41,6 @@ assert_eq!(events[0].id, 2);
 | Je veux trier | J'appelle |
 |---|---|
 | des nombres, des `char` ou des `bool` | [`voracious_sort`](02-sorts.md#voracious_sort) |
-| la même chose, dans une fonction générique sur les entiers | [`devour_sort`](02-sorts.md#devour_sort) |
-| la même chose, flottants seulement | [`ravenous_sort`](02-sorts.md#ravenous_sort) |
 | des structures par une clé, clés égales dans leur ordre | [`voracious_sort_by_key`](02-sorts.md#voracious_sort_by_key) |
 | des structures par une clé, clés égales dans n'importe quel ordre | [`voracious_sort_unstable_by_key`](02-sorts.md#voracious_sort_unstable_by_key) |
 | sur plusieurs threads | [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort) |
