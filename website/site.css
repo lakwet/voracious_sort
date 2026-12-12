@@ -39,7 +39,9 @@
 
 /* Home page. */
 .home { max-width: 980px; margin: 0 auto; padding: 48px 24px 64px; }
-.home h1 { font-size: 40px; line-height: 1.1; margin: 0 0 12px; letter-spacing: -.02em; }
+.home-title { display: flex; align-items: center; gap: 16px; margin: 0 0 12px; }
+.mascot { width: 88px; height: 88px; flex: none; }
+.home h1 { font-size: 40px; line-height: 1.1; margin: 0; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .home .lead { font-size: 18px; color: var(--ink-2); line-height: 1.55; margin: 0 0 28px; max-width: 720px; }
 .home pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 14px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 28px 0; }
@@ -61,5 +63,6 @@
   .doc-nav { max-height: 40vh; }
   .site-nav a { padding: 5px 6px; }
   .home { padding: 28px 16px 48px; }
-  .home h1 { font-size: 30px; }
+  .home h1 { font-size: 26px; }
+  .mascot { width: 64px; height: 64px; }
 }
