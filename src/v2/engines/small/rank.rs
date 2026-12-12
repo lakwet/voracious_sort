@@ -14,7 +14,8 @@
 //! lane loops, the compiler vectorised along the keys instead of the lanes
 //! (a horizontal sum per lane), and turned the `||` / `&&` of the in-block
 //! order into branches (10-36 ns per key on the Surface, by the data).
-#![cfg_attr(not(feature = "ab"), allow(dead_code))] // a trial until measured
+// Elsewhere (no vector kernel measured) the rank sort is never chosen.
+#![cfg_attr(not(any(target_arch = "aarch64", target_arch = "x86_64")), allow(dead_code))]
 
 use std::convert::TryInto;
 
@@ -34,51 +35,66 @@ const LANE: [u8; LANES] = {
     lane
 };
 
+/// The rank sort from two full blocks: below 32 keys the sorting network
+/// stays (arrays under 32 keys are not tuned).
+pub(crate) const RANK_MIN: usize = 2 * LANES;
+
+/// The largest array the rank sort takes on this CPU (0: never). It costs
+/// n² / 16 lane compares where the byte counting sort pays a fixed
+/// 256-entry table (clear, sum, walk): they meet near n² / 16 = 4 · 256,
+/// n = 64 (= √(LANES · RANK_MAX)). Measured against the best rival at
+/// 32-64 keys, every shape: Surface (NEON) 24-29 of 30 won, none lost;
+/// Ryzen 9 3950X and i5-4690K (AVX2) 21-25 won, the ordered shapes lost
+/// only to the order guard on the padded copy (now on the keys). Without
+/// AVX2 (SSE2 broadcasts a byte by a chain of shuffles) the i5-4690K lost
+/// from 40 keys: the rank sort at 32 only there.
+pub(crate) fn rank_max() -> usize {
+    const UPTO: usize = 64;
+    debug_assert_eq!(UPTO * UPTO, LANES * RANK_MAX);
+    #[cfg(target_arch = "aarch64")]
+    return UPTO;
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    return UPTO;
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    return if std::arch::is_x86_feature_detected!("avx2") { UPTO } else { RANK_MIN };
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    return 0;
+}
+
 /// Sorts at most `RANK_MAX` keys in place, in the unsigned order of the keys
-/// XOR `flip` (0: u8; the sign bit: i8). With `guard`, ascending and
-/// descending keys first.
-pub(crate) fn rank_sort(keys: &mut [u8], flip: u8, guard: bool) {
-    // Dev only (`AB_RANK8K`): the order guard read straight from the keys.
-    #[cfg(feature = "ab")]
-    let on_keys = crate::v2::pipelines::devour::AB_RANK8K.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(feature = "ab"))]
-    let on_keys = false;
-    rank_sort_with(keys, flip, guard, on_keys);
-}
-
-/// `rank_sort`; `on_keys`: the order guard on the keys themselves (from 17
-/// keys), before the padded copy.
-pub(crate) fn rank_sort_with(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
-    // Dev only (`AB_RANK8A`): the same code compiled with AVX2 (its byte
-    // broadcast is one instruction, SSE2's a chain of shuffles).
-    #[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
-    if crate::v2::pipelines::devour::AB_RANK8A.load(std::sync::atomic::Ordering::Relaxed)
-        && std::arch::is_x86_feature_detected!("avx2")
-    {
+/// XOR `flip` (0: u8; the sign bit: i8); ascending and descending keys
+/// settled first (more than 16 keys).
+pub(crate) fn rank_sort(keys: &mut [u8], flip: u8) {
+    // x86-64 generic builds: the same code compiled with AVX2 on CPUs that
+    // have it (its byte broadcast is one instruction, SSE2's a chain of
+    // shuffles).
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: the CPU has AVX2 (detected at run time).
-        return unsafe { rank_sort_avx2(keys, flip, guard, on_keys) };
+        return unsafe { rank_sort_avx2(keys, flip) };
     }
-    rank_sort_body(keys, flip, guard, on_keys);
+    rank_sort_body(keys, flip);
 }
 
-/// Dev only: `rank_sort` compiled with AVX2.
-#[cfg(all(feature = "ab", target_arch = "x86_64", not(target_feature = "avx2")))]
+/// `rank_sort` compiled with AVX2.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
 #[target_feature(enable = "avx2")]
-unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
-    rank_sort_body(keys, flip, guard, on_keys);
-}
+unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8) { rank_sort_body(keys, flip); }
 
+/// `rank_sort` with the baseline vector instructions.
 #[inline(always)]
-fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
+pub(super) fn rank_sort_body(keys: &mut [u8], flip: u8) {
     let n = keys.len();
     debug_assert!(n <= RANK_MAX);
     if n < 2 {
         return;
     }
-    // On the keys: no padded copy filled for an ordered input, and loads of
-    // keys stored long before (the copy's loads follow its own stores).
-    let on_keys = guard && on_keys && n > LANES;
-    if on_keys {
+    // The order guard on the keys themselves, before the padded copy: an
+    // ordered input fills nothing, and the loads read keys stored long
+    // before (a guard on the copy reads back the bytes it just stored,
+    // without store forwarding: Ryzen, the ordered shapes at 32-64 keys
+    // lost 1.15-1.57 against the best rival).
+    if n > LANES {
         if monotone_keys::<Simd>(keys, flip, false) {
             return;
         }
@@ -88,20 +104,10 @@ fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
         }
     }
     // Padded with the largest key: never smaller than a real key, and equal
-    // to one only at a larger index; one block more for the order scan's
-    // shifted loads.
+    // to one only at a larger index.
     let mut flat = [u8::MAX; RANK_MAX + LANES];
     for (f, &k) in flat.iter_mut().zip(keys.iter()) {
         *f = k ^ flip;
-    }
-    if guard && !on_keys {
-        if monotone::<Simd>(&flat, n, false) {
-            return;
-        }
-        if monotone::<Simd>(&flat, n, true) {
-            keys.reverse();
-            return;
-        }
     }
     let mut rank = [0u8; RANK_MAX];
     for start in (0..n).step_by(LANES) {
@@ -116,32 +122,11 @@ fn rank_sort_body(keys: &mut [u8], flip: u8, guard: bool, on_keys: bool) {
     }
 }
 
-/// Whether no neighbour pair of `flat[..n]` goes against the order (up
-/// when `down`, else down): 16 pairs per compare, the pairs past the end
-/// masked off, and an exit at the first block that has one (random keys:
-/// the first block).
-#[inline(always)]
-fn monotone<V: Bytes16>(flat: &[u8; RANK_MAX + LANES], n: usize, down: bool) -> bool {
-    let lane = V::load(&LANE);
-    for start in (0..n - 1).step_by(LANES) {
-        // The next keys by a shift of two block loads: a load at `start + 1`
-        // would straddle the stores that just filled `flat` (no forwarding
-        // from two stores: a stall of the order of the whole scan).
-        let a = V::load(flat[start..start + LANES].try_into().unwrap());
-        let next = V::load(flat[start + LANES..start + 2 * LANES].try_into().unwrap());
-        let b = a.next(next);
-        let pairs = (n - 1 - start).min(u8::MAX as usize) as u8;
-        let against = if down { b.gt(a) } else { a.gt(b) };
-        if V::any(against.and(V::splat(pairs).gt(lane))) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Dev only (`AB_RANK8K`): `monotone` on the keys (more than 16): pairs
-/// `(k[i], k[i + 1])` 16 at a time by two overlapping loads, the last block
-/// moved back to end at the last pair (some pairs read twice).
+/// Whether no neighbour pair of `keys` (more than 16) goes against the
+/// order (up when `down`, else down): pairs `(k[i], k[i + 1])` 16 at a time
+/// by two overlapping loads, the last block moved back to end at the last
+/// pair (some pairs read twice), an exit at the first block that has one
+/// (random keys: the first block).
 #[inline(always)]
 fn monotone_keys<V: Bytes16>(keys: &[u8], flip: u8, down: bool) -> bool {
     let n = keys.len();
@@ -196,12 +181,12 @@ fn block_ranks<V: Bytes16>(
 #[inline(always)]
 fn count<V: Bytes16>(keys: &[u8], mask: impl Fn(V) -> V) -> V {
     let (mut c0, mut c1) = (V::count(0), V::count(0));
-    let mut pairs = keys.chunks_exact(2);
-    for p in &mut pairs {
+    let (pairs, rest) = keys.as_chunks::<2>();
+    for p in pairs {
         c0 = c0.sub(mask(V::splat(p[0])));
         c1 = c1.sub(mask(V::splat(p[1])));
     }
-    if let [x] = pairs.remainder() {
+    if let [x] = rest {
         c0 = c0.sub(mask(V::splat(*x)));
     }
     c0.add(c1)
@@ -227,8 +212,6 @@ trait Bytes16: Copy {
     fn store(self, out: &mut [u8; LANES]);
     /// Whether some lane is not zero.
     fn any(v: Self) -> bool;
-    /// Lanes 1-15 of `self`, then lane 0 of `next`.
-    fn next(self, next: Self) -> Self;
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -252,57 +235,29 @@ mod neon {
     #[allow(unused_unsafe)]
     impl Bytes16 for Bytes {
         #[inline(always)]
-        fn load(keys: &[u8; LANES]) -> Self {
-            Self(unsafe { vld1q_u8(keys.as_ptr()) })
-        }
+        fn load(keys: &[u8; LANES]) -> Self { Self(unsafe { vld1q_u8(keys.as_ptr()) }) }
         #[inline(always)]
-        fn splat(key: u8) -> Self {
-            Self(unsafe { vdupq_n_u8(key) })
-        }
+        fn splat(key: u8) -> Self { Self(unsafe { vdupq_n_u8(key) }) }
         #[inline(always)]
-        fn count(c: u8) -> Self {
-            Self::splat(c)
-        }
+        fn count(c: u8) -> Self { Self::splat(c) }
         #[inline(always)]
-        fn gt(self, other: Self) -> Self {
-            Self(unsafe { vcgtq_u8(self.0, other.0) })
-        }
+        fn gt(self, other: Self) -> Self { Self(unsafe { vcgtq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn eq(self, other: Self) -> Self {
-            Self(unsafe { vceqq_u8(self.0, other.0) })
-        }
+        fn eq(self, other: Self) -> Self { Self(unsafe { vceqq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn and(self, other: Self) -> Self {
-            Self(unsafe { vandq_u8(self.0, other.0) })
-        }
+        fn and(self, other: Self) -> Self { Self(unsafe { vandq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn or(self, other: Self) -> Self {
-            Self(unsafe { vorrq_u8(self.0, other.0) })
-        }
+        fn or(self, other: Self) -> Self { Self(unsafe { vorrq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn xor(self, other: Self) -> Self {
-            Self(unsafe { veorq_u8(self.0, other.0) })
-        }
+        fn xor(self, other: Self) -> Self { Self(unsafe { veorq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn add(self, other: Self) -> Self {
-            Self(unsafe { vaddq_u8(self.0, other.0) })
-        }
+        fn add(self, other: Self) -> Self { Self(unsafe { vaddq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn sub(self, other: Self) -> Self {
-            Self(unsafe { vsubq_u8(self.0, other.0) })
-        }
+        fn sub(self, other: Self) -> Self { Self(unsafe { vsubq_u8(self.0, other.0) }) }
         #[inline(always)]
-        fn store(self, out: &mut [u8; LANES]) {
-            unsafe { vst1q_u8(out.as_mut_ptr(), self.0) }
-        }
+        fn store(self, out: &mut [u8; LANES]) { unsafe { vst1q_u8(out.as_mut_ptr(), self.0) } }
         #[inline(always)]
-        fn any(v: Self) -> bool {
-            unsafe { vmaxvq_u8(v.0) != 0 }
-        }
-        #[inline(always)]
-        fn next(self, next: Self) -> Self {
-            Self(unsafe { vextq_u8(self.0, next.0, 1) })
-        }
+        fn any(v: Self) -> bool { unsafe { vmaxvq_u8(v.0) != 0 } }
     }
 }
 
@@ -330,53 +285,29 @@ mod sse2 {
             }
         }
         #[inline(always)]
-        fn splat(key: u8) -> Self {
-            Self(unsafe { _mm_set1_epi8(key as i8 ^ SIGN) })
-        }
+        fn splat(key: u8) -> Self { Self(unsafe { _mm_set1_epi8(key as i8 ^ SIGN) }) }
         #[inline(always)]
-        fn count(c: u8) -> Self {
-            Self(unsafe { _mm_set1_epi8(c as i8) })
-        }
+        fn count(c: u8) -> Self { Self(unsafe { _mm_set1_epi8(c as i8) }) }
         #[inline(always)]
-        fn gt(self, other: Self) -> Self {
-            Self(unsafe { _mm_cmpgt_epi8(self.0, other.0) })
-        }
+        fn gt(self, other: Self) -> Self { Self(unsafe { _mm_cmpgt_epi8(self.0, other.0) }) }
         #[inline(always)]
-        fn eq(self, other: Self) -> Self {
-            Self(unsafe { _mm_cmpeq_epi8(self.0, other.0) })
-        }
+        fn eq(self, other: Self) -> Self { Self(unsafe { _mm_cmpeq_epi8(self.0, other.0) }) }
         #[inline(always)]
-        fn and(self, other: Self) -> Self {
-            Self(unsafe { _mm_and_si128(self.0, other.0) })
-        }
+        fn and(self, other: Self) -> Self { Self(unsafe { _mm_and_si128(self.0, other.0) }) }
         #[inline(always)]
-        fn or(self, other: Self) -> Self {
-            Self(unsafe { _mm_or_si128(self.0, other.0) })
-        }
+        fn or(self, other: Self) -> Self { Self(unsafe { _mm_or_si128(self.0, other.0) }) }
         #[inline(always)]
-        fn xor(self, other: Self) -> Self {
-            Self(unsafe { _mm_xor_si128(self.0, other.0) })
-        }
+        fn xor(self, other: Self) -> Self { Self(unsafe { _mm_xor_si128(self.0, other.0) }) }
         #[inline(always)]
-        fn add(self, other: Self) -> Self {
-            Self(unsafe { _mm_add_epi8(self.0, other.0) })
-        }
+        fn add(self, other: Self) -> Self { Self(unsafe { _mm_add_epi8(self.0, other.0) }) }
         #[inline(always)]
-        fn sub(self, other: Self) -> Self {
-            Self(unsafe { _mm_sub_epi8(self.0, other.0) })
-        }
+        fn sub(self, other: Self) -> Self { Self(unsafe { _mm_sub_epi8(self.0, other.0) }) }
         #[inline(always)]
         fn store(self, out: &mut [u8; LANES]) {
             unsafe { _mm_storeu_si128(out.as_mut_ptr().cast(), self.0) }
         }
         #[inline(always)]
-        fn any(v: Self) -> bool {
-            unsafe { _mm_movemask_epi8(v.0) != 0 }
-        }
-        #[inline(always)]
-        fn next(self, next: Self) -> Self {
-            Self(unsafe { _mm_or_si128(_mm_srli_si128(self.0, 1), _mm_slli_si128(next.0, 15)) })
-        }
+        fn any(v: Self) -> bool { unsafe { _mm_movemask_epi8(v.0) != 0 } }
     }
 }
 
@@ -396,44 +327,19 @@ mod scalar {
     }
 
     impl Bytes16 for Bytes {
-        fn load(keys: &[u8; LANES]) -> Self {
-            Self(*keys)
-        }
-        fn splat(key: u8) -> Self {
-            Self([key; LANES])
-        }
-        fn count(c: u8) -> Self {
-            Self::splat(c)
-        }
-        fn gt(self, other: Self) -> Self {
-            self.map(other, |x, y| if x > y { u8::MAX } else { 0 })
-        }
+        fn load(keys: &[u8; LANES]) -> Self { Self(*keys) }
+        fn splat(key: u8) -> Self { Self([key; LANES]) }
+        fn count(c: u8) -> Self { Self::splat(c) }
+        fn gt(self, other: Self) -> Self { self.map(other, |x, y| if x > y { u8::MAX } else { 0 }) }
         fn eq(self, other: Self) -> Self {
             self.map(other, |x, y| if x == y { u8::MAX } else { 0 })
         }
-        fn and(self, other: Self) -> Self {
-            self.map(other, |x, y| x & y)
-        }
-        fn or(self, other: Self) -> Self {
-            self.map(other, |x, y| x | y)
-        }
-        fn xor(self, other: Self) -> Self {
-            self.map(other, |x, y| x ^ y)
-        }
-        fn add(self, other: Self) -> Self {
-            self.map(other, u8::wrapping_add)
-        }
-        fn sub(self, other: Self) -> Self {
-            self.map(other, u8::wrapping_sub)
-        }
-        fn store(self, out: &mut [u8; LANES]) {
-            *out = self.0;
-        }
-        fn any(v: Self) -> bool {
-            v.0 != [0; LANES]
-        }
-        fn next(self, next: Self) -> Self {
-            Self(core::array::from_fn(|l| if l + 1 < LANES { self.0[l + 1] } else { next.0[0] }))
-        }
+        fn and(self, other: Self) -> Self { self.map(other, |x, y| x & y) }
+        fn or(self, other: Self) -> Self { self.map(other, |x, y| x | y) }
+        fn xor(self, other: Self) -> Self { self.map(other, |x, y| x ^ y) }
+        fn add(self, other: Self) -> Self { self.map(other, u8::wrapping_add) }
+        fn sub(self, other: Self) -> Self { self.map(other, u8::wrapping_sub) }
+        fn store(self, out: &mut [u8; LANES]) { *out = self.0; }
+        fn any(v: Self) -> bool { v.0 != [0; LANES] }
     }
 }

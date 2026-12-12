@@ -85,38 +85,11 @@ pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` (the
-/// `v2eq<mask>` columns, `ab_set_bytes8`): the all-equal check by large
-/// blocks (`AB_EQ8`), the order scan by blocks of 1024 from 4096 keys
-/// (`AB_ORD8`), the fill by fixed blocks (`AB_FILL8`) and its shapes (`T` a
-/// first tier of 16 bytes, `N` fixed blocks from 4096 keys only (with `T`:
-/// the tier below), `C` runs of 65-256 by the blocks they need, `B` only the
-/// present values of each block of 16), the histogram's variant (`AB_HIST8`).
-pub(crate) static AB_EQ8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_ORD8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_FILL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_FILL8T: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_FILL8N: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_FILL8C: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) static AB_FILL8B: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Dev only (feature `ab`): the 8-bit trial of `engines::bytes` still
+/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`): Axelle's vector count
+/// of few values (`AB_HIST8`: 4-7, `histogram_few`'s variants; 0 the tables).
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// `A`: the fill's tier from the keys per present value (with `T`).
-pub(crate) static AB_FILL8A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The byte count from 33 keys (no small merge).
-pub(crate) static AB_SMALL8: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// `place` fills the values back when few are distinct.
-pub(crate) static AB_PLACE8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Dev only: 8-bit arrays of at most this many keys go to the rank sort
-/// (`engines::small::rank`; 0: never). Bits 15-17 of `ab_set_bytes8`.
-pub(crate) static AB_RANK8: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// The rank sort from two full blocks (32 keys) only (bit 18).
-pub(crate) static AB_RANK8F: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The rank sort without its order guard (bit 19).
-pub(crate) static AB_RANK8D: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The rank sort compiled with AVX2 on x86-64 CPUs that have it (bit 20).
-pub(crate) static AB_RANK8A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The rank sort's order guard on the keys themselves (bit 21).
-pub(crate) static AB_RANK8K: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The few-values histogram's sample spread over the first `SAMPLE` cache
-/// lines only (bit 22), not over the whole array.
-pub(crate) static AB_FEW8P: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The few-values count's sample spread over the first `SAMPLE` cache lines
+/// only, not over the whole array.
+pub(crate) static AB_FEW8P: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);

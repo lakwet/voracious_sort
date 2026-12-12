@@ -5,29 +5,32 @@
 //!
 //! - the order check reads only: a reversed array is reversed only once it
 //!   is known to be reversed (`presorted` reverses on 32 spread pairs and
-//!   then scans, a whole-array write lost on descending saws);
+//!   then scans, a whole-array write lost on descending saws); the equal
+//!   test and, from 4096 keys, the order scan by large blocks (one test per
+//!   block);
 //! - the counters on the stack (4 KiB), no allocation per call;
 //! - 4 tables of counters at every size (one table below 512 keys made
 //!   repeated keys wait on the same counter), `u16` counters up to 65535
 //!   keys (half the memory to clear and to sum);
-//! - the fill skips empty blocks of 16 values with one test;
+//! - the fill skips empty blocks of 16 values with one test, writes only
+//!   the present values of a sparse block, and writes each value by fixed
+//!   stores (16 bytes below 4096 keys, then blocks of 64) instead of a test
+//!   per run;
 //! - at most 256 keys (no more keys than values): one-byte counters in 2
 //!   tables (at most 128 keys each, no overflow) and each key placed at the
 //!   start of its cell in a 256-byte buffer on the stack, then copied back:
 //!   work in the keys, not in the 256 cells (idea from blazing-radix 0.1.0,
 //!   `byte_scatter`, reimplemented).
 //!
-//! Kept from `domain_count`: one `u64` load per 8 keys, the fill of each
-//! value (runs of at most 64 by blocks of 16 copies). See
-//! `algo_doc/comptage_octets.md`.
+//! The keys are counted by byte loads on x86-64 and by 8-byte words split
+//! by shifts elsewhere (`BYTE_LOADS`). See `algo_doc/comptage_octets.md`.
 
 use std::convert::TryFrom;
 use std::mem::MaybeUninit;
 
 use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
-use crate::v2::engines::counting::fill_run;
 
-/// Dev only (feature `ab`): a byte switch of `devour` (`AB_ORD8`, ...).
+/// Dev only (feature `ab`): a byte switch of `devour` (`AB_FEW8P`, ...).
 #[cfg(feature = "ab")]
 macro_rules! ab8 {
     ($flag:ident) => {
@@ -41,21 +44,22 @@ macro_rules! ab8 {
     };
 }
 
-/// Whether every key equals `first`: blocks of 64 compared without early
-/// exit inside a block (vectorized), an exit between blocks.
+/// Keys of the all-equal test's first block: most varying arrays differ
+/// within their first keys, so they leave at once.
+const EQ_HEAD: usize = 128;
+/// Keys per block of the all-equal test after the first: one reduction and
+/// one test per 16 KiB, a block well inside the L1 of every CPU we know
+/// (32 KiB and more), instead of a test per 64 keys.
+const EQ_BLOCK: usize = 16384;
+
+/// Whether every key equals `first`: a short first block, then large blocks
+/// folded without an exit inside (vectorized; the block sizes of
+/// blazing-radix's `constant`, an idea reimplemented).
 #[inline]
 fn all_equal<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
-    #[cfg(feature = "ab")]
-    if crate::v2::pipelines::devour::AB_EQ8.load(std::sync::atomic::Ordering::Relaxed) {
-        return all_equal_wide(arr, first);
-    }
-    let (blocks, rest) = arr.as_chunks::<64>();
-    for block in blocks {
-        if !block.iter().fold(true, |all, &v| all & (v == first)) {
-            return false;
-        }
-    }
-    rest.iter().all(|&v| v == first)
+    let block = |b: &[T]| b.iter().fold(true, |all, &v| all & (v == first));
+    let (head, tail) = arr.split_at(arr.len().min(EQ_HEAD));
+    block(head) && tail.chunks(EQ_BLOCK).all(block)
 }
 
 /// Whether `arr` is sorted, reversed (then reversed in place) or constant;
@@ -67,10 +71,8 @@ pub(crate) fn sorted_or_reversed<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     if first == last && first == arr[n / 2] && all_equal(arr, first) {
         return true;
     }
-    // From 4096 keys only: below, the two scans cost more than they save
-    // (Sorted 500-1k 1.06-1.16; from 10k 0.58-0.87, Surface).
-    #[cfg(feature = "ab")]
-    if ab8!(AB_ORD8) && n >= 4096 {
+    // From `ORDER_MIN` keys, the scan by large blocks.
+    if n >= ORDER_MIN {
         if first <= last {
             return ordered_prefix::<T, false>(arr) == n;
         }
@@ -90,35 +92,32 @@ pub(crate) fn sorted_or_reversed<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     false
 }
 
-/// Dev only (feature `ab`, `AB_EQ8`): `all_equal` with a short first block
-/// (128 keys: most varying arrays fail there), then blocks of 16 KiB folded
-/// without an exit inside (one reduction and one test per block instead of
-/// one per 64 keys; the block sizes of blazing-radix's `constant`, an idea
-/// reimplemented).
-#[cfg(feature = "ab")]
-#[inline]
-fn all_equal_wide<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
-    let block = |b: &[T]| b.iter().fold(true, |all, &v| all & (v == first));
-    let (head, tail) = arr.split_at(arr.len().min(128));
-    block(head) && tail.chunks(16384).all(block)
-}
+/// The order scan by large blocks from this many keys (one 4 KiB page of
+/// keys): below it the block scan's set-up costs more than it saves
+/// (Surface: Sorted 500-1k 1.06-1.16; from 10k 0.58-0.87).
+const ORDER_MIN: usize = 4096;
+/// Pairs per block of the order scan: one reduction and one test per block
+/// instead of one per 32 pairs; a quarter of `ORDER_MIN`, so that an array
+/// at the threshold still runs whole blocks.
+const ORDER_BLOCK: usize = ORDER_MIN / 4;
 
-/// Dev only (feature `ab`, `AB_ORD8`): the ordered prefix scanned by large
-/// blocks: the first 128 keys by the usual scan (most unsorted arrays stop
-/// there), then blocks of `ORDER_BLOCK` pairs folded without an exit inside
-/// (one reduction and one test per block instead of one per 32 pairs), the
-/// failing block rescanned by the usual scan for the exact position.
-#[cfg(feature = "ab")]
+/// The ordered prefix scanned by large blocks: the first 128 keys by the
+/// usual scan (most unsorted arrays stop there), then blocks of
+/// `ORDER_BLOCK` pairs folded without an exit inside, the failing block
+/// rescanned by the usual scan for the exact position.
 #[inline]
 fn ordered_prefix<T: Copy + PartialOrd, const DESC: bool>(arr: &[T]) -> usize {
-    const ORDER_BLOCK: usize = 1024;
     use std::convert::TryInto;
     let ok = |a: T, b: T| if DESC { a >= b } else { a <= b };
     let scan = |a: &[T], from: usize| {
-        if DESC { explore_forward_desc(a, from) } else { explore_forward_asc(a, from) }
+        if DESC {
+            explore_forward_desc(a, from)
+        } else {
+            explore_forward_asc(a, from)
+        }
     };
     let n = arr.len();
-    let head = n.min(128);
+    let head = n.min(EQ_HEAD);
     let h = scan(&arr[..head], 0);
     if h < head {
         return h;
@@ -188,26 +187,6 @@ fn place<const FLIP: u8>(bytes: &mut [u8]) {
     for (v, c) in counts.iter_mut().enumerate() {
         *c = tables.iter().map(|t| t[v] as u16).sum();
     }
-    // Dev only (`AB_PLACE8F`): few distinct values (at most one block of 16
-    // filled per value: the bucket of a value fills with one fixed store):
-    // the values written again from their counts instead of each key placed
-    // (placing keys of a few values chains each placement on the previous
-    // one of its value: Binary 100-256 1.6-1.7, Plateaus 1.4-1.6 against
-    // blazing, which fills below 16 distinct values).
-    #[cfg(feature = "ab")]
-    if ab8!(AB_PLACE8F) {
-        let distinct = counts.iter().fold(0usize, |d, &c| d + (c != 0) as usize);
-        if distinct <= BLOCK {
-            let mut start = 0;
-            for (v, &c) in counts.iter().enumerate() {
-                if c != 0 {
-                    fill_run(bytes, start, c as usize, (v as u8) ^ FLIP);
-                    start += c as usize;
-                }
-            }
-            return;
-        }
-    }
     let mut starts = [starts_of(&counts); SMALL_TABLES];
     for t in 1..SMALL_TABLES {
         for v in 0..VALUES {
@@ -267,12 +246,9 @@ fn starts_of(counts: &[u16; VALUES]) -> [u16; VALUES] {
 /// then each value written again as many times as it was counted.
 #[inline(never)]
 fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
-    // Dev only (feature `ab`, `AB_HIST8`): the histogram's variants (0 the
-    // library's: 8-byte words split by shifts into `TABLES` tables; 1 the
-    // same into 8 tables; 2 byte loads into `TABLES` tables; 3 byte loads
-    // into 8 tables; 4 the vector count of few values, `histogram_few`; 5
-    // the same, back to the tables when the first keys were a wrong guess;
-    // 6 / 7 the same with 2 / 4 copies of the vector counters).
+    // Dev only (feature `ab`, `AB_HIST8`): Axelle's vector count of few
+    // values (4: `histogram_few`; 5: the same, back to the tables when the
+    // guess was wrong; 6 / 7: with 2 / 4 copies of the vector counters).
     #[cfg(feature = "ab")]
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
@@ -280,14 +256,11 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     macro_rules! go {
         ($c:ty) => {
             match mode {
-                1 => count_fill_with::<FLIP, $c, 8, false, 0>(bytes),
-                2 => count_fill_with::<FLIP, $c, TABLES, true, 0>(bytes),
-                3 => count_fill_with::<FLIP, $c, 8, true, 0>(bytes),
-                4 => count_fill_with::<FLIP, $c, TABLES, false, 4>(bytes),
-                5 => count_fill_with::<FLIP, $c, TABLES, false, 5>(bytes),
-                6 => count_fill_with::<FLIP, $c, TABLES, false, 6>(bytes),
-                7 => count_fill_with::<FLIP, $c, TABLES, false, 7>(bytes),
-                _ => count_fill_with::<FLIP, $c, TABLES, false, 0>(bytes),
+                4 => count_fill_with::<FLIP, $c, 4>(bytes),
+                5 => count_fill_with::<FLIP, $c, 5>(bytes),
+                6 => count_fill_with::<FLIP, $c, 6>(bytes),
+                7 => count_fill_with::<FLIP, $c, 7>(bytes),
+                _ => count_fill_with::<FLIP, $c, 0>(bytes),
             }
         };
     }
@@ -298,13 +271,19 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     }
 }
 
+/// How `histogram` reads the keys: one by one (x86-64), or by 8-byte words
+/// split by shifts (one load per 8 keys; elsewhere). On x86 a word costs a
+/// shift and a zero-extension per key, where a byte load is one instruction
+/// (i5-4690K, two code placements: 1k-100k won 25-28 of 30 shapes, none
+/// lost; against blazing 30k 3/6/21 -> 29/1/0); on ARM the two reads tie
+/// (a bit-field extract per key).
+const BYTE_LOADS: bool = cfg!(target_arch = "x86_64");
+
 /// The counts of each value, flipped by `FLIP`, in `TB` tables merged at the
 /// end (equal keys close together go to different tables: no increment waits
-/// on the one before). `BYTES`: the keys read one by one; otherwise by 8-byte
-/// words split by shifts (one load per 8 keys; on x86 a shift and a
-/// zero-extension per key).
+/// on the one before), the keys read as `BYTE_LOADS` says.
 #[inline(always)]
-fn histogram<const FLIP: u8, C, const TB: usize, const BYTES: bool>(bytes: &[u8]) -> [C; VALUES]
+fn histogram<const FLIP: u8, C, const TB: usize>(bytes: &[u8]) -> [C; VALUES]
 where
     C: Copy + Default + From<u8> + std::ops::AddAssign,
 {
@@ -312,7 +291,7 @@ where
     let mut tables = [[C::default(); VALUES]; TB];
     let (words, rest) = bytes.as_chunks::<8>();
     for w in words {
-        if BYTES {
+        if BYTE_LOADS {
             for (i, &x) in w.iter().enumerate() {
                 tables[i % TB][(x ^ FLIP) as usize] += one;
             }
@@ -363,7 +342,7 @@ where
     // the tables.
     let sample_floor = crate::v2::detectors::special::SAMPLE * crate::v2::cache::line_bytes();
     if n < sample_floor {
-        return histogram::<FLIP, C, TABLES, false>(bytes);
+        return histogram::<FLIP, C, TABLES>(bytes);
     }
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
@@ -382,7 +361,7 @@ where
     for &x in sample.iter() {
         if !cand[..k].contains(&x) {
             if k == FEW_VALUES {
-                return histogram::<FLIP, C, TABLES, false>(bytes);
+                return histogram::<FLIP, C, TABLES>(bytes);
             }
             cand[k] = x;
             k += 1;
@@ -413,7 +392,7 @@ where
     for (g, group) in groups.iter().enumerate() {
         if RESUME && outside > g * SETS {
             flush(&mut acc, &mut totals);
-            let others = histogram::<FLIP, u32, TABLES, false>(&bytes[16 * SETS * g..]);
+            let others = histogram::<FLIP, u32, TABLES>(&bytes[16 * SETS * g..]);
             for (t, &r) in totals.iter_mut().zip(others.iter()) {
                 *t += r as u64;
             }
@@ -455,12 +434,20 @@ where
     totals.map(|t| C::try_from(t).ok().unwrap_or_default())
 }
 
+/// From this many keys (16 per value on average) the fill writes fixed blocks
+/// of 64 copies; below it most runs are short and a 64-byte block per value
+/// outweighs the keys (Ryzen 500: Aligned 1.6, Runs_8 1.17): a first tier of
+/// one 16-byte store. Chosen per array, not per value: a tier test per value
+/// mispredicts around 16 keys per value (5k: Unif 1.13 against blazing).
+const FIXED_MIN: usize = 16 * VALUES;
+
+/// The counts, then each present value written again as many times as it
+/// was counted.
 #[inline(always)]
-fn count_fill_with<const FLIP: u8, C, const TB: usize, const BYTES: bool, const FEW: u8>(
-    bytes: &mut [u8],
-) where
+fn count_fill_with<const FLIP: u8, C, const FEW: u8>(bytes: &mut [u8])
+where
     C: Copy + Default + PartialEq + From<u8> + Into<u64> + TryFrom<u64>,
-    C: std::ops::AddAssign + std::ops::BitOr<Output = C>,
+    C: std::ops::AddAssign,
 {
     let n = bytes.len();
     debug_assert!(n as u64 <= u32::MAX as u64);
@@ -469,126 +456,65 @@ fn count_fill_with<const FLIP: u8, C, const TB: usize, const BYTES: bool, const 
         5 => histogram_few::<FLIP, C, 1, true>(bytes),
         6 => histogram_few::<FLIP, C, 2, true>(bytes),
         7 => histogram_few::<FLIP, C, 4, true>(bytes),
-        _ => histogram::<FLIP, C, TB, BYTES>(bytes),
+        _ => histogram::<FLIP, C, TABLES>(bytes),
     };
+    let tier16 = n < FIXED_MIN;
     let mut start = 0;
-    #[cfg(feature = "ab")]
-    let fixed = crate::v2::pipelines::devour::AB_FILL8.load(std::sync::atomic::Ordering::Relaxed)
-        && !(ab8!(AB_FILL8N) && !ab8!(AB_FILL8T) && n < FIXED_MIN);
-    #[cfg(not(feature = "ab"))]
-    let fixed = false;
-    // With both: the 16-byte tier below `FIXED_MIN` keys, the fixed blocks
-    // from it (the tier chosen per array, not per value: its test per value
-    // mispredicts at 5k, Unif 1.13 against blazing, Surface).
-    let tier16 = ab8!(AB_FILL8T) && !(ab8!(AB_FILL8N) && n >= FIXED_MIN);
-    // Dev only (`AB_FILL8A`): the tier from the keys per present value
-    // instead of the array's size: the 16-byte tier's test (count up to 16)
-    // mispredicts when the counts lie around 16 (64 values in 1k keys: 1.25
-    // against blazing; 32 values in 500: 1.16): the tier when the average
-    // count is at most half of 16, the fixed blocks otherwise.
-    // (`AB_FILL8A`: decided per block of 16 values below.)
-    let per_block = ab8!(AB_FILL8A) && ab8!(AB_FILL8T);
-    // Read once, out of the loop (an atomic load per value slowed every
-    // fixed fill 1.3-2x at 500 keys, Surface).
-    let chunked = ab8!(AB_FILL8C);
-    let set_bits = ab8!(AB_FILL8B);
+    let mut fill = |v: u8, c: usize| {
+        if tier16 {
+            fill_tiered(bytes, start, c, v);
+        } else {
+            fill_fixed(bytes, start, c, v);
+        }
+        start += c;
+    };
     for (block, cb) in counts.as_chunks::<BLOCK>().0.iter().enumerate() {
-        if cb.iter().fold(C::default(), |any, &c| any | c) == C::default() {
+        // The block's present values as a bit mask (compared without a
+        // branch; an empty block skipped with one test).
+        let mut mask = 0u32;
+        for (k, &c) in cb.iter().enumerate() {
+            mask |= ((c != C::default()) as u32) << k;
+        }
+        if mask == 0 {
             continue;
         }
-        if set_bits {
-            // The block's present values as a bit mask (compared without a
-            // branch), then only those values, lowest first: no store for an
-            // empty value (Few_4 / Aligned / Binary wrote 16 bytes for each
-            // empty value of a block) and no test per value (Zipf's
-            // mispredictions); one loop exit per block.
-            let mut mask = 0u32;
+        let value = |k: usize| ((block * BLOCK + k) as u8) ^ FLIP;
+        // Half the values or more present (spread keys: Unif at 500, 14 of
+        // 16): the straight loop, the bit walk (a serial chain per value)
+        // costing more than the stores it saves; fewer: only the present
+        // values, lowest first (no store for an empty value: Few_4 / Aligned
+        // / Binary wrote 16 bytes for each empty value of a block; no test
+        // per value: Zipf's mispredictions).
+        if 2 * mask.count_ones() as usize >= BLOCK {
             for (k, &c) in cb.iter().enumerate() {
-                mask |= ((c != C::default()) as u32) << k;
+                fill(value(k), c.into() as usize);
             }
-            // Dev only (`AB_FILL8A`): the tier of this block from its keys per
-            // present value (its sum against 8 per present value: the
-            // 16-byte tier's test mispredicts when the counts lie around 16;
-            // 64 values in 1k keys lost 1.25 against blazing, 32 in 500
-            // 1.16), decided per block in the pass that reads the block
-            // anyway (a pass over the 256 counts first cost 1.05-1.10 at
-            // 500-1k).
-            let tier16 = if per_block {
-                let sum = cb.iter().fold(0u64, |a, &c| a + c.into());
-                sum <= 8 * mask.count_ones() as u64
-            } else {
-                tier16
-            };
-            // Half the values or more present (spread keys: Unif at 500, 14 of
-            // 16): the straight loop, the bit walk (a serial chain per value)
-            // costing more than the stores it saves; fewer: the walk.
-            if 2 * mask.count_ones() as usize >= BLOCK {
-                for (k, &c) in cb.iter().enumerate() {
-                    let c = c.into() as usize;
-                    let v = ((block * BLOCK + k) as u8) ^ FLIP;
-                    if tier16 {
-                        fill_tiered(bytes, start, c, v, chunked);
-                    } else {
-                        fill_fixed(bytes, start, c, v, chunked);
-                    }
-                    start += c;
-                }
-                continue;
-            }
+        } else {
             while mask != 0 {
                 let k = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                let c = cb[k].into() as usize;
-                let v = ((block * BLOCK + k) as u8) ^ FLIP;
-                // The tier as chosen for the array (from `FIXED_MIN` keys the
-                // 16-byte test mispredicts: ~20 keys per value at 5k).
-                if tier16 {
-                    fill_tiered(bytes, start, c, v, chunked);
-                } else {
-                    fill_fixed(bytes, start, c, v, chunked);
-                }
-                start += c;
-            }
-            continue;
-        }
-        for (k, &c) in cb.iter().enumerate() {
-            let c = c.into() as usize;
-            let v = ((block * BLOCK + k) as u8) ^ FLIP;
-            if fixed && tier16 {
-                fill_tiered(bytes, start, c, v, chunked);
-                start += c;
-            } else if fixed {
-                fill_fixed(bytes, start, c, v, chunked);
-                start += c;
-            } else if c != 0 {
-                fill_run(bytes, start, c, v);
-                start += c;
+                fill(value(k), cb[k].into() as usize);
             }
         }
     }
     debug_assert_eq!(start, n);
 }
 
-/// Dev only (feature `ab`, `AB_FILL8`): `fill_run` without a test of the
-/// count (an empty value also writes its block: the next values write over
-/// it), one fixed block of 64 copies up to 64, four up to 256, else `fill`
-/// (the fixed stores of blazing-radix's `fill_byte_bucket`, an idea
-/// reimplemented: a test per value mispredicts on scattered values, Zipf;
-/// a `fill` call per run of 65-256 costs more than four stores).
+/// `fill_run` without a test of the count (an empty value also writes its
+/// block: the next values write over it): one fixed block of 64 copies up
+/// to 64, as many blocks as the run needs up to 256 (a trip count that
+/// repeats on even counts), else `fill` (the fixed stores of blazing-radix's
+/// `fill_byte_bucket`, an idea reimplemented: a test per value mispredicts on
+/// scattered values, Zipf; a `fill` call per run of 65-256 costs more than a
+/// few stores).
 #[inline(always)]
-fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8, chunked: bool) {
+fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8) {
     let n = keys.len();
     if c <= 64 && start + 64 <= n {
         keys[start..start + 64].copy_from_slice(&[v; 64]);
     } else if c == 0 {
-    } else if c <= 256 && start + 256 <= n && chunked {
-        // As many blocks as the run needs (a trip count that repeats on
-        // even counts, Unif 30k: 2 blocks instead of 4).
-        for s in 0..c.div_ceil(64) {
-            keys[start + 64 * s..start + 64 * (s + 1)].copy_from_slice(&[v; 64]);
-        }
     } else if c <= 256 && start + 256 <= n {
-        for s in 0..4 {
+        for s in 0..c.div_ceil(64) {
             keys[start + 64 * s..start + 64 * (s + 1)].copy_from_slice(&[v; 64]);
         }
     } else {
@@ -596,22 +522,15 @@ fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8, chunked: bool) {
     }
 }
 
-/// Dev only (feature `ab`, `AB_FILL8N`): `fill_fixed` from this many keys
-/// only: 16 per value on average, below it most values are empty or short
-/// and the 64-byte block of every value outweighs the keys (Ryzen 500:
-/// Aligned 1.6, Runs_8 1.17).
-#[cfg_attr(not(feature = "ab"), allow(dead_code))]
-const FIXED_MIN: usize = 16 * VALUES;
-
-/// Dev only (feature `ab`, `AB_FILL8T`): `fill_fixed` with a first tier of
-/// one 16-byte store up to 16 copies (empty values included), so that small
-/// arrays do not store 64 bytes per value.
+/// `fill_fixed` with a first tier of one 16-byte store up to 16 copies
+/// (empty values included), so that small arrays do not store 64 bytes per
+/// value.
 #[inline(always)]
-fn fill_tiered(keys: &mut [u8], start: usize, c: usize, v: u8, chunked: bool) {
+fn fill_tiered(keys: &mut [u8], start: usize, c: usize, v: u8) {
     if c <= 16 && start + 16 <= keys.len() {
         keys[start..start + 16].copy_from_slice(&[v; 16]);
     } else {
-        fill_fixed(keys, start, c, v, chunked);
+        fill_fixed(keys, start, c, v);
     }
 }
 

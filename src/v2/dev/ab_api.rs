@@ -1096,34 +1096,15 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
     }
 }
 
-/// Dev only (feature `ab`): every 8-bit trial from a mask (1 all-equal by
-/// large blocks, 2 fill by fixed blocks, 4 order scan by large blocks; with
-/// 2: 32 a first tier of 16 bytes, 64 the fixed blocks from 4096 keys only
-/// (with 32: the tier below, the fixed blocks from it), 128 runs of 65-256 by
-/// the blocks they need, 256 only the present values of each block of 16;
-/// bits 9-11: the histogram's variant, `AB_HIST8`; 4096 the tier from the
-/// keys per present value; 8192 the count from 33 keys; 16384 `place` fills
-/// few distinct values back).
+/// Dev only (feature `ab`): the 8-bit trial still pending from a mask (bits
+/// 9-11: the vector count of few values, `AB_HIST8` 4-7; bit 22: its sample
+/// on the first cache lines, `AB_FEW8P`). The other bits of the older masks
+/// (487: the fill, equal and order trials; 15-21: the rank sort) were
+/// written into the library and are ignored.
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
     use v2::pipelines::devour as d;
-    d::AB_EQ8.store(k & 1 != 0, Relaxed);
-    d::AB_FILL8.store(k & 2 != 0, Relaxed);
-    d::AB_ORD8.store(k & 4 != 0, Relaxed);
-    d::AB_FILL8T.store(k & 32 != 0, Relaxed);
-    d::AB_FILL8N.store(k & 64 != 0, Relaxed);
-    d::AB_FILL8C.store(k & 128 != 0, Relaxed);
-    d::AB_FILL8B.store(k & 256 != 0, Relaxed);
     d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
-    d::AB_FILL8A.store(k & 4096 != 0, Relaxed);
-    d::AB_SMALL8.store(k & 8192 != 0, Relaxed);
-    d::AB_PLACE8F.store(k & 16384 != 0, Relaxed);
-    // Bits 15-17: the rank sort up to 32 / 48 / 64 / 96 / 128 / 192 / 256 keys.
-    d::AB_RANK8.store([0, 32, 48, 64, 96, 128, 192, 256][(k >> 15 & 7) as usize], Relaxed);
-    d::AB_RANK8F.store(k & (1 << 18) != 0, Relaxed);
-    d::AB_RANK8D.store(k & (1 << 19) != 0, Relaxed);
-    d::AB_RANK8A.store(k & (1 << 20) != 0, Relaxed);
-    d::AB_RANK8K.store(k & (1 << 21) != 0, Relaxed);
     d::AB_FEW8P.store(k & (1 << 22) != 0, Relaxed);
 }

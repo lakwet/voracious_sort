@@ -56,8 +56,9 @@ fn every_length() {
 }
 
 /// The rank sort at every length up to its limit, in every shape, unsigned
-/// and signed order, with and without its order guard, plus the keys equal
-/// to the block padding (255) and the lengths around the 16-key blocks.
+/// and signed order, plus the keys equal to the block padding (255) and the
+/// lengths around the 16-key blocks: through its entry (AVX2 on x86-64 CPUs
+/// that have it) and through the baseline body (NEON, SSE2).
 #[test]
 fn rank_sort_every_length() {
     for n in 0..=rank::RANK_MAX {
@@ -65,28 +66,34 @@ fn rank_sort_every_length() {
         cases.push(("all 255", vec![255; n]));
         let ends = (0..n as u64).map(|i| if i % 3 == 0 { 0 } else { 255 }).collect();
         cases.push(("255 and 0", ends));
-        let cases = cases.into_iter().flat_map(|c| [(c.clone(), false), (c, true)]);
-        for ((shape, raw), guard) in cases {
+        for (shape, raw) in cases {
             let a: Vec<u8> = raw.iter().map(|&x| (x ^ x >> 8 ^ x >> 16) as u8).collect();
-            let mut expected = a.clone();
-            expected.sort_unstable();
-            let mut got = a.clone();
-            rank::rank_sort(&mut got, 0, guard);
-            assert!(got == expected, "rank_sort u8 {} n={} guard={}", shape, n, guard);
-            let mut got = a.clone();
-            rank::rank_sort_with(&mut got, 0, guard, true);
-            assert!(got == expected, "rank_sort on_keys u8 {} n={} guard={}", shape, n, guard);
             let s: Vec<i8> = a.iter().map(|&x| x as i8).collect();
-            let mut expected = s.clone();
-            expected.sort_unstable();
-            let mut got: Vec<u8> = a.clone();
-            rank::rank_sort(&mut got, 0x80, guard);
-            let got: Vec<i8> = got.iter().map(|&x| x as i8).collect();
-            assert!(got == expected, "rank_sort i8 {} n={} guard={}", shape, n, guard);
-            let mut got: Vec<u8> = a.clone();
-            rank::rank_sort_with(&mut got, 0x80, guard, true);
-            let got: Vec<i8> = got.iter().map(|&x| x as i8).collect();
-            assert!(got == expected, "rank_sort on_keys i8 {} n={} guard={}", shape, n, guard);
+            let mut want_u = a.clone();
+            want_u.sort_unstable();
+            let mut want_i = s.clone();
+            want_i.sort_unstable();
+            let sorts: [(&str, fn(&mut [u8], u8)); 2] =
+                [("entry", rank::rank_sort), ("body", rank::rank_sort_body)];
+            for (name, sort) in sorts {
+                let mut got = a.clone();
+                sort(&mut got, 0);
+                assert!(got == want_u, "rank {} u8 {} n={}", name, shape, n);
+                let mut got = a.clone();
+                sort(&mut got, 0x80);
+                let got: Vec<i8> = got.iter().map(|&x| x as i8).collect();
+                assert!(got == want_i, "rank {} i8 {} n={}", name, shape, n);
+            }
         }
     }
+}
+
+/// The rank sort's bounds: from two blocks, at most 64 keys (n² / 16 lane
+/// compares against the 256-entry count), never past a byte's ranks.
+#[test]
+fn rank_bounds() {
+    let max = rank::rank_max();
+    assert!(max == 0 || (rank::RANK_MIN..=64).contains(&max), "rank_max {}", max);
+    assert!(max <= rank::RANK_MAX);
+    assert_eq!(rank::RANK_MIN, NETWORK_MAX, "the network keeps the arrays under 32 keys");
 }
