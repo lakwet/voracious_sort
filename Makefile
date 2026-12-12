@@ -79,9 +79,9 @@ BENCH_SIZES_ALL = 1000,10000,30000,50000,100000,200000,600000,1000000,3000000,10
 BENCH_SIZES_RECORDS = 500,1000,5000,10000,20000,50000,80000,100000,200000,500000,1000000,2000000,5000000,10000000
 # Key types: up to 30M as well (beyond the last cache level of every machine).
 BENCH_SIZES_TYPE = $(BENCH_SIZES_RECORDS),30000000
-# 8-bit keys: the tiny arrays too (Axelle, 2026-12-12: byte arrays are often
-# short; the rank sort serves 32-64 keys).
-BENCH_SIZES_TINY8 = 32,48,64,
+# 8- and 16-bit keys: the tiny arrays too (Axelle, 2026-12-12: arrays of
+# these narrow types are often short; the rank sort serves 32-64 bytes).
+BENCH_SIZES_TINY = 32,48,64,
 # Large arrays: as far as the memory allows (an array, its copy and a buffer
 # within half the RAM, BENCH_MEM_MB), one measurement each.
 BENCH_SIZES_BIG = 30000000,100000000,300000000,1000000000,2000000000,5000000000,10000000000
@@ -103,7 +103,7 @@ bench-type: export BENCH_FILE = bench-$(CPU_SLUG)-$(T)-$(BUILD_KIND)$(PLACE_NAME
 bench-type: export BENCH_PARTS = int,float,wide
 bench-type: export BENCH_TYPES = $(T)
 bench-type: export BENCH_SORTS = best
-bench-type: export BENCH_SIZES = $(if $(filter u8 i8,$(T)),$(BENCH_SIZES_TINY8))$(BENCH_SIZES_TYPE)
+bench-type: export BENCH_SIZES = $(if $(filter u8 i8 u16 i16,$(T)),$(BENCH_SIZES_TINY))$(BENCH_SIZES_TYPE)
 bench-type: export BENCH_MIN_ARRAYS = 1
 bench-type: export BENCH_MIN_SORTS = $(BENCH_MIN_SORTS_TYPE)
 bench-type: export BENCH_COLD = 1
