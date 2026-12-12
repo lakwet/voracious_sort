@@ -471,7 +471,8 @@ function render() {
   // The hovered cell is replaced by the new page and never gets its mouseleave.
   Tip.hide();
   document.body.classList.toggle('articles-mode', state.mode === 'articles');
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === state.mode;
+  document.getElementById('nav-bench')?.classList.toggle('current', state.mode === 'bench');
+  document.getElementById('nav-articles')?.classList.toggle('current', state.mode === 'articles');
   applyTheme();
   if (state.mode === 'articles') {
     renderArticles(document.getElementById('main'));
@@ -1232,7 +1233,15 @@ function cycleTheme() {
 
 function start() {
   state.mode = modeFromUrl();
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener('change', () => r.checked && setMode(r.value));
+  // The links of the site's menu switch the view in place (no reload).
+  document.getElementById('nav-bench')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    setMode('bench');
+  });
+  document.getElementById('nav-articles')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    setMode('articles');
+  });
   window.addEventListener('popstate', () => {
     state.mode = modeFromUrl();
     render();

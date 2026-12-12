@@ -14,16 +14,16 @@
   <link rel="stylesheet" href="site.css">
 </head>
 <body>
-  <header class="top">
+  <header class="top site-top">
     <div class="brand">
       <a class="brand-name site-home" href="index.html">Voracious</a>
       <nav class="site-nav">
+        <a href="index.html">Home</a>
         <a href="docs.html">Docs</a>
+        <a class="current" id="nav-bench" href="viewer.html">Bench viewer</a>
+        <a id="nav-articles" href="viewer.html?article=">Articles</a>
+        <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
       </nav>
-      <div class="mode-switch" role="radiogroup" aria-label="View">
-        <label class="mode-opt"><input type="radio" name="mode" value="bench"> Bench viewer</label>
-        <label class="mode-opt"><input type="radio" name="mode" value="articles"> Articles</label>
-      </div>
     </div>
     <div class="repo" id="repo"></div>
     <div class="runs" id="runs" aria-label="Files opened by hand"></div>
