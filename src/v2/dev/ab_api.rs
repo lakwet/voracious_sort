@@ -101,14 +101,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::pipelines::devour::chain32::cu32::sort(keys);
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
         },
-        // The library's sort with the LSD's prefix sums of all its digits in
-        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
-        "ilp" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_PREFIX_ILP.store(true, Relaxed);
-            v2::pipelines::devour::chain32::cu32::sort(keys);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-        },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;
             v2::engines::lsd::FORCE_BYTES.store(true, Relaxed);
@@ -128,9 +120,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // The library chain with `short32`'s scan skipped on wide probes
         // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
-        // v2netd and its base at the same harness cost (the same stores,
-        // all off for `v2off`): the per-call switch stores cost ~20 ns,
-        // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
         m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
@@ -210,13 +199,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
                 devour_sort(keys);
             }
         },
-        // lsd8s with the interleaved prefix sums.
-        "lsd8sp" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_PREFIX_ILP.store(true, Relaxed);
-            ab_u32_engine("lsd8s", keys);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-        },
         // The stack DLSD of the chain alone, interleaved prefix sums or not.
         "dlsd32" => v2::engines::dlsd::s32u::dlsd(keys),
         "dlsd32n" => {
@@ -278,14 +260,6 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
             v2::engines::lsd::AB_NO_BMI2_LSD.store(true, Relaxed);
             ravenous_sort(keys);
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
-        },
-        // The library's sort with the LSD's prefix sums of all its digits in
-        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
-        "ilp" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_PREFIX_ILP.store(true, Relaxed);
-            ravenous_sort(keys);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
         },
         // Dispatch cost (measure only): first arm / last arm.
         "nop_first" => {
@@ -904,17 +878,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::pipelines::devour::chain32::ci32::sort(keys);
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
         },
-        // The library's sort with the LSD's prefix sums of all its digits in
-        // one interleaved sweep (`AB_PREFIX_ILP`, section U of the plan).
-        "ilp" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_PREFIX_ILP.store(true, Relaxed);
-            v2::pipelines::devour::chain32::ci32::sort(keys);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-        },
-        // v2netd and its base at the same harness cost (the same stores,
-        // all off for `v2off`): the per-call switch stores cost ~20 ns,
-        // Asc / Equal at 500 read 1.1-1.3 against plain `v2`.
         // v2on with the DLSD's 32-bit sample sorted by the network
         // (`v2onn`), and the wide all-equal test (`v2one`).
         m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {

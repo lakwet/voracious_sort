@@ -4,12 +4,6 @@
 
 #[allow(unused_imports)] use super::*;
 
-/// Dev only (feature `ab`): the LSD and the DLSD compute the exclusive
-/// prefix sums of all their digit tables together (one sweep of the buckets,
-/// one independent running sum per table) instead of table after table.
-pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// Dev only (feature `ab`): with `AB_PROF` set, the time from `t0` to mark
 /// `i` summed per mark (`ab_prof_dump` prints the means and resets).
 pub(crate) static AB_PROF: std::sync::atomic::AtomicBool =
