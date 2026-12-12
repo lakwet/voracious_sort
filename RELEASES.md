@@ -1,3 +1,46 @@
+# Version **2.1.9** (December 12<sup>th</sup> 2026)
+
+8-bit keys reworked, small 32-bit arrays, large arrays on Apple Silicon,
+BMI2 on Intel x86. No API change.
+
+- `u8` / `i8`:
+  - arrays of 32 to 64 keys (32 without AVX2 on x86) are sorted by rank:
+    each key's place counted by vector compares, 16 keys at a time, then
+    each key written at its place (sorted and reversed arrays checked
+    first, on the keys);
+  - the byte count fills its output with fixed stores (one 16-byte store
+    per value below 4096 keys, blocks of 64 from it, only the values
+    present), tests all-equal arrays by large blocks and checks the order
+    by blocks from 4096 keys;
+  - few values: when a sample of the first cache lines holds at most four
+    values, the keys are counted by vector compares against them (two
+    values: about half the time); keys outside those values are counted
+    one by one, and the rest of the array goes back to the tables when
+    they are frequent, without losing the counts made.
+- `u32` / `i32`, arrays of 300 to 600 keys: keys within a narrow span go to
+  the SIMD sorting networks; on ARM the full scan is skipped when a few
+  probes already show it cannot help; a low bound below zero is clamped
+  instead of dropping the count paths (small integers, alternations:
+  0.55-0.72 of the time); one dominant value is set aside in one pass and
+  the other keys sorted, instead of a comparison sort.
+- 32-bit keys on machines with 16 KiB pages (Apple Silicon): the LSD keeps
+  11-bit digits at every size, three passes instead of four bytes beyond
+  about 17 million keys (M2, `f32` at 30 million keys whose bits all vary:
+  0.61-0.72 of the time); `f32` no longer takes the rollercoaster there.
+- ARM: the LSD computes the prefix sums of all its digit tables in one
+  sweep (32-bit keys; 300-2000 keys: 0.93-0.98 of the time).
+- x86-64 generic builds on Intel processors: the 32-bit LSDs, the 32-bit
+  stack DLSD, the 64-bit DLSD and the small sort of 64-bit keys run a
+  second copy compiled with BMI2 when the processor has it (variable
+  shifts in one instruction). Not on AMD processors, where both forms
+  cost the same.
+- `f32`: arrays sorted or reversed across zero are recognised at once
+  (1k keys: 4.5 to 0.2 ns per key).
+- The cache line size is read from the system (128 bytes on Apple
+  Silicon) instead of assumed to be 64 bytes.
+- Inside: detectors and engines gathered by role, constants derived from
+  the machine or documented, identical code written once.
+
 # Version **2.1.8** (December 9<sup>th</sup> 2026)
 
 `f32` reworked on four machines. No API change; floats keep the order of
