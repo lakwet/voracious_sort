@@ -117,3 +117,6 @@ pub(crate) static AB_RANK8D: std::sync::atomic::AtomicBool = std::sync::atomic::
 pub(crate) static AB_RANK8A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The rank sort's order guard on the keys themselves (bit 21).
 pub(crate) static AB_RANK8K: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The few-values histogram's sample spread over the first `SAMPLE` cache
+/// lines only (bit 22), not over the whole array.
+pub(crate) static AB_FEW8P: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -1125,4 +1125,5 @@ pub fn ab_set_bytes8(k: u32) {
     d::AB_RANK8D.store(k & (1 << 19) != 0, Relaxed);
     d::AB_RANK8A.store(k & (1 << 20) != 0, Relaxed);
     d::AB_RANK8K.store(k & (1 << 21) != 0, Relaxed);
+    d::AB_FEW8P.store(k & (1 << 22) != 0, Relaxed);
 }

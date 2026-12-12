@@ -169,7 +169,8 @@ macro_rules! other_key {
 /// Dev only: the adversaries of the 8-bit few-values histogram (its guess is
 /// the values of the first 64 keys): those keys on 3 values, then every value
 /// (`Few64_all`), or then 8 other values (`Few64_8`); the spread sample's
-/// positions on 3 values, the rest random (`Spread64`).
+/// positions on 3 values, the rest random (`Spread64`); the first 8192 keys
+/// on 3 values, the rest random (`Prefix8k`).
 fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
     fn make<T: Copy>(n: usize, conv: fn(u8) -> T, rest: &dyn Fn(u64) -> u8) -> Vec<T> {
         let mut x = 0x9E37_79B9_7F4A_7C15u64;
@@ -200,7 +201,22 @@ fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
         }
         v
     }));
-    vec![(all, "-- Few64 all   :"), (eight, "-- Few64 8     :"), (spread, "-- Spread64    :")]
+    // The prefix the sample may be spread over (64 cache lines of up to 128
+    // bytes) on 3 values, every key after it random: the adversary of a
+    // sample taken in the first lines.
+    let prefix: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n: usize| {
+        let mut v: Vec<T> = make(n, conv, &|r| r as u8);
+        for (i, k) in v.iter_mut().enumerate().take(64 * 128) {
+            *k = conv([7u8, 99, 200][i % 3]);
+        }
+        v
+    }));
+    vec![
+        (all, "-- Few64 all   :"),
+        (eight, "-- Few64 8     :"),
+        (spread, "-- Spread64    :"),
+        (prefix, "-- Prefix8k    :"),
+    ]
 }
 
 macro_rules! key8 {

@@ -372,7 +372,13 @@ where
     // an adversary shapes, nor a fixed stride, which aliases with periodic
     // keys). Deterministic, so the traces stay reproducible: robustness to an
     // adversary that knows these positions comes from the resume below.
-    let sample = crate::v2::detectors::special::spread(bytes);
+    // Dev only (`AB_FEW8P`): the sample spread over the first `sample_floor`
+    // bytes only (about one key per cache line): lines the count reads first
+    // anyway, so the sample's misses are the count's own (spread over a cold
+    // array, its 64 scattered reads cost ~270 ns at 5k keys, Surface; the
+    // adversary Spread64 lost 1.17-1.21 there).
+    let region = if ab8!(AB_FEW8P) { &bytes[..sample_floor] } else { bytes };
+    let sample = crate::v2::detectors::special::spread(region);
     for &x in sample.iter() {
         if !cand[..k].contains(&x) {
             if k == FEW_VALUES {
