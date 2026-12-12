@@ -98,6 +98,20 @@ an unsigned integer of the same order: implement `SortKey` (see the
 > (UUIDs, hashes). Slices of `u128` / `i128` themselves (`voracious_sort`)
 > are not affected.
 
+### Stable or not
+
+A sort is stable when elements that compare equal keep their order from
+the input. Each sort of the library, explicitly:
+
+| sort | stable | why |
+|---|---|---|
+| `voracious_sort()`, `devour_sort`, `ravenous_sort` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
+| `voracious_stable_sort()` | yes | the same sort as `voracious_sort()` |
+| `voracious_mt_sort(threads)` | yes | the same reason: identical equal elements |
+| `voracious_sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
+| `voracious_sort_unstable_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
+| `voracious_argsort` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
+
 ### Memory
 
 Some paths of the sort use a buffer as large as the array or half of it
