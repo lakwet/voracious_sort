@@ -230,6 +230,22 @@ RESULTS_2_1_9 (to fill from the official benchmarks of 2.1.9)
 The files are in [`resultsbenchs/`](resultsbenchs/), one folder per release;
 the bench viewer above reads them.
 
+### Results of 2.1.3: `bool`
+
+Cells won / tied / lost by voracious 2.1.3 against the best other sort of each
+cell (`slice::sort_unstable` and `slice::sort` of Rust 1.100.0, glidesort
+0.1.2, radsort 0.1.1), out of 195 per machine and build (13 distributions × 15
+sizes, 500 to 30 million keys, cold calls). A cell is a tie when the gap is
+within 3 % or under 2 ns per sort. The sort of `bool` has not changed since.
+
+| Machine | `bool` generic | `bool` native |
+|---|---|---|
+| AMD Ryzen 9 3950X | 195 / 0 / 0 | 195 / 0 / 0 |
+| Intel Core i5-4690K | 195 / 0 / 0 | 195 / 0 / 0 |
+| Snapdragon X Elite X1E80100 | 195 / 0 / 0 | 195 / 0 / 0 |
+
+The files are in [`resultsbenchs/benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/).
+
 ### Running them
 
 ```sh
