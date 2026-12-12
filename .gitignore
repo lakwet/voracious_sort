@@ -22,9 +22,8 @@
 logs_review/
 
 # Official benchmark results of earlier releases: kept locally, no longer
-# published (the code changed too much since); `bool` of 2.1.3 / 2.1.4 stays
-/resultsbenchs/benchmark_1_0_0/
-/resultsbenchs/benchmark_1_2_0/
+# published (the code changed too much since); `bool` of 2.1.3 / 2.1.4 and
+# the 1.x results stay
 /resultsbenchs/benchmark_2_1_2/
 /resultsbenchs/benchmark_2_1_6/
 /resultsbenchs/benchmark_2_1_7/

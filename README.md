@@ -30,9 +30,10 @@ the other types follow, one small release each, listed in [RELEASES.md](RELEASES
 Benchmark results are in `resultsbenchs/`, one folder per release: those
 of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`) in
 `resultsbenchs/benchmark_2_1_9/`, those of `bool` (unchanged since) in
-`resultsbenchs/benchmark_2_1_3/` (summaries below). The results of older
-releases were removed: the code has changed too much since; the 64-bit types
-will be measured again with their rework. You can run the benchmarks on your
+`resultsbenchs/benchmark_2_1_3/` (summaries below), those of 1.x in
+`resultsbenchs/benchmark_1_0_0/` and `resultsbenchs/benchmark_1_2_0/`. The
+results of the 2.x releases before 2.1.9 were removed: the code has changed
+too much since; the 64-bit types will be measured again with their rework. You can run the benchmarks on your
 own machine (see below): they show how long each sort takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
