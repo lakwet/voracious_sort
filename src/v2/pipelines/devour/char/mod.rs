@@ -81,7 +81,9 @@ macro_rules! chain_char {
             #[inline(always)]
             fn half_up_to(n: usize) -> bool { n <= crate::v2::cache::largest_bytes() }
 
-            /// Below this many keys a chunk goes to the DLSD.
+            /// Below this many keys a chunk goes to the DLSD. No provenance
+            /// on record (inventory of 2026-12-09): to derive or document at
+            /// the integer types' rework.
             const DLSD_MAX: usize = 262_144;
 
             use crate::v2::pipelines::devour::big_bits;

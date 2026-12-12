@@ -163,3 +163,51 @@ fn few_values_count() {
         }
     }
 }
+
+/// The order scan by blocks: one inversion just after the head, at the
+/// first block's boundary, inside a middle block and at the last pair, in
+/// both directions; `ordered_prefix` must stop at the exact position.
+#[test]
+fn order_scan_positions() {
+    let n = ORDER_MIN + 3 * ORDER_BLOCK + 7;
+    let first_block_end = ORDER_HEAD - 1 + ORDER_BLOCK;
+    for &at in &[ORDER_HEAD, ORDER_HEAD + 1, first_block_end, first_block_end + 1, n / 2, n - 1] {
+        let asc: Vec<u16> = (0..n as u16).collect();
+        let mut a = asc.clone();
+        a.swap(at - 1, at);
+        assert_eq!(ordered_prefix::<u16, false>(&a), at, "asc, inversion at {}", at);
+        let mut d: Vec<u16> = asc.iter().rev().copied().collect();
+        d.swap(at - 1, at);
+        assert_eq!(ordered_prefix::<u16, true>(&d), at, "desc, inversion at {}", at);
+        let mut s = a.clone();
+        assert!(!sorted_or_reversed(&mut s) && s == a, "untouched, inversion at {}", at);
+    }
+}
+
+/// The fixed fill at every run length around its tiers (16 / 17 copies,
+/// `FILL_BLOCK`, `FILL_BLOCKS_MAX`), at the start, in the middle and at the
+/// end of the keys: the run written, nothing before it touched, nothing
+/// written past the keys.
+#[test]
+fn fill_lengths() {
+    let lens = [0, 1, 15, 16, 17, 63, FILL_BLOCK, FILL_BLOCK + 1, FILL_BLOCKS_MAX - 1];
+    let lens = lens.iter().chain(&[FILL_BLOCKS_MAX, FILL_BLOCKS_MAX + 1, 3 * FILL_BLOCKS_MAX]);
+    for &c in lens {
+        for n in [c, c + 5, c + FILL_BLOCKS_MAX + 9] {
+            for start in [0, (n - c) / 2, n - c] {
+                for tiered in [false, true] {
+                    let mut keys = vec![0xAAu8; n];
+                    if tiered {
+                        fill_tiered(&mut keys, start, c, 7);
+                    } else {
+                        fill_fixed(&mut keys, start, c, 7);
+                    }
+                    let what = format!("c={} n={} start={} tiered={}", c, n, start, tiered);
+                    assert!(keys[..start].iter().all(|&k| k == 0xAA), "before: {}", what);
+                    assert!(keys[start..start + c].iter().all(|&k| k == 7), "run: {}", what);
+                    assert_eq!(keys.len(), n, "{}", what);
+                }
+            }
+        }
+    }
+}

@@ -100,10 +100,10 @@ fn wide_bound_32(cache_max: usize, large_pages: bool) -> usize {
     }
 }
 
-/// x86-64 generic builds: whether the BMI2 twins of the 32-bit LSDs run (the
-/// CPU has BMI2; dev switch `AB_NO_BMI2_LSD` off). Their passes shift digits
-/// by run-time amounts: `shr r, cl` costs 3 uops on Intel cores, `shrx` 1
-/// (the same reason as the DLSD's twin, `dlsd::bmi2`).
+/// x86-64 generic builds: whether the BMI2 twins of the 32-bit LSDs run (an
+/// Intel CPU with BMI2, `dlsd::bmi2`; dev switch `AB_NO_BMI2_LSD` off). Their
+/// passes shift digits by run-time amounts: `shr r, cl` costs 3 uops on Intel
+/// cores, `shrx` 1 (the same reason as the DLSD's twin).
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
 fn bmi2() -> bool {

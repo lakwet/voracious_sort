@@ -118,10 +118,10 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::NT.store(0, Relaxed);
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
-        // The library chain with `short32`'s scan skipped on wide probes
-        // (`v2skip`), its low bound clamped at 0 (`v2bound`), or both.
-        // v2on with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), and the wide all-equal test (`v2one`).
+        // The library with the DLSD's 32-bit sample sorted by the network
+        // (`v2onn`), the wide all-equal test (`v2one`), the lengthened
+        // prefix (`v2onv`), few4 in 32-bit lanes (`v2onf`), the count's
+        // write-back by blocks (`v2onc`), or all five (`v2best`).
         m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;

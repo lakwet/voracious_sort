@@ -55,6 +55,8 @@ pub(crate) fn rank_max() -> usize {
     return UPTO;
     #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
     return UPTO;
+    // Without AVX2 a conservative cap, from an SSE2-only build of the
+    // i5-4690K (no CPU without AVX2 measured).
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
     return if std::arch::is_x86_feature_detected!("avx2") { UPTO } else { RANK_MIN };
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]

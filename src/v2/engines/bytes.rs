@@ -31,7 +31,9 @@ use std::mem::MaybeUninit;
 use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
 
 /// Keys of the all-equal test's first block: most varying arrays differ
-/// within their first keys, so they leave at once.
+/// within their first keys, so they leave at once. 128 keys: one to two
+/// cache lines (64 / 128 bytes), the first block of blazing-radix's constant
+/// test (an idea reimplemented); not measured on its own.
 const EQ_HEAD: usize = 128;
 /// Keys per block of the all-equal test after the first: one reduction and
 /// one test per 16 KiB, a block well inside the L1 of every CPU we know
@@ -78,6 +80,9 @@ pub(crate) fn sorted_or_reversed<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
     false
 }
 
+/// Keys the order scan reads one by one before its blocks: most unsorted
+/// arrays stop within them (the same short head as the all-equal test).
+const ORDER_HEAD: usize = EQ_HEAD;
 /// The order scan by large blocks from this many keys (one 4 KiB page of
 /// keys): below it the block scan's set-up costs more than it saves
 /// (Surface: Sorted 500-1k 1.06-1.16; from 10k 0.58-0.87).
@@ -103,7 +108,7 @@ fn ordered_prefix<T: Copy + PartialOrd, const DESC: bool>(arr: &[T]) -> usize {
         }
     };
     let n = arr.len();
-    let head = n.min(EQ_HEAD);
+    let head = n.min(ORDER_HEAD);
     let h = scan(&arr[..head], 0);
     if h < head {
         return h;
@@ -233,21 +238,19 @@ fn starts_of(counts: &[u16; VALUES]) -> [u16; VALUES] {
 /// times as it was counted.
 #[inline(never)]
 fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
-    // Dev only (feature `ab`, `AB_HIST8`): 2 the tables filled by byte loads
-    // (i5-4690K: 1k-100k won 25-28 of 30 against the word reads; Ryzen 9
-    // 3950X: lost 22-27 of 30, 1.2-1.4: pending the Core Ultra); 6 / 7 the
-    // vector count of few values with 2 / 4 copies of its counters.
+    // Dev only (feature `ab`, `AB_HIST8`): the counting mode of a trial
+    // (`COUNT_BYTE_LOADS`, `COUNT_FEW_X2`, `COUNT_FEW_X4`), else the library's.
     #[cfg(feature = "ab")]
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
-    let mode = 0u8;
+    let mode = COUNT_LIBRARY;
     macro_rules! go {
         ($c:ty) => {
             match mode {
-                2 => count_fill_with::<FLIP, $c, 2>(bytes),
-                6 => count_fill_with::<FLIP, $c, 6>(bytes),
-                7 => count_fill_with::<FLIP, $c, 7>(bytes),
-                _ => count_fill_with::<FLIP, $c, 0>(bytes),
+                COUNT_BYTE_LOADS => count_fill_with::<FLIP, $c, COUNT_BYTE_LOADS>(bytes),
+                COUNT_FEW_X2 => count_fill_with::<FLIP, $c, COUNT_FEW_X2>(bytes),
+                COUNT_FEW_X4 => count_fill_with::<FLIP, $c, COUNT_FEW_X4>(bytes),
+                _ => count_fill_with::<FLIP, $c, COUNT_LIBRARY>(bytes),
             }
         };
     }
@@ -294,6 +297,22 @@ where
     }
     *counts
 }
+
+/// How `count_fill_with` counts: the library's way (`FEW_VECTOR`), or a dev
+/// trial (`AB_HIST8`): the tables filled by byte loads (i5-4690K: 1k-100k
+/// won 25-28 of 30 against the word reads; Ryzen 9 3950X: lost 22-27 of 30,
+/// 1.2-1.4: pending the Core Ultra), the vector count with 2 / 4 copies of
+/// its counters.
+const COUNT_LIBRARY: u8 = 0;
+const COUNT_BYTE_LOADS: u8 = 2;
+const COUNT_FEW_X2: u8 = 6;
+const COUNT_FEW_X4: u8 = 7;
+
+/// The vector count of few values (`histogram_few`) in the library: ARM
+/// only, where it was measured (Snapdragon X and M2: Binary 0.43-0.58, Few_4
+/// 0.59-0.85 of the tables' time from 5k keys, its adversaries tied or
+/// resumed); x86 not measured yet, the tables there.
+const FEW_VECTOR: bool = cfg!(target_arch = "aarch64");
 
 /// Most values `histogram_few` compares the keys with: each costs a compare
 /// and an add per block of 16 keys. Measured (Surface, cold): 2 values 0.45 of
@@ -424,18 +443,19 @@ const FIXED_MIN: usize = 16 * VALUES;
 /// The counts, then each present value written again as many times as it
 /// was counted.
 #[inline(always)]
-fn count_fill_with<const FLIP: u8, C, const FEW: u8>(bytes: &mut [u8])
+fn count_fill_with<const FLIP: u8, C, const MODE: u8>(bytes: &mut [u8])
 where
     C: Copy + Default + PartialEq + From<u8> + Into<u64> + TryFrom<u64>,
     C: std::ops::AddAssign,
 {
     let n = bytes.len();
     debug_assert!(n as u64 <= u32::MAX as u64);
-    let counts = &match FEW {
-        2 => histogram::<FLIP, C, TABLES, true>(bytes),
-        6 => histogram_few::<FLIP, C, 2>(bytes),
-        7 => histogram_few::<FLIP, C, 4>(bytes),
-        _ => histogram_few::<FLIP, C, 1>(bytes),
+    let counts = &match MODE {
+        COUNT_BYTE_LOADS => histogram::<FLIP, C, TABLES, true>(bytes),
+        COUNT_FEW_X2 => histogram_few::<FLIP, C, 2>(bytes),
+        COUNT_FEW_X4 => histogram_few::<FLIP, C, 4>(bytes),
+        _ if FEW_VECTOR => histogram_few::<FLIP, C, 1>(bytes),
+        _ => histogram::<FLIP, C, TABLES, false>(bytes),
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
@@ -501,22 +521,30 @@ fn store_copies<const N: usize>(keys: &mut [u8], start: usize, v: u8) {
     }
 }
 
+/// Copies of a value per fixed block of the fill: 64 bytes, one cache line
+/// of x86 and of the Snapdragon X, half of Apple's, written by four 16-byte
+/// stores.
+const FILL_BLOCK: usize = 64;
+/// Longest run written by fixed blocks (four of them); longer runs call
+/// `fill`, whose set-up costs less than the blocks from there (a `fill` call
+/// per run of 65-256 copies cost more than the stores: Surface, Zipf).
+const FILL_BLOCKS_MAX: usize = 4 * FILL_BLOCK;
+
 /// `fill_run` without a test of the count (an empty value also writes its
-/// block: the next values write over it): one fixed block of 64 copies up
-/// to 64, as many blocks as the run needs up to 256 (a trip count that
-/// repeats on even counts), else `fill` (the fixed stores of blazing-radix's
-/// `fill_byte_bucket`, an idea reimplemented: a test per value mispredicts on
-/// scattered values, Zipf; a `fill` call per run of 65-256 costs more than a
-/// few stores).
+/// block: the next values write over it): one fixed block of `FILL_BLOCK`
+/// copies up to that, as many blocks as the run needs up to `FILL_BLOCKS_MAX`
+/// (a trip count that repeats on even counts), else `fill` (the fixed stores
+/// of blazing-radix's `fill_byte_bucket`, an idea reimplemented: a test per
+/// value mispredicts on scattered values, Zipf).
 #[inline(always)]
 fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8) {
     let n = keys.len();
-    if c <= 64 && start + 64 <= n {
-        store_copies::<64>(keys, start, v);
+    if c <= FILL_BLOCK && start + FILL_BLOCK <= n {
+        store_copies::<FILL_BLOCK>(keys, start, v);
     } else if c == 0 {
-    } else if c <= 256 && start + 256 <= n {
-        for s in 0..c.div_ceil(64) {
-            store_copies::<64>(keys, start + 64 * s, v);
+    } else if c <= FILL_BLOCKS_MAX && start + FILL_BLOCKS_MAX <= n {
+        for s in 0..c.div_ceil(FILL_BLOCK) {
+            store_copies::<FILL_BLOCK>(keys, start + FILL_BLOCK * s, v);
         }
     } else {
         keys[start..start + c].fill(v);

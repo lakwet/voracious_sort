@@ -65,6 +65,7 @@ impl Key for u32 {
         let mut g = generators::unsigned_u32::generators_u32();
         g.extend(generators::int_extra::extra_u32::generators());
         g.extend(pack_gens::<u32>(|x| x));
+        g.extend(dominant_adversary::<u32>(|x| x));
         g
     }
     fn lsd(w: &mut [u32]) { ab_u32_lsd(w) }
@@ -84,6 +85,7 @@ impl Key for i32 {
         let mut g = generators::signed_i32::generators_i32();
         g.extend(generators::int_extra::extra_i32::generators());
         g.extend(pack_gens::<i32>(|x| x as i32));
+        g.extend(dominant_adversary::<i32>(|x| x as i32));
         g
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
@@ -143,6 +145,27 @@ fn pack_gens<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
         (Box::leak(d), "-- Mult 24:"),
         (Box::leak(e), "-- Bitfield 26:"),
     ]
+}
+
+/// Dev only: the adversary of the dominant-value step of the 32-bit chain
+/// (`DOM_ASIDE`): one value at the 8 probes of `short32` (i * n / 8) and at
+/// the 16 first positions of the spread sample (golden ratio), every other
+/// key random and distinct from it, so that the value looks dominant but
+/// holds a few keys only (the set-aside pass then saves nothing).
+fn dominant_adversary<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
+    let g: Box<dyn Fn(usize) -> Vec<T>> = Box::new(move |n: usize| {
+        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ n as u64;
+        let mut v: Vec<u32> = (0..n).map(|_| (rng(&mut s) as u32) | 1).collect();
+        for i in 0..8 {
+            v[i * n / 8] = 0;
+        }
+        for i in 0..16u64 {
+            let at = ((((i.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 32) * n as u64) >> 32) as usize;
+            v[at.min(n - 1)] = 0;
+        }
+        v.into_iter().map(f).collect()
+    });
+    vec![(Box::leak(g), "-- Dom probes :")]
 }
 
 /// Other key types (the refactor's A/B of the shared engines): only `v2`
@@ -462,7 +485,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" => {
             T::engine(name, w)
         },
         "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
