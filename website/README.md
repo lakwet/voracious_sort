@@ -9,9 +9,15 @@ host the folder as it is (any static hosting).
   branch `master` (one page per file, in the order of their names; the menu
   lists each page and its `##` sections, filtered by the search box);
   addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
-- `viewer.html`: the bench viewer, below, and the publications (the articles
-  of `articles/`, later the research papers), shown as "Publications" in the
-  menu.
+- `publications.html`: the articles of `articles/` on the branch `master`
+  (later the research papers too): the list on the left, the one chosen on
+  the right, rendered by a small Markdown formatter of our own
+  (`js/markdown.js`: headings, paragraphs, emphasis, code, links, images,
+  lists, quotes, tables); dark by default, light with the Theme button. Each
+  publication has a fixed address, `publications.html?article=<file name
+  without .md>`; links between them stay in the page, links to other files
+  of the repository open them on GitHub;
+- `viewer.html`: the bench viewer, below.
 
 The site reads the repository: a change of the docs, of the articles or of
 the benchmark files is online once merged into `master`; only a change of
@@ -27,17 +33,6 @@ GitHub API and `raw.githubusercontent.com`, cached for the session), folders
 newest first; the newest one opens by default. Your own files can still be
 opened or dropped on the page: they appear as chips next to the select, and
 the Machines view compares every file loaded.
-
-The radio buttons at the top left switch to the **articles**: a page (dark by
-default, light with the Theme button) with
-every article of `articles/` (branch `master`) on the left and the one chosen
-on the right, rendered by a small Markdown formatter of our own
-(`js/markdown.js`: headings, paragraphs, emphasis, code, links, images, lists,
-quotes, tables). Each article has a fixed address,
-`viewer.html?article=<file name without .md>`, for example
-`viewer.html?article=how_to_bench`; links between
-articles stay in the page, links to other files of the repository open them
-on GitHub.
 
 Files read: the `.csv` written by `make bench` / `make bench-type` /
 `make bench-records` (in `resultsbenchs/<machine>/`), and the older
@@ -69,8 +64,10 @@ files and the choices are kept in the browser (localStorage), nothing is
 sent anywhere.
 
 Files: `viewer.html`, `style.css`, `js/parse.js` (the file format),
-`js/charts.js` (SVG charts, colour scale), `js/markdown.js` (the article
-formatter), `js/articles.js` (the articles view), `js/app.js` (views).
+`js/charts.js` (SVG charts, colour scale), `js/app.js` (views).
 
-Files of the other pages: `index.html`, `docs.html`, `site.css` (the links
-between the pages, the docs, the home page), `js/docs.js`, `js/home.js`.
+Files of the other pages: `index.html`, `docs.html`, `publications.html`,
+`site.css` (the links between the pages, the docs, the home page),
+`js/markdown.js` (the Markdown formatter of the docs and the publications),
+`js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
+to `publications.html`, any other query to `viewer.html`), `img/mascot.svg`.
