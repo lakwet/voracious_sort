@@ -22,10 +22,10 @@
 //!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10).
 
 macro_rules! dlsd_sort_small {
-    ($uint:ty, $alias_min:path) => {
+    ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
         use super::sort_small64::SmallCounter;
 
-        dlsd_stack_parts!($uint, $alias_min, true);
+        dlsd_stack_parts!($uint, $alias_min, true $(; tf $tf)?);
 
         /// The choices of the library (see the file's head): x86 1, 2, 8,
         /// 16, 32, and 4 on older Intel cores; ARM 1, 2, 4, 8, 16.
@@ -64,7 +64,15 @@ macro_rules! dlsd_sort_small {
         pub(crate) const DECLINE_DOMINANT: usize = 1 << 22;
 
         /// Sorts raw bits.
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd(bits: &mut [$uint]) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd(bits) };
+                }
+            )?
             let n = bits.len();
             let mode = mode();
             if n > STACK_KEYS {
@@ -80,7 +88,15 @@ macro_rules! dlsd_sort_small {
         /// `dlsd`, unless the prefix's sorted sample shows `dups` repeated
         /// keys or more (and is not a few values' count): `false`, nothing
         /// done (the caller's detectors take those arrays).
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd_unless_dups(bits: &mut [$uint], dups: usize) -> bool {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd_unless_dups(bits, dups) };
+                }
+            )?
             let n = bits.len();
             if n > STACK_KEYS {
                 with_scratch(bits);
@@ -93,6 +109,7 @@ macro_rules! dlsd_sort_small {
         }
 
         /// Dev only: the longest run of equal keys in the sorted `sample`.
+        $(#[target_feature(enable = $tf)])?
         fn longest_run(sample: &[$uint]) -> usize {
             let (mut best, mut run) = (1, 1);
             for w in sample.windows(2) {
@@ -105,6 +122,7 @@ macro_rules! dlsd_sort_small {
         /// Dev only: the digits of the generic prefix estimated on the sorted
         /// `sample` alone (its own range for the keys'): a wider true range
         /// only lengthens the prefix, so a decline on it is never wrong.
+        $(#[target_feature(enable = $tf)])?
         fn sample_digits(sample: &[$uint], n: usize) -> usize {
             let s = sample.len();
             let top = <$uint>::BITS - (sample[0] ^ sample[s - 1]).leading_zeros();
@@ -122,6 +140,7 @@ macro_rules! dlsd_sort_small {
 
         /// The top level of the DLSD on raw bits (`dups`: see
         /// `dlsd_unless_dups`, 0: none; `false`: declined).
+        $(#[target_feature(enable = $tf)])?
         fn top_level(keys: &mut [$uint], scratch: &mut Scratch, mode: u32, dups: usize) -> bool {
             let n = keys.len();
             if n <= small_limit() {
@@ -229,6 +248,7 @@ macro_rules! dlsd_sort_small {
         /// Raw keys taking at most 4 values, all in the sorted sample
         /// (encoded): counted and written as runs; `false` (nothing done)
         /// when the sample shows more or a key is none of them.
+        $(#[target_feature(enable = $tf)])?
         fn few_values(keys: &mut [$uint], sample: &[$uint]) -> bool {
             let mut reps = [sample[0]; 4];
             let mut k = 1;
@@ -259,6 +279,7 @@ macro_rules! dlsd_sort_small {
         }
 
         /// `few_values` for `K` values (`reps`, sorted, encoded).
+        $(#[target_feature(enable = $tf)])?
         fn few_k<const K: usize>(keys: &mut [$uint], reps: &[$uint; 4]) -> bool {
             let mut c = [0usize; K];
             for &x in keys.iter() {
@@ -288,6 +309,7 @@ macro_rules! dlsd_sort_small {
         /// Raw keys sorted on the two bytes from bit `base` of `key - min`
         /// (`SUB`) or of the encoded key, then finished when `base > 0`.
         /// Counters and heads of type `C` (u16 below 65536 keys).
+        $(#[target_feature(enable = $tf)])?
         fn two_bytes<const SUB: bool, C: SmallCounter>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
@@ -407,8 +429,15 @@ macro_rules! dlsd_sort_small {
             if exact && (p0 || p1) {
                 return;
             }
-            if !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
+            // SAFETY: in a twin compiled with a target feature (BMI2), the
+            // finishes carry it too and this body is inlined into its
+            // callers, which carry it as well (reached only on a CPU that
+            // has it); elsewhere the block is a plain call.
+            #[allow(unused_unsafe)]
+            unsafe {
+                if !finish_by_insertion(keys) {
+                    finish_groups_by(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
+                }
             }
         }
 
@@ -485,6 +514,7 @@ macro_rules! dlsd_sort_small {
 
         /// The library's DLSD on encoded or raw keys (the groups'
         /// recursion), as `dlsd_sort_stack!`.
+        $(#[target_feature(enable = $tf)])?
         fn dlsd_rec<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,

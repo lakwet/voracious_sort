@@ -136,7 +136,7 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
         },
         // The two small-array engines alone (they sort): the
         // direct SIMD networks, and `short32` (its switches as
-        // set: AB_SKIP_SCAN, AB_BOUNDS_FIX).
+        // the profile sets).
         "direct" => direct(arr),
         "short32" => short32(arr),
         "lightall" => {
@@ -269,8 +269,7 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // One dominant value (Sparse): the std partition (as `detect`).
     if dominant16(&sample[..16]) {
         trace!("light_dominant");
-        #[cfg(feature = "ab")]
-        if crate::v2::pipelines::devour::AB_DOM_ASIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        if profile::DOM_ASIDE {
             dominant_aside(arr, vote16(&sample[..16]));
             return;
         }

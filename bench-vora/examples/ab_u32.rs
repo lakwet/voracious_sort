@@ -65,6 +65,7 @@ impl Key for u32 {
         let mut g = generators::unsigned_u32::generators_u32();
         g.extend(generators::int_extra::extra_u32::generators());
         g.extend(pack_gens::<u32>(|x| x));
+        g.extend(dominant_adversary::<u32>(|x| x));
         g
     }
     fn lsd(w: &mut [u32]) { ab_u32_lsd(w) }
@@ -84,6 +85,7 @@ impl Key for i32 {
         let mut g = generators::signed_i32::generators_i32();
         g.extend(generators::int_extra::extra_i32::generators());
         g.extend(pack_gens::<i32>(|x| x as i32));
+        g.extend(dominant_adversary::<i32>(|x| x as i32));
         g
     }
     fn lsd(w: &mut [i32]) { ab_i32_lsd(w) }
@@ -145,6 +147,27 @@ fn pack_gens<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
     ]
 }
 
+/// Dev only: the adversary of the dominant-value step of the 32-bit chain
+/// (`DOM_ASIDE`): one value at the 8 probes of `short32` (i * n / 8) and at
+/// the 16 first positions of the spread sample (golden ratio), every other
+/// key random and distinct from it, so that the value looks dominant but
+/// holds a few keys only (the set-aside pass then saves nothing).
+fn dominant_adversary<T: 'static>(f: fn(u32) -> T) -> Gens<T> {
+    let g: Box<dyn Fn(usize) -> Vec<T>> = Box::new(move |n: usize| {
+        let mut s = 0x9E37_79B9_7F4A_7C15u64 ^ n as u64;
+        let mut v: Vec<u32> = (0..n).map(|_| (rng(&mut s) as u32) | 1).collect();
+        for i in 0..8 {
+            v[i * n / 8] = 0;
+        }
+        for i in 0..16u64 {
+            let at = ((((i.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 32) * n as u64) >> 32) as usize;
+            v[at.min(n - 1)] = 0;
+        }
+        v.into_iter().map(f).collect()
+    });
+    vec![(Box::leak(g), "-- Dom probes :")]
+}
+
 /// Other key types (the refactor's A/B of the shared engines): only `v2`
 /// (the library) and `std` are meaningful; the 32-bit sorts map to `v2`.
 macro_rules! other_key {
@@ -168,8 +191,64 @@ macro_rules! other_key {
 
 /// 8-bit keys: the library, the rivals (`blz`, `glide`, `turbo`, `rdst`,
 /// `v1`) and the distributions of the type plus `narrow_extra`.
+/// Dev only: the adversaries of the 8-bit few-values histogram (its guess is
+/// the values of the first 64 keys): those keys on 3 values, then every value
+/// (`Few64_all`), or then 8 other values (`Few64_8`); the spread sample's
+/// positions on 3 values, the rest random (`Spread64`); the first 8192 keys
+/// on 3 values, the rest random (`Prefix8k`).
+fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
+    fn make<T: Copy>(n: usize, conv: fn(u8) -> T, rest: &dyn Fn(u64) -> u8) -> Vec<T> {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        (0..n)
+            .map(|i| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let r = x >> 33;
+                let v = if i < 64 { [7u8, 99, 200][(r % 3) as usize] } else { rest(r) };
+                conv(v)
+            })
+            .collect()
+    }
+    let all: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n| make(n, conv, &|r| r as u8)));
+    let eight: &'static dyn Fn(usize) -> Vec<T> =
+        Box::leak(Box::new(move |n| {
+        make(n, conv, &|r| [1u8, 40, 77, 120, 150, 180, 230, 250][(r % 8) as usize])
+    }));
+    // The spread sample's own positions (frac(i x golden ratio) x n, as
+    // `special::spread`) on 3 values, every other key random: the adversary
+    // of a sample taken there.
+    let spread: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n: usize| {
+        let mut v: Vec<T> = make(n, conv, &|r| r as u8);
+        for i in 0..64u64 {
+            let at = ((((i.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 32) * n as u64) >> 32) as usize;
+            if at < n {
+                v[at] = conv([7u8, 99, 200][(i % 3) as usize]);
+            }
+        }
+        v
+    }));
+    // The prefix the sample may be spread over (64 cache lines of up to 128
+    // bytes) on 3 values, every key after it random: the adversary of a
+    // sample taken in the first lines.
+    let prefix: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n: usize| {
+        let mut v: Vec<T> = make(n, conv, &|r| r as u8);
+        for (i, k) in v.iter_mut().enumerate().take(64 * 128) {
+            *k = conv([7u8, 99, 200][i % 3]);
+        }
+        v
+    }));
+    vec![
+        (all, "-- Few64 all   :"),
+        (eight, "-- Few64 8     :"),
+        (spread, "-- Spread64    :"),
+        (prefix, "-- Prefix8k    :"),
+    ]
+}
+
 macro_rules! key8 {
     ($t:ty, $gens:expr, $extra:expr) => {
+        key8!($t, $gens, $extra, |_: &str, _: &mut [$t]| panic!("nw_ columns: unsigned keys"));
+    };
+    ($t:ty, $gens:expr, $extra:expr, $small:expr) => {
         impl Key for $t {
             fn v2(w: &mut [$t]) { devour_sort(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
@@ -177,6 +256,7 @@ macro_rules! key8 {
             fn gens() -> Gens<$t> {
                 let mut g = $gens;
                 g.extend($extra);
+                g.extend(adversary8::<$t>(|v| v as $t));
                 g
             }
             fn lsd(w: &mut [$t]) { devour_sort(w) }
@@ -187,6 +267,8 @@ macro_rules! key8 {
                 if name == "rdst" {
                     use rdst::RadixSort as _;
                     w.radix_sort_unstable();
+                } else if name.starts_with("nw_") {
+                    $small(name, w)
                 } else {
                     panic!("ab_u32: no engine column {} for 8-bit keys", name)
                 }
@@ -199,7 +281,16 @@ macro_rules! key8 {
 key8!(
     u8,
     generators::unsigned_u8::generators_u8(),
-    generators::narrow_extra::extra_u8::generators()
+    generators::narrow_extra::extra_u8::generators(),
+    voracious_radix_sort::ab_small_u8
+);
+// Dev only: u16 here for the small sorts' smoke test (`nw_` columns); the
+// u16 chain's own A/B is `ab_u16`.
+key8!(
+    u16,
+    generators::unsigned_u16::generators_u16(),
+    generators::narrow_extra::extra_u16::generators(),
+    voracious_radix_sort::ab_small_u16
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
 /// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
@@ -310,6 +401,10 @@ type SortFn<T> = Box<dyn Fn(&mut [T])>;
 /// map to their function; the others keep `run`, whose prefixes set a trial
 /// switch around the sort.
 fn resolve<T: Key>(name: &str) -> SortFn<T> {
+    if name.starts_with("v2eq") {
+        // Its 8-bit switches are set outside the timer (`bytes8_mask`).
+        return Box::new(T::v2);
+    }
     match name {
         "v2" => Box::new(T::v2),
         "std" => Box::new(T::reference),
@@ -330,7 +425,21 @@ fn resolve<T: Key>(name: &str) -> SortFn<T> {
     }
 }
 
+/// The 8-bit switches a column runs with (`v2eq<mask>`; 0 for the others),
+/// stored before each sort, outside the timer.
+fn bytes8_mask(name: &str) -> u32 {
+    name.strip_prefix("v2eq").map_or(0, |v| v.parse().unwrap())
+}
+
 fn run<T: Key>(name: &str, w: &mut [T]) {
+    // `v2eq<mask>`: the library with the 8-bit trials of `mask`
+    // (`ab_set_bytes8`; 0 the library itself, same switch stores).
+    if let Some(v) = name.strip_prefix("v2eq") {
+        voracious_radix_sort::ab_set_bytes8(v.parse().unwrap());
+        T::v2(w);
+        voracious_radix_sort::ab_set_bytes8(0);
+        return;
+    }
     // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
     if let Some(rest) = name.strip_prefix("sep") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -371,16 +480,16 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk"
-        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "lsd8sp" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
+        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
-        d if d.starts_with("dv") => T::engine(name, w),
+        d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2off" || d == "v2on" || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" || d.starts_with("v2onw") || d.starts_with("v2onv") || d.starts_with("v2onp") || d == "v2skip" || d == "v2bound" || d == "v2both" || d.starts_with("v2net") => {
+        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" => {
             T::engine(name, w)
         },
         "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
-        a if a == "ilp" || a == "nobmil" || a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32t") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
+        a if a == "nobmil" || a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32t") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
         "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0" | "raw_hook2"
         | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf" | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf" | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc" | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2"
         | "raw_chain_s3" => {
@@ -556,6 +665,7 @@ cols,{},size,gen,{}",
             // alone, for reference.
             let k = sorts.len() + 1;
             let fns: Vec<SortFn<T>> = sorts.iter().map(|s| resolve::<T>(s)).collect();
+            let masks: Vec<u32> = sorts.iter().map(|s| bytes8_mask(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
@@ -566,6 +676,7 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 let mut w = a.clone();
                                 let w = std::hint::black_box(&mut w[..]);
+                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -582,6 +693,7 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 w.copy_from_slice(a);
                                 let w = std::hint::black_box(&mut w[..]);
+                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -634,6 +746,7 @@ fn prof<T: Key>(which: &str) {
     let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
     let mut work = arrays.clone();
     let sort = resolve::<T>(which);
+    voracious_radix_sort::ab_set_bytes8(bytes8_mask(which));
     let t = Instant::now();
     let mut sorts = 0usize;
     while t.elapsed().as_secs_f64() < secs {
@@ -737,6 +850,7 @@ fn main2() {
         Ok("i32") => go::<i32>(),
         Ok("char") => go::<char>(),
         Ok("u8") => go::<u8>(),
+        Ok("u16") => go::<u16>(),
         Ok("i8") => go::<i8>(),
         Ok("u64") => go::<u64>(),
         Ok("i64") => go::<i64>(),

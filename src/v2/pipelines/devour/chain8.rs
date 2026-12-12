@@ -11,6 +11,7 @@ use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};
 use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
 use crate::v2::engines::bytes;
 use crate::v2::engines::merge::{self, merge_runs};
+use crate::v2::engines::small::rank::{rank_max, rank_sort, RANK_MIN};
 use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
 use crate::v2::pipelines::devour::keys::*;
 use crate::v2::pipelines::devour::DevourSort;
@@ -22,9 +23,15 @@ fn roller_min() -> usize { usize::MAX }
 // The range, dense and few detectors of this type, in module `detectors`.
 int_detectors!(detectors, Key, u8, codec8, codec8, super::roller_min);
 
-/// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
+/// Sorts `arr`: the rank sort from `RANK_MIN` keys up to what this CPU
+/// takes (`rank_max`), a sorting network below and up to `NETWORK_MAX`
+/// keys, else the chain.
 pub(crate) fn sort(arr: &mut [Key]) {
-    if arr.len() <= NETWORK_MAX {
+    let n = arr.len();
+    if (RANK_MIN..=rank_max()).contains(&n) {
+        trace!("rank8");
+        rank_sort(bits_of(arr), FLIP8);
+    } else if n <= NETWORK_MAX {
         trace!("network");
         network_sort(bits_of(arr), codec8, codec8);
     } else {
@@ -36,6 +43,9 @@ pub(crate) fn sort(arr: &mut [Key]) {
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
+    // Up to `MERGE_MAX` keys where the rank sort stops earlier (x86-64
+    // without AVX2): the small merge (the byte count from 33 keys lost 36-48
+    // keys on the Ryzen 9 3950X).
     chain! {
         "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec8, codec8) };
     }

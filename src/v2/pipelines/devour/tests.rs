@@ -131,17 +131,19 @@ fn huge16_route() {
 }
 
 /// The 32-bit chain's profile switches: their values per profile, and each
-/// on the helper it guards at its limits: `BOUNDS_FIX` (f32 only: a low
-/// bound below 0 clamped instead of dropped), the probes' span for
-/// `SKIP_SCAN` (at least n values) and `NET_NARROW` (under 1024 values).
+/// on the helper it guards at its limits: `BOUNDS_FIX` (a low bound below
+/// 0 clamped instead of dropped), the probes' span for `SKIP_SCAN` (at
+/// least n values) and `NET_NARROW` (under `NARROW_SPAN` values).
 #[test]
 #[allow(clippy::assertions_on_constants)]
 fn profile32_switches() {
     use crate::v2::pipelines::devour::chain32::{cf32, cu32};
     use crate::v2::pipelines::devour::profile32::int32;
     use crate::v2::pipelines::ravenous::f32::profile as fp;
-    assert!(!int32::BOUNDS_FIX && !int32::SKIP_SCAN && !int32::NET_NARROW && !int32::REPAIR_LOCAL);
+    assert!(int32::BOUNDS_FIX && int32::SKIP_SCAN && int32::NET_NARROW && int32::DOM_ASIDE);
+    assert!(!int32::REPAIR_LOCAL);
     assert!(fp::BOUNDS_FIX && fp::SKIP_SCAN && fp::NET_NARROW && fp::REPAIR_LOCAL);
+    assert!(!fp::DOM_ASIDE);
     assert_eq!(int32::ROLLER_MIN, usize::MAX);
     // f32: two thirds of the L2 in 4-byte keys, times the page's multiple of
     // 4 KiB (ARM only).
@@ -150,11 +152,12 @@ fn profile32_switches() {
     assert_eq!(fp::roller_keys(12 << 20, 2048), 1 << 21, "pages under 4 KiB count as 4 KiB");
     let _cache = ForcedCache::new(12 << 20);
     let page = (crate::v2::cache::page_bytes() / 4096).max(1);
-    let roller = if cfg!(target_arch = "aarch64") { (1 << 21) * page } else { usize::MAX };
+    let arm_small_pages = cfg!(target_arch = "aarch64") && !crate::v2::cache::large_pages();
+    let roller = if arm_small_pages { (1 << 21) * page } else { usize::MAX };
     assert_eq!(fp::roller_min(), roller, "f32 roller_min from the L2");
     // First key 37, keys down to 0 (distance 37: 64 after rounding) and up to
     // 99 (distance 62: 63).
-    assert_eq!(cu32::short_bounds(62, 37, 37, true), None, "u32: bounds dropped");
+    assert_eq!(cu32::short_bounds(62, 37, 37, true), Some((0, 100)), "u32: low bound clamped");
     assert_eq!(cf32::short_bounds(62, 37, 37, true), Some((0, 100)), "f32: low bound clamped");
     for b in [cu32::short_bounds(62, 37, 1000, true), cf32::short_bounds(62, 37, 1000, true)] {
         assert_eq!(b, Some((936, 1063)), "bounds without underflow");
@@ -174,6 +177,47 @@ fn profile32_switches() {
         !cf32::probes_wide(&probes(63)) && cf32::probes_wide(&probes(64)),
         "probes_wide f32: n - 1 / n"
     );
-    assert!(cf32::net_narrow(&probes(1023)), "net_narrow: span 1023");
-    assert!(!cf32::net_narrow(&probes(1024)), "net_narrow: span 1024");
+    let span = cf32::NARROW_SPAN as u32;
+    assert!(cf32::net_narrow(&probes(span - 1)), "net_narrow f32: span - 1");
+    assert!(!cf32::net_narrow(&probes(span)), "net_narrow f32: span");
+    assert!(cu32::net_narrow(&probes(span - 1)), "net_narrow u32: span - 1");
+    assert!(!cu32::net_narrow(&probes(span)), "net_narrow u32: span");
+}
+
+/// `dominant_aside` sorts whatever the value set aside: the smallest, the
+/// largest, one in the middle, a value absent from the keys, the array made
+/// of it only or holding it once, at the light chain's and `short32`'s sizes;
+/// u32 and i32 (the sign flip).
+#[test]
+fn dominant_aside_sorts() {
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    for &n in &[1usize, 2, 17, 300, 599, 600, 601, 1000, 4097] {
+        let mut x = n as u64 | 1;
+        let mut rnd = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let base: Vec<u32> = (0..n).map(|_| (rnd() % 1000) as u32).collect();
+        let sparse: Vec<u32> =
+            base.iter().map(|&k| if k % 10 != 0 { 500 } else { k * 7 }).collect();
+        let mut once = vec![3u32; n];
+        once[n / 2] = 9;
+        for (shape, keys) in [("random", base), ("sparse", sparse), ("once", once)] {
+            for v in [0u32, 500, 999, 3, 9, u32::MAX, 0x8000_0000] {
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let mut got = keys.clone();
+                cu32::dominant_aside(&mut got, v);
+                assert!(got == want, "u32 {} n={} v={}", shape, n, v);
+                let signed: Vec<i32> = keys.iter().map(|&k| k.wrapping_sub(500) as i32).collect();
+                let mut want = signed.clone();
+                want.sort_unstable();
+                let mut got = signed.clone();
+                ci32::dominant_aside(&mut got, v.wrapping_sub(500) as i32);
+                assert!(got == want, "i32 {} n={} v={}", shape, n, v);
+            }
+        }
+    }
 }

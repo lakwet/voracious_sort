@@ -144,14 +144,14 @@ fn wide_digits_rule() {
 }
 
 /// x86-64 generic builds on a CPU with BMI2: the twins of the 32-bit LSDs,
-/// called directly (the plain modules take them on such a CPU). Every case
+/// called directly (the plain modules take them on Intel cores). Every case
 /// through `lsd`, `lsd_bytes` and `lsd_encoded` (as `check!`), and random
 /// keys around `WIDE_MIN` (8191, 8192, 8193) and beyond, varying on 20 and
 /// 32 bits with a large L2 forced, so that the 11-bit digits are taken too.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[test]
 fn bmi2_twins() {
-    if !super::bmi2() {
+    if !std::arch::is_x86_feature_detected!("bmi2") {
         return;
     }
     macro_rules! twin {
@@ -189,4 +189,14 @@ fn bmi2_twins() {
     twin!(w32_bmi2, float_key_32);
     twin!(wu32_bmi2, |b| b);
     twin!(wi32_bmi2, |b| b ^ 1 << 31);
+}
+
+/// The 11-bit bound of 32-bit keys: the cache bound with 4 KiB pages, none
+/// with large pages; `wide_max_32` agrees with the pages of this machine.
+#[test]
+fn wide_bound() {
+    assert_eq!(super::wide_bound_32(786_432, false), 786_432, "4 KiB pages: the cache bound");
+    assert_eq!(super::wide_bound_32(786_432, true), usize::MAX, "large pages: no bound");
+    let large = crate::v2::cache::large_pages();
+    assert_eq!(super::wide_max_32() == usize::MAX, large, "wide_max_32 and the pages");
 }

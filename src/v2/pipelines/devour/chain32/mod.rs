@@ -99,7 +99,9 @@ macro_rules! chain32 {
             /// 26-30 from 500).
             const SHORT_MAX: usize = 400;
 
-            /// Below this many keys a chunk goes to the DLSD.
+            /// Below this many keys a chunk goes to the DLSD. No provenance
+            /// on record (inventory of 2026-12-09): to derive or document at
+            /// the integer types' rework.
             const DLSD_MAX: usize = 262_144;
 
             /// The reduced-buffer LSD in this size range (cold, two code

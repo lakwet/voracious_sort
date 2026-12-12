@@ -4,17 +4,27 @@
 //! 64-bit range narrowed first.
 
 macro_rules! dlsd_sort {
-    ($uint:ty, $alias_min:path) => {
-        dlsd_stack_parts!($uint, $alias_min, false);
+    ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
+        dlsd_stack_parts!($uint, $alias_min, false $(; tf $tf)?);
 
-        /// Sorts raw bits.
+        /// Sorts raw bits (the twins: called through `dlsd_with` only).
+        #[allow(dead_code)]
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd(bits: &mut [$uint]) {
             let mut scratch = Vec::new();
             dlsd_with(bits, &mut scratch);
         }
 
         /// `dlsd` with a reusable scratch buffer.
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd_with(bits: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd_with(bits, scratch) };
+                }
+            )?
             if bits.len() > u32::MAX as usize {
                 w::lsd(bits);
                 return;
@@ -26,11 +36,19 @@ macro_rules! dlsd_sort {
         /// encoded keys that sizes the prefix (the caller's own decision read
         /// on the same sample). Returns whether the keys were sorted.
         #[allow(dead_code)]
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd_unless<F: FnOnce(&[$uint]) -> bool>(
             bits: &mut [$uint],
             scratch: &mut Vec<MaybeUninit<$uint>>,
             reject: F,
         ) -> bool {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd_unless(bits, scratch, reject) };
+                }
+            )?
             let n = bits.len();
             if n > u32::MAX as usize || n <= SMALL {
                 dlsd_with(bits, scratch);
@@ -56,7 +74,15 @@ macro_rules! dlsd_sort {
         }
 
         /// Sorts already encoded keys and writes them back decoded.
+        $(#[target_feature(enable = $tf)])?
         pub(crate) fn dlsd_encoded(keys: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
+            $(
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
+                if super::bmi2() {
+                    // SAFETY: the CPU has BMI2 (detected at run time).
+                    return unsafe { super::$twin::dlsd_encoded(keys, scratch) };
+                }
+            )?
             if keys.len() > u32::MAX as usize {
                 w::lsd_encoded(keys, scratch);
                 return;
@@ -66,6 +92,7 @@ macro_rules! dlsd_sort {
 
         /// `RAW`: `keys` hold raw bits, else encoded keys; output: raw bits.
         /// `pre`: the sorted spread sample of the encoded keys, when taken.
+        $(#[target_feature(enable = $tf)])?
         fn dlsd_rec<const RAW: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
