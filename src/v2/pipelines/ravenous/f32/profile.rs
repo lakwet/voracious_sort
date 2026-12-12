@@ -7,14 +7,21 @@ pub(crate) const NET_NARROW: bool = true;
 pub(crate) const SKIP_SCAN: bool = true;
 /// `short32`: the low bound clamped at 0 (saws, ranges from their minimum).
 pub(crate) const BOUNDS_FIX: bool = true;
+/// A dominant value set aside (the integers' choice): not measured on
+/// floats, `sort_unstable` as before.
+pub(crate) const DOM_ASIDE: bool = false;
 
-/// ARM: every chunk of at least `roller_keys` keys to the rollercoaster
-/// (Surface 3M-10M: 3.65-4.16 ns per key against the LSD's 4.3-6.8 and
-/// blazing's 4.7-6.5; Saw 0.60-0.64 of the time). Not on x86: the MSD's key
-/// by key permutation hits the TLB there (Core Ultra 185H 10M: 42/3/1 won /
-/// tied / lost against the best rival without, 34/4/8 with it).
+/// ARM with 4 KiB pages: every chunk of at least `roller_keys` keys to the
+/// rollercoaster (Surface 3M-10M: 3.65-4.16 ns per key against the LSD's
+/// 4.3-6.8 and blazing's 4.7-6.5; Saw 0.60-0.64 of the time), where the LSD
+/// is past its 11-bit bound. Not with large pages: the LSD keeps 11-bit
+/// digits at every size there (`lsd::wide_bound_32`; M2 f32 against blazing,
+/// 20M / 30M lost 16 / 19 -> 2 / 3, the rollercoaster's Saw and Int_0..n
+/// cells given back). Not on x86: the MSD's key by key permutation hits the
+/// TLB there (Core Ultra 185H 10M: 42/3/1 won / tied / lost against the best
+/// rival without, 34/4/8 with it).
 pub(crate) fn roller_min() -> usize {
-    if cfg!(target_arch = "aarch64") {
+    if cfg!(target_arch = "aarch64") && !crate::v2::cache::large_pages() {
         roller_keys(crate::v2::cache::l2_bytes(), crate::v2::cache::page_bytes())
     } else {
         usize::MAX

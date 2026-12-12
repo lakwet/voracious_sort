@@ -58,14 +58,15 @@ macro_rules! lsd_passes {
                 debug_assert_eq!(start, size);
                 return;
             }
-            // Dev only (feature `ab`): the prefix sums of all the tables in
-            // one sweep, independent running sums (`AB_PREFIX_ILP`).
-            #[cfg(feature = "ab")]
-            let interleaved = passes.len() <= 16
-                && crate::v2::pipelines::devour::AB_PREFIX_ILP
-                    .load(std::sync::atomic::Ordering::Relaxed);
-            #[cfg(not(feature = "ab"))]
-            let interleaved = false;
+            // ARM, 32-bit keys: the prefix sums of all the tables in one
+            // sweep, an independent running sum per table, instead of one
+            // table after the other (the LSD alone, Surface 300-2k keys:
+            // 0.93-0.98 of the time, 10-45 shapes faster, none slower; M2
+            // f32 500 / 1k / 2k won / tied / lost 9/39/0, 10/38/0, 2/46/0,
+            // u32 / i32 tied). Not on x86 (Ryzen 9 3950X neutral, i5-4690K
+            // 4-8 cells of ~50 lost at 500-2k); not measured on wider keys.
+            let interleaved =
+                cfg!(target_arch = "aarch64") && BITS == 32 && passes.len() <= 16;
             if interleaved {
                 let mut sums = [C::ZERO; 16];
                 for b in 0..R {
@@ -74,6 +75,9 @@ macro_rules! lsd_passes {
                         tables[t][b] = sums[j];
                         sums[j] += v;
                     }
+                }
+                for sum in &sums[..passes.len()] {
+                    assert_eq!(sum.get(), size);
                 }
             }
             // Exclusive prefix sums (of the digits sorted only).

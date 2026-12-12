@@ -54,9 +54,9 @@ macro_rules! chain32_detectors {
             rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
         }
 
-        // A dominant value (dev: its vote), the passes of the 4-value test.
-        /// Dev only (feature `ab`): the majority vote of 16 sample keys.
-        #[cfg(feature = "ab")]
+        // A dominant value (its vote), the passes of the 4-value test.
+        /// The majority vote of 16 sample keys (Boyer-Moore): the dominant
+        /// value when one holds more than half of them.
         #[inline(always)]
         fn vote16(s16: &[Key]) -> Key {
             let (mut v, mut votes) = (s16[0], 0usize);
@@ -129,11 +129,20 @@ macro_rules! chain32_detectors {
         }
 
         // The short arrays: the probes of `short32`, its scan and bounds.
-        /// Rule A on 8 spread probes: a span under 1024 values (the SIMD
-        /// networks beat `short32` there up to 512 keys: Composite 0.72-0.78,
-        /// Clusters 0.76-0.84, Exponential 0.68-0.74).
+        /// Rule A's span: probes within fewer values go to the networks.
+        /// A measured value, not derived (Surface, u32 / i32 at 300-500
+        /// keys: 12-14 shapes faster, 3-4 slower per size against `short32`;
+        /// the other forms of the rule, A1-A3, were no better; Ryzen 9 3950X
+        /// and Core Ultra 185H in the package of the four choices).
+        pub(crate) const NARROW_SPAN: usize = 1024;
+
+        /// Rule A on 8 spread probes: a span under `NARROW_SPAN` values (the
+        /// SIMD networks beat `short32` there up to 512 keys: Composite
+        /// 0.72-0.78, Clusters 0.76-0.84, Exponential 0.68-0.74).
         #[inline(always)]
-        pub(crate) fn net_narrow(bits: &[u32]) -> bool { (probes_span(bits) as usize) < 1024 }
+        pub(crate) fn net_narrow(bits: &[u32]) -> bool {
+            (probes_span(bits) as usize) < NARROW_SPAN
+        }
 
         /// Span of 8 spread keys (encoded).
         #[inline(always)]
@@ -198,7 +207,7 @@ macro_rules! chain32_detectors {
             // 0..n starting at their minimum).
             let below = if !any_below { 0 } else { 1u32 << tn };
             if tp < 31 && tn < 31 {
-                let low = if profile::BOUNDS_FIX || ab_flag!(AB_BOUNDS_FIX) {
+                let low = if profile::BOUNDS_FIX {
                     Some(e0.saturating_sub(below))
                 } else {
                     e0.checked_sub(below)
@@ -241,10 +250,7 @@ macro_rules! chain32_detectors {
             let top = *cnt[..k].iter().max().unwrap();
             if top >= 5 && top + (k - 1) == 8 {
                 trace!("short32_dominant");
-                #[cfg(feature = "ab")]
-                if crate::v2::pipelines::devour::AB_DOM_ASIDE
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                {
+                if profile::DOM_ASIDE {
                     let j = (0..k).max_by_key(|&j| cnt[j]).unwrap();
                     dominant_aside(arr, vals[j]);
                     return true;

@@ -11,6 +11,7 @@ use std::convert::TryFrom;
 
 include!("networks.rs");
 
+pub(crate) mod rank;
 pub(crate) mod windows64;
 
 /// Largest length sorted by a network.

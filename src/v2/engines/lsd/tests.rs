@@ -190,3 +190,13 @@ fn bmi2_twins() {
     twin!(wu32_bmi2, |b| b);
     twin!(wi32_bmi2, |b| b ^ 1 << 31);
 }
+
+/// The 11-bit bound of 32-bit keys: the cache bound with 4 KiB pages, none
+/// with large pages; `wide_max_32` agrees with the pages of this machine.
+#[test]
+fn wide_bound() {
+    assert_eq!(super::wide_bound_32(786_432, false), 786_432, "4 KiB pages: the cache bound");
+    assert_eq!(super::wide_bound_32(786_432, true), usize::MAX, "large pages: no bound");
+    let large = crate::v2::cache::large_pages();
+    assert_eq!(super::wide_max_32() == usize::MAX, large, "wide_max_32 and the pages");
+}

@@ -10,7 +10,7 @@
 /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
 fn short32(arr: &mut [Key]) {
     let n = arr.len();
-    if (profile::NET_NARROW || ab_flag!(AB_NET_NARROW))
+    if profile::NET_NARROW
         && n <= simd::SIMD_MAX
         && simd::available()
         && net_narrow(bits_of(arr))
@@ -20,7 +20,7 @@ fn short32(arr: &mut [Key]) {
         return;
     }
     if cfg!(target_arch = "aarch64")
-        && (profile::SKIP_SCAN || ab_flag!(AB_SKIP_SCAN))
+        && profile::SKIP_SCAN
         && probes_wide(bits_of(arr))
     {
         if probe8(arr) {
