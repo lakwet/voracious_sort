@@ -1096,9 +1096,9 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
     }
 }
 
-/// Dev only (feature `ab`): the 8-bit trial still pending from a mask (bits
-/// 9-11: the vector count of few values, `AB_HIST8` 4-7; bit 22: its sample
-/// on the first cache lines, `AB_FEW8P`). The other bits of the older masks
+/// Dev only (feature `ab`): the 8-bit trials still pending from a mask (bits
+/// 9-11, `AB_HIST8`: 2 the byte loads, 4-7 the vector count of few values;
+/// bit 22: its sample on the first cache lines, `AB_FEW8P`). The other bits of the older masks
 /// (487: the fill, equal and order trials; 15-21: the rank sort) were
 /// written into the library and are ignored.
 #[doc(hidden)]

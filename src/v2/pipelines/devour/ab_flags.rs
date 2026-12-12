@@ -85,9 +85,10 @@ pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the 8-bit trial of `engines::bytes` still
-/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`): Axelle's vector count
-/// of few values (`AB_HIST8`: 4-7, `histogram_few`'s variants; 0 the tables).
+/// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` still
+/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 2 the
+/// tables filled by byte loads, 4-7 Axelle's vector count of few values
+/// (`histogram_few`'s variants); 0 the library's tables.
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// The few-values count's sample spread over the first `SAMPLE` cache lines
 /// only, not over the whole array.

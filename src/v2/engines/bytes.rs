@@ -22,8 +22,8 @@
 //!   work in the keys, not in the 256 cells (idea from blazing-radix 0.1.0,
 //!   `byte_scatter`, reimplemented).
 //!
-//! The keys are counted by byte loads on x86-64 and by 8-byte words split
-//! by shifts elsewhere (`BYTE_LOADS`). See `algo_doc/comptage_octets.md`.
+//! Kept from `domain_count`: one `u64` load per 8 keys, split by shifts.
+//! See `algo_doc/comptage_octets.md`.
 
 use std::convert::TryFrom;
 use std::mem::MaybeUninit;
@@ -246,9 +246,12 @@ fn starts_of(counts: &[u16; VALUES]) -> [u16; VALUES] {
 /// then each value written again as many times as it was counted.
 #[inline(never)]
 fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
-    // Dev only (feature `ab`, `AB_HIST8`): Axelle's vector count of few
-    // values (4: `histogram_few`; 5: the same, back to the tables when the
-    // guess was wrong; 6 / 7: with 2 / 4 copies of the vector counters).
+    // Dev only (feature `ab`, `AB_HIST8`): 2 the tables filled by byte loads
+    // (i5-4690K: 1k-100k won 25-28 of 30 against the word reads; Ryzen 9
+    // 3950X: lost 22-27 of 30, 1.2-1.4: pending the Core Ultra); Axelle's
+    // vector count of few values (4: `histogram_few`; 5: the same, back to
+    // the tables when the guess was wrong; 6 / 7: with 2 / 4 copies of the
+    // vector counters).
     #[cfg(feature = "ab")]
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
@@ -256,6 +259,7 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     macro_rules! go {
         ($c:ty) => {
             match mode {
+                2 => count_fill_with::<FLIP, $c, 2>(bytes),
                 4 => count_fill_with::<FLIP, $c, 4>(bytes),
                 5 => count_fill_with::<FLIP, $c, 5>(bytes),
                 6 => count_fill_with::<FLIP, $c, 6>(bytes),
@@ -271,19 +275,13 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     }
 }
 
-/// How `histogram` reads the keys: one by one (x86-64), or by 8-byte words
-/// split by shifts (one load per 8 keys; elsewhere). On x86 a word costs a
-/// shift and a zero-extension per key, where a byte load is one instruction
-/// (i5-4690K, two code placements: 1k-100k won 25-28 of 30 shapes, none
-/// lost; against blazing 30k 3/6/21 -> 29/1/0); on ARM the two reads tie
-/// (a bit-field extract per key).
-const BYTE_LOADS: bool = cfg!(target_arch = "x86_64");
-
 /// The counts of each value, flipped by `FLIP`, in `TB` tables merged at the
 /// end (equal keys close together go to different tables: no increment waits
-/// on the one before), the keys read as `BYTE_LOADS` says.
+/// on the one before). `BYTES`: the keys read one by one; otherwise by 8-byte
+/// words split by shifts (one load per 8 keys; on x86 a shift and a
+/// zero-extension per key).
 #[inline(always)]
-fn histogram<const FLIP: u8, C, const TB: usize>(bytes: &[u8]) -> [C; VALUES]
+fn histogram<const FLIP: u8, C, const TB: usize, const BYTES: bool>(bytes: &[u8]) -> [C; VALUES]
 where
     C: Copy + Default + From<u8> + std::ops::AddAssign,
 {
@@ -291,7 +289,7 @@ where
     let mut tables = [[C::default(); VALUES]; TB];
     let (words, rest) = bytes.as_chunks::<8>();
     for w in words {
-        if BYTE_LOADS {
+        if BYTES {
             for (i, &x) in w.iter().enumerate() {
                 tables[i % TB][(x ^ FLIP) as usize] += one;
             }
@@ -342,7 +340,7 @@ where
     // the tables.
     let sample_floor = crate::v2::detectors::special::SAMPLE * crate::v2::cache::line_bytes();
     if n < sample_floor {
-        return histogram::<FLIP, C, TABLES>(bytes);
+        return histogram::<FLIP, C, TABLES, false>(bytes);
     }
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
@@ -361,7 +359,7 @@ where
     for &x in sample.iter() {
         if !cand[..k].contains(&x) {
             if k == FEW_VALUES {
-                return histogram::<FLIP, C, TABLES>(bytes);
+                return histogram::<FLIP, C, TABLES, false>(bytes);
             }
             cand[k] = x;
             k += 1;
@@ -392,7 +390,7 @@ where
     for (g, group) in groups.iter().enumerate() {
         if RESUME && outside > g * SETS {
             flush(&mut acc, &mut totals);
-            let others = histogram::<FLIP, u32, TABLES>(&bytes[16 * SETS * g..]);
+            let others = histogram::<FLIP, u32, TABLES, false>(&bytes[16 * SETS * g..]);
             for (t, &r) in totals.iter_mut().zip(others.iter()) {
                 *t += r as u64;
             }
@@ -456,18 +454,11 @@ where
         5 => histogram_few::<FLIP, C, 1, true>(bytes),
         6 => histogram_few::<FLIP, C, 2, true>(bytes),
         7 => histogram_few::<FLIP, C, 4, true>(bytes),
-        _ => histogram::<FLIP, C, TABLES>(bytes),
+        2 => histogram::<FLIP, C, TABLES, true>(bytes),
+        _ => histogram::<FLIP, C, TABLES, false>(bytes),
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
-    let mut fill = |v: u8, c: usize| {
-        if tier16 {
-            fill_tiered(bytes, start, c, v);
-        } else {
-            fill_fixed(bytes, start, c, v);
-        }
-        start += c;
-    };
     for (block, cb) in counts.as_chunks::<BLOCK>().0.iter().enumerate() {
         // The block's present values as a bit mask (compared without a
         // branch; an empty block skipped with one test).
@@ -478,26 +469,56 @@ where
         if mask == 0 {
             continue;
         }
-        let value = |k: usize| ((block * BLOCK + k) as u8) ^ FLIP;
         // Half the values or more present (spread keys: Unif at 500, 14 of
         // 16): the straight loop, the bit walk (a serial chain per value)
         // costing more than the stores it saves; fewer: only the present
         // values, lowest first (no store for an empty value: Few_4 / Aligned
         // / Binary wrote 16 bytes for each empty value of a block; no test
-        // per value: Zipf's mispredictions).
+        // per value: Zipf's mispredictions). The fills written out at each
+        // call (through a closure called from two places they were not
+        // inlined: ~300 ns per sort, 500 Unif 1.68 against 1.01 ns per key).
         if 2 * mask.count_ones() as usize >= BLOCK {
             for (k, &c) in cb.iter().enumerate() {
-                fill(value(k), c.into() as usize);
+                let (c, v) = (c.into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+                if tier16 {
+                    fill_tiered(bytes, start, c, v);
+                } else {
+                    fill_fixed(bytes, start, c, v);
+                }
+                start += c;
             }
-        } else {
-            while mask != 0 {
-                let k = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                fill(value(k), cb[k].into() as usize);
+            continue;
+        }
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let (c, v) = (cb[k].into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+            if tier16 {
+                fill_tiered(bytes, start, c, v);
+            } else {
+                fill_fixed(bytes, start, c, v);
             }
+            start += c;
         }
     }
     debug_assert_eq!(start, n);
+}
+
+/// Writes `N` copies of `v` (`N` a multiple of 16) at `start` by 16-byte
+/// stores of a register: a copy of `[v; N]` became a `memset` call in the
+/// library build on aarch64 (a call per value: 500 keys 1.69 against 1.01
+/// ns per key, Surface).
+#[inline(always)]
+fn store_copies<const N: usize>(keys: &mut [u8], start: usize, v: u8) {
+    debug_assert!(N == 16 || N == 64);
+    let w = (v as u128).wrapping_mul(u128::MAX / u8::MAX as u128).to_ne_bytes();
+    let (lanes, _) = keys[start..start + N].as_chunks_mut::<16>();
+    lanes[0] = w;
+    if N > 16 {
+        lanes[1] = w;
+        lanes[2] = w;
+        lanes[3] = w;
+    }
 }
 
 /// `fill_run` without a test of the count (an empty value also writes its
@@ -511,11 +532,11 @@ where
 fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8) {
     let n = keys.len();
     if c <= 64 && start + 64 <= n {
-        keys[start..start + 64].copy_from_slice(&[v; 64]);
+        store_copies::<64>(keys, start, v);
     } else if c == 0 {
     } else if c <= 256 && start + 256 <= n {
         for s in 0..c.div_ceil(64) {
-            keys[start + 64 * s..start + 64 * (s + 1)].copy_from_slice(&[v; 64]);
+            store_copies::<64>(keys, start + 64 * s, v);
         }
     } else {
         keys[start..start + c].fill(v);
@@ -528,7 +549,7 @@ fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8) {
 #[inline(always)]
 fn fill_tiered(keys: &mut [u8], start: usize, c: usize, v: u8) {
     if c <= 16 && start + 16 <= keys.len() {
-        keys[start..start + 16].copy_from_slice(&[v; 16]);
+        store_copies::<16>(keys, start, v);
     } else {
         fill_fixed(keys, start, c, v);
     }
