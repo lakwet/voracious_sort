@@ -223,134 +223,12 @@ The results can be explored online, with nothing to install, in the bench viewer
 **[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
 losses, one type across machines.
 
-### Results of 2.1.8: `f32`, and `u64` / `i64` on x86
+### Results of 2.1.9
 
-Cells won / tied / lost by voracious 2.1.8 against the best other sort of each
-cell, out of 870 per machine and build for `f32` (58 distributions: the usual
-shapes plus float ones: NaN, signed zeros, infinities and subnormals, half
-precision converted up, integer-valued floats, grids; 15 sizes, 500 to 30
-million keys, cold calls). A cell is a tie when the gap is within 3 % or under
-2 ns per sort. The other sorts: `slice::sort_unstable_by(f32::total_cmp)`
-(Rust 1.100.1), voracious_radix_sort 1.2.2, glidesort 0.1.2, blazing-radix
-0.1.0, turbosort 0.2.2.
+RESULTS_2_1_9 (to fill from the official benchmarks of 2.1.9)
 
-| Machine | `f32` generic | `f32` native |
-|---|---|---|
-| AMD Ryzen 9 3950X | 683 / 133 / 54 | 686 / 126 / 58 |
-| Intel Core Ultra 9 185H | 712 / 77 / 81 | 755 / 50 / 65 |
-| Intel Core i5-4690K | 663 / 46 / 161 | 752 / 54 / 64 |
-| Apple M2 | 647 / 70 / 153 | 653 / 75 / 142 |
-| Snapdragon X Elite X1E80100 | 724 / 72 / 74 | 721 / 79 / 70 |
-
-2.1.8 also changes how `u64` / `i64` are distributed on x86 beyond twice the
-largest cache; their generic builds, out of 930 cells (62 distributions, 15
-sizes; the other sorts as above, rdst 0.20.14 instead of turbosort):
-
-| Machine | `u64` generic | `i64` generic |
-|---|---|---|
-| AMD Ryzen 9 3950X | 631 / 148 / 151 | 587 / 153 / 175 |
-| Intel Core Ultra 9 185H | 569 / 161 / 200 | 587 / 101 / 227 |
-
-The files are in [`resultsbenchs/benchmark_2_1_8/`](resultsbenchs/benchmark_2_1_8/).
-
-### Results of 2.1.4: `char`
-
-Cells won / tied / lost by voracious 2.1.4 against the best other sort of each
-cell, out of 480 per machine and build (32 distributions of code points:
-text, wide code points, the usual shapes; 15 sizes, 500 to 30 million keys,
-cold calls). A cell is a tie when the gap is within 3 % or under 2 ns per
-sort. The other sorts: `slice::sort_unstable` (Rust 1.100.0),
-voracious_radix_sort 1.2.2, glidesort 0.1.2, blazing-radix 0.1.0, radsort
-0.1.1.
-
-| Machine | `char` generic | `char` native |
-|---|---|---|
-| AMD Ryzen 9 3950X | 446 / 23 / 11 | 446 / 23 / 11 |
-| Intel Core i5-4690K | 417 / 18 / 45 | 357 / 47 / 76 |
-| Snapdragon X Elite X1E80100 | 427 / 23 / 30 | 423 / 21 / 36 |
-
-The details are in
-[Sorting `char`: the benchmark results](articles/sorting_char_benchmark_results.md),
-and the files in [`resultsbenchs/benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/).
-
-### Results of 2.1.3: 32-bit keys and `bool`
-
-Cells won / tied / lost by voracious 2.1.3 against the best other sort of each
-cell (whichever is fastest there), out of 735 per type and machine for `u32`
-and `i32` (49 distributions × 15 sizes, 500 to 30 million keys, cold calls),
-195 for `bool` (13 distributions × 15 sizes). A cell is a tie when the gap is
-within 3 % or under 2 ns per sort.
-
-The other sorts, at the versions measured (newer versions may differ):
-
-| Sort | Version | Types |
-|---|---|---|
-| `slice::sort_unstable` (std) | Rust 1.100.0 | `u32`, `i32`, `bool` |
-| `slice::sort` (std) | Rust 1.100.0 | `bool` |
-| voracious_radix_sort | 1.2.2 | `u32`, `i32` |
-| blazing-radix | 0.1.0 | `u32`, `i32` |
-| turbosort | 0.2.2 | `u32`, `i32` |
-| glidesort | 0.1.2 | `u32`, `i32`, `bool` |
-| radsort | 0.1.1 | `bool` |
-
-All machines built with rustc 1.100.0 (0ef1bc386 2026-11-09).
-
-| Machine | `u32` generic | `i32` generic | `u32` native | `i32` native |
-|---|---|---|---|---|
-| AMD Ryzen 9 3950X | 587 / 70 / 78 | 594 / 60 / 81 | 612 / 66 / 57 | 609 / 59 / 67 |
-| Intel Core i5-4690K | 450 / 119 / 166 | 451 / 131 / 153 | 447 / 106 / 182 | 493 / 95 / 147 |
-| Intel Core Ultra 9 185H | 500 / 86 / 149 | 531 / 79 / 125 | - | - |
-| Snapdragon X Elite X1E80100 | 566 / 69 / 100 | 576 / 47 / 112 | 540 / 88 / 107 | 546 / 71 / 118 |
-
-| Machine | `bool` generic | `bool` native |
-|---|---|---|
-| AMD Ryzen 9 3950X | 195 / 0 / 0 | 195 / 0 / 0 |
-| Intel Core i5-4690K | 195 / 0 / 0 | 195 / 0 / 0 |
-| Snapdragon X Elite X1E80100 | 195 / 0 / 0 | 195 / 0 / 0 |
-
-Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
-`-C target-cpu=native`. The Intel Core Ultra 9 185H ran the generic build of
-`u32` and `i32` only. The details (by size, by distribution, where it still
-loses) are in
-[Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md),
-and the files in [`resultsbenchs/benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/)
-(open them in the [bench viewer](https://voracioussort.fr/)).
-
-### Results of 2.1.2: 16-bit keys
-
-Cells won / tied / lost by voracious 2.1.2 against the best other sort of each
-cell (whichever is fastest there), out of 465 per type and machine (31
-distributions × 15 sizes, 500 to 30 million keys, cold calls). A cell is a tie
-when the gap is within 3 % or under 2 ns per sort.
-
-The other sorts, at the versions measured (newer versions may differ):
-
-| Sort | Version | Types |
-|---|---|---|
-| `slice::sort_unstable` (std) | Rust 1.100.0 | `u16`, `i16` |
-| voracious_radix_sort | 1.2.2 | `u16`, `i16` |
-| blazing-radix | 0.1.0 | `u16`, `i16` |
-| turbosort | 0.2.2 | `u16` |
-| glidesort | 0.1.2 | `i16` |
-| radsort | 0.1.1 | `i16` |
-
-All machines built with rustc 1.100.0 (0ef1bc386 2026-11-09).
-
-| Machine | `u16` generic | `i16` generic | `u16` native | `i16` native |
-|---|---|---|---|---|
-| AMD Ryzen 9 3950X | 392 / 50 / 23 | 362 / 65 / 38 | 386 / 49 / 30 | 357 / 57 / 51 |
-| Intel Core i5-4690K | 338 / 46 / 81 | 327 / 65 / 73 | 331 / 48 / 86 | 333 / 68 / 64 |
-| Intel Core Ultra 9 185H | 335 / 38 / 92 | 323 / 58 / 84 | 308 / 42 / 115 | 307 / 65 / 93 |
-| Snapdragon X Elite X1E80100 | 367 / 49 / 49 | 359 / 42 / 64 | 367 / 57 / 41 | 355 / 51 / 59 |
-| Apple M3 Pro (2.1.1) | 352 / 68 / 45 | 340 / 63 / 62 | - | - |
-
-Generic: the default build (`x86-64` baseline, or ARMv8 with NEON); native:
-`-C target-cpu=native`. The Apple M3 Pro ran the generic build of 2.1.1,
-before the 2.1.2 fixes. The details (by size, by distribution, where it still
-loses) are in
-[Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md),
-and the files in [`resultsbenchs/benchmark_2_1_2/`](resultsbenchs/benchmark_2_1_2/)
-(open them in the [bench viewer](https://voracioussort.fr/)).
+The files are in [`resultsbenchs/`](resultsbenchs/), one folder per release;
+the bench viewer above reads them.
 
 ### Running them
 
@@ -493,16 +371,6 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 (the articles and the benchmark results can also be read and explored online
 at [voracioussort.fr](https://voracioussort.fr/)):
 
-- [Engineering voracious radix sort for 16-bit keys](articles/engineering_16_bits.md):
-  how the u16 / i16 sort was rebuilt for 2.1, what paid and what did not;
-- [Sorting 16-bit keys: the benchmark results](articles/sorting_16_bits_keys_benchmark_results.md):
-  the official benchmark of 2.1.2 on four machines, won / tied / lost cell
-  by cell, and where it still loses;
-- [Sorting 32-bit keys: the benchmark results](articles/sorting_32_bits_keys_benchmark_results.md):
-  the official benchmark of 2.1.3 (`u32`, `i32`, `bool`) on four machines,
-  and where it still loses;
-- [Sorting `char`: the benchmark results](articles/sorting_char_benchmark_results.md):
-  the official benchmark of 2.1.4 on three machines, and where it still loses;
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
 - [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how

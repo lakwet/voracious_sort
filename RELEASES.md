@@ -206,8 +206,7 @@ A fix release. No API change.
   9 bits below where the L2 holds 512 KiB. On x86 the LSD replaces the
   diverting LSD from 16 384 to 262 143 keys.
 - The benchmark of `char` on three machines (generic and native builds) is
-  in `resultsbenchs/benchmark_2_1_4/` and the article [Sorting `char`: the
-  benchmark results](articles/sorting_char_benchmark_results.md).
+  in `resultsbenchs/benchmark_2_1_4/`.
 
 # Version **2.1.3** (November 30<sup>th</sup> 2026)
 
@@ -241,9 +240,7 @@ one of `bool`. No API change.
   whether the array is already sorted, then two fills); it is now
   benchmarked as the v2 sort.
 - The benchmark of `u32`, `i32` and `bool` on four machines (generic and
-  native builds) is in `resultsbenchs/benchmark_2_1_3/` and the article
-  [Sorting 32 bits keys: benchmark
-  results](articles/sorting_32_bits_keys_benchmark_results.md).
+  native builds) is in `resultsbenchs/benchmark_2_1_3/`.
 
 # Version **2.1.2** (November 28<sup>th</sup> 2026)
 

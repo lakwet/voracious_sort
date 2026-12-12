@@ -1,6 +1,6 @@
 # How to benchmark a sort without fooling yourself
 
-*Last updated: 10 December 2026. voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 12 December 2026. voracious_radix_sort 2.1.9. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 This post is not about results. It is about the measuring itself: every
 way our benchmarks lied to us while we rebuilt the sorts of voracious, how
@@ -94,6 +94,12 @@ benchmark was running on another core cluster, and perturbed its large
 cases. The rule since then: one computation at a time per machine,
 compiling included. Different machines can work in parallel.
 
+Stopping a run means stopping the script that loops over the runs, not
+only the program measuring at that moment. Once, a long run we believed
+stopped went on for an hour, under two short measurements that we then
+took for noisy: cells moved by 30-50 % in both directions. Before a new
+run, we now check that nothing of ours is left on the machine.
+
 The laptop adds a second reason. Compiling the test crate of the library
 with the benchmark rivals takes about 7.5 GB for one `rustc`. Twice, a
 compile next to something else ran the 16 GB Surface out of memory. On the
@@ -113,7 +119,13 @@ Surface we compile alone, then run.
   first, unpinned one had stayed on performance cores.
 - Native toolchain only. An x86 toolchain emulated on an ARM laptop slows
   everything, and not evenly: a memory-bound radix sort suffers less than a
-  comparison sort.
+  comparison sort. Check it at every run: the default toolchain of our ARM
+  laptop is the x86 one, and an official benchmark nearly ran emulated.
+- A laptop that someone also uses (our MacBook Air) keeps its idle
+  applications in memory and sometimes on the processor. Before a run we
+  fill and release most of the memory, which pushes them out, wait until
+  they are idle, then sort for a few seconds without measuring, so that
+  the system gives the fast cores and the memory to the benchmark.
 
 ---
 
@@ -145,6 +157,12 @@ of the variants is now drawn at random at every repetition.
   disturbed repetitions are all on the slow side: the median ignores them
   as long as they are fewer than half, where a mean would be pulled up by
   them.
+- Each column's sort is resolved before the timed loops. Matching the
+  column's name inside the timer cost a few nanoseconds per sort, more
+  than our tie threshold of 2 ns at 500 keys, and that cost changed when a
+  column was added: two versions of the measuring tool did not time the
+  same work, and sorted arrays of 500 keys looked 3-6 ns slower in the new
+  version of the library.
 - Every output is checked against the standard library's sort, at least at
   the first repetition. A wrong result is written in the output file.
 - If a sort panics (crashes) on one array, the bench records that cell as
@@ -254,7 +272,11 @@ this week:
   no other reason. At very small sizes, compare against a third sort that
   neither version touches.
 - Write the final version without switches and measure that, before
-  deciding.
+  deciding. When a trial's switches become constants, the compiler may
+  build the code differently: in the 8-bit sort, copies of 16 and 64 bytes
+  became calls to `memset` in the final version only (one call per value:
+  500 keys 1.69 ns per key against 1.01 for the trial). A quick check of
+  the written version caught it.
 
 ---
 
@@ -391,8 +413,9 @@ change. Four tools cut that loop down.
 
 ### Measure in seconds
 
-- **A measuring example** (`examples/ab_u16.rs`, feature `ab`) holds only
-  the 16-bit sorts and their rivals. It compiles in 20 to 40 seconds and
+- **Measuring examples** (`bench-vora/examples/ab_u32.rs` for every key
+  type, `ab_u16.rs`, feature `ab`) hold the sorts, their engines alone and
+  the rivals. It compiles in 20 to 40 seconds and
   takes the sorts to compare by name, so one run measures several
   variants. A round went from about 12 minutes to 2 or 3.
 - **A profiling mode** in the same example (`PROF=...`) sorts one
@@ -444,6 +467,23 @@ A benchmark file has thousands of lines. Small scripts count won / equal /
 lost per size, list the lost cells, or print the grid of one sort against
 another. We read those.
 
+### Two levels of measure
+
+Measuring every change on several rounds, two code placements, warm and
+cold, and several machines took most of our time: a week of measures for a
+handful of changes. Two levels are enough.
+
+- **A smoke test per change**: light, but cold (fresh memory, as a real
+  call), one round, one code placement, five repetitions, only the cells
+  the change moves and the control cells. It answers "does it work or
+  not", in minutes.
+- **One large measure per batch**: when several changes passed their smoke
+  tests, they are measured together, written into the library, against
+  the current version and the best rival: several rounds, both code
+  placements, warm and cold, on the machines that decide. That run decides
+  what ships; only the cells it shows lost are investigated one change at
+  a time. The official benchmark of a release can play that role.
+
 ### The whole loop
 
 For one change, in order:
@@ -451,13 +491,12 @@ For one change, in order:
 | Step | Tool | Time |
 |---|---|---|
 | Iterate on the idea | measuring example, profiling mode | 2-3 min per round |
-| Check it over six code placements | `make abench-align` (section 4) | 10-20 min |
 | See which cells it moves | `make trace` (the machines in parallel) | 12-22 min |
-| Time the moved cells against the noise | `make sentinel` | 4-20 min |
+| Smoke test of the moved cells | measuring example, cold, one round | 5-30 min |
 | Run the full tests | `make test` | 1-10 min, plus the build |
 
-About three quarters of an hour for a checked change, instead of a day.
-The full bench now runs once per release.
+Then, for a batch of changes, the large measure (section 4 for the
+placements), or the release's official benchmark.
 
 ---
 

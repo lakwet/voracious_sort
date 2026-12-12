@@ -1,6 +1,6 @@
 # Testing for a correct sort
 
-*November 2026, voracious_radix_sort 2.1.0. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 12 December 2026. voracious_radix_sort 2.1.9. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 A sort has one job: give back the same elements, in order. A fast sort that
 is wrong once in a million calls is worse than a slow one. This post
@@ -131,6 +131,19 @@ on every shape and size it is meant for, and checks it alone:
 - the **struct sorts**: every record-size class and every key type, stable
   and unstable (a matrix of all combinations).
 
+Each new engine, detector or step comes with its unit tests in the same
+change, at every size limit of its own code, and each answer is checked:
+a detector must leave the array untouched when it says no. For the 8-bit
+sort of 2.1.9, for example: the rank sort at every length up to 256 keys
+(through its entry and through its baseline body, the keys equal to its
+padding included); the byte count at each of its limits (the all-equal
+test's blocks, the order scan's blocks, the fill's tiers, the width of the
+counters at 65 535 / 65 536 keys) on sorted, reversed, equal, one key out
+of place at the very end, few values and every value; an inversion placed
+at each edge of the order scan's blocks; the fill at every run length
+around its tiers; the vector count of few values compared, count for
+count, with the plain tables, on the inputs that defeat its sample.
+
 ---
 
 ## 5. The public API, as you call it
@@ -203,9 +216,33 @@ which makes even the engines meant for huge arrays (rollercoaster, LSD
 beyond the cache, DLSD, the merges) run on a few thousand keys, on random,
 narrow, few-valued, sorted, reversed, saw and constant inputs.
 
+It runs twice before a release: on ARM, for the NEON code, and on x86-64
+with AVX2 enabled. Without AVX2, Miri sees a processor without it and
+checks only the scalar paths: an access out of bounds in the SIMD sorting
+networks stayed hidden that way from 2.1.3 to 2.1.5, until the first run on
+ARM found it.
+
 ---
 
-## 8. Every benchmark checks its output
+## 8. The deep checks
+
+On every change merged into the main branches, a second, longer set of
+checks runs on the CI, on Linux x86-64 and Linux ARM64:
+
+- **mutation testing** (`cargo-mutants`): the lines changed since the last
+  release are altered one by one (a `<` becomes `<=`, a constant changes, a
+  branch is removed), and the tests must fail for each altered version. A
+  version they do not catch points to a missing test;
+- **coverage** (`cargo-llvm-cov`, lines and branches), so that a path no
+  test reaches is seen;
+- the tests under **AddressSanitizer** (memory errors in compiled code) and
+  **cargo-careful** (the standard library's own checks turned on);
+- **fuzz targets** (`cargo-fuzz`) and **property tests**, which build
+  inputs at random and check that the output is the sorted input.
+
+---
+
+## 9. Every benchmark checks its output
 
 The benchmarks are not tests, but they sort millions of arrays of every
 shape on several machines. Every benchmark checks the output of every sort
@@ -217,7 +254,7 @@ anything.
 
 ---
 
-## 9. Knowing which path ran
+## 10. Knowing which path ran
 
 A test that passes says the output was right. It does not say which code
 produced it. To know that every path is exercised, the library has a
@@ -234,11 +271,12 @@ its 8 546 cells, per CPU. It serves two purposes:
 
 ---
 
-## 10. On every machine
+## 11. On every machine
 
-The same tests run on the three machines we develop on, not only on the CI:
-an AMD Zen 2 (x86-64), an Intel Haswell (x86-64, small caches) and a
-Snapdragon X Elite (ARM). Different cache sizes send the same array down
+The same tests run on the machines we develop on, not only on the CI: an
+AMD Zen 2 (x86-64), an Intel Haswell (x86-64, small caches) and a
+Snapdragon X Elite (ARM); the benchmarks add an Intel Core Ultra (hybrid
+cores) and an Apple M2 (16 KiB pages, 128-byte cache lines). Different cache sizes send the same array down
 different paths (hundreds of the trace's cells differ between these
 machines), and some code is specific to an architecture. Before each
 release, the full tests pass on all three.
@@ -253,7 +291,10 @@ release, the full tests pass on all three.
 - The paths that only run on large arrays or small caches are forced to run
   in the tests.
 - Fuzzy tests, with a replayable seed, look for what we did not think of.
-- Miri checks the memory accesses of the `unsafe` code.
+- Miri checks the memory accesses of the `unsafe` code, on ARM and on
+  x86-64 with AVX2.
+- On every merge, mutation testing, coverage, sanitizers, fuzzing and
+  property tests run on x86-64 and ARM.
 - Every release passes all of this on x86-64 and ARM.
 
 No test suite proves a program correct. If you ever find an array that
