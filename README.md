@@ -67,6 +67,10 @@ events.voracious_sort_by_key(|e| e.time);
 events.voracious_sort_unstable_by_key(|e| e.time);
 ```
 
+A guide to the API, in English and in French, is online at
+[voracioussort.fr](https://voracioussort.fr/?article=using_voracious)
+([en français](https://voracioussort.fr/?article=utiliser_voracious)).
+
 The `RadixSort` trait works on slices and on `Vec`:
 
 | method | sorts |
@@ -402,6 +406,9 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 (the articles and the benchmark results can also be read and explored online
 at [voracioussort.fr](https://voracioussort.fr/)):
 
+- [Using voracious_radix_sort](articles/using_voracious.md) (in French:
+  [Utiliser voracious_radix_sort](articles/utiliser_voracious.md)): a guide to
+  the API, which function for what, what it guarantees, your own keys;
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
 - [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how
