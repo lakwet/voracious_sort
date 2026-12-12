@@ -26,7 +26,15 @@
 .doc-sec { color: var(--ink-2); text-decoration: none; padding: 3px 10px 3px 18px; border-radius: 6px; font-size: 13px; }
 .doc-sec code { background: none; padding: 0; font-size: 12.5px; }
 .doc-sec:hover, .doc-page:hover { background: var(--surface-2); }
-.doc-body { max-width: 820px; }
+.doc-body { max-width: 820px; min-width: 0; overflow-wrap: break-word; }
+/* Text wraps at any width; only the code blocks scroll sideways. Long
+   names (`voracious_sort_unstable_by_key`) may break inside the text and the
+   tables, the tables take the width of the page. */
+.doc-body p code, .doc-body li code, .doc-body td code, .doc-body th code, .doc-body h2 code { overflow-wrap: anywhere; word-break: break-word; }
+.doc-body table { width: 100%; table-layout: auto; }
+.doc-body td, .doc-body th { overflow-wrap: anywhere; }
+.doc-body pre { max-width: 100%; overflow-x: auto; }
+.doc-body pre code { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .doc-body h2 { scroll-margin-top: 12px; }
 
 /* Home page. */
@@ -45,6 +53,9 @@
 
 @media (max-width: 760px) {
   .top.site-top { height: auto; padding: 10px 16px; flex-wrap: wrap; }
+  .site-nav { flex-wrap: wrap; }
+  .docs > * { min-width: 0; max-width: 100%; }
+  .doc-body h1 { font-size: 26px; }
   .docs { flex-direction: column; padding: 16px; gap: 12px; }
   .doc-side { width: 100%; position: static; max-height: none; }
   .doc-nav { max-height: 40vh; }
