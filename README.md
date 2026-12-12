@@ -379,14 +379,14 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 ### Tooling
 
 - **The bench viewer** (online at [voracioussort.fr](https://voracioussort.fr/),
-  or offline: `bench_viewer/`, open `bench_viewer/index.html` in
+  or offline: `website/`, open `website/viewer.html` in
   a browser): drop one or more `.csv` files on it. No server, no build, no
   dependency. It draws an overview of every type and size, the curves (time
   per element, duration or ratio per size), a heatmap of the distributions
   and sizes, the detail of one size, the losses, and one type across several
   machines. A ratio within a noise band (± 3 %) or a gap below a floor
   (2 ns per sort) counts as equal; sizes and distributions can be left out.
-  See [bench_viewer/README.md](bench_viewer/README.md).
+  See [website/README.md](website/README.md).
 - `python tools/bench_report.py <files or folders>`: summarises any number of
   raw files, from several machines: where voracious loses, by how much,
   against which sort, the geometric mean and median of the ratios per sort,

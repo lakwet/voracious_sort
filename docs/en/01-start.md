@@ -1,0 +1,49 @@
+# Getting started
+
+*voracious_radix_sort 2.1.9.* A fast sort for Rust: integers, floats, `char`,
+`bool`, and structs by key. The reference of every item is also on
+[docs.rs](https://docs.rs/voracious_radix_sort/).
+
+## Install
+
+```toml
+[dependencies]
+voracious_radix_sort = "2.1"
+```
+
+No dependency by default. The features `voracious_multithread` and `argsort`
+are described in [Cargo features](06-features.md).
+
+## Quick start
+
+```rust
+use voracious_radix_sort::RadixSort;
+
+// Numbers: integers, floats, char, bool.
+let mut v = vec![5u32, 3, 12, 0, 40];
+v.voracious_sort();
+assert_eq!(v, vec![0, 3, 5, 12, 40]);
+
+// Structs: sorted by a key, stably (equal keys keep their order).
+#[derive(Clone, Copy)]
+struct Event { time: i64, id: u32 }
+let mut events = vec![Event { time: 7, id: 1 }, Event { time: -2, id: 2 }];
+events.voracious_sort_by_key(|e| e.time);
+assert_eq!(events[0].id, 2);
+```
+
+`RadixSort` is implemented for slices: it works on `&mut [T]`, `Vec<T>` and
+arrays.
+
+## Which function for what
+
+| I want to sort | I call |
+|---|---|
+| numbers, `char` or `bool` | [`voracious_sort`](02-sorts.md#voracious_sort) |
+| the same, in a function generic over integers | [`devour_sort`](02-sorts.md#devour_sort) |
+| the same, floats only | [`ravenous_sort`](02-sorts.md#ravenous_sort) |
+| structs by a key, equal keys in their order | [`voracious_sort_by_key`](02-sorts.md#voracious_sort_by_key) |
+| structs by a key, equal keys in any order | [`voracious_sort_unstable_by_key`](02-sorts.md#voracious_sort_unstable_by_key) |
+| on several threads | [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort) |
+| the order of keys (indices), keys untouched | [`voracious_argsort`](05-argsort.md#voracious_argsort) |
+| by a key type of my own | [`SortKey`](03-keys.md#sortkey) |

@@ -1,0 +1,50 @@
+/* The site's pages around the bench viewer: the links between the pages,
+   the documentation (docs.html) and the home page (index.html). Colours and
+   fonts come from style.css. */
+
+.site-nav { display: flex; gap: 4px; align-items: center; }
+.site-nav a {
+  color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px;
+}
+.site-nav a:hover { background: var(--surface-2); color: var(--ink); }
+.site-nav a.current { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.site-home { color: var(--ink); text-decoration: none; }
+
+/* Docs: the menu on the left, the page on the right. */
+.docs { display: flex; gap: 36px; max-width: 1240px; margin: 0 auto; padding: 24px; align-items: flex-start; }
+.doc-side { width: 250px; flex: none; position: sticky; top: 16px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; }
+.doc-search {
+  width: 100%; box-sizing: border-box; padding: 7px 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface);
+}
+.doc-nav { overflow-y: auto; display: flex; flex-direction: column; padding-bottom: 24px; }
+.doc-page { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; padding: 10px 10px 4px; border-radius: 6px; }
+.doc-page.active { color: var(--accent); }
+.doc-sec { color: var(--ink-2); text-decoration: none; padding: 3px 10px 3px 18px; border-radius: 6px; font-size: 13px; }
+.doc-sec code { background: none; padding: 0; font-size: 12.5px; }
+.doc-sec:hover, .doc-page:hover { background: var(--surface-2); }
+.doc-body { max-width: 820px; }
+.doc-body h2 { scroll-margin-top: 12px; }
+
+/* Home page. */
+.home { max-width: 980px; margin: 0 auto; padding: 48px 24px 64px; }
+.home h1 { font-size: 40px; line-height: 1.1; margin: 0 0 12px; letter-spacing: -.02em; }
+.home .lead { font-size: 18px; color: var(--ink-2); line-height: 1.55; margin: 0 0 28px; max-width: 720px; }
+.home pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 14px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 28px 0; }
+.card {
+  display: block; text-decoration: none; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow);
+}
+.card:hover { border-color: var(--accent); }
+.card h2 { font-size: 18px; margin: 0 0 6px; }
+.card p { margin: 0; color: var(--ink-2); line-height: 1.5; font-size: 14.5px; }
+
+@media (max-width: 760px) {
+  .docs { flex-direction: column; padding: 16px; gap: 12px; }
+  .doc-side { width: 100%; position: static; max-height: none; }
+  .doc-nav { max-height: 40vh; }
+  .site-nav a { padding: 5px 6px; }
+  .home { padding: 28px 16px 48px; }
+  .home h1 { font-size: 30px; }
+}

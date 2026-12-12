@@ -1,8 +1,23 @@
-# Bench voracious
+# The site of voracious_radix_sort
 
-A static page that reads the bench files of voracious_radix_sort and draws
-them for humans. No server, no build, no dependency: open `index.html` in a
-browser (double click), or host the folder as it is (any static hosting).
+Static pages, online at [voracioussort.fr](https://voracioussort.fr/), no
+server, no build, no dependency: open them in a browser (double click), or
+host the folder as it is (any static hosting).
+- `index.html`: the home page (and the old addresses of the viewer, any
+  `?…` query, sent on to `viewer.html`);
+- `docs.html`: the documentation, the Markdown files of `docs/<en|fr>/` on the
+  branch `master` (one page per file, in the order of their names; the menu
+  lists each page and its `##` sections, filtered by the search box);
+  addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
+- `viewer.html`: the bench viewer, below.
+
+The site reads the repository: a change of the docs, of the articles or of
+the benchmark files is online once merged into `master`; only a change of
+these pages, scripts or styles needs an upload.
+
+## The bench viewer
+
+It reads the bench files of voracious_radix_sort and draws them for humans.
 
 The select at the top lists the bench files published in the repository
 (every `.csv` under `resultsbenchs/` on the branch `master`, read through the
@@ -17,8 +32,8 @@ every article of `articles/` (branch `master`) on the left and the one chosen
 on the right, rendered by a small Markdown formatter of our own
 (`js/markdown.js`: headings, paragraphs, emphasis, code, links, images, lists,
 quotes, tables). Each article has a fixed address,
-`index.html?article=<file name without .md>`, for example
-`index.html?article=sorting_16_bits_keys_benchmark_results`; links between
+`viewer.html?article=<file name without .md>`, for example
+`viewer.html?article=how_to_bench`; links between
 articles stay in the page, links to other files of the repository open them
 on GitHub.
 
@@ -51,6 +66,9 @@ others by default) and the sorts shown are chosen at the top. The loaded
 files and the choices are kept in the browser (localStorage), nothing is
 sent anywhere.
 
-Files: `index.html`, `style.css`, `js/parse.js` (the file format),
+Files: `viewer.html`, `style.css`, `js/parse.js` (the file format),
 `js/charts.js` (SVG charts, colour scale), `js/markdown.js` (the article
 formatter), `js/articles.js` (the articles view), `js/app.js` (views).
+
+Files of the other pages: `index.html`, `docs.html`, `site.css` (the links
+between the pages, the docs, the home page), `js/docs.js`, `js/home.js`.

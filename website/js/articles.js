@@ -1,6 +1,6 @@
 // The articles view: the Markdown files of `articles/` on the repository's
 // branch master, listed on the left, the one chosen rendered on the right
-// (markdown.js). Each article has a fixed address: index.html?article=<name>
+// (markdown.js). Each article has a fixed address: viewer.html?article=<name>
 // (its file name without `.md`).
 
 const ART = { texts: {}, titles: {}, loading: new Set() };
@@ -55,7 +55,7 @@ function articleLink(url, image) {
   const anchor = hash ? '#' + hash : '';
   if (image) return `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`;
   if (/^articles\/[^/]+\.md$/.test(path)) return `?article=${articleSlug(path)}${anchor}`;
-  if (path.startsWith('bench_viewer/')) return 'index.html';
+  if (path.startsWith('website/')) return 'viewer.html';
   const kind = pathPart.endsWith('/') ? 'tree' : 'blob';
   return `https://github.com/${owner}/${name}/${kind}/${branch}/${path}${anchor}`;
 }
