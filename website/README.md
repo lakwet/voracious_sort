@@ -9,7 +9,9 @@ host the folder as it is (any static hosting).
   branch `master` (one page per file, in the order of their names; the menu
   lists each page and its `##` sections, filtered by the search box);
   addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
-- `viewer.html`: the bench viewer, below.
+- `viewer.html`: the bench viewer, below, and the publications (the articles
+  of `articles/`, later the research papers), shown as "Publications" in the
+  menu.
 
 The site reads the repository: a change of the docs, of the articles or of
 the benchmark files is online once merged into `master`; only a change of

@@ -72,14 +72,14 @@ function renderArticles(main) {
     return;
   }
   if (!repo.articles) {
-    main.replaceChildren(html('div', { class: 'articles' }, [html('p', { class: 'art-msg', text: 'Listing the articles…' })]));
+    main.replaceChildren(html('div', { class: 'articles' }, [html('p', { class: 'art-msg', text: 'Listing the publications…' })]));
     return;
   }
   const cur = currentArticle();
   // Every title is wanted for the menu: the articles are read once (cached).
   for (const p of repo.articles) fetchArticle(p);
-  const nav = html('nav', { class: 'art-nav', 'aria-label': 'Articles' }, [
-    html('div', { class: 'art-nav-title', text: 'Articles' }),
+  const nav = html('nav', { class: 'art-nav', 'aria-label': 'Publications' }, [
+    html('div', { class: 'art-nav-title', text: 'Publications' }),
     ...repo.articles.map((p) =>
       html('a', {
         class: 'art-link' + (p === cur ? ' active' : ''),
@@ -93,7 +93,7 @@ function renderArticles(main) {
     ),
   ]);
   const body = html('article', { class: 'art-body' });
-  if (!cur) body.append(html('p', { class: 'art-msg', text: 'No article found.' }));
+  if (!cur) body.append(html('p', { class: 'art-msg', text: 'No publication found.' }));
   else if (!ART.texts[cur]) body.append(html('p', { class: 'art-msg', text: 'Loading…' }));
   else {
     body.innerHTML = mdRender(ART.texts[cur], articleLink);
@@ -111,7 +111,7 @@ function renderArticles(main) {
     document.title = articleTitle(cur) + ' · Voracious';
   }
   // Phones: the list as a select above the article (the side list is hidden).
-  const pick = html('select', { class: 'art-select', 'aria-label': 'Article', onchange: (e) => openArticle(e.target.value) });
+  const pick = html('select', { class: 'art-select', 'aria-label': 'Publication', onchange: (e) => openArticle(e.target.value) });
   for (const p of repo.articles) {
     const o = html('option', { value: p, text: articleTitle(p) });
     if (p === cur) o.selected = true;
