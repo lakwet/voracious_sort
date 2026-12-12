@@ -92,56 +92,12 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(true, Relaxed);
             devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
             v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
-        },
-        m @ ("v2off" | "v2on") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            let on = m == "v2on";
-            v2::pipelines::devour::AB_DOM_ASIDE.store(on, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(on, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(on, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(on, Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-        },
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2netp" | "v2netd" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(name == "v2netp", Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(name.starts_with("v2net"), Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-        },
-        // `short32` alone with both fixes (wide-probes skip, low bound at 0).
-        "step_short32fix" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::pipelines::devour::chain32::cu32::ab_step("short32", keys);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
         },
         // One test of the chain alone (`step_<test>`, `chain32::ab_step`).
         st if st.starts_with("step_") => {
@@ -210,7 +166,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::pipelines::devour::AB_PREFIX_ILP.store(true, Relaxed);
             ab_u32_engine("lsd8s", keys);
             v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         // The stack DLSD of the chain alone, interleaved prefix sums or not.
         "dlsd32" => v2::engines::dlsd::s32u::dlsd(keys),
@@ -921,47 +876,12 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(true, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(true, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(true, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(true, Relaxed);
             devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
             v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
-        },
-        m @ ("v2off" | "v2on") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            let on = m == "v2on";
-            v2::pipelines::devour::AB_DOM_ASIDE.store(on, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(on, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(on, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(on, Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-        },
-        "v2skip" | "v2bound" | "v2both" | "v2net" | "v2netp" | "v2netd" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            v2::pipelines::devour::AB_DOM_ASIDE.store(name == "v2netd", Relaxed);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(name == "v2netp", Relaxed);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(name != "v2bound", Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(name != "v2skip", Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(name.starts_with("v2net"), Relaxed);
-            devour_sort(keys);
-            v2::pipelines::devour::AB_SKIP_SCAN.store(false, Relaxed);
-            v2::pipelines::devour::AB_BOUNDS_FIX.store(false, Relaxed);
-            v2::pipelines::devour::AB_NET_NARROW.store(false, Relaxed);
-            v2::pipelines::devour::AB_PREFIX_ILP.store(false, Relaxed);
-            v2::pipelines::devour::AB_DOM_ASIDE.store(false, Relaxed);
         },
         "lsdlight" => {
             if bits.len() <= LIGHT_LSD_KEYS {

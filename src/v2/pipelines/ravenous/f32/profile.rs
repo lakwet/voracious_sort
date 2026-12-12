@@ -7,6 +7,9 @@ pub(crate) const NET_NARROW: bool = true;
 pub(crate) const SKIP_SCAN: bool = true;
 /// `short32`: the low bound clamped at 0 (saws, ranges from their minimum).
 pub(crate) const BOUNDS_FIX: bool = true;
+/// A dominant value set aside (the integers' choice): not measured on
+/// floats, `sort_unstable` as before.
+pub(crate) const DOM_ASIDE: bool = false;
 
 /// ARM: every chunk of at least `roller_keys` keys to the rollercoaster
 /// (Surface 3M-10M: 3.65-4.16 ns per key against the LSD's 4.3-6.8 and

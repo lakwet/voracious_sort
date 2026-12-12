@@ -4,31 +4,10 @@
 
 #[allow(unused_imports)] use super::*;
 
-/// Dev only (feature `ab`): `short32` skips its full scan when 8 spread
-/// probes already span at least n values (the count paths cannot apply;
-/// the order was settled by the order steps before). ARM only for now.
-pub(crate) static AB_SKIP_SCAN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Dev only (feature `ab`): `short_bounds` clamps a low bound below 0 to 0
-/// instead of dropping the bounds (u32 keys near 0: Int 0..100, Small1, Alt16
-/// never reached the count paths).
-pub(crate) static AB_BOUNDS_FIX: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Dev only (feature `ab`): `short32` hands arrays whose 8 spread probes
-/// span fewer than 1024 values to the direct SIMD networks (up to their 512
-/// keys): narrow, near-sorted and duplicate shapes sort faster there.
-pub(crate) static AB_NET_NARROW: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 /// Dev only (feature `ab`): the LSD and the DLSD compute the exclusive
 /// prefix sums of all their digit tables together (one sweep of the buckets,
 /// one independent running sum per table) instead of table after table.
 pub(crate) static AB_PREFIX_ILP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub(crate) static AB_DOM_ASIDE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): with `AB_PROF` set, the time from `t0` to mark

@@ -8,13 +8,11 @@ macro_rules! chain32_engines {
         // Identical in the u32 / i32 and char chains (`engines/shared.rs`).
         engines_32_char!();
 
-        // Dev only: a dominant value set aside, the other keys sorted by the chain.
-        /// Dev only (feature `ab`): `v` set aside (one branchless pass:
-        /// the other keys compacted to the front), the others sorted by
-        /// the chain, then `v`'s block put back between the smaller and
-        /// the larger ones.
-        #[cfg(feature = "ab")]
-        fn dominant_aside(arr: &mut [Key], v: Key) {
+        // A dominant value set aside, the other keys sorted by the chain.
+        /// `v` set aside (one branchless pass: the other keys compacted to
+        /// the front), the others sorted by the chain, then `v`'s block put
+        /// back between the smaller and the larger ones.
+        pub(crate) fn dominant_aside(arr: &mut [Key], v: Key) {
             let n = arr.len();
             let mut r = 0;
             for j in 0..n {

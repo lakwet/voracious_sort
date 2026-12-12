@@ -2,28 +2,26 @@
 //! type, compiled into its instance. The integers' profile (`int32`) keeps
 //! the chain as it is; f32 on raw bits has its own (`ravenous::f32::profile`).
 
-/// A dev switch of `devour` (feature `ab`), false in the library.
-macro_rules! ab_flag {
-    ($flag:ident) => {{
-        #[cfg(feature = "ab")]
-        let on = crate::v2::pipelines::devour::$flag.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(feature = "ab"))]
-        let on = false;
-        on
-    }};
-}
-
-/// u32 / i32: nothing added (every choice off, every function a no-op the
-/// compiler removes).
+/// u32 / i32: the short arrays' four choices on (together against the best
+/// rival, won / tied / lost: Surface u32 500 37/2/14, 1k 36/5/12, i32 500
+/// 37/2/14, 1k 39/1/13; Ryzen 9 3950X and Core Ultra 185H: 4 to 6 fewer
+/// lost cells per machine and type); the other functions no-ops the
+/// compiler removes.
 pub(crate) mod int32 {
-    /// `short32`: rule A (8 spread probes within 1024 values: the SIMD
-    /// networks) before the scan.
-    pub(crate) const NET_NARROW: bool = false;
+    /// `short32`: rule A (8 spread probes within `NARROW_SPAN` values: the
+    /// SIMD networks) before the scan.
+    pub(crate) const NET_NARROW: bool = true;
     /// `short32`, ARM: the scan skipped when 8 spread probes span at least n
     /// values (no count path can apply).
-    pub(crate) const SKIP_SCAN: bool = false;
-    /// `short32`: its low bound clamped at 0 instead of dropped.
-    pub(crate) const BOUNDS_FIX: bool = false;
+    pub(crate) const SKIP_SCAN: bool = true;
+    /// `short32`: its low bound clamped at 0 instead of dropped (keys near
+    /// 0: Int 0..100, Small1, Alt16 never reached the count paths).
+    pub(crate) const BOUNDS_FIX: bool = true;
+    /// A dominant value of the probes set aside in one pass, the other keys
+    /// sorted by the chain, its block put back (Surface, Sparse 90 %: 1k
+    /// 0.65-0.67 of the time, lost -> won; 500 0.83-0.85), instead of
+    /// `sort_unstable`.
+    pub(crate) const DOM_ASIDE: bool = true;
     /// The rollercoaster for every chunk from this many keys.
     pub(crate) const ROLLER_MIN: usize = usize::MAX;
     /// `ROLLER_MIN` (the f32 profile may vary it in dev builds).
