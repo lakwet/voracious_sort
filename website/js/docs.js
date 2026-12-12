@@ -124,7 +124,7 @@ async function render() {
     items.push(el('a', { class: 'doc-page' + (p === cur ? ' active' : ''), href: `?lang=${lang}&page=${slugOf(p)}${BR}`, text: title, onclick: (e) => { e.preventDefault(); go(lang, slugOf(p)); window.scrollTo(0, 0); } }));
     for (const s of secs) {
       const id = mdSlug(mdInline(s, (u) => u));
-      items.push(el('a', { class: 'doc-sec', href: `?lang=${lang}&page=${slugOf(p)}${BR}#${id}`, onclick: (e) => { e.preventDefault(); go(lang, slugOf(p), id); document.getElementById(id)?.scrollIntoView(); } }, [el('code', { text: s.replace(/`/g, '') })]));
+      items.push(el('a', { class: 'doc-sec', href: `?lang=${lang}&page=${slugOf(p)}${BR}#${id}`, onclick: (e) => { e.preventDefault(); go(lang, slugOf(p), id); document.getElementById(id)?.scrollIntoView(); } }, [s.includes('`') ? el('code', { text: s.replace(/`/g, '') }) : document.createTextNode(s)]));
     }
   });
   nav.replaceChildren(...items);

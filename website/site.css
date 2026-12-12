@@ -44,6 +44,7 @@
 .home h1 { font-size: 40px; line-height: 1.1; margin: 0; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .home .lead { font-size: 18px; color: var(--ink-2); line-height: 1.55; margin: 0 0 28px; max-width: 720px; }
 .home pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 14px; }
+.home pre code { background: none; padding: 0; font-size: inherit; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 28px 0; }
 .card {
   display: block; text-decoration: none; color: var(--ink); background: var(--surface);
@@ -56,6 +57,8 @@
 @media (max-width: 760px) {
   .top.site-top { height: auto; padding: 10px 16px; flex-wrap: wrap; }
   .site-nav { flex-wrap: wrap; }
+  .site-top .brand { flex-wrap: wrap; min-width: 0; gap: 4px 12px; }
+  .site-top .actions { margin-left: 0; }
   .docs > * { min-width: 0; max-width: 100%; }
   .doc-body h1 { font-size: 26px; }
   .docs { flex-direction: column; padding: 16px; gap: 12px; }
