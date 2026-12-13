@@ -1,10 +1,10 @@
 // The publications page: the Markdown files of `articles/` on the
-// repository's branch master, listed on the left, the one chosen rendered on
+// repository's working branch dev (online once merged there), listed on the left, the one chosen rendered on
 // the right (markdown.js); later the research papers too. Each publication
 // has a fixed address: publications.html?article=<file name without .md>.
 // Dark by default, light on demand (its own theme, as before in the viewer).
 
-const PUB = { owner: 'lakwet', name: 'voracious_sort', branch: 'master' };
+const PUB = { owner: 'lakwet', name: 'voracious_sort', branch: 'dev' };
 const P = { list: null, error: null, texts: {}, titles: {}, loading: new Set() };
 
 function el(tag, attrs, kids) {
@@ -38,7 +38,7 @@ const titleOf = (path) => P.titles[path] || slugOf(path).replace(/_/g, ' ');
 async function listPublications() {
   const { owner, name, branch } = PUB;
   try {
-    const tree = await cached('vp-tree', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
+    const tree = await cached('vp-tree:' + branch, `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
     P.list = tree.tree
       .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
       .map((t) => t.path)
@@ -54,7 +54,7 @@ async function fetchPublication(path) {
   P.loading.add(path);
   const { owner, name, branch } = PUB;
   try {
-    const text = await cached('vp:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
+    const text = await cached('vp:' + branch + ':' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
     P.texts[path] = text;
     const h = /^#\s+(.+)$/m.exec(text);
     if (h) P.titles[path] = h[1].trim();
