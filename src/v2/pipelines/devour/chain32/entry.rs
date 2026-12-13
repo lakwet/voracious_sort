@@ -42,17 +42,6 @@ fn sort_large(arr: &mut [Key]) {
             short32(arr);
             return;
         }
-        #[cfg(feature = "ab")]
-        if crate::v2::pipelines::devour::AB_LIGHT_SHARED.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            if light_shared(arr, known) {
-                return;
-            }
-        } else if let Some(known) = light_known(arr, known) {
-            light(arr, known);
-            return;
-        }
-        #[cfg(not(feature = "ab"))]
         if let Some(known) = light_known(arr, known) {
             light(arr, known);
             return;
@@ -348,92 +337,6 @@ fn light(arr: &mut [Key], known: Unsorted) {
         return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
-}
-
-/// Dev only (feature `ab`, `AB_LIGHT_SHARED`, 2.1.10 trial): `light_known` and
-/// `light` with their reads shared: one scattered read gives the spread
-/// sample and the 32 spread pairs (at the sample's first 32 positions); the
-/// sample's bounds read once (the early range test and `range_by`); The early few4 / range of `AB_LIGHT_RANGE_FIRST` included (the
-/// latest version). `false`: the whole path.
-#[cfg(feature = "ab")]
-fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
-    use crate::v2::detectors::inspect::presorted::Probes;
-    use crate::v2::detectors::special::{RANGE_KEYS_PER_COUNTER, RANGE_MAX, SAMPLE};
-    let n = arr.len();
-    let at = |i: usize| ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize;
-    let mut sample = [arr[0]; SAMPLE];
-    let (mut ascending, mut descending) = (0, 0);
-    for (i, slot) in sample[..32].iter_mut().enumerate() {
-        let p = at(i);
-        let q = (p + 1).min(n - 1);
-        *slot = arr[p];
-        ascending += (arr[p] < arr[q]) as usize;
-        descending += (arr[p] > arr[q]) as usize;
-    }
-    for (i, slot) in sample.iter_mut().enumerate().skip(32) {
-        *slot = arr[at(i)];
-    }
-    let probes = known.probes.unwrap_or(Probes { ascending, descending });
-    let runs = cfg!(not(target_arch = "aarch64")) && n >= 4096 && probes.ascending >= 30;
-    if (n >= 2000 && probes.equal() >= 24) || runs {
-        return false;
-    }
-    let known = Unsorted { probes: Some(probes), ..known };
-    let b = detectors::sample_bounds(arr[0], &sample);
-    let limit = RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER);
-    let narrow = ((b.hi as i128 - b.lo as i128) as usize) < limit;
-    if narrow {
-        if few4(arr, &sample) {
-            trace!("light_few4_first");
-            return true;
-        }
-        if detectors::range_by(arr, &sample, Some(&b)) {
-            trace!("light_range_first");
-            return true;
-        }
-    }
-    if (probes.ascending >= 30 || probes.descending >= 30)
-        && repair_nearly_sorted_with::<_, { profile::REPAIR_LOCAL }>(arr, known).0
-    {
-        trace!("light_repaired");
-        return true;
-    }
-    if !narrow && few4(arr, &sample) {
-        trace!("light_few4");
-        return true;
-    }
-    if !narrow && detectors::range_by(arr, &sample, Some(&b)) {
-        trace!("light_range");
-        return true;
-    }
-    // Dev: stats16 (the 16 keys sorted once) cost 3-6 % at 1000 keys on the
-    // Haswell (smoke test): the separate vote and distinct count are kept.
-    if dominant16(&sample[..16]) {
-        trace!("light_dominant");
-        if profile::DOM_ASIDE {
-            dominant_aside(arr, vote16(&sample[..16]));
-            return true;
-        }
-        arr.sort_unstable();
-        return true;
-    }
-    if few_gate(n, distinct16(&sample)) && few_sampled(arr, &sample) {
-        trace!("light_few");
-        return true;
-    }
-    if n >= DENSE_MIN {
-        let mut sorted = sample;
-        sorted.sort_unstable();
-        if detectors::dense(arr, &sorted) {
-            trace!("light_dense");
-            return true;
-        }
-    }
-    if profile::small_engine(bits_of(arr)) {
-        return true;
-    }
-    sort_chunk(bits_of(arr), &mut Vec::new());
-    true
 }
 
 /// Whether the light chain tries `few`: below 512 keys when the

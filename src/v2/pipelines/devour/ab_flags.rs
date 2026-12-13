@@ -105,8 +105,3 @@ pub(crate) static AB_WIN_STACK: std::sync::atomic::AtomicBool =
 /// count's 4 lanes only when keys repeat nearby.
 pub(crate) static AB_WIN_LANES: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-/// Dev only (feature `ab`, bit 20 of `ab_set_bytes8`, `v2eq1048576`): the 32-bit
-/// light chain with its reads shared (`light_shared`).
-pub(crate) static AB_LIGHT_SHARED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
