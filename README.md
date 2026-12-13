@@ -27,14 +27,12 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 2.1.9 the 8-bit integers (`u8`, `i8`);
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
-Benchmark results are in `resultsbenchs/`, one folder per release: those
-of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`) in
-`resultsbenchs/benchmark_2_1_9/`, those of `bool` (unchanged since) in
-`resultsbenchs/benchmark_2_1_3/` (summaries below), those of 1.x in
-`resultsbenchs/benchmark_1_0_0/` and `resultsbenchs/benchmark_1_2_0/`. The
-results of the 2.x releases before 2.1.9 were removed: the code has changed
-too much since; the 64-bit types will be measured again with their rework. You can run the benchmarks on your
-own machine (see below): they show how long each sort takes there.
+The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,
+`f64`) are in `resultsbenchs/benchmark_2_1_9/`, summed up in
+[Results of 2.1.9](#results-of-219): they are the baseline the next releases
+are measured against. `u64` and `i64` will be measured again with their
+rework. You can run the benchmarks on your own machine (see below): they show
+how long each sort takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
 > Claude Opus 5.5 (Anthropic's AI model), used as a pair programmer:
@@ -240,26 +238,86 @@ losses, one type across machines.
 
 ### Results of 2.1.9
 
-RESULTS_2_1_9 (to fill from the official benchmarks of 2.1.9)
+The baseline of the next releases: the 8, 16 and 32-bit integers, `char`,
+`f32` and `f64` measured again on 2.1.9, on four processors. Each cell is one distribution of the keys at one array size;
+voracious 2.1.9 is compared with the fastest other sort of that cell. The
+counts are cells won / tied / lost, with their share of the cells in
+parentheses; a cell is a tie when the gap is within 3 % or under 2 ns per sort
+(the bench viewer's rule).
 
-The files are in [`resultsbenchs/`](resultsbenchs/), one folder per release;
-the bench viewer above reads them.
+- Sizes: 500 to 30 million keys (15 sizes), plus 32, 48 and 64 keys for `u8`
+  and `i8`; distributions per type: `u8` / `i8` 27, `u16` / `i16` 34, `u32` /
+  `i32` 49, `f32` 48, `char` 32, `f64` 59.
+- The other sorts: `slice::sort_unstable` of Rust 1.100, glidesort 0.1.2,
+  blazing-radix 0.1.0, turbosort 0.2.2, radsort 0.1.1, the ones the official
+  bench keeps for each type (the fastest on a previous run over three
+  machines); voracious 1.2.2 is measured too but left out of the counts.
+- Cold calls, as a program makes them: fresh arrays for each measurement, no
+  buffer kept from one call to the next, pinned to one fast core, single
+  thread, median of the measurements.
+- Generic: compiled as a user compiles the crate (release, no CPU flag);
+  native: `-C target-cpu=native` for every sort. `f64` was measured in the
+  generic build only.
 
-### Results of 2.1.3: `bool`
+Generic build:
 
-Cells won / tied / lost by voracious 2.1.3 against the best other sort of each
-cell (`slice::sort_unstable` and `slice::sort` of Rust 1.100.0, glidesort
-0.1.2, radsort 0.1.1), out of 195 per machine and build (13 distributions × 15
-sizes, 500 to 30 million keys, cold calls). A cell is a tie when the gap is
-within 3 % or under 2 ns per sort. The sort of `bool` has not changed since.
+| Type | Ryzen 9 3950X | Core Ultra 9 185H | Apple M2 | Snapdragon X Elite |
+|---|---|---|---|---|
+| `u8` | 347/46/93 (71 / 9 / 19 %) | 304/121/61 (63 / 25 / 13 %) | 331/142/13 (68 / 29 / 3 %) | 280/190/16 (58 / 39 / 3 %) |
+| `i8` | 330/56/100 (68 / 12 / 21 %) | 212/93/181 (44 / 19 / 37 %) | 366/115/5 (75 / 24 / 1 %) | 356/117/13 (73 / 24 / 3 %) |
+| `u16` | 449/33/28 (88 / 6 / 5 %) | 368/74/68 (72 / 15 / 13 %) | 398/65/47 (78 / 13 / 9 %) | 396/62/52 (78 / 12 / 10 %) |
+| `i16` | 413/66/31 (81 / 13 / 6 %) | 362/69/79 (71 / 14 / 15 %) | 381/70/59 (75 / 14 / 12 %) | 387/66/57 (76 / 13 / 11 %) |
+| `u32` | 588/53/94 (80 / 7 / 13 %) | 544/94/97 (74 / 13 / 13 %) | 545/112/78 (74 / 15 / 11 %) | 586/82/67 (80 / 11 / 9 %) |
+| `i32` | 570/82/83 (78 / 11 / 11 %) | 548/96/91 (75 / 13 / 12 %) | 550/94/91 (75 / 13 / 12 %) | 574/70/91 (78 / 10 / 12 %) |
+| `f32` | 592/90/38 (82 / 12 / 5 %) | 628/40/52 (87 / 6 / 7 %) | 632/53/35 (88 / 7 / 5 %) | 666/22/32 (92 / 3 / 4 %) |
+| `char` | 451/24/5 (94 / 5 / 1 %) | 418/29/33 (87 / 6 / 7 %) | 424/37/19 (88 / 8 / 4 %) | 442/24/14 (92 / 5 / 3 %) |
+| `f64` | 797/29/59 (90 / 3 / 7 %) | 771/15/99 (87 / 2 / 11 %) | 856/10/19 (97 / 1 / 2 %) | 809/27/49 (91 / 3 / 6 %) |
 
-| Machine | `bool` generic | `bool` native |
-|---|---|---|
-| AMD Ryzen 9 3950X | 195 / 0 / 0 | 195 / 0 / 0 |
-| Intel Core i5-4690K | 195 / 0 / 0 | 195 / 0 / 0 |
-| Snapdragon X Elite X1E80100 | 195 / 0 / 0 | 195 / 0 / 0 |
+Native build (`f64` and the Snapdragon X Elite not measured native):
 
-The files are in [`resultsbenchs/benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/).
+| Type | Ryzen 9 3950X | Core Ultra 9 185H | Apple M2 |
+|---|---|---|---|
+| `u8` | 342/57/87 (70 / 12 / 18 %) | 283/123/80 (58 / 25 / 16 %) | 330/144/12 (68 / 30 / 2 %) |
+| `i8` | 331/43/112 (68 / 9 / 23 %) | 193/98/195 (40 / 20 / 40 %) | 370/109/7 (76 / 22 / 1 %) |
+| `u16` | 418/60/32 (82 / 12 / 6 %) | 342/73/95 (67 / 14 / 19 %) | 398/69/43 (78 / 14 / 8 %) |
+| `i16` | 389/72/49 (76 / 14 / 10 %) | 323/69/118 (63 / 14 / 23 %) | 381/73/56 (75 / 14 / 11 %) |
+| `u32` | 577/79/79 (79 / 11 / 11 %) | 551/64/120 (75 / 9 / 16 %) | 546/111/78 (74 / 15 / 11 %) |
+| `i32` | 569/73/93 (77 / 10 / 13 %) | 557/68/110 (76 / 9 / 15 %) | 548/95/92 (75 / 13 / 13 %) |
+| `f32` | 603/78/39 (84 / 11 / 5 %) | 617/42/61 (86 / 6 / 8 %) | 637/47/36 (88 / 7 / 5 %) |
+| `char` | 437/21/22 (91 / 4 / 5 %) | 415/33/32 (86 / 7 / 7 %) | 422/39/19 (88 / 8 / 4 %) |
+
+Generic build, the four processors summed, by array size:
+
+| Type | 32 - 1 000 | 5 000 - 100 000 | 200 000 - 2 000 000 | 5 000 000 - 30 000 000 |
+|---|---|---|---|---|
+| `u8` | 431/87/22 (80 / 16 / 4 %) | 353/180/115 (54 / 28 / 18 %) | 278/124/30 (64 / 29 / 7 %) | 200/108/16 (62 / 33 / 5 %) |
+| `i8` | 438/69/33 (81 / 13 / 6 %) | 349/121/178 (54 / 19 / 27 %) | 271/106/55 (63 / 25 / 13 %) | 206/85/33 (64 / 26 / 10 %) |
+| `u16` | 152/60/60 (56 / 22 / 22 %) | 648/99/69 (79 / 12 / 8 %) | 478/37/29 (88 / 7 / 5 %) | 333/38/37 (82 / 9 / 9 %) |
+| `i16` | 138/68/66 (51 / 25 / 24 %) | 612/123/81 (75 / 15 / 10 %) | 469/36/39 (86 / 7 / 7 %) | 324/44/40 (79 / 11 / 10 %) |
+| `u32` | 254/55/83 (65 / 14 / 21 %) | 895/152/129 (76 / 13 / 11 %) | 625/81/78 (80 / 10 / 10 %) | 489/53/46 (83 / 9 / 8 %) |
+| `i32` | 249/61/82 (64 / 16 / 21 %) | 894/142/140 (76 / 12 / 12 %) | 609/88/87 (78 / 11 / 11 %) | 490/51/47 (83 / 9 / 8 %) |
+| `f32` | 263/53/68 (68 / 14 / 18 %) | 1046/72/34 (91 / 6 / 3 %) | 674/60/34 (88 / 8 / 4 %) | 535/20/21 (93 / 3 / 4 %) |
+| `char` | 213/12/31 (83 / 5 / 12 %) | 680/60/28 (89 / 8 / 4 %) | 486/21/5 (95 / 4 / 1 %) | 356/21/7 (93 / 5 / 2 %) |
+| `f64` | 399/22/51 (85 / 5 / 11 %) | 1317/22/77 (93 / 2 / 5 %) | 874/23/47 (93 / 2 / 5 %) | 643/14/51 (91 / 2 / 7 %) |
+
+Where it still loses (generic build):
+
+- the 8-bit integers on x86 from 5 000 keys: about half the cells from 5 000
+  to 100 000 keys on the Ryzen 9 3950X, `i8` from 5 000 keys on the Core
+  Ultra 9 185H (on ARM, 0 to 9 cells lost per size band);
+- the 16 and 32-bit integers and `f32` on short arrays (500 and 1 000 keys):
+  8 to 35 % of these cells, depending on the type and the processor (`f32`:
+  the most on x86);
+- `f64` on large arrays: 10 to 16 % of the cells from 200 000 keys on the Core
+  Ultra 9 185H, 11 % from 5 million keys on the Ryzen 9 3950X, 8 % from
+  200 000 to 2 million keys on the Snapdragon X Elite.
+
+Each file says, cell by cell, which sort was faster; the bench viewer shows
+them as heatmaps.
+
+The files are in [`resultsbenchs/benchmark_2_1_9/`](resultsbenchs/benchmark_2_1_9/),
+one folder per processor; the bench viewer above reads them. The results of
+earlier releases (1.x, `bool` of 2.1.3) stay in their own folders.
 
 ### Running them
 
