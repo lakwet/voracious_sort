@@ -6,7 +6,8 @@ host the folder as it is (any static hosting).
 - `index.html`: the home page (and the old addresses of the viewer, any
   `?…` query, sent on to `viewer.html`);
 - `docs.html`: the documentation, the Markdown files of `docs/<en|fr>/` on the
-  branch `master` (one page per file, in the order of their names; the menu
+  branch `master` by default (the published version; a select of the header
+  shows `dev`, the version in progress, as `?branch=dev`) (one page per file, in the order of their names; the menu
   lists each page and its `##` sections, filtered by the search box);
   addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
 - `publications.html`: the articles of `articles/` on the branch `dev`
