@@ -35,8 +35,8 @@ thread_local! {
     static FLOAT_ORDER: Cell<bool> = const { Cell::new(false) };
     /// The slice `sort_bits` handed to the chain (address, length): the float
     /// steps run on it only. A sub-slice the chain sorts again (the keys left
-    /// beside a heavy value, a gap between runs) must come back in the i32
-    /// order its caller works in: a float order there put a negative heavy
+    /// beside a heavy value) must come back in the i32 order its caller works
+    /// in: a float order there put a negative heavy
     /// value before every other key (2.1.9: 20 000 keys, 60 % of -3.0 and
     /// integers from -1000 to 1000).
     static TOP: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
@@ -54,14 +54,33 @@ pub(super) fn sort_bits(b: &mut [u32]) {
     if across_zero(b) {
         return;
     }
-    FLOAT_ORDER.with(|f| f.set(false));
     let s = as_i32(b);
-    let outer = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
+    let scope = Scope::enter(s);
     cf32::sort(s);
-    TOP.with(|t| t.set(outer));
-    if !FLOAT_ORDER.with(|f| f.get()) {
+    let float_order = FLOAT_ORDER.with(|f| f.get());
+    drop(scope);
+    if !float_order {
         let neg = s.partition_point(|&x| x < 0);
         s[..neg].reverse();
+    }
+}
+
+/// The thread's `TOP` and `FLOAT_ORDER` for one `sort_bits`, the caller's
+/// restored when it ends (normally or by a panic): a nested `sort_bits` (the
+/// keys `zeros_aside` keeps) leaves the outer state as it found it.
+struct Scope((usize, usize), bool);
+
+impl Scope {
+    fn enter(s: &[i32]) -> Self {
+        let top = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
+        Scope(top, FLOAT_ORDER.with(|f| f.replace(false)))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        TOP.with(|t| t.set(self.0));
+        FLOAT_ORDER.with(|f| f.set(self.1));
     }
 }
 
