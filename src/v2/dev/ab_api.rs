@@ -1043,7 +1043,10 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// bit 13 (`v2eq8192`): the x86 short sort's dominant value (`AB_DOM16`); bit 14
 /// (`v2eq16384`): spread probes for the repetition guesses only (`AB_SPREAD16_REP`);
 /// bit 15 (`v2eq32768`): the dominant value's guard (`AB_DOM_GUARD`); bit 16
-/// (`v2eq65536`): the dominant value confirmed on spread probes (`AB_DOM_CONFIRM`).
+/// (`v2eq65536`): the dominant value confirmed on spread probes (`AB_DOM_CONFIRM`);
+/// bit 17 (`v2eq131072`): the 32-bit light chain's range first (`AB_LIGHT_RANGE_FIRST`);
+/// bits 18 / 19 (`v2eq262144` / `v2eq524288`): the window count's table on the stack /
+/// its lanes only on nearby repeats (`AB_WIN_STACK`, `AB_WIN_LANES`).
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1054,4 +1057,7 @@ pub fn ab_set_bytes8(k: u32) {
     d::AB_SPREAD16_REP.store(k & (1 << 14) != 0, Relaxed);
     d::AB_DOM_GUARD.store(k & (1 << 15) != 0, Relaxed);
     d::AB_DOM_CONFIRM.store(k & (1 << 16) != 0, Relaxed);
+    d::AB_LIGHT_RANGE_FIRST.store(k & (1 << 17) != 0, Relaxed);
+    d::AB_WIN_STACK.store(k & (1 << 18) != 0, Relaxed);
+    d::AB_WIN_LANES.store(k & (1 << 19) != 0, Relaxed);
 }

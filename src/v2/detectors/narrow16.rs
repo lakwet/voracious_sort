@@ -307,11 +307,14 @@ macro_rules! narrow16_detectors {
         #[allow(unused_variables)]
         fn cheap_dominant(a: &mut [u16], s: &[u16; 18]) -> bool {
             #[cfg(feature = "ab")]
+            // `tiny_dominant` votes and counts on the probes itself (36 steps; a
+            // count of every probe among the others, 324, cost Heavy 4 5-15 % at
+            // 100-300 keys on the Ryzen).
+            // Only when the first five probes repeat a value (random keys:
+            // nearly never; `tiny_dominant` on every failed probe cost Unif and
+            // Few 16 4-8 % at 100-300 keys on the Ryzen).
             if crate::v2::pipelines::devour::AB_DOM16.load(std::sync::atomic::Ordering::Relaxed)
-                && {
-                    let r = rep_probes(a, s);
-                    r.iter().any(|&u| r.iter().filter(|&&x| x == u).count() >= 7)
-                }
+                && (0..5).any(|i| (i + 1..5).any(|j| s[i] == s[j]))
                 && tiny_dominant(a)
             {
                 trace!("cheap_dominant");

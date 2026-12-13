@@ -90,3 +90,18 @@ pub(crate) static AB_DOM_GUARD: std::sync::atomic::AtomicBool =
 /// short sort's dominant value confirmed on spread probes before it is moved.
 pub(crate) static AB_DOM_CONFIRM: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 17 of `ab_set_bytes8`, `v2eq131072`): the 32-bit
+/// light chain counts a narrow range before trying the near-sorted repair.
+pub(crate) static AB_LIGHT_RANGE_FIRST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 18 of `ab_set_bytes8`, `v2eq262144`): the window
+/// count's first table on the stack.
+pub(crate) static AB_WIN_STACK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 19 of `ab_set_bytes8`, `v2eq524288`): the window
+/// count's 4 lanes only when keys repeat nearby.
+pub(crate) static AB_WIN_LANES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
