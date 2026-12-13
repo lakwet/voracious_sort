@@ -241,10 +241,9 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
         Some(Unsorted { probes: Some(probes), ..known })
 }
 
-/// Dev only (feature `ab`): 16 spread keys span less than the counting
-/// limit (one counter per `RANGE_KEYS_PER_COUNTER` keys): wide keys (Almost
-/// Asc: the early sample and tests cost 4-6 % there) skip the early range.
-#[cfg(feature = "ab")]
+/// Whether 16 spread keys span less than the counting limit (one counter per
+/// `RANGE_KEYS_PER_COUNTER` keys): wide keys (Almost Asc: the early sample and
+/// tests cost 4-6 % there) skip the early range.
 fn narrow16(arr: &[Key]) -> bool {
     use crate::v2::detectors::special::{RANGE_KEYS_PER_COUNTER, RANGE_MAX};
     let n = arr.len();
@@ -258,22 +257,19 @@ fn narrow16(arr: &[Key]) -> bool {
     ((hi as i128 - lo as i128) as usize) < RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER)
 }
 
-/// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): the
-/// near-sorted repair when nearly all spread pairs go one way, then
-/// few4, range, a dominant value, few, dense on the spread sample;
-/// then the engine (no plateaus, heavy, Verge).
+/// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): few4 and range first
+/// when 16 spread keys show a narrow span, the near-sorted repair when nearly
+/// all spread pairs go one way, then few4, range, a dominant value, few, dense
+/// on the spread sample; then the engine (no plateaus, heavy, Verge).
 fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
-    // Dev only (feature `ab`, `AB_LIGHT_RANGE_FIRST`, 2.1.10 trial): few4 and a
-    // narrow range before the near-sorted repair (saw teeth: the repair is
-    // tried and fails, 0.11-0.17 ns per key at 1000 keys, then the range;
-    // few4 first as in the chain: Binary counted as a range 1.4-1.6x slower).
-    #[allow(unused_mut)]
+    // few4 and a narrow range before the near-sorted repair (saw teeth: the
+    // repair was tried and failed, 0.11-0.17 ns per key at 1000 keys, then the
+    // range; Saw / RootDup 1000 keys 0.76-0.85 of the time on the Snapdragon X,
+    // the M2 and the Ryzen; few4 first as in the chain: Binary counted as a
+    // range 1.4-1.6x slower).
     let mut early = None;
-    #[cfg(feature = "ab")]
-    if crate::v2::pipelines::devour::AB_LIGHT_RANGE_FIRST.load(std::sync::atomic::Ordering::Relaxed)
-        && narrow16(arr)
-    {
+    if narrow16(arr) {
         let sample = spread(arr);
         if few4(arr, &sample) {
             trace!("light_few4_first");

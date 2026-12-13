@@ -1,18 +1,18 @@
 u32        1000 Unif             : dlsd
 u32        1000 Unif 10^9        : dlsd
-u32        1000 Small1           : range_window > light_range
+u32        1000 Small1           : range_window > light_range_first
 u32        1000 Small2           : dlsd
 u32        1000 Small3           : dlsd
 u32        1000 Asc              : presorted
 u32        1000 Desc             : desc_scan
 u32        1000 Equal            : equal_xor
-u32        1000 Alt16            : range_window > light_range
+u32        1000 Alt16            : range_window > light_range_first
 u32        1000 Zipf             : dlsd
 u32        1000 FakeZipf         : light_dominant > short32_dups
 u32        1000 Almost Asc       : dlsd
 u32        1000 Almost Desc      : light_repaired
-u32        1000 Asc Saw          : range_window > light_range
-u32        1000 Desc Saw         : range_window > light_range
+u32        1000 Asc Saw          : range_window > light_range_first
+u32        1000 Desc Saw         : range_window > light_range_first
 u32        1000 Sqrt             : dlsd
 u32        1000 Pipe Organ       : tail_first
 u32        1000 Front            : order_insert
@@ -24,7 +24,7 @@ u32        1000 Normale 16       : dlsd
 u32        1000 Normale 20       : dlsd
 u32        1000 Normale 24       : dlsd
 u32        1000 Normale 30       : dlsd
-u32        1000 Int 0..100       : range_window > light_range
+u32        1000 Int 0..100       : range_window > light_range_first
 u32        1000 Int 0..n         : dlsd
 u32        1000 Few 4            : light_few4
 u32        1000 Few 16           : light_few
@@ -42,9 +42,9 @@ u32        1000 Sparse 90%       : light_dominant > simd32_direct
 u32        1000 Heavy 4          : dlsd
 u32        1000 Composite        : dlsd
 u32        1000 Straddle         : dlsd
-u32        1000 Binary           : light_few4
+u32        1000 Binary           : light_few4_first
 u32        1000 Exponential      : dlsd
-u32        1000 RootDup          : range_window > light_range
+u32        1000 RootDup          : range_window > light_range_first
 u32        1000 TwoDup           : dlsd
 u32        1000 EightDup         : dlsd > pack
 u32       10000 Unif             : no_verge > dlsd
@@ -588,19 +588,19 @@ u32   100000000 TwoDup           : verge_merge > lsd
 u32   100000000 EightDup         : verge_merge > lsd
 i32        1000 Unif             : dlsd
 i32        1000 +-10^9           : dlsd
-i32        1000 Small1           : range_window > light_range
+i32        1000 Small1           : range_window > light_range_first
 i32        1000 Small2           : dlsd
 i32        1000 Small3           : dlsd
 i32        1000 Asc              : presorted
 i32        1000 Desc             : desc_scan
 i32        1000 Equal            : equal_xor
-i32        1000 Alt16            : range_window > light_range
+i32        1000 Alt16            : range_window > light_range_first
 i32        1000 Zipf             : dlsd
 i32        1000 FakeZipf         : light_few
 i32        1000 Almost Asc       : dlsd
 i32        1000 Almost Desc      : dlsd
-i32        1000 Asc Saw          : range_window > light_range
-i32        1000 Desc Saw         : range_window > light_range
+i32        1000 Asc Saw          : range_window > light_range_first
+i32        1000 Desc Saw         : range_window > light_range_first
 i32        1000 Sqrt             : dlsd
 i32        1000 Pipe Organ       : tail_first
 i32        1000 Front            : order_insert
@@ -612,7 +612,7 @@ i32        1000 Normale 16       : dlsd
 i32        1000 Normale 20       : dlsd
 i32        1000 Normale 24       : dlsd
 i32        1000 Normale 30       : dlsd
-i32        1000 Int 0..100       : range_window > light_range
+i32        1000 Int 0..100       : range_window > light_range_first
 i32        1000 Int 0..n         : dlsd
 i32        1000 Few 4            : light_few4
 i32        1000 Few 16           : light_few
@@ -630,9 +630,9 @@ i32        1000 Sparse 90%       : light_dominant > simd32_direct
 i32        1000 Heavy 4          : dlsd
 i32        1000 Composite        : dlsd
 i32        1000 Straddle         : dlsd
-i32        1000 Binary           : light_few4
+i32        1000 Binary           : light_few4_first
 i32        1000 Exponential      : dlsd
-i32        1000 RootDup          : range_window > light_range
+i32        1000 RootDup          : range_window > light_range_first
 i32        1000 TwoDup           : dlsd
 i32        1000 EightDup         : dlsd > pack
 i32       10000 Unif             : no_verge > dlsd
@@ -2671,9 +2671,9 @@ f32        1000 Normale 20       : f32_lsd
 f32        1000 Normale 30       : f32_lsd
 f32        1000 Zipf             : dlsd
 f32        1000 FakeZipf         : light_few
-f32        1000 Int 0..100       : range_window > light_range
+f32        1000 Int 0..100       : range_window > light_range_first
 f32        1000 Int 0..n         : dlsd
-f32        1000 Grid 0.25        : range_exact > light_range
+f32        1000 Grid 0.25        : range_exact > light_range_first
 f32        1000 Prices           : dlsd
 f32        1000 Few 16           : light_few
 f32        1000 Sparse 90%       : simd32_direct
@@ -4286,7 +4286,7 @@ u16        1000 RootDup          : tiny_range
 u16        1000 Depth            : lsd
 u16        1000 Binary           : tiny_few
 u16        1000 Text bytes       : tiny_range
-u16        1000 Plateaus         : tiny_dominant
+u16        1000 Plateaus         : lsd
 u16        1000 Audio 8          : tiny_range
 u16        1000 Few 4            : tiny_few
 u16        1000 Heavy 4          : lsd
@@ -4626,7 +4626,7 @@ i16        1000 RootDup          : tiny_range
 i16        1000 Audio            : lsd
 i16        1000 Binary           : tiny_few
 i16        1000 Text bytes       : tiny_range
-i16        1000 Plateaus         : tiny_dominant
+i16        1000 Plateaus         : lsd
 i16        1000 Audio 8          : tiny_range
 i16        1000 Few 4            : tiny_few
 i16        1000 Heavy 4          : lsd

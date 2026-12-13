@@ -160,56 +160,16 @@ macro_rules! narrow16_detectors {
         fn probe18(a: &[u16]) -> [u16; 18] {
             let n = a.len();
             let mut s = [0u16; 18];
-            // Dev only (feature `ab`, `AB_SPREAD16`, 2.1.10 trial): the 18 keys
-            // spread over the array (runs of equal keys, Plateaus at 500-1000:
-            // the first 16 keys are one or two runs, the few-values and
-            // dominant guesses go wrong and recurse, 2-3x slower than std).
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_SPREAD16.load(std::sync::atomic::Ordering::Relaxed)
-            {
-                return spread18(a);
-            }
             s[..16].copy_from_slice(&a[..16]);
             s[16] = a[n / 2];
             s[17] = a[n - 1];
             s
         }
 
-        /// Dev only (feature `ab`, `AB_DOM_GUARD`): the other keys go straight to
-        /// the LSD when the value set aside held less than a quarter of the keys
-        /// (a run mistaken for a dominant value: Plateaus asked again run after
-        /// run, 2-3x slower than std at 300-1000 keys on ARM).
-        #[inline(always)]
-        #[allow(unused_variables)]
-        fn dominant_guard(c: usize, n: usize) -> bool {
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_DOM_GUARD.load(std::sync::atomic::Ordering::Relaxed)
-            {
-                return 4 * c < n;
-            }
-            false
-        }
-
-        /// Dev only (feature `ab`): 18 keys spread over the array.
-        #[cfg(feature = "ab")]
+        /// 18 keys spread over the array (positions `i * (n - 1) / 17`).
         fn spread18(a: &[u16]) -> [u16; 18] {
             let n = a.len();
             std::array::from_fn(|i| a[i * (n - 1) / 17])
-        }
-
-        /// The probes the repetition guesses read (few values, a dominant
-        /// one): dev only (`AB_SPREAD16_REP`), the spread keys, the range
-        /// tests keeping the first 16 (cheaper, and exact on every key).
-        #[inline(always)]
-        fn rep_probes(a: &[u16], s: &[u16; 18]) -> [u16; 18] {
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_SPREAD16_REP
-                .load(std::sync::atomic::Ordering::Relaxed)
-            {
-                return spread18(a);
-            }
-            let _ = a;
-            *s
         }
 
         /// The short sort's probes below `TINY_MAX` keys on ARM (`tiny_probe`'s,
@@ -219,8 +179,7 @@ macro_rules! narrow16_detectors {
         /// keys: nearly never); then at most 4 values counted, a range of 256
         /// values, the high byte alone, one value holding 7 of the 18.
         fn short_probe(arr: &mut [u16]) -> bool {
-            let s0 = probe18(arr);
-            let s = rep_probes(arr, &s0);
+            let s = probe18(arr);
             let mut same = false;
             for i in 0..5 {
                 for j in i + 1..5 {
@@ -259,7 +218,6 @@ macro_rules! narrow16_detectors {
             const R: u16 = 1 << 15;
             let (mut lo, mut hi, mut rlo, mut rhi, mut varies) =
                 (u16::MAX, 0u16, u16::MAX, 0u16, 0u16);
-            let s = s0;
             for &v in &s {
                 lo = lo.min(ord(v));
                 hi = hi.max(ord(v));
@@ -300,21 +258,17 @@ macro_rules! narrow16_detectors {
                 || cheap_dominant(a, &s)
         }
 
-        /// Dev only (feature `ab`, `AB_DOM16`, 2.1.10 trial on x86): one value
-        /// holding 7 of the 18 probed keys set aside (`tiny_dominant`, as on
-        /// ARM): Sparse 90 % / FakeZipf at 500-1000 keys lose 1.1-2.2x to std
-        /// through the LSD on x86. The library: never.
-        #[allow(unused_variables)]
+        /// One value holding 7 of the 18 probed keys set aside (`tiny_dominant`, as
+        /// on ARM; Sparse 90 % / FakeZipf at 500-1000 keys lost 1.1-2.2x to std
+        /// through the LSD on x86; Sparse 90 % ~2x faster from 100 to 1000 keys).
         fn cheap_dominant(a: &mut [u16], s: &[u16; 18]) -> bool {
-            #[cfg(feature = "ab")]
             // `tiny_dominant` votes and counts on the probes itself (36 steps; a
             // count of every probe among the others, 324, cost Heavy 4 5-15 % at
             // 100-300 keys on the Ryzen).
             // Only when the first five probes repeat a value (random keys:
             // nearly never; `tiny_dominant` on every failed probe cost Unif and
             // Few 16 4-8 % at 100-300 keys on the Ryzen).
-            if crate::v2::pipelines::devour::AB_DOM16.load(std::sync::atomic::Ordering::Relaxed)
-                && (0..5).any(|i| (i + 1..5).any(|j| s[i] == s[j]))
+            if (0..5).any(|i| (i + 1..5).any(|j| s[i] == s[j]))
                 && tiny_dominant(a)
             {
                 trace!("cheap_dominant");
@@ -647,7 +601,7 @@ macro_rules! narrow16_detectors {
             let n = arr.len();
             debug_assert!(n < TINY_MAX);
             // Majority vote (Boyer-Moore) on the 18 keys, then its count.
-            let probes = rep_probes(arr, &probe18(arr));
+            let probes = probe18(arr);
             let sample = probes.iter();
             let (mut best, mut votes) = (arr[0], 0i32);
             for &v in sample.clone() {
@@ -659,15 +613,12 @@ macro_rules! narrow16_detectors {
             if sample.filter(|&&v| v == best).count() < 7 {
                 return false;
             }
-            // Dev only (feature `ab`, `AB_DOM_CONFIRM`): the value confirmed on 18
-            // keys spread over the array before anything is moved (a run among the
-            // first 16 keys is not a dominant value: Plateaus): 5 of them, a value
-            // holding a third of the keys or more (7 rejected FakeZipf's halves by
-            // chance at some depth, 10 % slower).
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_DOM_CONFIRM
-                .load(std::sync::atomic::Ordering::Relaxed)
-                && spread18(arr).iter().filter(|&&v| v == best).count() < 5
+            // The value confirmed on 18 keys spread over the array before anything
+            // is moved (a run among the first 16 keys is not a dominant value:
+            // Plateaus recursed run after run, 2-3x slower than std at 300-1000
+            // keys): 5 of them, a value holding a third of the keys or more (7
+            // rejected FakeZipf's halves by chance at some depth, 10 % slower).
+            if spread18(arr).iter().filter(|&&v| v == best).count() < 5
             {
                 return false;
             }
@@ -683,7 +634,7 @@ macro_rules! narrow16_detectors {
                 network_sort(others, enc16, enc16);
             } else if m <= MERGE_MAX {
                 merge_sort(others, enc16, enc16);
-            } else if !dominant_guard(c, n) && tiny_probe(others) {
+            } else if tiny_probe(others) {
                 // The other keys asked again (FakeZipf: the next value holds half of
                 // them, and so on).
             } else {

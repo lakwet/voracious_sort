@@ -81,12 +81,13 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     // Centre the window on the sample range, inside the key domain.
     let pad = (width as u64 - (hi - lo + 1)) / 2;
     let mut base = lo.saturating_sub(pad).min(U::MAX_U64 - (width as u64 - 1));
-    let mut lanes = window_lanes(width, n, keys);
-    // Dev only (feature `ab`, `AB_WIN_STACK`): the first table on the stack
-    // when it fits (no allocation per call: 1000 keys, ~4 KiB of counters).
+    let mut lanes = lanes_for(width, n);
+    // The first table on the stack when it fits (a heap table per call cost
+    // the narrow ranges at 1000 keys: lost against blazing-radix u32 18 -> 12,
+    // i32 22 -> 14 on the Snapdragon X, 19 -> 14 / 22 -> 17 on the Ryzen).
     let mut stack = [std::mem::MaybeUninit::<u32>::uninit(); WIN_STACK];
     let mut heap: Vec<u32>;
-    let mut counts: &mut [u32] = if win_stack() && width * lanes <= WIN_STACK {
+    let mut counts: &mut [u32] = if width * lanes <= WIN_STACK {
         let t = &mut stack[..width * lanes];
         for c in t.iter_mut() {
             c.write(0);
@@ -160,57 +161,9 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     true
 }
 
-/// Dev only (feature `ab`): counters of the first window table on the stack
-/// (`AB_WIN_STACK`): at most `STACK_BUDGET` bytes (16 KiB, 4096 counters).
+/// Counters of the first window table on the stack: at most `STACK_BUDGET`
+/// bytes (16 KiB, 4096 counters).
 const WIN_STACK: usize = crate::v2::engines::STACK_BUDGET / 4;
-
-#[inline(always)]
-fn win_stack() -> bool {
-    #[cfg(feature = "ab")]
-    {
-        crate::v2::pipelines::devour::AB_WIN_STACK.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        false
-    }
-}
-
-/// The window count's lanes: `lanes_for`, and dev only (feature `ab`,
-/// `AB_WIN_LANES`) 4 lanes only when keys repeat within a few positions
-/// (saw teeth, spread values: 4 tables zeroed and summed for nothing).
-#[inline(always)]
-#[allow(unused_variables)]
-fn window_lanes<U: Key>(width: usize, n: usize, keys: &[U]) -> usize {
-    let lanes = lanes_for(width, n);
-    #[cfg(feature = "ab")]
-    if lanes == 4
-        && crate::v2::pipelines::devour::AB_WIN_LANES.load(std::sync::atomic::Ordering::Relaxed)
-        && !repeats_near_small(keys)
-    {
-        return 1;
-    }
-    lanes
-}
-
-/// Dev only: `repeats_near` on 64 spread positions (at least 4 hits), for
-/// small arrays too.
-#[cfg(feature = "ab")]
-fn repeats_near_small<U: Key>(keys: &[U]) -> bool {
-    let n = keys.len();
-    if n < 8 {
-        return true;
-    }
-    let mut hits = 0;
-    for i in 0..64u64 {
-        let p = (((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * (n - 4) as u64) >> 32) as usize;
-        let k = keys[p].to_u64();
-        hits += (k == keys[p + 1].to_u64()
-            || k == keys[p + 2].to_u64()
-            || k == keys[p + 3].to_u64()) as usize;
-    }
-    hits >= 4
-}
 
 /// Widest table counted on 4 lanes; beyond, one lane, which keeps the
 /// table in cache (measured on u32 from 100k to 10M keys; 4096 was too
