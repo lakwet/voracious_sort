@@ -2,7 +2,9 @@
 
 *voracious_radix_sort 2.1.9.* Un tri à la pointe de l'état de l'art pour Rust : entiers, flottants,
 `char`, `bool`, et structures par clé. La référence de chaque élément est
-aussi sur [docs.rs](https://docs.rs/voracious_radix_sort/).
+aussi sur [docs.rs](https://docs.rs/voracious_radix_sort/). Sa vitesse, case
+par case face aux autres tris : le [bench viewer](https://voracioussort.fr/viewer.html) ; comment il
+est construit, mesuré et testé : les [publications](https://voracioussort.fr/publications.html).
 
 ## Installation
 
