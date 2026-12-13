@@ -244,17 +244,28 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
     let mode = COUNT_LIBRARY;
+    // Dev only: modes 3 / 4 the u32 counters at every size (the library's
+    // count, the raw count), the trial of 2.1.10 on x86.
+    let wide = mode == COUNT_U32 || mode == COUNT_U32_RAW;
+    let mode = match mode {
+        COUNT_U32 => COUNT_LIBRARY,
+        COUNT_U32_RAW => COUNT_RAW_ORDER,
+        m => m,
+    };
+    // Defined after the trial's `mode` (a macro sees the bindings of its
+    // definition site).
     macro_rules! go {
         ($c:ty) => {
             match mode {
                 COUNT_BYTE_LOADS => count_fill_with::<FLIP, $c, COUNT_BYTE_LOADS>(bytes),
+                COUNT_RAW_ORDER => count_fill_with::<FLIP, $c, COUNT_RAW_ORDER>(bytes),
                 COUNT_FEW_X2 => count_fill_with::<FLIP, $c, COUNT_FEW_X2>(bytes),
                 COUNT_FEW_X4 => count_fill_with::<FLIP, $c, COUNT_FEW_X4>(bytes),
                 _ => count_fill_with::<FLIP, $c, COUNT_LIBRARY>(bytes),
             }
         };
     }
-    if bytes.len() <= u16::MAX as usize {
+    if !wide && bytes.len() <= u16::MAX as usize {
         go!(u16);
     } else {
         go!(u32);
@@ -305,6 +316,17 @@ where
 /// its counters.
 const COUNT_LIBRARY: u8 = 0;
 const COUNT_BYTE_LOADS: u8 = 2;
+/// Trial (2.1.10, x86): u32 counters at every size (Ryzen 9 3950X, 5k-65k:
+/// u8 123 cells lost of 186 with u16 counters, 4 with u32).
+const COUNT_U32: u8 = 3;
+/// Trial: `COUNT_U32` and `COUNT_RAW_ORDER` together.
+const COUNT_U32_RAW: u8 = 4;
+/// Trial (2.1.10, i8 on x86): the bytes counted as they are, the sign flip
+/// applied by reading the table's blocks in the flipped order instead of to
+/// every key (i8 0.13-0.15 ns per key above u8 on few values, Core Ultra 9
+/// 185H; i8 faster on 27-29 cells of 31 at every size, Haswell; a swap of
+/// the table's halves instead cost 14 cells of 31 at 500 keys there).
+const COUNT_RAW_ORDER: u8 = 5;
 const COUNT_FEW_X2: u8 = 6;
 const COUNT_FEW_X4: u8 = 7;
 
@@ -452,6 +474,7 @@ where
     debug_assert!(n as u64 <= u32::MAX as u64);
     let counts = &match MODE {
         COUNT_BYTE_LOADS => histogram::<FLIP, C, TABLES, true>(bytes),
+        COUNT_RAW_ORDER => histogram::<0, C, TABLES, false>(bytes),
         COUNT_FEW_X2 => histogram_few::<FLIP, C, 2>(bytes),
         COUNT_FEW_X4 => histogram_few::<FLIP, C, 4>(bytes),
         _ if FEW_VECTOR => histogram_few::<FLIP, C, 1>(bytes),
@@ -459,7 +482,14 @@ where
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
-    for (block, cb) in counts.as_chunks::<BLOCK>().0.iter().enumerate() {
+    // The blocks read in the order of the keys: raw counts (`COUNT_RAW_ORDER`)
+    // read from the flipped block on, their values written as counted.
+    let (perm, vflip) =
+        if MODE == COUNT_RAW_ORDER { (FLIP as usize / BLOCK, 0u8) } else { (0, FLIP) };
+    let blocks = counts.as_chunks::<BLOCK>().0;
+    for i in 0..blocks.len() {
+        let block = i ^ perm;
+        let cb = &blocks[block];
         // The block's present values as a bit mask (compared without a
         // branch; an empty block skipped with one test).
         let mut mask = 0u32;
@@ -479,7 +509,7 @@ where
         // inlined: ~300 ns per sort, 500 Unif 1.68 against 1.01 ns per key).
         if 2 * mask.count_ones() as usize >= BLOCK {
             for (k, &c) in cb.iter().enumerate() {
-                let (c, v) = (c.into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+                let (c, v) = (c.into() as usize, ((block * BLOCK + k) as u8) ^ vflip);
                 if tier16 {
                     fill_tiered(bytes, start, c, v);
                 } else {
@@ -492,7 +522,7 @@ where
         while mask != 0 {
             let k = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            let (c, v) = (cb[k].into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+            let (c, v) = (cb[k].into() as usize, ((block * BLOCK + k) as u8) ^ vflip);
             if tier16 {
                 fill_tiered(bytes, start, c, v);
             } else {

@@ -59,7 +59,9 @@ pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` still
-/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 2 the
+/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 3 u32
+/// counters at every size (v2eq1536), 4 those and 5 together (v2eq2048), 5 the raw
+/// bytes counted, the table read in the flipped order (v2eq2560); 2 the
 /// tables filled by byte loads, 6 / 7 the vector count of few values with
 /// 2 / 4 copies of its counters; 0 the library.
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
