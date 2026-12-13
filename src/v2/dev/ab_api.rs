@@ -1046,7 +1046,8 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// (`v2eq65536`): the dominant value confirmed on spread probes (`AB_DOM_CONFIRM`);
 /// bit 17 (`v2eq131072`): the 32-bit light chain's range first (`AB_LIGHT_RANGE_FIRST`);
 /// bits 18 / 19 (`v2eq262144` / `v2eq524288`): the window count's table on the stack /
-/// its lanes only on nearby repeats (`AB_WIN_STACK`, `AB_WIN_LANES`).
+/// its lanes only on nearby repeats (`AB_WIN_STACK`, `AB_WIN_LANES`); bit 20
+/// (`v2eq1048576`): the 32-bit light chain with its reads shared (`AB_LIGHT_SHARED`).
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1060,4 +1061,5 @@ pub fn ab_set_bytes8(k: u32) {
     d::AB_LIGHT_RANGE_FIRST.store(k & (1 << 17) != 0, Relaxed);
     d::AB_WIN_STACK.store(k & (1 << 18) != 0, Relaxed);
     d::AB_WIN_LANES.store(k & (1 << 19) != 0, Relaxed);
+    d::AB_LIGHT_SHARED.store(k & (1 << 20) != 0, Relaxed);
 }

@@ -42,6 +42,17 @@ fn sort_large(arr: &mut [Key]) {
             short32(arr);
             return;
         }
+        #[cfg(feature = "ab")]
+        if crate::v2::pipelines::devour::AB_LIGHT_SHARED.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            if light_shared(arr, known) {
+                return;
+            }
+        } else if let Some(known) = light_known(arr, known) {
+            light(arr, known);
+            return;
+        }
+        #[cfg(not(feature = "ab"))]
         if let Some(known) = light_known(arr, known) {
             light(arr, known);
             return;
@@ -337,6 +348,120 @@ fn light(arr: &mut [Key], known: Unsorted) {
         return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
+}
+
+/// Dev only (feature `ab`, `AB_LIGHT_SHARED`, 2.1.10 trial): `light_known` and
+/// `light` with their reads shared: one scattered read gives the spread
+/// sample and the 32 spread pairs (at the sample's first 32 positions); the
+/// sample's bounds read once (the early range test and `range_by`); the
+/// first 16 sample keys sorted once give `few`'s gate and the dominant
+/// value. The early few4 / range of `AB_LIGHT_RANGE_FIRST` included (the
+/// latest version). `false`: the whole path.
+#[cfg(feature = "ab")]
+fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
+    use crate::v2::detectors::inspect::presorted::Probes;
+    use crate::v2::detectors::special::{RANGE_KEYS_PER_COUNTER, RANGE_MAX, SAMPLE};
+    let n = arr.len();
+    let at = |i: usize| ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize;
+    let mut sample = [arr[0]; SAMPLE];
+    let (mut ascending, mut descending) = (0, 0);
+    for (i, slot) in sample.iter_mut().enumerate() {
+        let p = at(i);
+        *slot = arr[p];
+        if i < 32 {
+            let q = (p + 1).min(n - 1);
+            ascending += (arr[p] < arr[q]) as usize;
+            descending += (arr[p] > arr[q]) as usize;
+        }
+    }
+    let probes = known.probes.unwrap_or(Probes { ascending, descending });
+    let runs = cfg!(not(target_arch = "aarch64")) && n >= 4096 && probes.ascending >= 30;
+    if (n >= 2000 && probes.equal() >= 24) || runs {
+        return false;
+    }
+    let known = Unsorted { probes: Some(probes), ..known };
+    let b = detectors::sample_bounds(arr[0], &sample);
+    let limit = RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER);
+    let narrow = ((b.hi as i128 - b.lo as i128) as usize) < limit;
+    if narrow {
+        if few4(arr, &sample) {
+            trace!("light_few4_first");
+            return true;
+        }
+        if detectors::range_by(arr, &sample, Some(&b)) {
+            trace!("light_range_first");
+            return true;
+        }
+    }
+    if (probes.ascending >= 30 || probes.descending >= 30)
+        && repair_nearly_sorted_with::<_, { profile::REPAIR_LOCAL }>(arr, known).0
+    {
+        trace!("light_repaired");
+        return true;
+    }
+    if !narrow && few4(arr, &sample) {
+        trace!("light_few4");
+        return true;
+    }
+    if !narrow && detectors::range_by(arr, &sample, Some(&b)) {
+        trace!("light_range");
+        return true;
+    }
+    let (distinct, dominant) = stats16(&sample[..16]);
+    if let Some(v) = dominant {
+        trace!("light_dominant");
+        if profile::DOM_ASIDE {
+            dominant_aside(arr, v);
+            return true;
+        }
+        arr.sort_unstable();
+        return true;
+    }
+    if few_gate(n, distinct) && few_sampled(arr, &sample) {
+        trace!("light_few");
+        return true;
+    }
+    if n >= DENSE_MIN {
+        let mut sorted = sample;
+        sorted.sort_unstable();
+        if detectors::dense(arr, &sorted) {
+            trace!("light_dense");
+            return true;
+        }
+    }
+    if profile::small_engine(bits_of(arr)) {
+        return true;
+    }
+    sort_chunk(bits_of(arr), &mut Vec::new());
+    true
+}
+
+/// Dev only: the distinct values of 16 keys and their dominant value (as
+/// `dominant16` / `vote16`: one value 8 times or more, every other at most
+/// twice), from the keys sorted once.
+#[cfg(feature = "ab")]
+fn stats16(s16: &[Key]) -> (usize, Option<Key>) {
+    let mut s: [Key; 16] = std::array::from_fn(|i| s16[i]);
+    s.sort_unstable();
+    let (mut distinct, mut best, mut best_c, mut second_c, mut run) = (1, s[0], 1, 0, 1);
+    for i in 1..16 {
+        if s[i] == s[i - 1] {
+            run += 1;
+        } else {
+            distinct += 1;
+            run = 1;
+        }
+        if run > best_c {
+            if s[i] != best {
+                second_c = second_c.max(best_c);
+            }
+            best = s[i];
+            best_c = run;
+        } else if s[i] != best {
+            second_c = second_c.max(run);
+        }
+    }
+    (distinct, (best_c >= 8 && second_c < 3).then_some(best))
 }
 
 /// Whether the light chain tries `few`: below 512 keys when the
