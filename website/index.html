@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>Voracious radix sort</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='9' width='3' height='6' rx='1' fill='%232a78d6'/%3E%3Crect x='6.5' y='5' width='3' height='10' rx='1' fill='%232a78d6'/%3E%3Crect x='12' y='1' width='3' height='14' rx='1' fill='%232a78d6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="site.css">
+  <!-- The old addresses of the bench viewer (?article=, ?file=...) go on to viewer.html. -->
+  <script src="js/home.js"></script>
+</head>
+<body>
+  <header class="top site-top">
+    <div class="brand">
+      <a class="brand-name site-home" href="index.html">Voracious</a>
+      <nav class="site-nav">
+        <a class="current" href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a id="nav-bench" href="viewer.html">Bench viewer</a>
+        <a id="nav-articles" href="publications.html">Publications</a>
+        <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="home">
+    <div class="home-title">
+      <img class="mascot" src="img/mascot.svg" alt="A round fluffy creature nibbling a radish" width="88" height="88">
+      <h1>voracious_radix_sort</h1>
+    </div>
+    <p class="lead">A state-of-the-art sort for Rust: integers, floats, <code>char</code>, <code>bool</code>, and structs by key.
+      Pure Rust, every platform, the SIMD of the processor chosen at run time; floats in the
+      <code>total_cmp</code> order with their bits untouched.</p>
+    <pre><code>[dependencies]
+voracious_radix_sort = "2.1"</code></pre>
+    <pre><code>use voracious_radix_sort::RadixSort;
+
+let mut v = vec![5u32, 3, 12, 0, 40];
+v.voracious_sort();</code></pre>
+    <div class="cards">
+      <a class="card" href="docs.html"><h2>Docs</h2><p>How to use the API: which function for what, what it guarantees, your own keys. In English and in French.</p></a>
+      <a class="card" href="viewer.html"><h2>Bench viewer</h2><p>Every benchmark result, case by case, on five machines.</p></a>
+      <a class="card" href="publications.html"><h2>Publications</h2><p>Articles on how the sort is measured and tested, and research papers.</p></a>
+      <a class="card" href="https://crates.io/crates/voracious_radix_sort" target="_blank" rel="noopener"><h2>crates.io</h2><p>The crate, its versions and the reference of every item on docs.rs.</p></a>
+      <a class="card" href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener"><h2>GitHub</h2><p>The source, the release notes, the issues.</p></a>
+    </div>
+  </main>
+</body>
+</html>

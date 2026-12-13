@@ -11,15 +11,19 @@
   <title>Voracious Bench</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='9' width='3' height='6' rx='1' fill='%232a78d6'/%3E%3Crect x='6.5' y='5' width='3' height='10' rx='1' fill='%232a78d6'/%3E%3Crect x='12' y='1' width='3' height='14' rx='1' fill='%232a78d6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
-  <header class="top">
+  <header class="top site-top">
     <div class="brand">
-      <span class="brand-name">Voracious</span>
-      <div class="mode-switch" role="radiogroup" aria-label="View">
-        <label class="mode-opt"><input type="radio" name="mode" value="bench"> Bench viewer</label>
-        <label class="mode-opt"><input type="radio" name="mode" value="articles"> Articles</label>
-      </div>
+      <a class="brand-name site-home" href="index.html">Voracious</a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a class="current" id="nav-bench" href="viewer.html">Bench viewer</a>
+        <a id="nav-articles" href="publications.html">Publications</a>
+        <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
+      </nav>
     </div>
     <div class="repo" id="repo"></div>
     <div class="runs" id="runs" aria-label="Files opened by hand"></div>
@@ -37,8 +41,6 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="js/parse.js"></script>
   <script src="js/charts.js"></script>
-  <script src="js/markdown.js"></script>
-  <script src="js/articles.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

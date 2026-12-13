@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- As viewer.html: scripts and styles from the page's own files only,
+       requests to GitHub only (the publications are Markdown files of articles/). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' data: https://raw.githubusercontent.com; connect-src https://api.github.com https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'">
+  <title>Voracious publications</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='9' width='3' height='6' rx='1' fill='%232a78d6'/%3E%3Crect x='6.5' y='5' width='3' height='10' rx='1' fill='%232a78d6'/%3E%3Crect x='12' y='1' width='3' height='14' rx='1' fill='%232a78d6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="articles-mode">
+  <header class="top site-top">
+    <div class="brand">
+      <a class="brand-name site-home" href="index.html">Voracious</a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a id="nav-bench" href="viewer.html">Bench viewer</a>
+        <a class="current" id="nav-articles" href="publications.html">Publications</a>
+        <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+    <div class="actions">
+      <button class="btn" id="theme">Theme: dark</button>
+    </div>
+  </header>
+  <main id="main"></main>
+  <script src="js/markdown.js"></script>
+  <script src="js/publications.js"></script>
+</body>
+</html>

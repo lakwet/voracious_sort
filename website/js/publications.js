@@ -1,0 +1,176 @@
+// The publications page: the Markdown files of `articles/` on the
+// repository's branch master, listed on the left, the one chosen rendered on
+// the right (markdown.js); later the research papers too. Each publication
+// has a fixed address: publications.html?article=<file name without .md>.
+// Dark by default, light on demand (its own theme, as before in the viewer).
+
+const PUB = { owner: 'lakwet', name: 'voracious_sort', branch: 'master' };
+const P = { list: null, error: null, texts: {}, titles: {}, loading: new Set() };
+
+function el(tag, attrs, kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids || []) e.append(c);
+  return e;
+}
+
+async function cached(key, url, json) {
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (hit && Date.now() - hit.at < 5 * 60 * 1000) return json ? JSON.parse(hit.text) : hit.text;
+  } catch (e) {}
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+  const text = await res.text();
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text }));
+  } catch (e) {}
+  return json ? JSON.parse(text) : text;
+}
+
+const slugOf = (path) => path.split('/').pop().replace(/\.md$/, '');
+const titleOf = (path) => P.titles[path] || slugOf(path).replace(/_/g, ' ');
+
+async function listPublications() {
+  const { owner, name, branch } = PUB;
+  try {
+    const tree = await cached('vp-tree', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
+    P.list = tree.tree
+      .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
+      .map((t) => t.path)
+      .sort();
+  } catch (e) {
+    P.error = 'The publications could not be listed (' + e.message + ').';
+  }
+  render();
+}
+
+async function fetchPublication(path) {
+  if (P.texts[path] || P.loading.has(path)) return;
+  P.loading.add(path);
+  const { owner, name, branch } = PUB;
+  try {
+    const text = await cached('vp:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
+    P.texts[path] = text;
+    const h = /^#\s+(.+)$/m.exec(text);
+    if (h) P.titles[path] = h[1].trim();
+  } catch (e) {
+    P.texts[path] = `# ${slugOf(path)}\n\nThis publication could not be read (${e.message}).`;
+  } finally {
+    P.loading.delete(path);
+  }
+  render();
+}
+
+// The publication the address asks for, else the first one.
+function current() {
+  const want = new URLSearchParams(location.search).get('article');
+  return (P.list || []).find((p) => slugOf(p) === want) || (P.list || [])[0] || null;
+}
+
+// A link or image of a publication: another publication stays in this page,
+// the site's pages open here, the repository's other files on GitHub (raw
+// file for an image), anchors and absolute addresses stay.
+function pubLink(url, image) {
+  if (/^(https?:|mailto:|#)/.test(url)) return url;
+  const { owner, name, branch } = PUB;
+  const [pathPart, hash] = url.split('#');
+  const parts = ['articles'];
+  for (const seg of pathPart.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  const path = parts.join('/');
+  const anchor = hash ? '#' + hash : '';
+  if (image) return `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`;
+  if (/^articles\/[^/]+\.md$/.test(path)) return `?article=${slugOf(path)}${anchor}`;
+  if (path.startsWith('website/')) return 'viewer.html';
+  const kind = pathPart.endsWith('/') ? 'tree' : 'blob';
+  return `https://github.com/${owner}/${name}/${kind}/${branch}/${path}${anchor}`;
+}
+
+function open(path) {
+  history.pushState(null, '', '?article=' + slugOf(path));
+  render();
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  const main = document.getElementById('main');
+  if (P.error) {
+    main.replaceChildren(el('div', { class: 'articles' }, [el('p', { class: 'art-msg', text: P.error })]));
+    return;
+  }
+  if (!P.list) {
+    main.replaceChildren(el('div', { class: 'articles' }, [el('p', { class: 'art-msg', text: 'Listing the publications…' })]));
+    return;
+  }
+  const cur = current();
+  // Every title is wanted for the menu: the publications are read once (cached).
+  for (const p of P.list) fetchPublication(p);
+  const nav = el('nav', { class: 'art-nav', 'aria-label': 'Publications' }, [
+    el('div', { class: 'art-nav-title', text: 'Publications' }),
+    ...P.list.map((p) =>
+      el('a', {
+        class: 'art-link' + (p === cur ? ' active' : ''),
+        href: '?article=' + slugOf(p),
+        onclick: (e) => {
+          e.preventDefault();
+          open(p);
+        },
+        text: titleOf(p),
+      }),
+    ),
+  ]);
+  const body = el('article', { class: 'art-body' });
+  if (!cur) body.append(el('p', { class: 'art-msg', text: 'No publication found.' }));
+  else if (!P.texts[cur]) body.append(el('p', { class: 'art-msg', text: 'Loading…' }));
+  else {
+    body.innerHTML = mdRender(P.texts[cur], pubLink);
+    for (const a of body.querySelectorAll('a[href^="?article="]')) {
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        const [q, hash] = a.getAttribute('href').split('#');
+        history.pushState(null, '', q + (hash ? '#' + hash : ''));
+        render();
+        if (hash) document.getElementById(hash)?.scrollIntoView();
+        else window.scrollTo(0, 0);
+      });
+    }
+    document.title = titleOf(cur) + ' · Voracious';
+  }
+  // Phones: the list as a select above the publication.
+  const pick = el('select', { class: 'art-select', 'aria-label': 'Publication', onchange: (e) => open(e.target.value) });
+  for (const p of P.list) {
+    const o = el('option', { value: p, text: titleOf(p) });
+    if (p === cur) o.selected = true;
+    pick.append(o);
+  }
+  main.replaceChildren(el('div', { class: 'articles' }, [nav, pick, body]));
+}
+
+function theme() {
+  let t = 'dark';
+  try {
+    t = localStorage.getItem('vbv-art-theme') || 'dark';
+  } catch (e) {}
+  document.body.classList.toggle('art-light', t === 'light');
+  document.getElementById('theme').textContent = t === 'light' ? 'Theme: light' : 'Theme: dark';
+  return t;
+}
+
+document.getElementById('theme').addEventListener('click', () => {
+  const next = theme() === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem('vbv-art-theme', next);
+  } catch (e) {}
+  theme();
+});
+window.addEventListener('popstate', render);
+theme();
+render();
+listPublications();

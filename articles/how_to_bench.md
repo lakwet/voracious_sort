@@ -519,7 +519,7 @@ placements), or the release's official benchmark.
 - **Ratios and times.** The bench files give the time per key of each sort,
   not only ratios, so anyone can check the absolute cost.
 
-The bench viewer (`bench_viewer/`, a static page) loads a bench CSV and
+The bench viewer (`website/viewer.html`, a static page) loads a bench CSV and
 shows time against size per sort, a grid of ratios, bars per
 distribution, and the summary tables, with the noise band and the absolute
 floor applied.
@@ -538,7 +538,7 @@ floor applied.
 | `src/v2/pipelines/devour/ab_copy.rs` (feature `ab`) | A second instance of the 16-bit chain, the one we edit | A/B without switches in the shipped code |
 | `make trace`, `trace-write` | Decision trace against the reference of this CPU | Know what a change moves, without timing |
 | `make sentinel` | Rule off / on on the moved cells and control cells | Minutes instead of a night |
-| `bench_viewer/` | Static page reading bench CSV files | Look at a whole bench at once, with the noise rules applied |
+| `website/viewer.html` | Static page reading bench CSV files | Look at a whole bench at once, with the noise rules applied |
 | `malloc_trim` before each measurement (Linux) | Every sort pays its own page faults | Isolated calls on every OS |
 | `FRESH=1` (default of `make bench-type`) | New pages from the system for every buffer of 128 KiB or more | The allocator recycles buffers at some sizes only |
 | Thread pinning (Windows) | The fastest class of cores | Hybrid CPUs |

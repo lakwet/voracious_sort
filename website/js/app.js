@@ -109,11 +109,11 @@ const state = {
 // The bench files published in the repository (branch master), listed by the
 // GitHub API and read from raw.githubusercontent.com; cached for the session.
 const REPO = { owner: 'lakwet', name: 'voracious_sort', branch: 'master', dir: 'resultsbenchs/' };
-const repo = { files: null, articles: null, error: null };
+const repo = { files: null, error: null };
 
 function saveUi() {
   try {
-    const { runs, hidden, hiddenSizes, hiddenGens, mode, ...rest } = state;
+    const { runs, hidden, hiddenSizes, hiddenGens, ...rest } = state;
     localStorage.setItem(STORE_UI, JSON.stringify({ ...rest, hidden: [...hidden], hiddenSizes: [...hiddenSizes], hiddenGens: [...hiddenGens] }));
   } catch (e) {}
 }
@@ -345,10 +345,6 @@ async function loadRepoTree() {
     repo.files = tree.tree
       .filter((t) => t.type === 'blob' && t.path.startsWith(dir) && t.path.endsWith('.csv'))
       .map((t) => t.path.slice(dir.length));
-    repo.articles = tree.tree
-      .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
-      .map((t) => t.path)
-      .sort();
   } catch (e) {
     repo.error = 'The bench files of the repository could not be listed (' + e.message + ').';
   }
@@ -452,31 +448,10 @@ const TABS = [
   ['machine', 'Machine info'],
 ];
 
-// The two views: the bench viewer and the articles (address ?article=...).
-function setMode(mode) {
-  if (mode === state.mode) return;
-  state.mode = mode;
-  history.pushState(null, '', mode === 'articles' ? '?article=' + (currentArticle() ? articleSlug(currentArticle()) : '') : location.pathname);
-  if (mode === 'bench') document.title = 'Voracious Bench';
-  render();
-  window.scrollTo(0, 0);
-}
-
-function modeFromUrl() {
-  const q = new URLSearchParams(location.search);
-  return q.has('article') ? 'articles' : 'bench';
-}
-
 function render() {
   // The hovered cell is replaced by the new page and never gets its mouseleave.
   Tip.hide();
-  document.body.classList.toggle('articles-mode', state.mode === 'articles');
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.checked = r.value === state.mode;
   applyTheme();
-  if (state.mode === 'articles') {
-    renderArticles(document.getElementById('main'));
-    return;
-  }
   const run = currentRun();
   document.getElementById('repo').replaceChildren(repoSelect());
   document.getElementById('runs').replaceChildren(...runChips());
@@ -1179,23 +1154,8 @@ function machine(main, run) {
 
 // ---------------------------------------------------------------- theme
 
-// The articles have their own theme, dark by default (dark / light).
-function articleTheme() {
-  try {
-    return localStorage.getItem('vbv-art-theme') || 'dark';
-  } catch (e) {
-    return 'dark';
-  }
-}
-
 function applyTheme() {
   const btn = document.getElementById('theme');
-  if (state.mode === 'articles') {
-    const t = articleTheme();
-    document.body.classList.toggle('art-light', t === 'light');
-    btn.textContent = t === 'light' ? 'Theme: light' : 'Theme: dark';
-    return;
-  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1209,13 +1169,6 @@ function applyTheme() {
 }
 
 function cycleTheme() {
-  if (state.mode === 'articles') {
-    try {
-      localStorage.setItem('vbv-art-theme', articleTheme() === 'dark' ? 'light' : 'dark');
-    } catch (e) {}
-    applyTheme();
-    return;
-  }
   let pref = 'auto';
   try {
     pref = localStorage.getItem('vbv-theme') || 'auto';
@@ -1231,12 +1184,11 @@ function cycleTheme() {
 // ---------------------------------------------------------------- start
 
 function start() {
-  state.mode = modeFromUrl();
-  for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener('change', () => r.checked && setMode(r.value));
-  window.addEventListener('popstate', () => {
-    state.mode = modeFromUrl();
-    render();
-  });
+  // The articles moved to publications.html: their old addresses go there.
+  if (new URLSearchParams(location.search).has('article')) {
+    location.replace('publications.html' + location.search + location.hash);
+    return;
+  }
   applyTheme();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     applyTheme();

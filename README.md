@@ -7,6 +7,24 @@ Radix sorts for Rust: every primitive type (`bool`, `char`, `u8`, `u16`,
 `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`,
 `f32`, `f64`) and any struct sorted by a key.
 
+## Website
+
+Everything to use and follow the crate is on
+**[voracioussort.fr](https://voracioussort.fr/)**:
+
+- [the documentation](https://voracioussort.fr/docs.html), in English and in
+  French: every sort function by function, keys and types, guarantees
+  (order of floats, stability, memory, platforms), the argsort, the Cargo
+  features;
+- [the bench viewer](https://voracioussort.fr/viewer.html): the benchmark
+  results published in this repository (curves, heatmaps, losses, one type
+  across machines), or your own files;
+- [the publications](https://voracioussort.fr/publications.html): the
+  articles on how the sort is built, measured and tested.
+
+The reference of every public item stays on
+[docs.rs](https://docs.rs/voracious_radix_sort/).
+
 ## Version 2.0: a word before you upgrade
 
 Version 2.0 is a complete rewrite of the single-thread sort, and a
@@ -85,8 +103,9 @@ Floats are sorted in the order of [`f64::total_cmp`]: negative NaNs first,
 then the negative values, -0.0, +0.0, the positive values, positive NaNs.
 
 A key of your own (a date, a composite key...) only needs to be encoded into
-an unsigned integer of the same order: implement `SortKey` (see the
-[documentation](https://docs.rs/voracious_radix_sort/)).
+an unsigned integer of the same order: implement `SortKey` (see
+[Keys and types](https://voracioussort.fr/docs.html?lang=en&page=03-keys#sortkey) in the
+documentation).
 
 > **⚠ Sorts by key: no radix sort for very wide keys.** The sorts by key
 > pack each key (minus the smallest) with its position into a 128-bit
@@ -232,9 +251,9 @@ make test-fuzzy   # random arrays, for a while
 
 ## Benchmarks
 
-The results can be explored online, with nothing to install, in the bench viewer at
-**[voracioussort.fr](https://voracioussort.fr/)**: curves per size, heatmaps,
-losses, one type across machines.
+The results can be explored online, with nothing to install, in the
+**[bench viewer](https://voracioussort.fr/viewer.html)**: curves per size,
+heatmaps, losses, one type across machines.
 
 ### Results of 2.1.9
 
@@ -436,15 +455,15 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ### Tooling
 
-- **The bench viewer** (online at [voracioussort.fr](https://voracioussort.fr/),
-  or offline: `bench_viewer/`, open `bench_viewer/index.html` in
-  a browser): drop one or more `.csv` files on it. No server, no build, no
-  dependency. It draws an overview of every type and size, the curves (time
+- **The bench viewer** (online at
+  [voracioussort.fr/viewer.html](https://voracioussort.fr/viewer.html), or
+  offline: open `website/viewer.html` in a browser): drop one or more `.csv`
+  files on it. No server, no build, no dependency. It draws an overview of every type and size, the curves (time
   per element, duration or ratio per size), a heatmap of the distributions
   and sizes, the detail of one size, the losses, and one type across several
   machines. A ratio within a noise band (± 3 %) or a gap below a floor
   (2 ns per sort) counts as equal; sizes and distributions can be left out.
-  See [bench_viewer/README.md](bench_viewer/README.md).
+  See [website/README.md](website/README.md).
 - `python tools/bench_report.py <files or folders>`: summarises any number of
   raw files, from several machines: where voracious loses, by how much,
   against which sort, the geometric mean and median of the ratios per sort,
@@ -457,8 +476,8 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 ## Articles
 
 How the sort is built, measured and tested, in [`articles/`](articles/)
-(the articles and the benchmark results can also be read and explored online
-at [voracioussort.fr](https://voracioussort.fr/)):
+(also read online in the
+[publications](https://voracioussort.fr/publications.html) of the website):
 
 - [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;

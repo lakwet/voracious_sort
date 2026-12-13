@@ -41,7 +41,7 @@ function mdSlug(text) {
     .toLowerCase()
     .replace(/<[^>]+>/g, '')
     .replace(/&(quot|#39);/g, '')
-    .replace(/[^\w\s-]/g, '')
+    .replace(/[^\p{L}\p{N}_\s-]/gu, '')
     .trim()
     .replace(/\s+/g, '-');
 }

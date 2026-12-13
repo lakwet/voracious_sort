@@ -8,6 +8,7 @@ rust-version = "1.88"
 description = "State of the art radix sort algorithms. Single thread and multi thread versions."
 license = "MIT"
 readme = "README.md"
+homepage = "https://voracioussort.fr/"
 documentation = "https://docs.rs/voracious_radix_sort/"
 repository = "https://github.com/lakwet/voracious_sort"
 keywords = ["sort", "algorithms", "radixsort", "research"]
