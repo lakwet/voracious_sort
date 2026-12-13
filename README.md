@@ -324,6 +324,17 @@ Generic build, the four processors summed, by array size:
 | `char` | 213/12/31<br>83 / 5 / 12 % | 680/60/28<br>89 / 8 / 4 % | 486/21/5<br>95 / 4 / 1 % | 356/21/7<br>93 / 5 / 2 % |
 | `f64` | 399/22/51<br>85 / 5 / 11 % | 1317/22/77<br>93 / 2 / 5 % | 874/23/47<br>93 / 2 / 5 % | 643/14/51<br>91 / 2 / 7 % |
 
+`bool`: its sort has not changed since 2.1.3, so its latest results stand
+(13 distributions × 15 sizes, 500 to 30 million keys, against
+`slice::sort`, `slice::sort_unstable`, glidesort and radsort):
+
+| Processor | Generic | Native |
+|---|---|---|
+| Ryzen 9 3950X (2.1.3) | 195/0/0<br>100 / 0 / 0 % | 195/0/0<br>100 / 0 / 0 % |
+| Snapdragon X Elite (2.1.3) | 195/0/0<br>100 / 0 / 0 % | 195/0/0<br>100 / 0 / 0 % |
+| Ryzen AI 9 HX 370 (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
+| Apple M4 Pro (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
+
 Where it still loses (generic build):
 
 - the 8-bit integers on x86 from 5 000 keys: about half the cells from 5 000
@@ -340,8 +351,10 @@ Each file says, cell by cell, which sort was faster; the bench viewer shows
 them as heatmaps.
 
 The files are in [`resultsbenchs/benchmark_2_1_9/`](resultsbenchs/benchmark_2_1_9/),
-one folder per processor; the bench viewer above reads them. The results of
-earlier releases (1.x, `bool` of 2.1.3) stay in their own folders.
+one folder per processor; those of `bool` in
+[`benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/) and
+[`benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/); the bench viewer above
+reads them all. The results of 1.x stay in their own folders.
 
 ### Running them
 
