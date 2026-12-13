@@ -9,7 +9,7 @@ host the folder as it is (any static hosting).
   branch `master` (one page per file, in the order of their names; the menu
   lists each page and its `##` sections, filtered by the search box);
   addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
-- `publications.html`: the articles of `articles/` on the branch `master`
+- `publications.html`: the articles of `articles/` on the branch `dev`
   (later the research papers too): the list on the left, the one chosen on
   the right, rendered by a small Markdown formatter of our own
   (`js/markdown.js`: headings, paragraphs, emphasis, code, links, images,
@@ -19,16 +19,17 @@ host the folder as it is (any static hosting).
   of the repository open them on GitHub;
 - `viewer.html`: the bench viewer, below.
 
-The site reads the repository: a change of the docs, of the articles or of
-the benchmark files is online once merged into `master`; only a change of
-these pages, scripts or styles needs an upload.
+The site reads the repository: the docs from `master` (the published
+version only, online at the release), the articles and the benchmark files
+from `dev` (online once merged there); only a change of these pages, scripts
+or styles needs an upload.
 
 ## The bench viewer
 
 It reads the bench files of voracious_radix_sort and draws them for humans.
 
 The select at the top lists the bench files published in the repository
-(every `.csv` under `resultsbenchs/` on the branch `master`, read through the
+(every `.csv` under `resultsbenchs/` on the branch `dev`, read through the
 GitHub API and `raw.githubusercontent.com`, cached for the session), folders
 newest first; the newest one opens by default. Your own files can still be
 opened or dropped on the page: they appear as chips next to the select, and

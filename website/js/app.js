@@ -106,9 +106,10 @@ const state = {
   repoPath: null, // the repository file shown (path under resultsbenchs/), if any
 };
 
-// The bench files published in the repository (branch master), listed by the
-// GitHub API and read from raw.githubusercontent.com; cached for the session.
-const REPO = { owner: 'lakwet', name: 'voracious_sort', branch: 'master', dir: 'resultsbenchs/' };
+// The bench files of the repository's working branch (dev: the results are
+// online once merged there, before the release), listed by the GitHub API
+// and read from raw.githubusercontent.com; cached for the session.
+const REPO = { owner: 'lakwet', name: 'voracious_sort', branch: 'dev', dir: 'resultsbenchs/' };
 const repo = { files: null, error: null };
 
 function saveUi() {
@@ -341,7 +342,7 @@ async function cachedFetch(key, url, json, ttl) {
 async function loadRepoTree() {
   const { owner, name, branch, dir } = REPO;
   try {
-    const tree = await cachedFetch('vbv-tree2', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true, 5 * 60 * 1000);
+    const tree = await cachedFetch('vbv-tree:' + branch, `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true, 5 * 60 * 1000);
     repo.files = tree.tree
       .filter((t) => t.type === 'blob' && t.path.startsWith(dir) && t.path.endsWith('.csv'))
       .map((t) => t.path.slice(dir.length));
@@ -356,7 +357,7 @@ async function loadRepoTree() {
 async function openRepoFile(path) {
   const { owner, name, branch, dir } = REPO;
   try {
-    const text = await cachedFetch('vbv-file:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${dir}${path}`, false);
+    const text = await cachedFetch('vbv-file:' + branch + ':' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${dir}${path}`, false);
     const run = parseBench(text, path.split('/').pop());
     if (!run.labels.size) {
       toast(`${path}: no measurement found in this file.`);
