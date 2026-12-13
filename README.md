@@ -257,6 +257,13 @@ heatmaps, losses, one type across machines.
 
 ### Results of 2.1.9
 
+**In short:** on the median cell of the generic build (22 188 cells on four
+processors), voracious 2.1.9 sorts **4.4 times faster than
+`slice::sort_unstable`**, 4.8 times faster than glidesort, 4.3 times faster
+than radsort, 2.1 times faster than turbosort and 1.25 times faster than
+blazing-radix, the fastest other radix sort; it beats the standard sort in
+99 % of the cells, and its own 1.x by 2.9 times.
+
 The baseline of the next releases: the 8, 16 and 32-bit integers, `char`,
 `f32` and `f64` measured again on 2.1.9, on four processors. Each cell is
 one distribution of the keys at one array size; voracious 2.1.9 is compared
