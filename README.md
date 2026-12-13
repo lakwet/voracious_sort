@@ -396,7 +396,7 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   the worst cases of our own detectors (a late outlier, a late extra value, a
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
-  [The data we sort](articles/generators.md).
+  [The data we sort](articles/03-generators.md).
 - **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
   30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
   10 000 000 for the records, and from 30 million up to what the memory
@@ -504,11 +504,11 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 (also read online in the
 [publications](https://voracioussort.fr/publications.html) of the website):
 
-- [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
+- [How to benchmark a sort without fooling yourself](articles/01-how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
-- [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how
+- [Testing for a correct sort](articles/02-testing_for_a_correct_sort.md): how
   the library is tested, so that you can trust it with your data;
-- [The data we sort: the input generators](articles/generators.md): the
+- [The data we sort: the input generators](articles/03-generators.md): the
   arrays the tests and the benchmarks use, and why each family is there.
 
 ## How we change the code

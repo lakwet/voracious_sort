@@ -10,13 +10,14 @@ host the folder as it is (any static hosting).
   shows `dev`, the version in progress, as `?branch=dev`) (one page per file, in the order of their names; the menu
   lists each page and its `##` sections, filtered by the search box);
   addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
-- `publications.html`: the articles of `articles/` on the branch `dev`
-  (later the research papers too): the list on the left, the one chosen on
-  the right, rendered by a small Markdown formatter of our own
+- `publications.html`: the Markdown files of `articles/` (group Articles) and
+  of `papers/` (group Publications: the research papers, none yet) on the
+  branch `dev`, each group in the order of its file names (`01-`, `02-`...):
+  the list on the left, the one chosen on the right, rendered by a small Markdown formatter of our own
   (`js/markdown.js`: headings, paragraphs, emphasis, code, links, images,
   lists, quotes, tables); dark by default, light with the Theme button. Each
   publication has a fixed address, `publications.html?article=<file name
-  without .md>`; links between them stay in the page, links to other files
+  without its order prefix and .md>` (reordering keeps the addresses); links between them stay in the page, links to other files
   of the repository open them on GitHub;
 - `viewer.html`: the bench viewer, below.
 

@@ -191,7 +191,7 @@ detector worst cases) and add their own:
 
 The correctness tests also use the special values: NaNs of both signs,
 infinities, signed zeros. The expected order is that of `total_cmp`,
-compared bit for bit (see [Testing for a correct sort](testing_for_a_correct_sort.md)).
+compared bit for bit (see [Testing for a correct sort](02-testing_for_a_correct_sort.md)).
 
 ---
 
@@ -243,7 +243,7 @@ of the records.
   cores. The first write from another core then has to fetch each cache
   line, which would make the first pass of the sort look slow; the
   benchmarks sort a copy made by the measuring thread (see
-  [How to benchmark a sort](how_to_bench.md)).
+  [How to benchmark a sort](01-how_to_bench.md)).
 - **New arrays for each measure.** Each measurement sorts newly generated
   arrays, so that no sort learns a fixed sequence of branches.
 - **Every size.** The same distribution changes nature with the size:
