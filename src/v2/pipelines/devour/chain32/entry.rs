@@ -353,9 +353,7 @@ fn light(arr: &mut [Key], known: Unsorted) {
 /// Dev only (feature `ab`, `AB_LIGHT_SHARED`, 2.1.10 trial): `light_known` and
 /// `light` with their reads shared: one scattered read gives the spread
 /// sample and the 32 spread pairs (at the sample's first 32 positions); the
-/// sample's bounds read once (the early range test and `range_by`); the
-/// first 16 sample keys sorted once give `few`'s gate and the dominant
-/// value. The early few4 / range of `AB_LIGHT_RANGE_FIRST` included (the
+/// sample's bounds read once (the early range test and `range_by`); The early few4 / range of `AB_LIGHT_RANGE_FIRST` included (the
 /// latest version). `false`: the whole path.
 #[cfg(feature = "ab")]
 fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
@@ -365,14 +363,15 @@ fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
     let at = |i: usize| ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize;
     let mut sample = [arr[0]; SAMPLE];
     let (mut ascending, mut descending) = (0, 0);
-    for (i, slot) in sample.iter_mut().enumerate() {
+    for (i, slot) in sample[..32].iter_mut().enumerate() {
         let p = at(i);
+        let q = (p + 1).min(n - 1);
         *slot = arr[p];
-        if i < 32 {
-            let q = (p + 1).min(n - 1);
-            ascending += (arr[p] < arr[q]) as usize;
-            descending += (arr[p] > arr[q]) as usize;
-        }
+        ascending += (arr[p] < arr[q]) as usize;
+        descending += (arr[p] > arr[q]) as usize;
+    }
+    for (i, slot) in sample.iter_mut().enumerate().skip(32) {
+        *slot = arr[at(i)];
     }
     let probes = known.probes.unwrap_or(Probes { ascending, descending });
     let runs = cfg!(not(target_arch = "aarch64")) && n >= 4096 && probes.ascending >= 30;
@@ -407,17 +406,18 @@ fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
         trace!("light_range");
         return true;
     }
-    let (distinct, dominant) = stats16(&sample[..16]);
-    if let Some(v) = dominant {
+    // Dev: stats16 (the 16 keys sorted once) cost 3-6 % at 1000 keys on the
+    // Haswell (smoke test): the separate vote and distinct count are kept.
+    if dominant16(&sample[..16]) {
         trace!("light_dominant");
         if profile::DOM_ASIDE {
-            dominant_aside(arr, v);
+            dominant_aside(arr, vote16(&sample[..16]));
             return true;
         }
         arr.sort_unstable();
         return true;
     }
-    if few_gate(n, distinct) && few_sampled(arr, &sample) {
+    if few_gate(n, distinct16(&sample)) && few_sampled(arr, &sample) {
         trace!("light_few");
         return true;
     }
@@ -434,34 +434,6 @@ fn light_shared(arr: &mut [Key], known: Unsorted) -> bool {
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
     true
-}
-
-/// Dev only: the distinct values of 16 keys and their dominant value (as
-/// `dominant16` / `vote16`: one value 8 times or more, every other at most
-/// twice), from the keys sorted once.
-#[cfg(feature = "ab")]
-fn stats16(s16: &[Key]) -> (usize, Option<Key>) {
-    let mut s: [Key; 16] = std::array::from_fn(|i| s16[i]);
-    s.sort_unstable();
-    let (mut distinct, mut best, mut best_c, mut second_c, mut run) = (1, s[0], 1, 0, 1);
-    for i in 1..16 {
-        if s[i] == s[i - 1] {
-            run += 1;
-        } else {
-            distinct += 1;
-            run = 1;
-        }
-        if run > best_c {
-            if s[i] != best {
-                second_c = second_c.max(best_c);
-            }
-            best = s[i];
-            best_c = run;
-        } else if s[i] != best {
-            second_c = second_c.max(run);
-        }
-    }
-    (distinct, (best_c >= 8 && second_c < 3).then_some(best))
 }
 
 /// Whether the light chain tries `few`: below 512 keys when the
