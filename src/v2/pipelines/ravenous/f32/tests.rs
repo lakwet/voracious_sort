@@ -270,7 +270,22 @@ fn fired_on(fired: &[(usize, &str)], n: usize, shape: &str) -> bool {
 
 #[test]
 fn float_steps_contract() {
-    let fired = check_step("float_steps", true, |b| hook::float_steps(as_i32(b)));
+    // Called on the whole slice, as `sort_bits` hands it (the steps run there
+    // only); a part of it is left alone.
+    let fired = check_step("float_steps", true, |b| {
+        let s = as_i32(b);
+        let outer = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
+        let done = hook::float_steps(s);
+        TOP.with(|t| t.set(outer));
+        done
+    });
+    let mut part = cases(1000, 1000).into_iter().find(|c| c.0 == "integers and zeros").unwrap().1;
+    let before = part.clone();
+    let s = as_i32(&mut part);
+    let outer = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
+    assert!(!hook::float_steps(&mut s[1..]), "float_steps: ran on a part of the slice");
+    TOP.with(|t| t.set(outer));
+    assert!(part == before, "float_steps: changed a part of the slice");
     assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: zeros and integers");
     // The rest once the zeros are set aside is sorted as integers inside.
     let mixed = cases(1000, 1000).into_iter().find(|c| c.0 == "integers and zeros").unwrap().1;
@@ -529,4 +544,30 @@ fn across_zero_contract() {
     }
     let mut pos = bits_of((1..1000).map(|i| i as f32));
     assert!(!across_zero(&mut pos), "across_zero: one sign");
+}
+
+/// A heavy value with integer keys beside it: the chain sorts the other keys
+/// again, where the float steps must not run (2.1.9 put a negative heavy value
+/// before every other key: 20 000 keys, 60 % of -3.0, integers -1000..1000).
+#[test]
+fn heavy_value_beside_integers() {
+    let mut r = Rng(0x1234_5678_9abc_def0);
+    for &n in &[1000usize, 4096, 5000, 16_383, 16_384, 20_000, 50_000, 100_000] {
+        for &(heavy, pct) in &[(-7.5f32, 70u64), (-3.0, 60), (-0.5, 80), (7.5, 70), (-7.5, 40), (-0.0, 60)] {
+            let v: Vec<f32> = (0..n)
+                .map(|_| if r.next() % 100 < pct { heavy } else { (r.next() % 2001) as f32 - 1000.0 })
+                .collect();
+            let mut want = v.clone();
+            want.sort_by(f32::total_cmp);
+            let mut got = v;
+            sort(&mut got);
+            assert!(
+                got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "n {} heavy {} ({} %)",
+                n,
+                heavy,
+                pct
+            );
+        }
+    }
 }

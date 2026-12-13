@@ -33,6 +33,13 @@ thread_local! {
     /// Set by the float steps when they sorted the keys in the float order
     /// already (nothing to reverse).
     static FLOAT_ORDER: Cell<bool> = const { Cell::new(false) };
+    /// The slice `sort_bits` handed to the chain (address, length): the float
+    /// steps run on it only. A sub-slice the chain sorts again (the keys left
+    /// beside a heavy value, a gap between runs) must come back in the i32
+    /// order its caller works in: a float order there put a negative heavy
+    /// value before every other key (2.1.9: 20 000 keys, 60 % of -3.0 and
+    /// integers from -1000 to 1000).
+    static TOP: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 /// Sorts `arr` in the total order (`total_cmp`).
@@ -49,7 +56,9 @@ pub(super) fn sort_bits(b: &mut [u32]) {
     }
     FLOAT_ORDER.with(|f| f.set(false));
     let s = as_i32(b);
+    let outer = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
     cf32::sort(s);
+    TOP.with(|t| t.set(outer));
     if !FLOAT_ORDER.with(|f| f.get()) {
         let neg = s.partition_point(|&x| x < 0);
         s[..neg].reverse();
@@ -58,6 +67,10 @@ pub(super) fn sort_bits(b: &mut [u32]) {
 
 /// The float steps sorted the keys in the float order.
 fn sorted_in_float_order() { FLOAT_ORDER.with(|f| f.set(true)); }
+
+/// Whether `a` is the whole slice `sort_bits` is sorting (not a part the
+/// chain sorts again).
+fn is_top(a: &[i32]) -> bool { TOP.with(|t| t.get()) == (a.as_ptr() as usize, a.len()) }
 
 /// Every key equal to the first. ARM: blocks of 64 keys folded (vectorised),
 /// one test per 16 blocks, after the last and middle keys (Equal 10k: the
