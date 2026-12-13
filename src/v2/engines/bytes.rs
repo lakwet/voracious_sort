@@ -244,31 +244,38 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "ab"))]
     let mode = COUNT_LIBRARY;
-    // Dev only: modes 3 / 4 the u32 counters at every size (the library's
-    // count, the raw count), the trial of 2.1.10 on x86.
-    let wide = mode == COUNT_U32 || mode == COUNT_U32_RAW;
-    let mode = match mode {
-        COUNT_U32 => COUNT_LIBRARY,
-        COUNT_U32_RAW => COUNT_RAW_ORDER,
-        m => m,
-    };
-    // Defined after the trial's `mode` (a macro sees the bindings of its
-    // definition site).
     macro_rules! go {
         ($c:ty) => {
             match mode {
                 COUNT_BYTE_LOADS => count_fill_with::<FLIP, $c, COUNT_BYTE_LOADS>(bytes),
-                COUNT_RAW_ORDER => count_fill_with::<FLIP, $c, COUNT_RAW_ORDER>(bytes),
                 COUNT_FEW_X2 => count_fill_with::<FLIP, $c, COUNT_FEW_X2>(bytes),
                 COUNT_FEW_X4 => count_fill_with::<FLIP, $c, COUNT_FEW_X4>(bytes),
                 _ => count_fill_with::<FLIP, $c, COUNT_LIBRARY>(bytes),
             }
         };
     }
-    if !wide && bytes.len() <= u16::MAX as usize {
+    if bytes.len() <= u16::MAX as usize && !wide_counters() {
         go!(u16);
     } else {
         go!(u32);
+    }
+}
+
+/// The byte count's counters are u32 at every size on AMD cores, u16 up to
+/// 65 535 keys elsewhere. Ryzen 9 3950X (Zen 2), 5k-65k keys: cells lost
+/// against the best rival u8 124 -> 4, i8 147 -> 13 of 310 with u32 counters
+/// (the 16-bit read-modify-write of each increment the bottleneck); Intel
+/// (i5-4690K) and ARM (Snapdragon X): u32 slower on 28 of 31 shapes at 500
+/// and 1000 keys, the same beyond. Zen 3 to 5 not measured: taken as Zen 2.
+#[inline(always)]
+fn wide_counters() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        crate::v2::engines::vendor::amd()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
     }
 }
 
@@ -316,17 +323,6 @@ where
 /// its counters.
 const COUNT_LIBRARY: u8 = 0;
 const COUNT_BYTE_LOADS: u8 = 2;
-/// Trial (2.1.10, x86): u32 counters at every size (Ryzen 9 3950X, 5k-65k:
-/// u8 123 cells lost of 186 with u16 counters, 4 with u32).
-const COUNT_U32: u8 = 3;
-/// Trial: `COUNT_U32` and `COUNT_RAW_ORDER` together.
-const COUNT_U32_RAW: u8 = 4;
-/// Trial (2.1.10, i8 on x86): the bytes counted as they are, the sign flip
-/// applied by reading the table's blocks in the flipped order instead of to
-/// every key (i8 0.13-0.15 ns per key above u8 on few values, Core Ultra 9
-/// 185H; i8 faster on 27-29 cells of 31 at every size, Haswell; a swap of
-/// the table's halves instead cost 14 cells of 31 at 500 keys there).
-const COUNT_RAW_ORDER: u8 = 5;
 const COUNT_FEW_X2: u8 = 6;
 const COUNT_FEW_X4: u8 = 7;
 
@@ -474,18 +470,22 @@ where
     debug_assert!(n as u64 <= u32::MAX as u64);
     let counts = &match MODE {
         COUNT_BYTE_LOADS => histogram::<FLIP, C, TABLES, true>(bytes),
-        COUNT_RAW_ORDER => histogram::<0, C, TABLES, false>(bytes),
         COUNT_FEW_X2 => histogram_few::<FLIP, C, 2>(bytes),
         COUNT_FEW_X4 => histogram_few::<FLIP, C, 4>(bytes),
         _ if FEW_VECTOR => histogram_few::<FLIP, C, 1>(bytes),
-        _ => histogram::<FLIP, C, TABLES, false>(bytes),
+        // The raw bytes: the sign applied by the read order below.
+        _ => histogram::<0, C, TABLES, false>(bytes),
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
-    // The blocks read in the order of the keys: raw counts (`COUNT_RAW_ORDER`)
-    // read from the flipped block on, their values written as counted.
-    let (perm, vflip) =
-        if MODE == COUNT_RAW_ORDER { (FLIP as usize / BLOCK, 0u8) } else { (0, FLIP) };
+    // The blocks read in the order of the keys: raw counts read from the
+    // flipped block on (`FLIP` 0x80: the negative i8 first), their values
+    // written as counted; the other counts are already in the keys' order
+    // (i8 0.13-0.15 ns per key above u8 on few values with a flip per key,
+    // Core Ultra 9 185H; without it i8 faster on 27-29 shapes of 31 at every
+    // size, i5-4690K and Ryzen 9 3950X).
+    let raw = MODE == COUNT_LIBRARY && !FEW_VECTOR;
+    let (perm, vflip) = if raw { (FLIP as usize / BLOCK, 0u8) } else { (0, FLIP) };
     let blocks = counts.as_chunks::<BLOCK>().0;
     for i in 0..blocks.len() {
         let block = i ^ perm;

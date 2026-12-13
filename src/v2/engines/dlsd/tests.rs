@@ -160,6 +160,6 @@ fn bmi2_twins_small64() {
 fn bmi2_gate() {
     let first = super::bmi2();
     assert!(!first || std::arch::is_x86_feature_detected!("bmi2"));
-    assert_eq!(first, super::intel() && std::arch::is_x86_feature_detected!("bmi2"));
+    assert_eq!(first, crate::v2::engines::vendor::intel() && std::arch::is_x86_feature_detected!("bmi2"));
     assert_eq!(first, super::bmi2());
 }

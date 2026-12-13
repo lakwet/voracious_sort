@@ -59,9 +59,34 @@ pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Dev only (feature `ab`): the 8-bit trials of `engines::bytes` still
-/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 3 u32
-/// counters at every size (v2eq1536), 4 those and 5 together (v2eq2048), 5 the raw
-/// bytes counted, the table read in the flipped order (v2eq2560); 2 the
+/// pending (the `v2eq<mask>` columns, `ab_set_bytes8`), `AB_HIST8`: 2 the
 /// tables filled by byte loads, 6 / 7 the vector count of few values with
 /// 2 / 4 copies of its counters; 0 the library.
 pub(crate) static AB_HIST8: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`, bit 12 of `ab_set_bytes8`, `v2eq4096`): the 16-bit
+/// short sort's 18 probes spread over the array instead of the first 16 keys.
+pub(crate) static AB_SPREAD16: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 13 of `ab_set_bytes8`, `v2eq8192`): the x86
+/// 16-bit short sort's probes set a dominant value aside (`cheap_dominant`).
+pub(crate) static AB_DOM16: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 14 of `ab_set_bytes8`, `v2eq16384`): the 16-bit
+/// short sort's repetition guesses read spread probes, the range tests the
+/// first 16 keys.
+pub(crate) static AB_SPREAD16_REP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 15 of `ab_set_bytes8`, `v2eq32768`): the 16-bit
+/// short sort's dominant value asks the probes again only when it held a
+/// quarter of the keys or more.
+pub(crate) static AB_DOM_GUARD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`, bit 16 of `ab_set_bytes8`, `v2eq65536`): the 16-bit
+/// short sort's dominant value confirmed on spread probes before it is moved.
+pub(crate) static AB_DOM_CONFIRM: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);

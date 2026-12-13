@@ -80,6 +80,9 @@ fn size_limits() {
             ("asc, last out", last_out),
             ("few", (0..n).map(|_| [3u8, 200, 77][(rnd() % 3) as usize]).collect()),
             ("all", (0..n).map(|_| rnd() as u8).collect()),
+            // The edges of the sign (i8 127, -128, -1, 0: the blocks read
+            // first and last once the sign is applied by the read order).
+            ("sign edges", (0..n).map(|_| [0x7Fu8, 0x80, 0xFF, 0x00][(rnd() % 4) as usize]).collect()),
         ];
         for (shape, raw) in cases {
             let sorted = raw.windows(2).all(|p| p[0] <= p[1]);
@@ -210,4 +213,20 @@ fn fill_lengths() {
             }
         }
     }
+}
+
+/// The counters' width: u32 from the first key on AMD x86-64 cores only
+/// (the vendor read once, the same at every call).
+#[test]
+fn counters_width_by_vendor() {
+    let first = wide_counters();
+    assert_eq!(first, wide_counters());
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::v2::engines::vendor::{amd, intel};
+        assert_eq!(first, amd());
+        assert!(!(amd() && intel()));
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    assert!(!first);
 }

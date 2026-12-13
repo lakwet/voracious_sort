@@ -1039,9 +1039,19 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// The other bits of the older masks (487: the fill, equal and order trials;
 /// 15-22: the rank sort, the few-values count's sample) were written into the
 /// library and are ignored; 4 / 5 (the few-values count) are the library now.
+/// Bit 12 (`v2eq4096`): the 16-bit short sort's probes spread (`AB_SPREAD16`);
+/// bit 13 (`v2eq8192`): the x86 short sort's dominant value (`AB_DOM16`); bit 14
+/// (`v2eq16384`): spread probes for the repetition guesses only (`AB_SPREAD16_REP`);
+/// bit 15 (`v2eq32768`): the dominant value's guard (`AB_DOM_GUARD`); bit 16
+/// (`v2eq65536`): the dominant value confirmed on spread probes (`AB_DOM_CONFIRM`).
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;
     use v2::pipelines::devour as d;
     d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
+    d::AB_SPREAD16.store(k & (1 << 12) != 0, Relaxed);
+    d::AB_DOM16.store(k & (1 << 13) != 0, Relaxed);
+    d::AB_SPREAD16_REP.store(k & (1 << 14) != 0, Relaxed);
+    d::AB_DOM_GUARD.store(k & (1 << 15) != 0, Relaxed);
+    d::AB_DOM_CONFIRM.store(k & (1 << 16) != 0, Relaxed);
 }
