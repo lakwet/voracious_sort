@@ -3,9 +3,9 @@
 ![CI](https://github.com/lakwet/voracious_sort/workflows/CI/badge.svg)
 ![docs.rs](https://docs.rs/voracious_radix_sort/badge.svg)
 
-Radix sorts for Rust: every primitive type (`bool`, `char`, `u8`, `u16`,
-`u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`,
-`f32`, `f64`) and any struct sorted by a key.
+State-of-the-art radix sort for Rust: every primitive type (`bool`, `char`,
+`u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`,
+`isize`, `f32`, `f64`) and any struct sorted by a key.
 
 ## Website
 
@@ -263,6 +263,11 @@ voracious 2.1.9 is compared with the fastest other sort of that cell. The
 counts are cells won / tied / lost, with their share of the cells in
 parentheses; a cell is a tie when the gap is within 3 % or under 2 ns per sort
 (the bench viewer's rule).
+
+The volume: 36 174 cells (22 188 in the generic build, 13 986 in the native
+build), every type and size on the four processors, 206 670 sort timings in
+all (voracious and the other sorts of each cell), each the median of several
+measurements.
 
 - Sizes: 500 to 30 million keys (15 sizes), plus 32, 48 and 64 keys for `u8`
   and `i8`; distributions per type: `u8` / `i8` 27, `u16` / `i16` 34, `u32` /
