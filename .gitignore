@@ -20,3 +20,15 @@
 
 # Literature reviews (local notes, not published)
 logs_review/
+
+# Official benchmark results of earlier releases: kept locally, no longer
+# published (the code changed too much since); `bool` of 2.1.3 / 2.1.4 and
+# the 1.x results stay
+/resultsbenchs/benchmark_2_1_2/
+/resultsbenchs/benchmark_2_1_6/
+/resultsbenchs/benchmark_2_1_7/
+/resultsbenchs/benchmark_2_1_8/
+/resultsbenchs/benchmark_2_1_[34]/**/bench-*
+!/resultsbenchs/benchmark_2_1_[34]/**/*-bool-*
+# Work runs of make bench-type (the published ones move to benchmark_x_y_z/)
+/resultsbenchs/*/bench-*

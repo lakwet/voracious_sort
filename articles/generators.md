@@ -1,6 +1,6 @@
 # The data we sort: the input generators
 
-*November 2026, voracious_radix_sort 2.1.1. Written with Claude (Anthropic's AI model), from the project's development journal.*
+*Last updated: 12 December 2026. voracious_radix_sort 2.1.9. Written with Claude (Anthropic's AI model), from the project's development journal.*
 
 A sort is only as well tested and as well measured as the arrays it is
 given. Uniform random keys are the classic benchmark, and the least
@@ -146,6 +146,16 @@ type, plus a few of their own (section 6).
 Each one makes a detector work through most of the array before it has to
 give up and hand over to another path.
 
+The measuring examples (`bench-vora/examples/`, not the official benchmark)
+add the adversaries of the detectors guided by a sample: inputs built
+against the sample itself, to check that a wrong guess keeps its work.
+For the 8-bit count of few values: three values at exactly the positions
+the sample reads, random keys elsewhere (`Spread64`); the first 64 keys on
+three values, then every value (`Few64 all`) or eight other values
+(`Few64 8`); the first 8192 keys on three values, the rest random
+(`Prefix8k`). For the dominant value of the 32-bit short arrays: one value at
+the probes and at the sample's first places, rare elsewhere (`Dom probes`).
+
 ### Other benchmarks
 
 - **Binary** keys (0 and 1), from sort-research-rs.
@@ -171,6 +181,13 @@ detector worst cases) and add their own:
   decades (10^-10 to 10^10, both signs); **sensor readings** (20 ± 5 at a
   0.01 resolution).
 - **Signed zeros**: 90 % of -0.0 and +0.0, 10 % random.
+- **Missing values**: 5 % of NaNs of both signs (`NaN 5%`).
+- **Half precision converted up**: `f16` and `bf16` values stored as
+  `f32` / `f64` (`F16 up`, `BF16 up`): few mantissa bits.
+- **Sorted across zero**: both signs, in the float order, ascending or
+  descending (`Asc +-`, `Desc +-`). No float generator crossed zero sorted
+  before 2.1.9, which hid that the order checks, reading the raw bits as
+  signed integers, saw neither.
 
 The correctness tests also use the special values: NaNs of both signs,
 infinities, signed zeros. The expected order is that of `total_cmp`,
