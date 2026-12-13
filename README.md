@@ -258,10 +258,10 @@ heatmaps, losses, one type across machines.
 ### Results of 2.1.9
 
 The baseline of the next releases: the 8, 16 and 32-bit integers, `char`,
-`f32` and `f64` measured again on 2.1.9, on four processors. Each cell is one distribution of the keys at one array size;
-voracious 2.1.9 is compared with the fastest other sort of that cell. The
-counts are cells won / tied / lost, with their share of the cells on the
-line below; a cell is a tie when the gap is within 3 % or under 2 ns per sort
+`f32` and `f64` measured again on 2.1.9, on four processors. Each cell is
+one distribution of the keys at one array size; voracious 2.1.9 is compared
+with the fastest other sort of that cell. **The counts are cells won / tied /
+lost,** with their share of the cells on the line below; a cell is a tie when the gap is within 3 % or under 2 ns per sort
 (the bench viewer's rule).
 
 The volume: 36 174 cells (22 188 in the generic build, 13 986 in the native
