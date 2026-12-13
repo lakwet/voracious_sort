@@ -164,7 +164,29 @@ real machines, not by its count of operations. And an engineering gain is
 kept only if it holds as a rule (a cache size, a page size, a property of
 the input), not as a constant that happened to fit one laptop.
 
-## 6. What we learned
+## 6. A word on who did the engineering
+
+Version 2 was written by Axelle, the author of voracious, together with
+Claude, Anthropic's AI model, which also drafted these articles. In her
+words, the AI is very strong at engineering, and that is why the library
+could take so many engineering improvements in a few weeks.
+
+In practice, the work split along the lines of this article. Axelle set the
+direction: the architecture of the decision chains, the rules every change
+must follow (no risky bets, rules drawn from machine facts and not from one
+benchmark, a robust default before any specialisation), many of the ideas,
+and every decision on what to keep. Claude did most of the engineering
+legwork: writing each idea in several variants, reading the assembly and the
+performance counters to find where the time went, running and summarising
+the measurements on five machines, often through the night, and keeping
+track of what each one taught. The AI also made mistakes; the cell-by-cell
+measurements and independent reviews are what caught them.
+
+That split is another meeting of the two sides: engineering at a pace and
+breadth one person could not sustain alone, steered by someone who knows
+where the sort should go.
+
+## 7. What we learned
 
 Version 1 had good ideas and lost time it did not know about. Version 2
 found that time, and in finding it, needed new ideas. Neither half would
