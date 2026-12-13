@@ -234,7 +234,9 @@ third one where it beats v2 on cases the two others do not (chosen on a
 previous full bench over three machines).
 
 How it is measured, to be close to real use:
-  - every sort sorts the same arrays, made new for each measurement;
+  - every sort sorts the same arrays, on fresh copies made outside the
+    timer (cold: generated once per cell; warm: a new batch per
+    measurement);
   - each sort is called once per array, as a program would (no buffer kept
     from one call to the next: each sort pays its own memory, page faults
     included; freed memory is given back to the system between sorts);

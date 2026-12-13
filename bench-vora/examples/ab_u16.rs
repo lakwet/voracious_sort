@@ -27,12 +27,37 @@ fn rng(seed: &mut u64) -> u64 {
     *seed
 }
 
+/// A sort resolved from its name once, outside the timer (matching the
+/// name inside it cost a few ns per sort, enough to move 500-key cells).
+#[derive(Clone, Copy)]
+enum Sort {
+    Std,
+    Blz,
+    Cnt,
+    Turbo,
+    V2,
+}
+
+fn resolve(name: &str) -> Sort {
+    match name {
+        "std" => Sort::Std,
+        "blz" => Sort::Blz,
+        "cnt" => Sort::Cnt,
+        t if t.starts_with("turbo") => Sort::Turbo,
+        _ => Sort::V2,
+    }
+}
+
 /// One sort by its name (see the module doc).
 fn run(name: &str, w: &mut [u16]) {
-    match name {
-        "std" => w.sort_unstable(),
-        "blz" => blazing_radix::radix_sort::<u16>(w),
-        "cnt" => {
+    run_sort(resolve(name), w);
+}
+
+fn run_sort(s: Sort, w: &mut [u16]) {
+    match s {
+        Sort::Std => w.sort_unstable(),
+        Sort::Blz => blazing_radix::radix_sort::<u16>(w),
+        Sort::Cnt => {
             // Floor: the counting pass alone (no writing).
             let mut c = vec![0u32; 1 << 16];
             for &k in w.iter() {
@@ -40,8 +65,8 @@ fn run(name: &str, w: &mut [u16]) {
             }
             std::hint::black_box(&c);
         },
-        t if t.starts_with("turbo") => turbosort::sort(w),
-        _ => devour_sort(w),
+        Sort::Turbo => turbosort::sort(w),
+        Sort::V2 => devour_sort(w),
     }
 }
 
@@ -308,13 +333,14 @@ cols,u16,size,gen,{},blazing",
             let arrays: Vec<Vec<u16>> = (0..count).map(|_| gen(n)).collect();
             let mut work = arrays.clone();
             let k = masks.len() + 2;
+            let kinds: Vec<Sort> = masks.iter().map(|m| resolve(&m.1)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
                     let v = order(rep, j, k);
                     let sort_one = |w: &mut [u16]| {
                         if v < masks.len() {
-                            run(&masks[v].1, w);
+                            run_sort(kinds[v], w);
                         } else if v == masks.len() {
                             blazing_radix::radix_sort::<u16>(w);
                         }
