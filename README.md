@@ -283,8 +283,8 @@ measurements.
   blazing-radix 0.1.0, turbosort 0.2.2, radsort 0.1.1, the ones the official
   bench keeps for each type (the fastest on a previous run over three
   machines); voracious 1.2.2 is measured too but left out of the counts.
-- Cold calls, as a program makes them: fresh arrays for each measurement, no
-  buffer kept from one call to the next, pinned to one fast core, single
+- Cold calls, as a program makes them: a fresh copy of the arrays for each
+  sort, no buffer kept from one call to the next, pinned to one fast core, single
   thread, median of the measurements.
 - Generic: compiled as a user compiles the crate (release, no CPU flag);
   native: `-C target-cpu=native` for every sort. `f64` was measured in the
@@ -396,7 +396,7 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   the worst cases of our own detectors (a late outlier, a late extra value, a
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
-  [The data we sort](articles/generators.md).
+  [The data we sort](articles/03-generators.md).
 - **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
   30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
   10 000 000 for the records, and from 30 million up to what the memory
@@ -429,20 +429,22 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   the two fastest on that type, and a third one where it beats voracious on
   cases the two others do not (chosen on an earlier full benchmark over three
   machines).
-- **The measure**, to be close to real use: every sort sorts the same arrays,
-  made new for each measurement; each sort is called once per array, as a
+- **The measure**, to be close to real use: every sort sorts the same arrays
+  (fresh copies, made outside the timer); each sort is called once per array, as a
   program would, and pays for its own memory (no buffer kept from one call
   to the next; freed memory is given back to the system between sorts, so
   that page faults are paid as in an isolated call); small arrays are sorted
   several per measurement so that it lasts long enough; the order of the
   sorts changes at each measurement; one thread, pinned to a fast core;
-  every result is checked to be sorted.
+  results are checked to be in order (in the cold measure, the first array
+  of each cell).
 - **Cold, for one type** (`make bench-type`): an array is rarely sorted
   again while it still sits in the caches, so each measurement sorts arrays
-  of 12 million keys in all, more than the caches hold, each array once, on a
-  fresh copy made just before; the time of the copies alone is measured the
-  same way and subtracted. The time of one array is that difference divided
-  by the number of arrays; the median of 11 measurements is kept.
+  of 12 million keys in all, more than the caches hold (generated once per
+  cell), each array once, on a fresh copy made outside the timer; nothing is
+  subtracted. The time of one array is the measured time divided by the
+  number of arrays (the clock adds some tens of ns per sort, the same for
+  every sort); the median of 11 measurements is kept.
   `BENCH_COLD=0` gives the warm measure below.
 - **The time of one array** (the other benchmarks): a measurement times each sort on a batch of
   new arrays of the same size, many for small sizes (4 000 arrays of 1 000
@@ -504,19 +506,19 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 (also read online in the
 [publications](https://voracioussort.fr/publications.html) of the website):
 
-- [How to benchmark a sort without fooling yourself](articles/how_to_bench.md):
+- [How to benchmark a sort without fooling yourself](articles/01-how_to_bench.md):
   the traps of measuring a sort, and the tools we built against them;
-- [Testing for a correct sort](articles/testing_for_a_correct_sort.md): how
+- [Testing for a correct sort](articles/02-testing_for_a_correct_sort.md): how
   the library is tested, so that you can trust it with your data;
-- [The data we sort: the input generators](articles/generators.md): the
+- [The data we sort: the input generators](articles/03-generators.md): the
   arrays the tests and the benchmarks use, and why each family is there.
 
 ## How we change the code
 
 Each key type or family has its own chain of decisions
 (`src/v2/pipelines/devour/` for the integers, `src/v2/pipelines/ravenous/`
-for the floats, `src/v2/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through three steps, with
-the tools below, before it is kept.
+for the floats, `src/v2/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through the steps below
+before it is kept.
 
 1. **The decision trace** (`make trace`, `make trace-ab`, `make trace-write`;
    feature `v2_trace`): for every cell (type, size, distribution, with the
@@ -524,18 +526,20 @@ the tools below, before it is kept.
    detectors, Verge, engines. No timing. Each machine family has a reference
    trace in `traces/` (named after the architecture and the cache sizes the
    rules read); `make trace` lists the cells whose path differs from it. A
-   rule under test is written behind a switch (`if new_rule() { new } else {
-   old }`, `src/v2/dev/ab.rs`); `make trace-ab` traces every cell with it off
+   rule under test is written behind a dev switch (feature `ab`, removed once
+   the rule is decided); `make trace-ab` traces every cell with it off
    then on and writes the cells it moves to `traces/moved.txt`. So a change
    shows exactly which cells it touches, and only those need timing.
-2. **The sentinel** (`make sentinel`): times the rule off against on, in one
-   process, on the moved cells plus a fixed set of control cells (one per
-   family of types, size band and shape). The controls give the noise of the
-   machine: the change is judged against that noise, in minutes instead of a
-   full benchmark.
-3. **The tests** (`make test`, and `make test-miri` / `make test-fuzzy` for
-   changes to unsafe code), then the switch goes, the winner stays, and the
-   reference trace is rewritten (`make trace-write`) when cells moved.
+2. **A short cold measure** of each change (`bench-vora/examples/ab_u16.rs`,
+   `ab_u32.rs`): the rule off against on, in one process, on the moved cells
+   plus control cells (one per family of types, size band and shape), one
+   round, one code placement; the controls give the noise of the machine.
+3. **One large measure per batch** of changes that passed step 2: several
+   rounds, two code placements, cold and warm, on several machines, against
+   the library and the fastest other sorts; it decides what ships. Then the
+   switches go, the winners are written into the code, and the reference
+   trace is rewritten (`make trace-write`) when cells moved. The full tests
+   (`make test`, `make test-miri`, `make test-fuzzy`) run at each release.
 
 ## Contributing
 
