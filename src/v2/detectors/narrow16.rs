@@ -542,7 +542,7 @@ macro_rules! narrow16_detectors {
         /// `few16` with the estimate held under `limit`.
         #[inline(never)]
         fn few16_under(values: &mut [u16], sample: &[u16; SAMPLE], limit: usize) -> bool {
-            use crate::v2::detectors::special::{FEW_BIG_MIN, FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+            use crate::v2::detectors::special::{FEW_BIG_MIN, FEW_TABLE, FEW_TABLE_BITS};
             let n = values.len();
             let hash = |v: u16| {
                 ((v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS)) as usize
@@ -578,7 +578,6 @@ macro_rules! narrow16_detectors {
                 f2 = f2 + (c == 1) as usize - (c == 2) as usize;
                 seen[h] = c + 1;
             }
-            let _ = FEW_MAX;
             if distinct + f1 * f1.saturating_sub(1) / (2 * (f2 + 1)) > limit {
                 trace!("few_estimate");
                 return false;
@@ -634,9 +633,13 @@ macro_rules! narrow16_detectors {
                 network_sort(others, enc16, enc16);
             } else if m <= MERGE_MAX {
                 merge_sort(others, enc16, enc16);
-            } else if tiny_probe(others) {
+            } else if 4 * c >= n && tiny_probe(others) {
                 // The other keys asked again (FakeZipf: the next value holds half of
-                // them, and so on).
+                // them, and so on), only when the value set aside held a quarter
+                // of the keys or more: each level then leaves at most 3/4 of them,
+                // so the levels stay few (stack) and their work linear (an input
+                // built to confirm a small value at every level recursed ~150
+                // times, about n^2 / 14 key reads).
             } else {
                 lsd16_mode::<true>(others);
             }

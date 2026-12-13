@@ -44,7 +44,9 @@ fn resolve(name: &str) -> Sort {
         "blz" => Sort::Blz,
         "cnt" => Sort::Cnt,
         t if t.starts_with("turbo") => Sort::Turbo,
-        _ => Sort::V2,
+        t if t.starts_with("v2") => Sort::V2,
+        // An unknown name would otherwise be timed as the library.
+        o => panic!("ab_u16: unknown sort {}", o),
     }
 }
 

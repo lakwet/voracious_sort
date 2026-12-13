@@ -76,7 +76,11 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     split: u64,
 ) -> bool {
     let n = keys.len();
+    // Callers keep these (the counts are u32 lanes; the window covers twice
+    // the sample's span within `limit`).
+    debug_assert!(n <= u32::MAX as usize, "window_count: more than u32::MAX keys");
     let (lo, hi) = (encode(lo).to_u64(), encode(hi).to_u64());
+    debug_assert!(hi - lo < limit as u64, "window_count: span beyond the limit");
     let mut width = ((hi - lo + 1) as usize * 2).max(256).min(limit);
     // Centre the window on the sample range, inside the key domain.
     let pad = (width as u64 - (hi - lo + 1)) / 2;
@@ -405,6 +409,8 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     decode: D,
 ) {
     let n = keys.len();
+    // Callers keep it: the counts are u32 lanes.
+    debug_assert!(n <= u32::MAX as usize, "exact_count: more than u32::MAX keys");
     let base = base.to_u64();
     let lanes = lanes_for(width, n);
     // Tables of a power of two: offsets masked, no bound check.

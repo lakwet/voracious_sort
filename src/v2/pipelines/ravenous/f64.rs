@@ -140,19 +140,11 @@ fn path(
         };
     }
     let simd_rule = merge::simd_rule_applies::<f64>(n);
-    let random_runs = false;
-    let (sorted, equal_pairs) = if random_runs {
-        (false, known.probes.map_or(0, |p| p.equal()))
-    } else {
-        repair_nearly_sorted(arr, known)
-    };
-    if random_runs {
-        trace!("random_runs");
-    }
+    let (sorted, equal_pairs) = repair_nearly_sorted(arr, known);
     chain! {
         "repaired" if sorted => do {};
         _ => try detect(arr, equal_pairs);
-        "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
+        "no_verge" if can_skip_verge(arr) => do { sort(arr) };
     }
     // Verge: the unsorted chunks are recorded, sorted after the merge rule.
     let base = arr.as_ptr() as usize;

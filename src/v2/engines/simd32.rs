@@ -39,12 +39,16 @@ pub(crate) fn available() -> bool {
     }
 }
 
-/// Up to 128 keys: loaded into registers, their range checked there (min /
-/// max of the registers, the max an upper bound); below `narrow` values,
-/// nothing written and `Some((lo, hi))` (encoded keys) returned for a
-/// count; else sorted in place and `None`. Callers check `available()`.
+/// Up to 128 keys on NEON (`SIMD_MAX` with AVX2): loaded into registers,
+/// their range checked there (min / max of the registers, the max an upper
+/// bound); below `narrow` values, nothing written and `Some((lo, hi))`
+/// (encoded keys) returned for a count; else sorted in place and `None`.
+/// Callers check `available()`.
 pub(crate) fn sort_or_range(bits: &mut [u32], flip: u32, narrow: usize) -> Option<(u32, u32)> {
-    debug_assert!(bits.len() <= SIMD_MAX);
+    // A hard check (once per call): the NEON form holds 128 keys in its
+    // registers and would leave the others out.
+    let max = if cfg!(target_arch = "aarch64") { 128 } else { SIMD_MAX };
+    assert!(bits.len() <= max, "simd32::sort_or_range: {} keys", bits.len());
     #[cfg(target_arch = "x86_64")]
     {
         // SAFETY: the caller checked that AVX2 is available.
@@ -65,7 +69,8 @@ pub(crate) fn sort_or_range(bits: &mut [u32], flip: u32, narrow: usize) -> Optio
 /// Sorts `bits` (at most `SIMD_MAX` keys) compared as `k ^ flip`.
 /// Callers check `available()` first.
 pub(crate) fn sort(bits: &mut [u32], flip: u32) {
-    debug_assert!(bits.len() <= BUF);
+    // A hard check (once per call): the stack buffers hold `BUF` keys.
+    assert!(bits.len() <= BUF, "simd32::sort: {} keys", bits.len());
     #[cfg(target_arch = "x86_64")]
     {
         // SAFETY: the caller checked that AVX2 is available.

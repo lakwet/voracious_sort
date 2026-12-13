@@ -36,9 +36,8 @@ thread_local! {
     /// The slice `sort_bits` handed to the chain (address, length): the float
     /// steps run on it only. A sub-slice the chain sorts again (the keys left
     /// beside a heavy value) must come back in the i32 order its caller works
-    /// in: a float order there put a negative heavy
-    /// value before every other key (2.1.9: 20 000 keys, 60 % of -3.0 and
-    /// integers from -1000 to 1000).
+    /// in: a float order there put a negative heavy value before every other
+    /// key (2.1.9: 20 000 keys, 60 % of -3.0 and integers from -1000 to 1000).
     static TOP: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 

@@ -387,7 +387,10 @@ other_key!(
     f64,
     generators::float_64::generators_f64(),
     voracious_radix_sort::ravenous_sort,
-    |w: &mut [f64]| w.sort_by(f64::total_cmp)
+    // The unstable std sort (the "std" column; the stable one is not std at its
+    // best); the total order separates every bit pattern, so it is also the
+    // reference of the checks.
+    |w: &mut [f64]| w.sort_unstable_by(f64::total_cmp)
 );
 
 /// A column's sort, called on each work array.
@@ -672,7 +675,7 @@ cols,{},size,gen,{}",
                     let v = order(rep, j, k);
                     let mut ns = 0u128;
                     if cold && n < 1_000_000 {
-                        for a in arrays.iter() {
+                        for (i, a) in arrays.iter().enumerate() {
                             if v < sorts.len() {
                                 let mut w = a.clone();
                                 let w = std::hint::black_box(&mut w[..]);
@@ -681,6 +684,12 @@ cols,{},size,gen,{}",
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
+                                // Cold too: the first array checked (outside the timer).
+                                if rep == 0 && i == 0 {
+                                    let mut r = a.clone();
+                                    T::reference(&mut r);
+                                    assert!(same_bits(w, &r), "{} {} {}", sorts[v], n, title);
+                                }
                             } else {
                                 let t = Instant::now();
                                 let w = a.clone();
@@ -707,7 +716,7 @@ cols,{},size,gen,{}",
                         }
                     }
                     times[v].push(ns as f64 / (count * n) as f64);
-                    if !cold && rep == 0 && v < sorts.len() {
+                    if !(cold && n < 1_000_000) && rep == 0 && v < sorts.len() {
                         let mut r = arrays[0].clone();
                         T::reference(&mut r);
                         assert!(same_bits(&work[0], &r), "{} {} {}", sorts[v], n, title);

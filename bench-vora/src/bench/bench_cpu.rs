@@ -243,9 +243,12 @@ How it is measured, to be close to real use:
   - the order of the sorts changes at each measurement;
   - the crate is compiled as a user compiles it (release, no CPU-specific
     flags; `NATIVE=1` compiles every sort for this CPU, see the target
-    features in the machine section) and pinned to one fast core, single
-    thread;
-  - every result is checked to be sorted.
+    features in the machine section), single thread, pinned to one fast
+    core (on Windows by the bench itself; on Linux by the run scripts,
+    `taskset`; macOS cannot pin a thread);
+  - the results of the first repetition (cold: of the first array) are
+    checked against the input sorted by the standard sort: a sort that
+    fails, or panics, loses its measurements (NaN).
 ";
 
 /// A sort to measure.
@@ -370,6 +373,21 @@ fn iterations<T>(cfg: &Config, size: usize) -> (usize, usize) {
 /// One distribution: its name and, per sort, the median time in ns per key.
 type Row = (String, Vec<f64>);
 
+/// `out` is `input` sorted: in order, and key for key equivalent to the
+/// input sorted by the standard stable sort with the same order (a sort that
+/// loses or duplicates keys fails, not only one that leaves them unordered).
+pub(super) fn sorted_copy_of<T: Clone>(out: &[T], input: &[T], ordered: fn(&T, &T) -> bool) -> bool {
+    use std::cmp::Ordering;
+    let cmp = |a: &T, b: &T| match (ordered(a, b), ordered(b, a)) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Less,
+        _ => Ordering::Greater,
+    };
+    let mut want = input.to_vec();
+    want.sort_by(cmp);
+    out.len() == want.len() && out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal)
+}
+
 fn measure<T: Clone>(
     report: &mut Report,
     cfg: &Config,
@@ -389,10 +407,16 @@ fn measure<T: Clone>(
         // Per sort, the time of one array in each measurement: the time of
         // the whole batch divided by its number of arrays.
         let mut times: Vec<Vec<f64>> = vec![Vec::new(); nv];
+        // A sort that fails the check loses its measurements.
+        let mut failed = vec![false; nv];
         for rep in 0..reps {
             let batch: Vec<Vec<T>> = (0..count).map(|_| gen(size)).collect();
             for k in 0..nv {
                 let v = (k + rep) % nv;
+                if failed[v] {
+                    times[v].push(f64::NAN);
+                    continue;
+                }
                 trim_heap();
                 let mut work = batch.clone();
                 let start = std::time::Instant::now();
@@ -410,11 +434,18 @@ fn measure<T: Clone>(
                         short_name(name),
                         variants[v].name
                     ));
+                    // Its other repetitions do not hide it behind a median.
+                    failed[v] = true;
                     times[v].push(f64::NAN);
                     continue;
                 }
-                times[v].push(start.elapsed().as_nanos() as f64 / count as f64);
-                if rep == 0 && !work.iter().all(|a| a.windows(2).all(|p| ordered(&p[0], &p[1]))) {
+                let elapsed = start.elapsed().as_nanos() as f64 / count as f64;
+                // Checked before the time is kept (first repetition).
+                if rep == 0
+                    && !work.iter().zip(&batch).all(|(a, b)| sorted_copy_of(a, b, ordered))
+                {
+                    failed[v] = true;
+                    times[v].push(f64::NAN);
                     report.line(&format!(
                         "CHECK FAILED,{},{},{},{}",
                         label,
@@ -422,7 +453,9 @@ fn measure<T: Clone>(
                         short_name(name),
                         variants[v].name
                     ));
+                    continue;
                 }
+                times[v].push(elapsed);
             }
         }
         // The median of the measurements (the mean of the two middle ones
@@ -468,7 +501,7 @@ fn measure_cold<T: Clone>(
             }));
             let what = if sorted.is_err() {
                 "SORT PANICKED"
-            } else if !a.windows(2).all(|p| ordered(&p[0], &p[1])) {
+            } else if !sorted_copy_of(&a, &arrays[0], ordered) {
                 "CHECK FAILED"
             } else {
                 continue;
@@ -701,7 +734,10 @@ fn human_table(
             m,
             ratios[ratios.len() / 2]
         );
-        let wins = rows.iter().filter(|r| r.1[v] > r.1[0]).count();
+        // Won by v2 beyond a tie (within 3 % or under 2 ns per sort, the
+        // viewer's and the articles' rule).
+        let tie = |a: f64, b: f64| (a - b).abs() * size as f64 < 2.0 || (a / b - 1.0).abs() <= 0.03;
+        let wins = rows.iter().filter(|r| r.1[v] > r.1[0] && !tie(r.1[v], r.1[0])).count();
         let cell = if v == 0 { String::new() } else { format!("{} / {}", wins, rows.len()) };
         win_line += &format!(" | {:>w$}", cell, w = CELL);
     }

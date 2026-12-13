@@ -586,12 +586,16 @@ fn check_total(v: Vec<f32>, what: &str) {
 
 /// The other float steps inside the sort of the keys beside a heavy value:
 /// signed zeros set aside, a grid of quarters (ARM: integer steps up to
-/// 2^17 keys), f16 upcasts of both signs (the split), a sorted head with the
-/// heavy value in the tail, several heavy values of both signs.
+/// 2^17 keys; x86: the split), f16 upcasts of both signs (the split), a
+/// sorted head with the heavy value in the tail, several heavy values of both
+/// signs. The heavy value of the grid and f16 cases, -1e30, varies on its low
+/// bits and lies beyond every other key: the whole array is too wide for the
+/// split at the top, the keys beside it are not (an f16 heavy value such as
+/// -3.0 let the top split sort everything). Each case failed on 2.1.9.
 #[test]
 fn heavy_value_beside_each_float_step() {
     let mut r = Rng(0x0bad_cafe_f00d_1234);
-    let mut pick = |r: &mut Rng, pct: u64, heavy: f32, rest: &dyn Fn(&mut Rng) -> f32| {
+    let pick = |r: &mut Rng, pct: u64, heavy: f32, rest: &dyn Fn(&mut Rng) -> f32| {
         if r.next() % 100 < pct { heavy } else { rest(r) }
     };
     for &n in &[10_000usize, 12_000] {
@@ -608,21 +612,27 @@ fn heavy_value_beside_each_float_step() {
     }
     for &n in &[140_000usize, 200_000] {
         let v: Vec<f32> =
-            (0..n).map(|_| pick(&mut r, 50, -3.0, &|r| (r.next() % 4001) as f32 / 4.0 - 500.0)).collect();
+            (0..n).map(|_| pick(&mut r, 50, -1.0e30, &|r| (r.next() % 4001) as f32 / 4.0 - 500.0)).collect();
         check_total(v, &format!("quarters beside a heavy value n={}", n));
         let v: Vec<f32> =
-            (0..n).map(|_| pick(&mut r, 50, -3.0, &|r| f32::from_bits(narrow_key(r)))).collect();
+            (0..n).map(|_| pick(&mut r, 50, -1.0e30, &|r| f32::from_bits(narrow_key(r)))).collect();
         check_total(v, &format!("f16 upcasts beside a heavy value n={}", n));
     }
     for &n in &[20_000usize, 50_000] {
-        let mut v: Vec<f32> = (0..n / 2).map(|i| i as f32 - 2000.0).collect();
-        v.extend((0..n - n / 2).map(|_| pick(&mut r, 60, -3.5, &|r| (r.next() % 2001) as f32 - 1000.0)));
+        // A head in order as raw bits too (positive, not integers), a positive
+        // last key (first <= last): the sorted prefix is the head, the tail
+        // goes through the path, its heavy value, then the integer step.
+        let mut v: Vec<f32> = (0..n / 2).map(|i| i as f32 + 0.3).collect();
+        v.extend(
+            (0..n - n / 2 - 1).map(|_| pick(&mut r, 60, -3.5, &|r| (r.next() % 2001) as f32 - 1000.0)),
+        );
+        v.push(5000.0);
         check_total(v, &format!("sorted head, heavy value in the tail n={}", n));
         let v: Vec<f32> = (0..n)
-            .map(|_| match r.next() % 10 {
-                0..=2 => -3.0,
-                3..=5 => 2.0,
-                6 => -0.0,
+            .map(|_| match r.next() % 4 {
+                0 => -3.0,
+                1 => 2.0,
+                2 => -0.0,
                 _ => (r.next() % 2001) as f32 - 1000.0,
             })
             .collect();
