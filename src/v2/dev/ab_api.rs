@@ -79,6 +79,13 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
+/// Dev only (feature `ab`): the DLSD's layout never widened to the whole
+/// key (`PREFIX_ONLY`) for the next sorts, any key type (`v2_pfx`).
+#[doc(hidden)]
+pub fn ab_set_prefix_only(on: bool) {
+    v2::engines::dlsd::PREFIX_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Dev only (feature `ab`): the top digit always resolved (`TOP_ALWAYS`)
 /// for the next sorts, any key type (`v2_tall`).
 #[doc(hidden)]

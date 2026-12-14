@@ -166,3 +166,52 @@ fn bmi2_gate() {
     );
     assert_eq!(first, super::bmi2());
 }
+
+/// Keys whose prefix covers (nearly) the whole key, so that the layout sorts
+/// the whole key in wider digits from `WHOLE_KEY_MIN` keys: tight clusters
+/// (a prefix as long as the key) and composite keys (64 high halves, random
+/// low halves: a prefix two bits short of the key); around the bound and on
+/// larger arrays, unsigned, signed and float modules of 32 and 64 bits.
+#[test]
+fn whole_key_layout() {
+    let mut s = 0xD1B5_4A32_D192_ED03u64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let highs: Vec<u64> = (0..64).map(|_| next() >> 32 << 32).collect();
+    let m = super::WHOLE_KEY_MIN;
+    for &n in [m - 1, m, m + 1, 20_000, 100_000].iter() {
+        let centres: Vec<u64> = (0..n / 200).map(|_| next() >> 1).collect();
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("clusters", (0..n).map(|i| centres[i % centres.len()] + next() % 1024).collect()),
+            ("composite", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
+        ];
+        for (shape, keys) in shapes {
+            let k32: Vec<u32> = keys.iter().map(|&k| (k >> 32) as u32).collect();
+            let k32: Vec<u32> = if shape == "clusters" {
+                keys.iter().map(|&k| (k >> 33 << 10 | k & 1023) as u32).collect()
+            } else {
+                k32.iter().zip(&keys).map(|(&h, &k)| h & 0xFFFF_0000 | k as u32 & 0xFFFF).collect()
+            };
+            let what = |m: &str| format!("{} {} n={}", m, shape, n);
+            let mut a = k32.clone();
+            super::du32::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, &k32), "{}", what("du32"));
+            let mut a = k32.clone();
+            super::di32::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b ^ 1 << 31) && same_values(&a, &k32), "{}", what("di32"));
+            let mut a = k32.clone();
+            super::d32::dlsd(&mut a);
+            assert!(sorted_by(&a, float_key_32) && same_values(&a, &k32), "{}", what("d32"));
+            let mut a = keys.clone();
+            super::du64::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, &keys), "{}", what("du64"));
+            let mut a = keys.clone();
+            super::d64::dlsd(&mut a);
+            assert!(sorted_by(&a, float_key_64) && same_values(&a, &keys), "{}", what("d64"));
+        }
+    }
+}

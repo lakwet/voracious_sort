@@ -97,7 +97,24 @@ macro_rules! dlsd_stack_parts {
                 }
                 let passes = bits.div_ceil(max_digit);
                 let width = bits.div_ceil(passes).min(log_n.saturating_sub(slack).max(8)).max(1);
-                let digits = bits.div_ceil(width) as usize;
+                let mut digits = bits.div_ceil(width) as usize;
+                let mut width = width;
+                // The whole key when it needs no more passes than the
+                // prefix (fewer passes, or the same without the finish).
+                let whole = top.div_ceil(WHOLE_KEY_DIGIT) as usize;
+                let exact = top <= digits as u32 * width;
+                #[allow(unused_mut)]
+                let mut widen = <$uint>::BITS < 128
+                    && n >= WHOLE_KEY_MIN
+                    && (whole < digits || (whole == digits && !exact));
+                #[cfg(feature = "ab")]
+                if crate::v2::engines::dlsd::PREFIX_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+                    widen = false;
+                }
+                if widen {
+                    digits = whole;
+                    width = top.div_ceil(whole as u32);
+                }
                 let base = top.saturating_sub(digits as u32 * width);
                 let buckets = 1usize << width;
                 Layout {

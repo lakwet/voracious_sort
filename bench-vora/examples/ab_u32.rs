@@ -471,6 +471,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         }
     }
     // Trial: the library with the top digit always resolved (as before).
+    // Trial: the library with the DLSD's prefix never widened (as before).
+    if name == "v2_pfx" {
+        voracious_radix_sort::ab_set_prefix_only(true);
+        T::v2(w);
+        voracious_radix_sort::ab_set_prefix_only(false);
+        return;
+    }
     if name == "v2_tall" {
         voracious_radix_sort::ab_set_top_always(true);
         T::v2(w);
