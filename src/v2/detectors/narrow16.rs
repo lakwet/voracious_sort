@@ -157,7 +157,7 @@ macro_rules! narrow16_detectors {
 
         /// The 18 probed keys: the first 16, the middle one, the last one.
         #[inline(always)]
-        fn probe18(a: &[u16]) -> [u16; 18] {
+        pub(crate) fn probe18(a: &[u16]) -> [u16; 18] {
             let n = a.len();
             let mut s = [0u16; 18];
             s[..16].copy_from_slice(&a[..16]);
@@ -261,16 +261,14 @@ macro_rules! narrow16_detectors {
         /// One value holding 7 of the 18 probed keys set aside (`tiny_dominant`, as
         /// on ARM; Sparse 90 % / FakeZipf at 500-1000 keys lost 1.1-2.2x to std
         /// through the LSD on x86; Sparse 90 % ~2x faster from 100 to 1000 keys).
-        fn cheap_dominant(a: &mut [u16], s: &[u16; 18]) -> bool {
+        pub(crate) fn cheap_dominant(a: &mut [u16], s: &[u16; 18]) -> bool {
             // `tiny_dominant` votes and counts on the probes itself (36 steps; a
             // count of every probe among the others, 324, cost Heavy 4 5-15 % at
             // 100-300 keys on the Ryzen).
             // Only when the first five probes repeat a value (random keys:
             // nearly never; `tiny_dominant` on every failed probe cost Unif and
             // Few 16 4-8 % at 100-300 keys on the Ryzen).
-            if (0..5).any(|i| (i + 1..5).any(|j| s[i] == s[j]))
-                && tiny_dominant(a)
-            {
+            if (0..5).any(|i| (i + 1..5).any(|j| s[i] == s[j])) && tiny_dominant(a) {
                 trace!("cheap_dominant");
                 return true;
             }
@@ -596,7 +594,7 @@ macro_rules! narrow16_detectors {
         /// buffer and sorted by the small engines or the LSD, then written: the
         /// smaller ones, the value, the larger ones. Equal keys chain the counters
         /// of a radix pass; here they are only counted.
-        fn tiny_dominant(arr: &mut [u16]) -> bool {
+        pub(crate) fn tiny_dominant(arr: &mut [u16]) -> bool {
             let n = arr.len();
             debug_assert!(n < TINY_MAX);
             // Majority vote (Boyer-Moore) on the 18 keys, then its count.
@@ -617,8 +615,7 @@ macro_rules! narrow16_detectors {
             // Plateaus recursed run after run, 2-3x slower than std at 300-1000
             // keys): 5 of them, a value holding a third of the keys or more (7
             // rejected FakeZipf's halves by chance at some depth, 10 % slower).
-            if spread18(arr).iter().filter(|&&v| v == best).count() < 5
-            {
+            if spread18(arr).iter().filter(|&&v| v == best).count() < 5 {
                 return false;
             }
             let mut buf = [0u16; TINY_MAX];
@@ -633,7 +630,12 @@ macro_rules! narrow16_detectors {
                 network_sort(others, enc16, enc16);
             } else if m <= MERGE_MAX {
                 merge_sort(others, enc16, enc16);
-            } else if 4 * c >= n && tiny_probe(others) {
+            } else if 4 * c >= n && {
+                #[cfg(test)]
+                crate::v2::pipelines::devour::narrow16::TINY_DOM_LEVELS
+                    .with(|l| l.set(l.get() + 1));
+                tiny_probe(others)
+            } {
                 // The other keys asked again (FakeZipf: the next value holds half of
                 // them, and so on), only when the value set aside held a quarter
                 // of the keys or more: each level then leaves at most 3/4 of them,

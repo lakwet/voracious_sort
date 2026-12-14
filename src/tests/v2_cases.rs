@@ -9,6 +9,20 @@ use super::super::generators::unsigned_u32::generators_u32;
 use super::super::v2::pipelines::devour::{devour_sort, DevourSort};
 use super::super::v2::pipelines::ravenous::ravenous_sort;
 
+/// The random generator of a test, seeded: from `VORACIOUS_SEED` to replay a
+/// failure, else from the clock; the seed is printed (shown when the test
+/// fails, captured otherwise).
+fn seeded_rng() -> rand::rngs::Xoshiro256PlusPlus {
+    use rand::SeedableRng;
+    let seed =
+        std::env::var("VORACIOUS_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+                as u64
+        });
+    eprintln!("seed {} (VORACIOUS_SEED={} to replay)", seed, seed);
+    rand::rngs::Xoshiro256PlusPlus::seed_from_u64(seed)
+}
+
 /// Array sizes of the benchmarks: every correctness test covers them too.
 const BENCH_SIZES: [usize; 10] =
     [1_000, 10_000, 30_000, 50_000, 100_000, 200_000, 600_000, 1_000_000, 3_000_000, 10_000_000];
@@ -233,7 +247,7 @@ fn test_v2_devour_sort_window() {
     use rand::RngExt;
     macro_rules! window {
         ($t:ty) => {
-            let mut rng = rand::rng();
+            let mut rng = seeded_rng();
             let bases: [$t; 4] = [<$t>::MIN, <$t>::MAX - 60, 0, (<$t>::MAX / 3) as $t];
             for &n in [129usize, 1_000, 5_000, 100_000, 300_000].iter() {
                 for &base in bases.iter() {
@@ -344,7 +358,7 @@ fn test_v2_skip_verge_exact() {
 fn test_v2_repair_near_sorted() {
     use crate::v2::detectors::inspect::near_sorted::repair_ascending as repair_near_sorted;
     use rand::RngExt;
-    let mut rng = rand::rng();
+    let mut rng = seeded_rng();
     for &n in [64usize, 100, 1_000, 10_000, 100_000].iter() {
         for case in 0..40 {
             let mut arr: Vec<u32> = (0..n as u32).map(|v| v * 4).collect();
@@ -466,7 +480,7 @@ fn test_v2_devour_sort_dense_outliers() {
     use rand::RngExt;
     macro_rules! check {
         ($t:ty, $centre:expr) => {
-            let mut rng = rand::rng();
+            let mut rng = seeded_rng();
             for &n in [4095usize, 4096, 10_000, 100_000, 300_000].iter() {
                 for &inside in [50usize, 60, 75, 90, 99].iter() {
                     let mut arr: Vec<$t> = (0..n)
@@ -492,7 +506,7 @@ fn test_v2_devour_sort_dense_outliers() {
     check!(i32, -5_000i32);
     check!(u64, u64::MAX - 1000);
     check!(i64, i64::MIN + 10);
-    let mut rng = rand::rng();
+    let mut rng = seeded_rng();
     for &n in [5_000usize, 100_000].iter() {
         let mut arr: Vec<char> = (0..n)
             .map(|_| {
@@ -517,7 +531,7 @@ fn test_v2_devour_sort_wrapped_range() {
     use rand::RngExt;
     macro_rules! check {
         ($t:ty) => {
-            let mut rng = rand::rng();
+            let mut rng = seeded_rng();
             for &n in [129usize, 1000, 4096, 10_000, 100_000, 300_000].iter() {
                 for &low_pct in [0usize, 1, 50, 99, 100].iter() {
                     let mut arr: Vec<$t> = (0..n)
@@ -556,7 +570,7 @@ fn test_v2_devour_sort_plateaus() {
     use rand::RngExt;
     macro_rules! check {
         ($t:ty) => {
-            let mut rng = rand::rng();
+            let mut rng = seeded_rng();
             for &n in [1023usize, 1024, 5_000, 100_000].iter() {
                 for &run in [1usize, 16, 31, 32, 33, 100, 1000].iter() {
                     let mut arr: Vec<$t> = Vec::with_capacity(n);
@@ -731,7 +745,7 @@ fn test_v2_devour_sort_short_spans() {
     use rand::RngExt;
     macro_rules! check {
         ($t:ty) => {
-            let mut rng = rand::rng();
+            let mut rng = seeded_rng();
             for &n in [49_999usize, 50_000, 57_000, 65_535, 65_536].iter() {
                 for bits in 16..=23u32 {
                     let width = 1u64 << bits;

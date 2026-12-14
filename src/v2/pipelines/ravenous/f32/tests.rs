@@ -553,10 +553,19 @@ fn across_zero_contract() {
 fn heavy_value_beside_integers() {
     let mut r = Rng(0x1234_5678_9abc_def0);
     for &n in &[1000usize, 4096, 5000, 16_383, 16_384, 20_000, 50_000, 100_000] {
-        for &(heavy, pct) in &[(-7.5f32, 70u64), (-3.0, 60), (-0.5, 80), (7.5, 70), (-7.5, 40), (-0.0, 60)] {
-            let v: Vec<f32> = (0..n)
-                .map(|_| if r.next() % 100 < pct { heavy } else { (r.next() % 2001) as f32 - 1000.0 })
-                .collect();
+        for &(heavy, pct) in
+            &[(-7.5f32, 70u64), (-3.0, 60), (-0.5, 80), (7.5, 70), (-7.5, 40), (-0.0, 60)]
+        {
+            let v: Vec<f32> =
+                (0..n)
+                    .map(|_| {
+                        if r.next() % 100 < pct {
+                            heavy
+                        } else {
+                            (r.next() % 2001) as f32 - 1000.0
+                        }
+                    })
+                    .collect();
             let mut want = v.clone();
             want.sort_by(f32::total_cmp);
             let mut got = v;
@@ -596,13 +605,21 @@ fn check_total(v: Vec<f32>, what: &str) {
 fn heavy_value_beside_each_float_step() {
     let mut r = Rng(0x0bad_cafe_f00d_1234);
     let pick = |r: &mut Rng, pct: u64, heavy: f32, rest: &dyn Fn(&mut Rng) -> f32| {
-        if r.next() % 100 < pct { heavy } else { rest(r) }
+        if r.next() % 100 < pct {
+            heavy
+        } else {
+            rest(r)
+        }
     };
     for &n in &[10_000usize, 12_000] {
         let v: Vec<f32> = (0..n)
             .map(|i| {
                 if i % 100 < 8 {
-                    if i % 2 == 0 { 0.0 } else { -0.0 }
+                    if i % 2 == 0 {
+                        0.0
+                    } else {
+                        -0.0
+                    }
                 } else {
                     pick(&mut r, 76, -3.0, &|r| unit(r) * 100.0)
                 }
@@ -611,8 +628,9 @@ fn heavy_value_beside_each_float_step() {
         check_total(v, &format!("zeros beside a heavy value n={}", n));
     }
     for &n in &[140_000usize, 200_000] {
-        let v: Vec<f32> =
-            (0..n).map(|_| pick(&mut r, 50, -1.0e30, &|r| (r.next() % 4001) as f32 / 4.0 - 500.0)).collect();
+        let v: Vec<f32> = (0..n)
+            .map(|_| pick(&mut r, 50, -1.0e30, &|r| (r.next() % 4001) as f32 / 4.0 - 500.0))
+            .collect();
         check_total(v, &format!("quarters beside a heavy value n={}", n));
         let v: Vec<f32> =
             (0..n).map(|_| pick(&mut r, 50, -1.0e30, &|r| f32::from_bits(narrow_key(r)))).collect();
@@ -624,7 +642,8 @@ fn heavy_value_beside_each_float_step() {
         // goes through the path, its heavy value, then the integer step.
         let mut v: Vec<f32> = (0..n / 2).map(|i| i as f32 + 0.3).collect();
         v.extend(
-            (0..n - n / 2 - 1).map(|_| pick(&mut r, 60, -3.5, &|r| (r.next() % 2001) as f32 - 1000.0)),
+            (0..n - n / 2 - 1)
+                .map(|_| pick(&mut r, 60, -3.5, &|r| (r.next() % 2001) as f32 - 1000.0)),
         );
         v.push(5000.0);
         check_total(v, &format!("sorted head, heavy value in the tail n={}", n));

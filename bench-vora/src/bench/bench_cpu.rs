@@ -736,7 +736,7 @@ fn human_table(
         );
         // Won by v2 beyond a tie (within 3 % or under 2 ns per sort, the
         // viewer's and the articles' rule).
-        let tie = |a: f64, b: f64| (a - b).abs() * size as f64 < 2.0 || (a / b - 1.0).abs() <= 0.03;
+        let tie = |a: f64, b: f64| (a - b).abs() * (size as f64) < 2.0 || (a / b - 1.0).abs() <= 0.03;
         let wins = rows.iter().filter(|r| r.1[v] > r.1[0] && !tie(r.1[v], r.1[0])).count();
         let cell = if v == 0 { String::new() } else { format!("{} / {}", wins, rows.len()) };
         win_line += &format!(" | {:>w$}", cell, w = CELL);

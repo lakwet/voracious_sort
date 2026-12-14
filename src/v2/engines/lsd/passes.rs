@@ -349,8 +349,10 @@ macro_rules! lsd_passes {
         }
 
         /// Dev only (feature `ab`): `lsd` with its buffer on the stack up to
-        /// `STACK_LSD_KEYS` keys (beyond: `lsd`).
+        /// `STACK_LSD_KEYS` keys (beyond: `lsd`; the A/B entry calls the u32
+        /// instance only).
         #[cfg(feature = "ab")]
+        #[allow(dead_code)]
         $(#[target_feature(enable = $tf)])?
         pub(crate) fn lsd_stack(bits: &mut [$uint]) {
             $(

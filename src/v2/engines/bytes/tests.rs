@@ -82,7 +82,10 @@ fn size_limits() {
             ("all", (0..n).map(|_| rnd() as u8).collect()),
             // The edges of the sign (i8 127, -128, -1, 0: the blocks read
             // first and last once the sign is applied by the read order).
-            ("sign edges", (0..n).map(|_| [0x7Fu8, 0x80, 0xFF, 0x00][(rnd() % 4) as usize]).collect()),
+            (
+                "sign edges",
+                (0..n).map(|_| [0x7Fu8, 0x80, 0xFF, 0x00][(rnd() % 4) as usize]).collect(),
+            ),
         ];
         for (shape, raw) in cases {
             let sorted = raw.windows(2).all(|p| p[0] <= p[1]);

@@ -302,6 +302,25 @@ jobs:
           echo "AddressSanitizer (${{ matrix.arch }}): the v1 / other tests failed" \
             "(report only, see the log)." >> "$GITHUB_STEP_SUMMARY"
 
+  # The tests at release speed with overflow checks and debug assertions
+  # (`profile.checked`): an overflow or a broken precondition fails here
+  # instead of wrapping silently in the release builds of the other jobs.
+  checked:
+    name: Checked arithmetic (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86-64, os: ubuntu-latest }
+          - { arch: ARM64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo test --profile checked --lib --features voracious_multithread
+      - run: cargo test --profile checked --test correctness --features voracious_multithread
+
   # ThreadSanitizer (nightly, std rebuilt with it): data races. Report only
   # for now: the multithread sort is the v1 code on rayon, never checked
   # before. The v2 tests run first, then the v1 / multithread tests (sizes

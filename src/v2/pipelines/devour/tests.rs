@@ -221,3 +221,113 @@ fn dominant_aside_sorts() {
         }
     }
 }
+
+/// 16-bit short sort, dominant values: a run among the first keys is not a
+/// dominant value (Plateaus: nothing set aside, nothing moved); one value
+/// holding 90 % of the keys is set aside and the keys sorted; the x86 gate
+/// (`cheap_dominant`) sorts or leaves the keys as they were.
+#[test]
+fn short16_dominant_values() {
+    use crate::v2::pipelines::devour::narrow16::nu16;
+    let mut r = Rng(0x5eed_0016);
+    for &n in &[65usize, 300, 500, 1000, 1099] {
+        let plateaus: Vec<u16> = (0..n).map(|i| ((i / 50) as u16).wrapping_mul(977)).collect();
+        let mut got = plateaus.clone();
+        assert!(!nu16::tiny_dominant(&mut got) || n < 300, "plateaus taken as dominant n={}", n);
+        if n >= 300 {
+            assert!(got == plateaus, "plateaus moved n={}", n);
+        }
+        let sparse: Vec<u16> = (0..n)
+            .map(|_| if !r.next().is_multiple_of(10) { 7 } else { r.next() as u16 })
+            .collect();
+        let mut want = sparse.clone();
+        want.sort_unstable();
+        let mut got = sparse.clone();
+        assert!(nu16::tiny_dominant(&mut got), "sparse 90 % not set aside n={}", n);
+        assert!(got == want, "sparse 90 % n={}", n);
+        let mut got = sparse.clone();
+        let s = nu16::probe18(&got);
+        if nu16::cheap_dominant(&mut got, &s) {
+            assert!(got == want, "cheap_dominant sorted wrong n={}", n);
+        } else {
+            assert!(got == sparse, "cheap_dominant gave up but moved keys n={}", n);
+        }
+    }
+}
+
+/// An input built so that every level of the short sort's dominant value is
+/// confirmed (a new small value at the first 16 keys, the middle, the last
+/// and the 18 spread keys of what remains, level after level): it recursed
+/// ~150 times before the bound (a value held a quarter of the keys at least
+/// to ask again); now at most a few levels, and sorted.
+#[test]
+fn short16_dominant_recursion_bounded() {
+    use crate::v2::pipelines::devour::narrow16::{nu16, TINY_DOM_LEVELS};
+    let mut r = Rng(0xadd_0016);
+    let mut a: Vec<u16> = (0..40).map(|_| 40_000 + (r.next() % 20_000) as u16).collect();
+    let mut v = 1u16;
+    loop {
+        // The probed positions of an array of m keys (first 16, middle, last,
+        // 18 spread): grow m until it holds exactly |positions| new keys.
+        let probed = |m: usize| -> Vec<usize> {
+            let mut p: Vec<usize> = (0..16).chain([m / 2, m - 1]).collect();
+            p.extend((0..18).map(|i| i * (m - 1) / 17));
+            p.sort_unstable();
+            p.dedup();
+            p
+        };
+        let Some(m) = (a.len() + 16..a.len() + 40).find(|&m| probed(m).len() == m - a.len()) else {
+            break;
+        };
+        if m >= 1100 {
+            break;
+        }
+        let pos = probed(m);
+        let mut rest = a.iter();
+        let b: Vec<u16> = (0..m)
+            .map(|i| if pos.binary_search(&i).is_ok() { v } else { *rest.next().unwrap() })
+            .collect();
+        a = b;
+        v += 1;
+    }
+    assert!(v > 10, "the adversary has too few levels ({})", v);
+    let mut want = a.clone();
+    want.sort_unstable();
+    TINY_DOM_LEVELS.with(|l| l.set(0));
+    let mut got = a.clone();
+    if !nu16::tiny_dominant(&mut got) {
+        nu16::sort(&mut got);
+    }
+    let levels = TINY_DOM_LEVELS.with(|l| l.get());
+    assert!(got == want, "adversary of the dominant value: wrong order");
+    assert!(levels <= 2, "adversary of the dominant value: {} levels", levels);
+}
+
+/// The 32-bit light chain's early few4 / range: spans around the limit of
+/// the 16 spread keys' test (one counter per `RANGE_KEYS_PER_COUNTER` keys),
+/// sorted on both sides of it.
+#[test]
+fn light32_early_range_boundary() {
+    use crate::v2::detectors::special::{RANGE_KEYS_PER_COUNTER, RANGE_MAX};
+    let mut r = Rng(0x11_6417);
+    for &n in &[601usize, 1000, 2048, 4096, 8192] {
+        let limit = RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) as u64;
+        for span in [2, 4, limit.saturating_sub(1).max(2), limit, limit + 1, 2 * limit + 3] {
+            for base in [0u32, 1 << 31, u32::MAX - span as u32] {
+                let a: Vec<u32> =
+                    (0..n).map(|_| base.wrapping_add((r.next() % span) as u32)).collect();
+                let mut want = a.clone();
+                want.sort_unstable();
+                let mut got = a.clone();
+                crate::v2::pipelines::devour::chain32::cu32::sort(&mut got);
+                assert!(got == want, "u32 n={} span={} base={}", n, span, base);
+                let ai: Vec<i32> = a.iter().map(|&x| x as i32).collect();
+                let mut want = ai.clone();
+                want.sort_unstable();
+                let mut got = ai.clone();
+                crate::v2::pipelines::devour::chain32::ci32::sort(&mut got);
+                assert!(got == want, "i32 n={} span={} base={}", n, span, base);
+            }
+        }
+    }
+}
