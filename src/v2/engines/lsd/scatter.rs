@@ -109,8 +109,18 @@ macro_rules! lsd_scatters {
         }
 
         /// Blocks of 4 keys read by `shortcut_unpredictable`, spread over
-        /// the pass.
+        /// the pass, at most.
         const SHORTCUT_SAMPLE: usize = 64;
+
+        /// Keys of the pass per sampled block: the sample reads 1 key in 32
+        /// (all 64 blocks from 8192 keys), a small part of the pass it
+        /// decides at every size. 64 blocks at 1000 keys read a quarter of
+        /// them: f32 1k (byte LSD, mixed top digit) 1.07-1.14x slower on the
+        /// Ryzen and the Snapdragon X, 1.08x on the M2. One block per 128
+        /// keys, compares without branches: Ryzen f32 1k 0.92-0.95 of the
+        /// time of 64 blocks (one per 64 keys: 0.92-0.95; M2 0.91-0.93),
+        /// Clusters 1k-100k kept (always resolving: 1.04-1.14x).
+        const KEYS_PER_SAMPLED_BLOCK: usize = 128;
 
         /// Whether the shortcut of the plain scatter (4 keys of one bucket
         /// written at once) would mispredict on a quarter of the blocks or
@@ -132,18 +142,22 @@ macro_rules! lsd_scatters {
             dig: D,
         ) -> bool {
             let blocks = src.len() / 4;
+            let cap = (src.len() / KEYS_PER_SAMPLED_BLOCK).clamp(1, SHORTCUT_SAMPLE);
             let mut sampled = 0;
             let mut mixed = 0;
-            for j in (0..blocks).step_by((blocks / SHORTCUT_SAMPLE).max(1)).take(SHORTCUT_SAMPLE) {
+            for j in (0..blocks).step_by((blocks / cap).max(1)).take(cap) {
                 let d: [usize; 4] = std::array::from_fn(|i| dig.get::<R>(key(src[4 * j + i])));
-                let all = d[0] == d[1] && d[1] == d[2] && d[2] == d[3];
-                let pair = d[0] == d[1]
-                    || d[0] == d[2]
-                    || d[0] == d[3]
-                    || d[1] == d[2]
-                    || d[1] == d[3]
-                    || d[2] == d[3];
-                mixed += usize::from(pair && !all);
+                // `&` and `|`, not `&&` and `||`: on mixed blocks the
+                // short-circuit branches mispredict (half the sample's cost
+                // at 1000 keys, M2).
+                let all = (d[0] == d[1]) & (d[1] == d[2]) & (d[2] == d[3]);
+                let pair = (d[0] == d[1])
+                    | (d[0] == d[2])
+                    | (d[0] == d[3])
+                    | (d[1] == d[2])
+                    | (d[1] == d[3])
+                    | (d[2] == d[3]);
+                mixed += usize::from(pair & !all);
                 sampled += 1;
             }
             4 * mixed >= sampled.max(1)

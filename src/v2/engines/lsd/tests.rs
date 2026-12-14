@@ -256,7 +256,7 @@ fn top_digit_shortcut() {
         s
     };
     let highs: Vec<u64> = (0..64).map(|_| next() >> 48 << 48).collect();
-    for &n in [5usize, 255, 256, 257, 1000, 20_000, 300_000].iter() {
+    for &n in [5usize, 255, 256, 257, 1000, 8191, 8192, 8193, 20_000, 300_000].iter() {
         let shapes: Vec<(&str, Vec<u64>)> = vec![
             ("few highs", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
             ("clusters", (0..n as u64).map(|i| (i % 25) << 52 | next() % 1024).collect()),
