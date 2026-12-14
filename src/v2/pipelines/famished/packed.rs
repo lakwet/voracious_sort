@@ -10,7 +10,9 @@ use crate::v2::pipelines::devour::devour_sort;
 /// following its cycles: an element already at its place is not touched,
 /// the others are moved once (each write lands on the slot just read). No
 /// buffer of elements. Returns false (nothing moved) when key and index do
-/// not fit in a u128.
+/// not fit in a u128. Each key is read once, before any move: the indices
+/// are a permutation whatever the key function returns, and a panic leaves
+/// the array as it was.
 pub(crate) fn sort_in_place<T, E: Fn(&T) -> u128>(
     arr: &mut [T],
     enc: &E,
@@ -46,7 +48,9 @@ pub(crate) fn sort_in_place<T, E: Fn(&T) -> u128>(
 
 /// Moves the `n` elements at `src` to `dst` in key order (stable): the
 /// (key - lo, index) pairs packed in one integer and sorted. Returns false
-/// (nothing moved) when key and index do not fit in a u128.
+/// (nothing moved) when key and index do not fit in a u128. Each key is
+/// read once, before any move: each element is moved once whatever the key
+/// function returns, and a panic moves nothing.
 ///
 /// # Safety
 /// `src` and `dst` point to `n` elements, do not overlap; the elements of

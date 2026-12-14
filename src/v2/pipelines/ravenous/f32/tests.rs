@@ -270,7 +270,22 @@ fn fired_on(fired: &[(usize, &str)], n: usize, shape: &str) -> bool {
 
 #[test]
 fn float_steps_contract() {
-    let fired = check_step("float_steps", true, |b| hook::float_steps(as_i32(b)));
+    // Called on the whole slice, as `sort_bits` hands it (the steps run there
+    // only); a part of it is left alone.
+    let fired = check_step("float_steps", true, |b| {
+        let s = as_i32(b);
+        let scope = Scope::enter(s);
+        let done = hook::float_steps(s);
+        drop(scope);
+        done
+    });
+    let mut part = cases(1000, 1000).into_iter().find(|c| c.0 == "integers and zeros").unwrap().1;
+    let before = part.clone();
+    let s = as_i32(&mut part);
+    let scope = Scope::enter(s);
+    assert!(!hook::float_steps(&mut s[1..]), "float_steps: ran on a part of the slice");
+    drop(scope);
+    assert!(part == before, "float_steps: changed a part of the slice");
     assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: zeros and integers");
     // The rest once the zeros are set aside is sorted as integers inside.
     let mixed = cases(1000, 1000).into_iter().find(|c| c.0 == "integers and zeros").unwrap().1;
@@ -529,4 +544,117 @@ fn across_zero_contract() {
     }
     let mut pos = bits_of((1..1000).map(|i| i as f32));
     assert!(!across_zero(&mut pos), "across_zero: one sign");
+}
+
+/// A heavy value with integer keys beside it: the chain sorts the other keys
+/// again, where the float steps must not run (2.1.9 put a negative heavy value
+/// before every other key: 20 000 keys, 60 % of -3.0, integers -1000..1000).
+#[test]
+fn heavy_value_beside_integers() {
+    let mut r = Rng(0x1234_5678_9abc_def0);
+    for &n in &[1000usize, 4096, 5000, 16_383, 16_384, 20_000, 50_000, 100_000] {
+        for &(heavy, pct) in
+            &[(-7.5f32, 70u64), (-3.0, 60), (-0.5, 80), (7.5, 70), (-7.5, 40), (-0.0, 60)]
+        {
+            let v: Vec<f32> =
+                (0..n)
+                    .map(|_| {
+                        if r.next() % 100 < pct {
+                            heavy
+                        } else {
+                            (r.next() % 2001) as f32 - 1000.0
+                        }
+                    })
+                    .collect();
+            let mut want = v.clone();
+            want.sort_by(f32::total_cmp);
+            let mut got = v;
+            sort(&mut got);
+            assert!(
+                got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "n {} heavy {} ({} %)",
+                n,
+                heavy,
+                pct
+            );
+        }
+    }
+}
+
+/// `sort` gives the total order (bit for bit), and leaves the thread's state
+/// as it found it.
+fn check_total(v: Vec<f32>, what: &str) {
+    let mut want = v.clone();
+    want.sort_by(f32::total_cmp);
+    let mut got = v;
+    sort(&mut got);
+    assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "{}", what);
+    assert!(TOP.with(|t| t.get()) == (0, 0), "{}: TOP left set", what);
+    assert!(!FLOAT_ORDER.with(|f| f.get()), "{}: FLOAT_ORDER left set", what);
+}
+
+/// The other float steps inside the sort of the keys beside a heavy value:
+/// signed zeros set aside, a grid of quarters (ARM: integer steps up to
+/// 2^17 keys; x86: the split), f16 upcasts of both signs (the split), a
+/// sorted head with the heavy value in the tail, several heavy values of both
+/// signs. The heavy value of the grid and f16 cases, -1e30, varies on its low
+/// bits and lies beyond every other key: the whole array is too wide for the
+/// split at the top, the keys beside it are not (an f16 heavy value such as
+/// -3.0 let the top split sort everything). Each case failed on 2.1.9.
+#[test]
+fn heavy_value_beside_each_float_step() {
+    let mut r = Rng(0x0bad_cafe_f00d_1234);
+    let pick = |r: &mut Rng, pct: u64, heavy: f32, rest: &dyn Fn(&mut Rng) -> f32| {
+        if r.next() % 100 < pct {
+            heavy
+        } else {
+            rest(r)
+        }
+    };
+    for &n in &[10_000usize, 12_000] {
+        let v: Vec<f32> = (0..n)
+            .map(|i| {
+                if i % 100 < 8 {
+                    if i % 2 == 0 {
+                        0.0
+                    } else {
+                        -0.0
+                    }
+                } else {
+                    pick(&mut r, 76, -3.0, &|r| unit(r) * 100.0)
+                }
+            })
+            .collect();
+        check_total(v, &format!("zeros beside a heavy value n={}", n));
+    }
+    for &n in &[140_000usize, 200_000] {
+        let v: Vec<f32> = (0..n)
+            .map(|_| pick(&mut r, 50, -1.0e30, &|r| (r.next() % 4001) as f32 / 4.0 - 500.0))
+            .collect();
+        check_total(v, &format!("quarters beside a heavy value n={}", n));
+        let v: Vec<f32> =
+            (0..n).map(|_| pick(&mut r, 50, -1.0e30, &|r| f32::from_bits(narrow_key(r)))).collect();
+        check_total(v, &format!("f16 upcasts beside a heavy value n={}", n));
+    }
+    for &n in &[20_000usize, 50_000] {
+        // A head in order as raw bits too (positive, not integers), a positive
+        // last key (first <= last): the sorted prefix is the head, the tail
+        // goes through the path, its heavy value, then the integer step.
+        let mut v: Vec<f32> = (0..n / 2).map(|i| i as f32 + 0.3).collect();
+        v.extend(
+            (0..n - n / 2 - 1)
+                .map(|_| pick(&mut r, 60, -3.5, &|r| (r.next() % 2001) as f32 - 1000.0)),
+        );
+        v.push(5000.0);
+        check_total(v, &format!("sorted head, heavy value in the tail n={}", n));
+        let v: Vec<f32> = (0..n)
+            .map(|_| match r.next() % 4 {
+                0 => -3.0,
+                1 => 2.0,
+                2 => -0.0,
+                _ => (r.next() % 2001) as f32 - 1000.0,
+            })
+            .collect();
+        check_total(v, &format!("heavy values of both signs n={}", n));
+    }
 }

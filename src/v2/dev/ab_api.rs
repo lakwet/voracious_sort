@@ -1039,6 +1039,11 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// The other bits of the older masks (487: the fill, equal and order trials;
 /// 15-22: the rank sort, the few-values count's sample) were written into the
 /// library and are ignored; 4 / 5 (the few-values count) are the library now.
+/// Bits 12-19 (2.1.10's small-array batch) are the library now (spread
+/// probes for the 16-bit dominant value, the x86 short sort's dominant value,
+/// the 32-bit light chain's range first, the window count's table on the
+/// stack) or were rejected (the guard, the spread repetition probes, the
+/// window's single lane), and are ignored.
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
     use std::sync::atomic::Ordering::Relaxed;

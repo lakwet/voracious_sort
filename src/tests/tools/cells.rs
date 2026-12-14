@@ -149,28 +149,26 @@ pub(super) fn visit<V: Visit>(v: &mut V, types: Option<&[String]>, max: usize) {
     );
     ty!(
         "u64",
-        all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
+        all(g::unsigned_u64::generators_u64(), {
+            let mut e = g::int_extra::extra_u64::generators();
+            e.extend(g::wide64_extra::generators_u64());
+            e
+        }),
         devour_sort,
         true
     );
     ty!(
         "i64",
-        all(g::signed_i64::generators_i64(), g::int_extra::extra_i64::generators()),
+        all(g::signed_i64::generators_i64(), {
+            let mut e = g::int_extra::extra_i64::generators();
+            e.extend(g::wide64_extra::generators_i64());
+            e
+        }),
         devour_sort,
         true
     );
-    ty!(
-        "f32",
-        all(g::float_32::generators_f32(), g::float_extra::extra_f32::generators()),
-        ravenous_sort,
-        true
-    );
-    ty!(
-        "f64",
-        all(g::float_64::generators_f64(), g::float_extra::extra_f64::generators()),
-        ravenous_sort,
-        true
-    );
+    ty!("f32", g::float_32::generators_f32(), ravenous_sort, true);
+    ty!("f64", g::float_64::generators_f64(), ravenous_sort, true);
     ty!(
         "u16",
         all(g::unsigned_u16::generators_u16(), g::narrow_extra::extra_u16::generators()),

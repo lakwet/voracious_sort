@@ -254,10 +254,28 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
             }
         };
     }
-    if bytes.len() <= u16::MAX as usize {
+    if bytes.len() <= u16::MAX as usize && !wide_counters() {
         go!(u16);
     } else {
         go!(u32);
+    }
+}
+
+/// The byte count's counters are u32 at every size on AMD cores, u16 up to
+/// 65 535 keys elsewhere. Ryzen 9 3950X (Zen 2), 5k-65k keys: cells lost
+/// against the best rival u8 124 -> 4, i8 147 -> 13 of 310 with u32 counters
+/// (the 16-bit read-modify-write of each increment the bottleneck); Intel
+/// (i5-4690K) and ARM (Snapdragon X): u32 slower on 28 of 31 shapes at 500
+/// and 1000 keys, the same beyond. Zen 3 to 5 not measured: taken as Zen 2.
+#[inline(always)]
+fn wide_counters() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        crate::v2::engines::vendor::amd()
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
     }
 }
 
@@ -455,11 +473,23 @@ where
         COUNT_FEW_X2 => histogram_few::<FLIP, C, 2>(bytes),
         COUNT_FEW_X4 => histogram_few::<FLIP, C, 4>(bytes),
         _ if FEW_VECTOR => histogram_few::<FLIP, C, 1>(bytes),
-        _ => histogram::<FLIP, C, TABLES, false>(bytes),
+        // The raw bytes: the sign applied by the read order below.
+        _ => histogram::<0, C, TABLES, false>(bytes),
     };
     let tier16 = n < FIXED_MIN;
     let mut start = 0;
-    for (block, cb) in counts.as_chunks::<BLOCK>().0.iter().enumerate() {
+    // The blocks read in the order of the keys: raw counts read from the
+    // flipped block on (`FLIP` 0x80: the negative i8 first), their values
+    // written as counted; the other counts are already in the keys' order
+    // (i8 0.13-0.15 ns per key above u8 on few values with a flip per key,
+    // Core Ultra 9 185H; without it i8 faster on 27-29 shapes of 31 at every
+    // size, i5-4690K and Ryzen 9 3950X).
+    let raw = MODE == COUNT_LIBRARY && !FEW_VECTOR;
+    let (perm, vflip) = if raw { (FLIP as usize / BLOCK, 0u8) } else { (0, FLIP) };
+    let blocks = counts.as_chunks::<BLOCK>().0;
+    for i in 0..blocks.len() {
+        let block = i ^ perm;
+        let cb = &blocks[block];
         // The block's present values as a bit mask (compared without a
         // branch; an empty block skipped with one test).
         let mut mask = 0u32;
@@ -479,7 +509,7 @@ where
         // inlined: ~300 ns per sort, 500 Unif 1.68 against 1.01 ns per key).
         if 2 * mask.count_ones() as usize >= BLOCK {
             for (k, &c) in cb.iter().enumerate() {
-                let (c, v) = (c.into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+                let (c, v) = (c.into() as usize, ((block * BLOCK + k) as u8) ^ vflip);
                 if tier16 {
                     fill_tiered(bytes, start, c, v);
                 } else {
@@ -492,7 +522,7 @@ where
         while mask != 0 {
             let k = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            let (c, v) = (cb[k].into() as usize, ((block * BLOCK + k) as u8) ^ FLIP);
+            let (c, v) = (cb[k].into() as usize, ((block * BLOCK + k) as u8) ^ vflip);
             if tier16 {
                 fill_tiered(bytes, start, c, v);
             } else {

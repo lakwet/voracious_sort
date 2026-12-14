@@ -375,20 +375,9 @@ dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[inline(always)]
 pub(crate) fn bmi2() -> bool {
     static TWIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TWIN.get_or_init(|| std::arch::is_x86_feature_detected!("bmi2") && intel())
-}
-
-/// Whether the CPU's vendor string (cpuid leaf 0) is Intel's.
-#[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
-fn intel() -> bool {
-    // SAFETY: cpuid leaf 0 exists on every x86-64 CPU.
-    #[allow(unused_unsafe)]
-    let id = unsafe { std::arch::x86_64::__cpuid(0) };
-    let mut vendor = [0u8; 12];
-    vendor[..4].copy_from_slice(&id.ebx.to_le_bytes());
-    vendor[4..8].copy_from_slice(&id.edx.to_le_bytes());
-    vendor[8..].copy_from_slice(&id.ecx.to_le_bytes());
-    &vendor == b"GenuineIntel"
+    *TWIN.get_or_init(|| {
+        std::arch::is_x86_feature_detected!("bmi2") && crate::v2::engines::vendor::intel()
+    })
 }
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
 // (the packed LSD `p64`), to port them one by one.

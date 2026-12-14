@@ -392,6 +392,37 @@ pub fn helper_random_array_clusters_f64(size: usize) -> Vec<f64> {
     array
 }
 
+// f32 values widened to f64 (data stored in f32, computed in f64): a normal
+// law of both signs (weights, sensor readings); the 29 low mantissa bits are
+// zero and the exponent narrow.
+pub fn helper_random_array_f32_up_f64(size: usize) -> Vec<f64> {
+    let normal = Normal::new(0.0f32, 1.0).unwrap();
+    (0..size)
+        .into_par_iter()
+        .map(|_| normal.sample(&mut crate::generators::rng()) as f64)
+        .collect::<Vec<f64>>()
+}
+
+// Integers beyond 32 bits stored as floats (64-bit ids, counters), all exact:
+// uniform in [0, 2^53).
+pub fn helper_random_array_int53_f64(size: usize) -> Vec<f64> {
+    (0..size)
+        .into_par_iter()
+        .map(|_| crate::generators::rng().random_range(0..1u64 << 53) as f64)
+        .collect::<Vec<f64>>()
+}
+
+// Unix times in milliseconds (JavaScript dates, event logs): whole numbers
+// near 1.7e12, spread over one year, in no order.
+pub fn helper_random_array_epoch_ms_f64(size: usize) -> Vec<f64> {
+    const START_MS: u64 = 1_700_000_000_000;
+    const YEAR_MS: u64 = 365 * 24 * 3600 * 1000;
+    (0..size)
+        .into_par_iter()
+        .map(|_| (START_MS + crate::generators::rng().random_range(0..YEAR_MS)) as f64)
+        .collect::<Vec<f64>>()
+}
+
 pub fn generators_f64() -> Vec<(&'static dyn Fn(usize) -> Vec<f64>, &'static str)> {
     let mut v: Vec<(&'static dyn Fn(usize) -> Vec<_>, &'static str)> = vec![
         (&helper_random_array_uniform_f64, "-- Unif       :"),
@@ -433,6 +464,9 @@ pub fn generators_f64() -> Vec<(&'static dyn Fn(usize) -> Vec<f64>, &'static str
         (&helper_random_array_sorted_runs8_f64, "-- Runs 8     :"),
         (&helper_random_array_sorted_runs64_f64, "-- Runs 64    :"),
         (&helper_random_array_clusters_f64, "-- Clusters   :"),
+        (&helper_random_array_f32_up_f64, "-- F32 up     :"),
+        (&helper_random_array_int53_f64, "-- Int 0..2^53:"),
+        (&helper_random_array_epoch_ms_f64, "-- Epoch ms   :"),
     ];
     v.extend(super::float_extra::extra_f64::generators());
     v

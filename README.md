@@ -42,7 +42,8 @@ down another. Version 2.1 reworked the 16-bit integers (`u16`, `i16`), and
 2.1.4 one for `char`; 2.1.5 fixes an undefined behaviour in the SIMD code of
 small arrays (2.1.3 and 2.1.4); 2.1.6 brings `u64` and `i64`, 2.1.7 reads the
 caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
-2.1.9 the 8-bit integers (`u8`, `i8`);
+2.1.9 the 8-bit integers (`u8`, `i8`); 2.1.10 fixes a wrong order of `f32`
+(2.1.8 and 2.1.9) and makes the sorts by key sound whatever the key function does;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,

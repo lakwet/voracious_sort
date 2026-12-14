@@ -1,6 +1,8 @@
 //! Two-run merge kernels from a source to a destination (pointers), with
 //! branches or selects, shared by the rounds and the two-run merges.
 
+use crate::v2::pipelines::famished::safety::inconsistent_key;
+
 /// Stable merge of `src[s..m]` and `src[m..e]` into `dst[s..e]` from both
 /// ends, with branches: faster when the merge is predictable (long
 /// stretches from one run, or a short period).
@@ -40,6 +42,11 @@ pub(crate) unsafe fn merge_into_b<T, E: Fn(&T) -> u128>(
             re -= 1;
             dst.add(de).write(std::ptr::read(src.add(re)));
         }
+    }
+    // Front and back met only if the keys changed between calls (each read
+    // stays in its run): abort.
+    if lf > le || rf > re {
+        inconsistent_key();
     }
     while lf < le && rf < re {
         if enc(&*src.add(rf)) < enc(&*src.add(lf)) {
@@ -122,8 +129,13 @@ pub(crate) unsafe fn merge_fwd_b<T, E: Fn(&T) -> u128>(
 pub(crate) fn pick<T>(c: bool, a: *const T, b: *const T) -> *const T {
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     return std::hint::select_unpredictable(c, a, b);
+    // The provenance of both pointers exposed and taken back explicitly (the
+    // exposed-provenance model): the result may point into either.
     #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
-    return (b as usize ^ ((a as usize ^ b as usize) & (c as usize).wrapping_neg())) as *const T;
+    {
+        let (a, b) = (a.expose_provenance(), b.expose_provenance());
+        std::ptr::with_exposed_provenance(b ^ ((a ^ b) & (c as usize).wrapping_neg()))
+    }
 }
 
 /// `merge_into_p` as two independent merges (the output split in half by
@@ -179,6 +191,11 @@ pub(crate) unsafe fn merge_into_p4<T, E: Fn(&T) -> u128>(
         bre = bre.sub(!l as usize);
     }
     let _ = (ade, bde);
+    // Fronts and backs met only if the keys changed between calls (each
+    // read stays in its run; the rest would be negative): abort.
+    if alf > ale || arf > are || blf > ble || brf > bre {
+        inconsistent_key();
+    }
     let o = |p: *const T| p.offset_from(src) as usize;
     merge_fwd_b(src, dst, o(alf), o(ale), o(arf), o(are), adf.offset_from(dst) as usize, enc);
     merge_fwd_b(src, dst, o(blf), o(ble), o(brf), o(bre), bdf.offset_from(dst) as usize, enc);

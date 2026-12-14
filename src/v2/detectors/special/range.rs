@@ -286,6 +286,7 @@ macro_rules! int_range {
             // Sample range narrow against the limit: count in a window
             // around it, in one pass.
             if small && 2 * (hi as i128 - lo as i128 + 1) < limit as i128 {
+                trace!("range_window");
                 return window_count(
                     bits_of(values),
                     lo as $uint,
@@ -303,6 +304,7 @@ macro_rules! int_range {
             }
             let span = span as u64;
             if small {
+                trace!("range_exact");
                 exact_count(bits_of(values), $encode(lo as $uint), span as usize, $encode, $decode);
                 return true;
             }

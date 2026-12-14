@@ -56,12 +56,13 @@ pub fn helper_random_array_fakezipf_u8(size: usize) -> Vec<u8> {
     array
 }
 
-// Normale(0, 2^10)
-pub fn helper_random_array_normale_10_u8(size: usize) -> Vec<u8> {
-    let normal = Normal::new(0.0, 1024.0).unwrap();
+// |N(0, 32)| (as the other unsigned types: the absolute value), sd 2^5 so
+// that the law fits 8 bits (sd 2^10 put about 90 % of the keys on 0 and 255).
+pub fn helper_random_array_normale_5_u8(size: usize) -> Vec<u8> {
+    let normal = Normal::new(0.0, 32.0).unwrap();
     (0..size)
         .into_par_iter()
-        .map(|_| normal.sample(&mut crate::generators::rng()) as u8)
+        .map(|_| f64::abs(normal.sample(&mut crate::generators::rng())) as u8)
         .collect::<Vec<u8>>()
 }
 
@@ -73,7 +74,7 @@ pub fn generators_u8() -> Vec<(&'static dyn Fn(usize) -> Vec<u8>, &'static str)>
         (&helper_random_array_allequals_u8, "-- Equal      :"),
         (&helper_random_array_zipf_u8, "-- Zipf       :"),
         (&helper_random_array_fakezipf_u8, "-- FakeZipf   :"),
-        (&helper_random_array_normale_10_u8, "-- Normale 10 :"),
+        (&helper_random_array_normale_5_u8, "-- Normale 5  :"),
     ]
 }
 

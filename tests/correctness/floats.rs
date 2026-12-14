@@ -17,7 +17,7 @@ fn check_total_order_f32(sort: &dyn Fn(&mut [f32])) {
     .chain(BENCH_SIZES.iter())
     .filter(|&&n| n <= quick_max())
     {
-        for (gen, name) in generators_f32().iter() {
+        for (gen, name) in generators_f32() {
             let mut arr = gen(*size);
             let mut expected = arr.clone();
             rayon::slice::ParallelSliceMut::par_sort_unstable_by(&mut expected[..], |a, b| {
@@ -40,7 +40,7 @@ fn check_total_order_f64(sort: &dyn Fn(&mut [f64])) {
     .chain(BENCH_SIZES.iter())
     .filter(|&&n| n <= quick_max())
     {
-        for (gen, name) in generators_f64().iter() {
+        for (gen, name) in generators_f64() {
             let mut arr = gen(*size);
             let mut expected = arr.clone();
             rayon::slice::ParallelSliceMut::par_sort_unstable_by(&mut expected[..], |a, b| {

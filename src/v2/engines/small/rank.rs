@@ -87,7 +87,8 @@ unsafe fn rank_sort_avx2(keys: &mut [u8], flip: u8) { rank_sort_body(keys, flip)
 #[inline(always)]
 pub(super) fn rank_sort_body(keys: &mut [u8], flip: u8) {
     let n = keys.len();
-    debug_assert!(n <= RANK_MAX);
+    // A hard check (once per call): the rank tables hold `RANK_MAX` keys.
+    assert!(n <= RANK_MAX, "rank_sort: {} keys", n);
     if n < 2 {
         return;
     }

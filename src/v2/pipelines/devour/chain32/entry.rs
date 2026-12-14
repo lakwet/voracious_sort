@@ -55,8 +55,10 @@ fn sort_large(arr: &mut [Key]) {
 
 /// Dev only (feature `ab`): one test of the chain alone on `arr`
 /// (the cost inventory of the detectors: each timed on inputs
-/// where it does not fire); a test that fires may sort `arr`.
+/// where it does not fire); a test that fires may sort `arr`. Called for
+/// u32 / i32 only (the other instances of the chain leave it unused).
 #[cfg(feature = "ab")]
+#[allow(dead_code)]
 pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
     use std::hint::black_box;
     match step {
@@ -241,12 +243,46 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
         Some(Unsorted { probes: Some(probes), ..known })
 }
 
-/// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): the
-/// near-sorted repair when nearly all spread pairs go one way, then
-/// few4, range, a dominant value, few, dense on the spread sample;
-/// then the engine (no plateaus, heavy, Verge).
+/// Whether 16 spread keys span less than the counting limit (one counter per
+/// `RANGE_KEYS_PER_COUNTER` keys): wide keys (Almost Asc: the early sample and
+/// tests cost 4-6 % there) skip the early range.
+fn narrow16(arr: &[Key]) -> bool {
+    use crate::v2::detectors::special::{RANGE_KEYS_PER_COUNTER, RANGE_MAX};
+    let n = arr.len();
+    let step = (n - 1) / 15;
+    let (mut lo, mut hi) = (arr[0], arr[0]);
+    for k in 1..16 {
+        let v = arr[k * step];
+        lo = if v < lo { v } else { lo };
+        hi = if v > hi { v } else { hi };
+    }
+    ((hi as i128 - lo as i128) as usize) < RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER)
+}
+
+/// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): few4 and range first
+/// when 16 spread keys show a narrow span, the near-sorted repair when nearly
+/// all spread pairs go one way, then few4, range, a dominant value, few, dense
+/// on the spread sample; then the engine (no plateaus, heavy, Verge).
 fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
+    // few4 and a narrow range before the near-sorted repair (saw teeth: the
+    // repair was tried and failed, 0.11-0.17 ns per key at 1000 keys, then the
+    // range; Saw / RootDup 1000 keys 0.76-0.85 of the time on the Snapdragon X,
+    // the M2 and the Ryzen; few4 first as in the chain: Binary counted as a
+    // range 1.4-1.6x slower).
+    let mut early = None;
+    if narrow16(arr) {
+        let sample = spread(arr);
+        if few4(arr, &sample) {
+            trace!("light_few4_first");
+            return;
+        }
+        if detectors::range(arr, &sample) {
+            trace!("light_range_first");
+            return;
+        }
+        early = Some(sample);
+    }
     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
     // Nearly all pairs in one direction (30 of 32: saw teeth show
     // about 28): the near-sorted repair alone (no Verge: saw teeth
@@ -257,12 +293,13 @@ fn light(arr: &mut [Key], known: Unsorted) {
         trace!("light_repaired");
         return;
     }
-    let sample = spread(arr);
-    if few4(arr, &sample) {
+    let range_tried = early.is_some();
+    let sample = early.unwrap_or_else(|| spread(arr));
+    if !range_tried && few4(arr, &sample) {
         trace!("light_few4");
         return;
     }
-    if detectors::range(arr, &sample) {
+    if !range_tried && detectors::range(arr, &sample) {
         trace!("light_range");
         return;
     }
