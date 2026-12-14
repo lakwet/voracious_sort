@@ -217,7 +217,7 @@ fn run_digits() {
     for &n in [127usize, 128, 129, 1000, 20_000, 100_000].iter() {
         let shapes: Vec<(&str, Vec<u64>)> = vec![
             ("timestamps", (0..n as u64).map(|i| 1_700_000_000 + 16 * i + next() % 256).collect()),
-            ("stretches", (0..n as u64).map(|i| (i / 64) << 20 | next() % 64).collect()),
+            ("stretches", (0..n as u64).map(|i| ((i / 64) << 20) | (next() % 64)).collect()),
             ("broken", (0..n as u64).map(|i| if i % 97 == 3 { next() } else { i << 11 }).collect()),
         ];
         for (shape, keys) in shapes {
@@ -259,7 +259,7 @@ fn top_digit_shortcut() {
     for &n in [5usize, 255, 256, 257, 1000, 8191, 8192, 8193, 20_000, 300_000].iter() {
         let shapes: Vec<(&str, Vec<u64>)> = vec![
             ("few highs", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
-            ("clusters", (0..n as u64).map(|i| (i % 25) << 52 | next() % 1024).collect()),
+            ("clusters", (0..n as u64).map(|i| ((i % 25) << 52) | (next() % 1024)).collect()),
             ("spread", (0..n).map(|_| next()).collect()),
             ("two by blocks", (0..n as u64).map(|i| (i / 4 % 2) << 62 | next() >> 8).collect()),
             ("two by keys", (0..n as u64).map(|i| (i % 2) << 63 | next() >> 8).collect()),
