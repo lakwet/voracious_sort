@@ -2,6 +2,8 @@
 
 use std::mem::MaybeUninit;
 
+use super::safety::inconsistent_key;
+
 #[allow(unused_imports)]
 use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
@@ -60,8 +62,10 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         }
         counts[h] += 1;
     }
-    // Slots in key order, then the start of each slot's run.
-    let mut order: Vec<usize> = (0..FEW_TABLE).filter(|&h| counts[h] != 0).collect();
+    // Slots in key order, then the start of each slot's run. Every slot in
+    // the table, counted or not (a sampled key the count did not meet
+    // again): the end check below then covers every slot a lookup finds.
+    let mut order: Vec<usize> = (0..FEW_TABLE).filter(|&h| used[h]).collect();
     order.sort_unstable_by_key(|&h| keys[h]);
     let mut heads = [0usize; FEW_TABLE];
     let mut start = 0;
@@ -70,21 +74,61 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         start += counts[h];
     }
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    // SAFETY: each element is moved once into the buffer at its key's next
-    // slot (the runs cover 0..n exactly), then the buffer is copied back
-    // over the array. The lookups only find keys already in the table.
+    // SAFETY: each element is copied into the buffer at its key's next
+    // slot: a key not in the table, a write at n or beyond, or a run not
+    // filled to its end aborts (`safety`: the key function changed its
+    // mind), so every slot of 0..n was written once. Then the buffer is
+    // copied back over the array. A panic of `enc` here leaves the array as
+    // it was (the buffer, MaybeUninit, drops nothing).
     unsafe {
         let src = arr.as_ptr();
         let dst = buf.as_mut_ptr() as *mut T;
         for i in 0..n {
             let x = &*src.add(i);
-            let (h, _) = find(enc(x), &mut keys, &mut used);
-            dst.add(heads[h]).write(std::ptr::read(x));
+            let h = lookup(enc(x), &keys, &used, hash, FEW_TABLE);
+            let at = heads[h];
+            if at >= n {
+                inconsistent_key();
+            }
+            dst.add(at).write(std::ptr::read(x));
             heads[h] += 1;
         }
+        check_runs(&order, &heads, &counts);
         std::ptr::copy_nonoverlapping(dst, arr.as_mut_ptr(), n);
     }
     true
+}
+
+/// The slot of key `e` in a table with at least one free slot; a key not in
+/// the table aborts (the key function returned a key it had not before).
+#[inline(always)]
+fn lookup(
+    e: u128,
+    keys: &[u128],
+    used: &[bool],
+    hash: impl Fn(u128) -> usize,
+    size: usize,
+) -> usize {
+    let mut h = hash(e);
+    while used[h] && keys[h] != e {
+        h = (h + 1) & (size - 1);
+    }
+    if !used[h] {
+        inconsistent_key();
+    }
+    h
+}
+
+/// After the scatter: each slot's head (slots in key order) at the end of
+/// its run, else abort.
+fn check_runs(order: &[usize], heads: &[usize], counts: &[usize]) {
+    let mut end = 0;
+    for &h in order {
+        end += counts[h];
+        if heads[h] != end {
+            inconsistent_key();
+        }
+    }
 }
 
 /// Up to `WIDE_MAX` distinct keys (tried only when the keys change
@@ -127,7 +171,8 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
         }
         counts[last_slot] += 1;
     }
-    let mut order: Vec<usize> = (0..TABLE).filter(|&h| counts[h] != 0).collect();
+    // Every slot in the table is counted (inserted by the count).
+    let mut order: Vec<usize> = (0..TABLE).filter(|&h| used[h]).collect();
     order.sort_unstable_by_key(|&h| keys[h]);
     let mut heads = vec![0usize; TABLE];
     let mut start = 0;
@@ -137,8 +182,7 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
     }
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
     super::merge::prefault(&mut buf);
-    // SAFETY: as `few_keys`: each element moved once into the buffer at its
-    // key's next slot (the runs cover 0..n), then the buffer copied back.
+    // SAFETY: as `few_keys` (the same checks).
     unsafe {
         let src = arr.as_ptr();
         let dst = buf.as_mut_ptr() as *mut T;
@@ -147,16 +191,17 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
             let x = &*src.add(i);
             let e = enc(x);
             if e != last_key || last_slot == usize::MAX {
-                let mut h = hash(e);
-                while keys[h] != e || !used[h] {
-                    h = (h + 1) & (TABLE - 1);
-                }
                 last_key = e;
-                last_slot = h;
+                last_slot = lookup(e, &keys, &used, hash, TABLE);
             }
-            dst.add(heads[last_slot]).write(std::ptr::read(x));
+            let at = heads[last_slot];
+            if at >= n {
+                inconsistent_key();
+            }
+            dst.add(at).write(std::ptr::read(x));
             heads[last_slot] += 1;
         }
+        check_runs(&order, &heads, &counts);
         std::ptr::copy_nonoverlapping(dst, arr.as_mut_ptr(), n);
     }
     true

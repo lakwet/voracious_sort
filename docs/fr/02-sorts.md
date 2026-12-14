@@ -53,6 +53,16 @@ l'un des types de `voracious_sort`, ou un type qui implémente
 **Arguments.** `key` : calcule la clé d'un élément (un champ, une
 conversion, un calcul).
 
+**La fonction de clé.** Elle est appelée plusieurs fois par élément : elle
+doit rendre la même clé pour le même élément à chaque fois et ne pas
+paniquer. *Depuis la 2.1.10*, quoi qu'elle fasse, le tri reste sûr : si
+elle panique, la panique se propage et la slice contient toujours tous ses
+éléments, dans un ordre quelconque, sauf si des éléments étaient en cours
+de déplacement à ce moment-là, auquel cas le processus s'arrête (abort) ;
+si elle rend des clés différentes pour le même élément, l'ordre n'est pas
+défini ou le processus s'arrête avec un message. Jamais de comportement
+indéfini.
+
 ```rust
 use voracious_radix_sort::RadixSort;
 
@@ -89,7 +99,7 @@ fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracio
 
 *Depuis la 1.0.* Trie la slice sur `thread_n` threads ; les mêmes types que
 `voracious_sort`. Feature
-[`voracious_multithread`](05-features.md#voracious_multithread). En 2.1.9,
+[`voracious_multithread`](05-features.md#voracious_multithread). En 2.1.10,
 c'est encore le tri multithread de la 1.x (peeka sort) : le travail de la
 2.x n'y est pas encore, sa refonte est prévue.
 

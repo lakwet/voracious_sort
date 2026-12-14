@@ -16,6 +16,7 @@ pub(crate) mod lsd;
 mod merge;
 pub(crate) mod packed;
 mod permute;
+pub(crate) mod safety;
 pub(crate) mod small;
 pub(crate) mod verge;
 
@@ -45,6 +46,15 @@ pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
 /// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
 /// standard library's `sort_by_key`, not by a radix sort.**
+///
+/// **Key function**: called several times per record. It should return the
+/// same key for the same record on every call and not panic. If it panics,
+/// the panic propagates and `arr` holds its records in some order, unless
+/// the records were being moved at that moment: then the process aborts
+/// (unwinding would leave some records duplicated). If it returns different
+/// keys for the same record (a counter, a random draw), the order is
+/// unspecified (`arr` holds its records) or the process aborts with a
+/// message. Never undefined behaviour.
 pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     K::sort_records(arr, &|x: &T| key(x).encode(), false);
 }
@@ -57,6 +67,8 @@ pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F
 /// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
 /// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
 /// standard library's `sort_by_key`, not by a radix sort.**
+///
+/// **Key function**: as [`famished_sort_by_key`].
 pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     K::sort_records(arr, &|x: &T| key(x).encode(), true);
 }
@@ -417,8 +429,10 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
 pub(crate) fn packed_buffer<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, lo: u128, key_bits: u32) {
     let n = arr.len();
     let mut buffer: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    // SAFETY: the records are moved into the buffer in key order, then the
-    // buffer copied back over the array (see `sort_into`).
+    // SAFETY: the records are copied into the buffer in key order (see
+    // `sort_into`: each index once, whatever `enc` returns), then the
+    // buffer copied back over the array. No `enc` call after the first
+    // copy: a panic leaves the array as it was.
     unsafe {
         let dst = buffer.as_mut_ptr() as *mut T;
         if !sort_into(arr.as_ptr(), dst, n, enc, lo, key_bits) {
@@ -435,4 +449,4 @@ pub(crate) fn std_fallback<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     arr.sort_by_key(|x| enc(x));
 }
 
-#[cfg(test)] mod tests;
+#[cfg(test)] pub(crate) mod tests;

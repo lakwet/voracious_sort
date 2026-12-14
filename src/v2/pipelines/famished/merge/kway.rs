@@ -5,6 +5,7 @@
 use std::mem::MaybeUninit;
 
 use super::*;
+use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 
 /// Stable merge of the sorted segments `bounds[i]..bounds[i + 1]`, pairs of
 /// neighbours per round, each merged in the array through one buffer of
@@ -87,9 +88,12 @@ pub(crate) fn merge_all_kway<T, E: Fn(&T) -> u128>(
     let b = own.as_mut_ptr() as *mut T;
     let mut in_buf = false;
     // SAFETY: each round moves every element once from one side to the
-    // same range of the other (groups merged or copied); at the end the
-    // elements are in the array (even number of rounds, or copied back).
+    // same range of the other (groups merged or copied; the kernels check
+    // or bound what the keys could break); at the end the elements are in
+    // the array (even number of rounds, or copied back). A panic of `enc`
+    // aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         for round in 0..rounds {
             if bounds.len() <= 2 && !in_buf {
@@ -124,6 +128,7 @@ pub(crate) fn merge_all_kway<T, E: Fn(&T) -> u128>(
         if in_buf {
             std::ptr::copy_nonoverlapping(b, a, n);
         }
+        moving.done();
     }
 }
 
@@ -280,6 +285,11 @@ pub(crate) unsafe fn merge2r<T, E: Fn(&T) -> u128>(
         dst.add(de).write(std::ptr::read(src.add(from)));
         le -= left as usize;
         re -= (!left) as usize;
+    }
+    // Front and back met only if the keys changed between calls (each read
+    // stays in its run): abort.
+    if lf > le || rf > re {
+        inconsistent_key();
     }
     while lf < le && rf < re {
         let right = enc(&*src.add(rf)) < enc(&*src.add(lf));
