@@ -5,8 +5,9 @@
 use super::*;
 use crate::v2::testing::Rng;
 
-/// Inputs of `n` keys: random, few values, sorted, reversed, all equal, the
-/// padding value and both ends of the range.
+/// Inputs of `n` keys: random, few values, sorted, reversed, all equal, both
+/// ends of the range (the padding value among them), a narrow range far from
+/// 0 and one across the sign bit (narrow unsigned, wide once flipped).
 fn shapes(n: usize, rng: &mut Rng) -> Vec<(&'static str, Vec<u32>)> {
     vec![
         ("random", (0..n).map(|_| rng.next() as u32).collect()),
@@ -15,6 +16,8 @@ fn shapes(n: usize, rng: &mut Rng) -> Vec<(&'static str, Vec<u32>)> {
         ("reversed", (0..n as u32).rev().collect()),
         ("equal", vec![7; n]),
         ("extremes", (0..n).map(|i| [0, u32::MAX, 0x8000_0000, 0x7FFF_FFFF][i % 4]).collect()),
+        ("offset", (0..n).map(|_| 0x9000_0000 + (rng.next() % 12) as u32).collect()),
+        ("straddle", (0..n as u32).map(|i| 0x7FFF_FFF8 + i % 16).collect()),
     ]
 }
 
@@ -25,57 +28,108 @@ fn expected(a: &[u32], flip: u32) -> Vec<u32> {
     e
 }
 
-/// Every size up to `SIMD_MAX` around the blocks of 8 / 64 keys, both key
-/// orders (unsigned, signed through the flip): `sort` gives the order of
-/// `k ^ flip` and keeps every key.
+/// Without AVX2 (x86-64) the networks are never called: said, not passed
+/// silently.
+fn skipped() -> bool {
+    if !available() {
+        eprintln!("simd32 tests skipped: no AVX2");
+        return true;
+    }
+    false
+}
+
+/// Sizes of `sort`: around the blocks of 8 and 64 keys, the direct forms
+/// (64 / 128 keys), the merges of 128-key runs (an odd number of runs, 257 to
+/// 384, copies the last run), partial last blocks, up to `BUF`.
+const SORT_SIZES: &[usize] = &[
+    0, 1, 2, 7, 8, 9, 31, 32, 33, 63, 64, 65, 80, 96, 127, 128, 129, 192, 200, 255, 256, 257, 300,
+    320, 384, 400, 511, 512, 1000, 2049, BUF,
+];
+
+/// Sizes of `sort_or_range` (from 1 key: it is never called on an empty
+/// array), up to its limit: 128 keys on NEON, `SIMD_MAX` with AVX2 (above
+/// 128 keys, whole registers then a scalar tail: 129, 200, 300, 511).
+fn range_sizes() -> Vec<usize> {
+    let max = if cfg!(target_arch = "aarch64") { 128 } else { SIMD_MAX };
+    let all = [1usize, 7, 8, 9, 33, 64, 65, 80, 96, 127, 128, 129, 200, 300, 511, SIMD_MAX];
+    all.iter().copied().filter(|&n| n <= max).collect()
+}
+
+/// `sort` gives the order of `k ^ flip` and keeps every key.
+fn check_sort(n: usize, shape: &str, a: &[u32], flip: u32) {
+    let mut got = a.to_vec();
+    sort(&mut got, flip);
+    assert!(got == expected(a, flip), "{} n={} flip={:#x}", shape, n, flip);
+}
+
+/// `sort_or_range`: the exact range of the encoded keys when it is narrower
+/// than `narrow` (nothing written), else the keys sorted and `None`.
+fn check_range(n: usize, shape: &str, a: &[u32], flip: u32, narrow: usize) {
+    let mut got = a.to_vec();
+    let what = format!("{} n={} flip={:#x} narrow={}", shape, n, flip, narrow);
+    let enc = a.iter().map(|&k| k ^ flip);
+    let (kmin, kmax) = (enc.clone().min().unwrap(), enc.max().unwrap());
+    let r = sort_or_range(&mut got, flip, narrow);
+    if ((kmax - kmin) as usize) < narrow {
+        assert!(r == Some((kmin, kmax)), "{}: {:?}, not the range", what, r);
+        assert!(got == a, "{}: written though a range came back", what);
+    } else {
+        assert!(r.is_none(), "{}: {:?} though the range is wide", what, r);
+        assert!(got == expected(a, flip), "{}: not sorted", what);
+    }
+}
+
+/// Every size of `SORT_SIZES`, every shape, unsigned and signed orders.
 #[test]
 fn sort_orders_every_size() {
-    if !available() {
+    if skipped() {
         return;
     }
     let mut rng = Rng(0x5EED_0032);
-    let sizes =
-        [0usize, 1, 2, 7, 8, 9, 31, 32, 33, 63, 64, 65, 127, 128, 129, 200, 255, 256, 511, 512];
-    for &n in sizes.iter() {
+    for &n in SORT_SIZES {
         for (shape, a) in shapes(n, &mut rng) {
             for flip in [0u32, 0x8000_0000] {
-                let mut got = a.clone();
-                sort(&mut got, flip);
-                assert!(got == expected(&a, flip), "{} n={} flip={:#x}", shape, n, flip);
+                check_sort(n, shape, &a, flip);
             }
         }
     }
 }
 
-/// `sort_or_range` up to its limit (128 keys on NEON, `SIMD_MAX` with
-/// AVX2): below `narrow` values it writes nothing and returns the encoded
-/// range of the keys; otherwise it sorts in place and returns `None`.
+/// `sort_or_range` at every size up to its limit, every shape, both orders,
+/// a range always wide (0), narrow for few values (16) and nearly always
+/// narrow (2^20).
 #[test]
 fn sort_or_range_sorts_or_reports() {
-    if !available() {
+    if skipped() {
         return;
     }
-    let max = if cfg!(target_arch = "aarch64") { 128 } else { SIMD_MAX };
     let mut rng = Rng(0x5EED_0033);
-    for &n in [1usize, 8, 33, 64, 65, 127, 128, max].iter() {
+    for n in range_sizes() {
         for (shape, a) in shapes(n, &mut rng) {
             for flip in [0u32, 0x8000_0000] {
                 for narrow in [0usize, 16, 1 << 20] {
-                    let mut got = a.clone();
-                    let what = format!("{} n={} flip={:#x} narrow={}", shape, n, flip, narrow);
-                    match sort_or_range(&mut got, flip, narrow) {
-                        None => assert!(got == expected(&a, flip), "{}: not sorted", what),
-                        Some((lo, hi)) => {
-                            assert!(got == a, "{}: written though a range came back", what);
-                            let enc: Vec<u32> = a.iter().map(|&k| k ^ flip).collect();
-                            let (min, max) =
-                                (*enc.iter().min().unwrap(), *enc.iter().max().unwrap());
-                            assert!(lo <= min && max <= hi, "{}: range misses keys", what);
-                            assert!(((hi - lo) as usize) < narrow, "{}: range not narrow", what);
-                        },
-                    }
+                    check_range(n, shape, &a, flip, narrow);
                 }
             }
+        }
+    }
+}
+
+/// Under Miri (the CI's `miri_` runs, NEON and x86 with AVX2): the loads of
+/// 4 or 8 keys at a time and the padded registers past the end, on small
+/// arrays.
+#[test]
+fn miri_simd32() {
+    if skipped() {
+        return;
+    }
+    let mut rng = Rng(0x5EED_0034);
+    let max = if cfg!(target_arch = "aarch64") { 128 } else { SIMD_MAX };
+    for &n in [0usize, 1, 7, 9, 33, 65, 127, 129, 300].iter() {
+        let a: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        check_sort(n, "random", &a, 0x8000_0000);
+        if n >= 1 && n <= max {
+            check_range(n, "random", &a, 0x8000_0000, 1 << 31);
         }
     }
 }

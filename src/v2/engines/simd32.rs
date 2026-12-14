@@ -40,10 +40,11 @@ pub(crate) fn available() -> bool {
 }
 
 /// Up to 128 keys on NEON (`SIMD_MAX` with AVX2): loaded into registers,
-/// their range checked there (min / max of the registers, the max an upper
-/// bound); below `narrow` values, nothing written and `Some((lo, hi))`
-/// (encoded keys) returned for a count; else sorted in place and `None`.
-/// Callers check `available()`.
+/// their range checked there (min / max of the registers, the padding lanes
+/// left out: exact); below `narrow` values, nothing written and
+/// `Some((lo, hi))` (encoded keys) returned for a count; else sorted in place
+/// and `None`. Callers check `available()`; never called on an empty array
+/// (its range would wrap).
 pub(crate) fn sort_or_range(bits: &mut [u32], flip: u32, narrow: usize) -> Option<(u32, u32)> {
     // A hard check (once per call): the NEON form holds 128 keys in its
     // registers and would leave the others out.
