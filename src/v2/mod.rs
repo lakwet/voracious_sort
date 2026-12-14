@@ -45,3 +45,5 @@ pub(crate) mod cache;
 pub(crate) mod engines;
 pub(crate) mod pipelines;
 #[cfg(test)] pub(crate) mod testing;
+// Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
+#[cfg(kani)] mod kani;

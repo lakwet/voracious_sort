@@ -84,7 +84,12 @@ macro_rules! narrow16_domain {
                     // = blazing, whose i16 code does it by a vector load: 3.1 cycles
                     // per key against 3.8 for its u16 code).
                     for q in quads {
-                        let w = u64::from_le_bytes(unsafe {
+                        // Native byte order: the four keys land in the word in either
+                        // order, the count does not depend on it (from_le_bytes swapped
+                        // each key on big-endian targets).
+                        // SAFETY: [u16; 4] and [u8; 8] have the same size, every bit
+                        // pattern is valid for both.
+                        let w = u64::from_ne_bytes(unsafe {
                             std::mem::transmute::<[u16; 4], [u8; 8]>(*q)
                         });
                         let k0 = ord(w as u16) as usize;
@@ -170,7 +175,9 @@ macro_rules! narrow16_domain {
             if !run4 {
                 // 4 keys per 64-bit load, as the 32-bit table (see `domain_count16`).
                 for q in quads {
-                    let w = u64::from_le_bytes(unsafe {
+                    // SAFETY: same size, every bit pattern valid; native order (see
+                    // `domain_count16`).
+                    let w = u64::from_ne_bytes(unsafe {
                         std::mem::transmute::<[u16; 4], [u8; 8]>(*q)
                     });
                     add(ord(w as u16), 1);

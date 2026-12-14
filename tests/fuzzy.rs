@@ -111,7 +111,7 @@ fn check_case(seed: u64) {
             let _ = i;
         }};
     }
-    match r.below(5) {
+    match r.below(8) {
         0 | 1 => ints!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize),
         2 => {
             // f64 from raw bits: every class (NaNs, infinities, subnormals, -0.0).
@@ -159,6 +159,55 @@ fn check_case(seed: u64) {
                 "{}",
                 fail("f32")
             );
+        },
+        5 => {
+            // char (surrogates are not chars: mapped to 'a') and bool.
+            let mut a: Vec<char> =
+                v.iter().map(|&x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a')).collect();
+            edges(&mut r, &mut a, &['\0', 'a', '\u{D7FF}', '\u{E000}', '\u{10FFFF}']);
+            let mut e = a.clone();
+            e.sort_unstable();
+            a.voracious_sort();
+            assert!(a == e, "{}", fail("char"));
+            let mut b: Vec<bool> = v.iter().map(|&x| x & 1 == 1).collect();
+            let mut e = b.clone();
+            e.sort_unstable();
+            b.voracious_sort();
+            assert!(b == e, "{}", fail("bool"));
+        },
+        6 => {
+            // 128-bit keys of full width (two raw words), both signs.
+            let mut a: Vec<i128> =
+                v.iter().map(|&x| ((x as i128) << 64) ^ (r.next() as i128)).collect();
+            edges(&mut r, &mut a, &[i128::MIN, i128::MIN + 1, -1, 0, 1, i128::MAX]);
+            let mut u: Vec<u128> = a.iter().map(|&x| x as u128).collect();
+            let mut e = a.clone();
+            e.sort_unstable();
+            a.voracious_sort();
+            assert!(a == e, "{}", fail("i128 wide"));
+            let mut e = u.clone();
+            e.sort_unstable();
+            u.voracious_sort();
+            assert!(u == e, "{}", fail("u128 wide"));
+        },
+        7 => {
+            // Small records (8 bytes) with a signed key, and records keyed by a
+            // full-width i128, stable.
+            let mut a: Vec<(i32, u16)> =
+                v.iter().enumerate().map(|(i, &x)| (x as i32, i as u16)).collect();
+            let mut e = a.clone();
+            e.sort_by_key(|x| x.0);
+            a.voracious_sort_by_key(|x| x.0);
+            assert!(a == e, "{}", fail("records (i32, u16) stable"));
+            let mut w: Vec<(i128, u32)> = v
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| (((x as i128) << 64) ^ (x.rotate_left(17) as i128), i as u32))
+                .collect();
+            let mut e = w.clone();
+            e.sort_by_key(|x| x.0);
+            w.voracious_sort_by_key(|x| x.0);
+            assert!(w == e, "{}", fail("records (i128, u32) stable"));
         },
         _ => {
             // Records: (key, original index), stable and unstable.

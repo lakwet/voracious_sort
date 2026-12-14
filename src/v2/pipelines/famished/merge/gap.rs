@@ -4,6 +4,7 @@
 use std::mem::MaybeUninit;
 
 use super::*;
+use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 
 /// Two-run merges through the shorter run in the buffer with several chains
 /// in flight (`merge_two`, pipe organs): the merge is cut at crossover
@@ -175,6 +176,11 @@ pub(crate) unsafe fn merge_ext4<T, E: Fn(&T) -> u128>(
         bre = bre.sub(!t as usize);
     }
     let _ = (ade, bde);
+    // Fronts and backs met only if the keys changed between calls (each
+    // read stays in its run; the rest would be negative): abort.
+    if alf > ale || arf > are || blf > ble || brf > bre {
+        inconsistent_key();
+    }
     let len = |a: *const T, b: *const T| b.offset_from(a) as usize;
     merge_fwd_b_ptr(alf, len(alf, ale), arf, len(arf, are), adf, enc);
     merge_fwd_b_ptr(blf, len(blf, ble), brf, len(brf, bre), bdf, enc);
@@ -267,10 +273,13 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
     let (m, n) = (m - s, e - s);
     let p = a.as_mut_ptr();
     let b = buf.as_mut_ptr() as *mut T;
-    // SAFETY: the shorter run is moved to the buffer; the gap merges then
-    // fill the array, each write on a slot already read (see `gap_left`,
-    // `gap_right`); every element moved once more.
+    // SAFETY: the shorter run is moved to the buffer (the trimmed runs are
+    // no longer than the untrimmed ones, whatever `enc` returned); the gap
+    // merges then fill the array, each write on a slot already read (see
+    // `gap_left`, `gap_right`; their cuts are valid for any key); every
+    // element moved once more. A panic of `enc` aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         if m <= n - m {
             debug_assert!(buf.capacity() >= m);
             std::ptr::copy_nonoverlapping(p, b, m);
@@ -280,5 +289,6 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
             std::ptr::copy_nonoverlapping(p.add(m), b, n - m);
             gap_right(p, m, b, n - m, enc);
         }
+        moving.done();
     }
 }

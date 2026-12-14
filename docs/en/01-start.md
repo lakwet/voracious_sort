@@ -1,6 +1,6 @@
 # Getting started
 
-*voracious_radix_sort 2.1.9.* A state-of-the-art sort for Rust: integers, floats, `char`,
+*voracious_radix_sort 2.1.10.* A state-of-the-art sort for Rust: integers, floats, `char`,
 `bool`, and structs by key. The reference of every item is also on
 [docs.rs](https://docs.rs/voracious_radix_sort/). How fast it is, cell by
 cell against the other sorts: the [bench viewer](https://voracioussort.fr/viewer.html); how it is

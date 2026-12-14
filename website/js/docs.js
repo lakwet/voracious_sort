@@ -6,8 +6,9 @@
 // browser), French on demand. Addresses:
 // docs.html?lang=<en|fr>&page=<file name without .md>#<section>.
 
-// `?branch=<name>`: the docs of another branch (to proofread a change
-// before it is merged); master otherwise.
+// `?branch=<name>`: the docs of another branch (the select of the header:
+// dev, the version in progress; any branch to proofread a change before it
+// is merged); master, the published version, otherwise.
 const DOCS = {
   owner: 'lakwet',
   name: 'voracious_sort',
@@ -99,6 +100,7 @@ async function render() {
   } catch (e) {}
   document.documentElement.lang = lang;
   document.getElementById('lang').textContent = lang === 'fr' ? 'English' : 'Français';
+  branchSelect(lang);
   const nav = document.getElementById('docnav');
   const body = document.getElementById('docbody');
   let pages;
@@ -163,6 +165,25 @@ document.getElementById('theme').addEventListener('click', () => {
     localStorage.setItem('vbv-theme', next);
   } catch (e) {}
   theme();
+});
+// The version select: master (published) or dev (in progress), plus the
+// branch of the address when it is another one; a choice reloads the page on
+// that branch (master: no parameter).
+function branchSelect(lang) {
+  const sel = document.getElementById('docbranch');
+  const label = {
+    master: lang === 'fr' ? 'Version publiée' : 'Published version',
+    dev: lang === 'fr' ? 'En cours (dev)' : 'In progress (dev)',
+  };
+  const names = ['master', 'dev'];
+  if (!names.includes(DOCS.branch)) names.push(DOCS.branch);
+  sel.replaceChildren(...names.map((b) => el('option', { value: b, text: label[b] || b })));
+  sel.value = DOCS.branch;
+}
+document.getElementById('docbranch').addEventListener('change', (e) => {
+  const { lang, page } = params();
+  const b = e.target.value;
+  location.href = `?lang=${lang}&page=${page || ''}${b === 'master' ? '' : '&branch=' + b}`;
 });
 document.getElementById('lang').addEventListener('click', () => {
   const { lang, page } = params();

@@ -140,6 +140,8 @@ body.articles-mode.art-light, body.articles-mode.art-light .top {
   max-height: calc(100vh - 32px); overflow-y: auto;
 }
 .art-nav-title { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); padding: 4px 10px 8px; }
+.art-nav-title ~ .art-nav-title { margin-top: 14px; }
+.art-nav-empty { font-size: 13px; color: var(--ink-3); padding: 2px 10px 6px; font-style: italic; }
 .art-link { color: var(--ink-2); text-decoration: none; padding: 7px 10px; border-radius: 6px; line-height: 1.35; font-size: 14px; }
 .art-link:hover { background: var(--surface-2); color: var(--ink); }
 .art-link.active { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--ink); }

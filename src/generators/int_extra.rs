@@ -288,6 +288,8 @@ macro_rules! int_extra {
 
 // Epochs: seconds since 1970 for 32-bit keys, nanoseconds for 64-bit keys.
 int_extra!(u32, extra_u32, 1_700_000_000u32);
-int_extra!(i32, extra_i32, 1_700_000_000i32);
+// i32: a base of 5 * 10^8 keeps the 16 steps per key positive up to 100M keys
+// (1.7 * 10^9 passed i32::MAX from about 28M keys and wrapped to negatives).
+int_extra!(i32, extra_i32, 500_000_000i32);
 int_extra!(u64, extra_u64, 1_700_000_000_000_000_000u64);
 int_extra!(i64, extra_i64, 1_700_000_000_000_000_000i64);

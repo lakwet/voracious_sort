@@ -1,18 +1,18 @@
 name: CI
 
-# Every pull request and every push to master: the formatting is checked and
+# Every pull request and every push to master or dev: the formatting is checked and
 # the correctness tests run (public API in tests/, unit tests, doc examples)
 # on Linux x86-64, Windows x86-64 and macOS ARM, plus a build with the
-# minimum Rust version. Miri runs on every push to master only (one to
+# minimum Rust version. Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
 # the scalar paths). The fuzzy tests are run by hand (`make test-fuzzy`).
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, dev ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, dev ]
 
 env:
   CARGO_TERM_COLOR: always

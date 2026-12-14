@@ -30,12 +30,16 @@ macro_rules! float_extra {
 
             pub fn pareto_150(size: usize) -> Vec<$t> { pareto(size, 1.5) }
 
-            // Unix times in seconds with a fraction, increasing with jitter.
+            // Times in seconds with a fraction, increasing with jitter: Unix
+            // times on f64; on f32, times since a start (an epoch of 1.7e9 s
+            // has a resolution of 128 s in f32: small arrays held 1 or 2
+            // values).
             pub fn timestamps(size: usize) -> Vec<$t> {
+                let base = if std::mem::size_of::<$t>() == 4 { 0.0 } else { 1.7e9 };
                 (0..size)
                     .into_par_iter()
                     .map(|i| {
-                        (1.7e9 + i as f64 * 0.01 + crate::generators::rng().random_range(0.0..0.05))
+                        (base + i as f64 * 0.01 + crate::generators::rng().random_range(0.0..0.05))
                             as $t
                     })
                     .collect()

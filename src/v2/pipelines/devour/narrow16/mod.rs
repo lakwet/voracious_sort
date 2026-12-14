@@ -109,6 +109,9 @@ macro_rules! narrow16 {
 thread_local! {
     pub(crate) static HUGE16_TEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static COUNT_ALL16_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // The short sort's dominant values set aside and asked again (levels of
+    // `tiny_dominant`'s recursion).
+    pub(crate) static TINY_DOM_LEVELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 narrow16!(nu16, u16, 0, id16);

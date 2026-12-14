@@ -76,19 +76,38 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     split: u64,
 ) -> bool {
     let n = keys.len();
+    // Callers keep these (the counts are u32 lanes; the window covers twice
+    // the sample's span within `limit`).
+    debug_assert!(n <= u32::MAX as usize, "window_count: more than u32::MAX keys");
     let (lo, hi) = (encode(lo).to_u64(), encode(hi).to_u64());
+    debug_assert!(hi - lo < limit as u64, "window_count: span beyond the limit");
     let mut width = ((hi - lo + 1) as usize * 2).max(256).min(limit);
     // Centre the window on the sample range, inside the key domain.
     let pad = (width as u64 - (hi - lo + 1)) / 2;
     let mut base = lo.saturating_sub(pad).min(U::MAX_U64 - (width as u64 - 1));
     let mut lanes = lanes_for(width, n);
-    let mut counts = vec![0u32; width * lanes];
+    // The first table on the stack when it fits (a heap table per call cost
+    // the narrow ranges at 1000 keys: lost against blazing-radix u32 18 -> 12,
+    // i32 22 -> 14 on the Snapdragon X, 19 -> 14 / 22 -> 17 on the Ryzen).
+    let mut stack = [std::mem::MaybeUninit::<u32>::uninit(); WIN_STACK];
+    let mut heap: Vec<u32>;
+    let mut counts: &mut [u32] = if width * lanes <= WIN_STACK {
+        let t = &mut stack[..width * lanes];
+        for c in t.iter_mut() {
+            c.write(0);
+        }
+        // SAFETY: every slot of `t` was just written.
+        unsafe { &mut *(t as *mut [std::mem::MaybeUninit<u32>] as *mut [u32]) }
+    } else {
+        heap = vec![0u32; width * lanes];
+        &mut heap[..]
+    };
     let mut pos = 0;
     loop {
         let missed = if RUNS && lanes == 4 {
-            count_window_runs::<U, E, 8>(&keys[pos..], encode, base, width, &mut counts)
+            count_window_runs::<U, E, 8>(&keys[pos..], encode, base, width, counts)
         } else {
-            count_window(&keys[pos..], encode, base, width, lanes, &mut counts)
+            count_window(&keys[pos..], encode, base, width, lanes, counts)
         };
         // Lane 0 receives the sums of the lanes.
         if lanes == 4 {
@@ -126,7 +145,8 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
                 new_counts[(base + d as u64 - new_lo) as usize] = c;
             }
         }
-        counts = new_counts;
+        heap = new_counts;
+        counts = &mut heap[..];
         base = new_lo;
         width = new_width;
         lanes = new_lanes;
@@ -144,6 +164,10 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     debug_assert_eq!(start, n);
     true
 }
+
+/// Counters of the first window table on the stack: at most `STACK_BUDGET`
+/// bytes (16 KiB, 4096 counters).
+const WIN_STACK: usize = crate::v2::engines::STACK_BUDGET / 4;
 
 /// Widest table counted on 4 lanes; beyond, one lane, which keeps the
 /// table in cache (measured on u32 from 100k to 10M keys; 4096 was too
@@ -385,6 +409,8 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     decode: D,
 ) {
     let n = keys.len();
+    // Callers keep it: the counts are u32 lanes.
+    debug_assert!(n <= u32::MAX as usize, "exact_count: more than u32::MAX keys");
     let base = base.to_u64();
     let lanes = lanes_for(width, n);
     // Tables of a power of two: offsets masked, no bound check.

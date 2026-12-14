@@ -1,3 +1,54 @@
+# Version **2.1.10** (December 14<sup>th</sup> 2026)
+
+A fix release: one wrong result in 2.1.8 and 2.1.9, the sorts by key made
+sound whatever the key function does, then the work done since 2.1.9 on
+8-bit integers and small arrays. No API change.
+
+- **Fix, `f32` (2.1.8 and 2.1.9 sorted some arrays in a wrong order).** When
+  one value held a large share of an `f32` array, the other keys were sorted
+  apart, and the float steps run on that part (integer-valued keys, signed
+  zeros, the split by sign) left it in the order of floats while the rest of
+  the sort expected the order of the raw bits: a frequent negative value was
+  placed before every other key (for example 20 000 keys, 60 % of -3.0 and
+  integers from -1000 to 1000). The float steps now run on the whole array
+  only. Tests: the frequent value of both signs beside each float step.
+- **Sorts by key (`voracious_sort_by_key`, `voracious_sort_unstable_by_key`):
+  sound with any key function.** The key function is called several times
+  per element; one that returned another key for the same element (a
+  counter, a random draw) could make the sort write outside its buffer, and
+  one that panicked while elements were being moved could drop some of them
+  twice. Now: if it panics, the panic propagates and the slice holds all its
+  elements, unless elements were being moved, in which case the process
+  aborts; if it returns different keys, the order is unspecified, or the
+  sort panics with the slice holding its elements, or the process aborts
+  with a message. Never undefined behaviour. Documented on
+  both functions.
+- Big-endian targets: `u16` / `i16` arrays from 131 072 keys were counted
+  with each key's bytes swapped (wrong result); fixed.
+- Hard checks instead of debug ones on the size limits of the SIMD sorting
+  networks and of the 8-bit rank sort; the L3 size reported by the system is
+  used only when it is plausible (1 MiB to 2 GiB).
+- `u8` / `i8`: on AMD processors the byte count uses 32-bit counters at
+  every size (16-bit read-modify-writes are slow on Zen 2: Ryzen 9 3950X,
+  5 000 to 65 000 keys, 4-33 % faster); `i8` applies its sign by reading the
+  table from its middle instead of flipping each key.
+- Small arrays: `u16` / `i16` confirm a dominant value on keys spread over
+  the whole array before setting it aside (runs of equal values: up to 3
+  times faster at 300-1000 keys), and the x86 short sort sets a dominant
+  value aside too; `u32` / `i32` try a narrow range before the repair of
+  nearly sorted arrays (sawtooth inputs at 1000 keys: 0.76-0.85 of the
+  time); the counting sort of narrow ranges keeps its first table on the
+  stack.
+- Tests: the random test covers `char`, `bool`, full-width `i128` / `u128`
+  and small records; the randomised unit tests print their seed; a CI job
+  runs the tests with overflow checks and debug assertions; the shared
+  float distributions are listed once (they were measured twice in the
+  `f32` / `f64` benchmark files of 2.1.8 and 2.1.9); a first proof with the
+  Kani model checker (the fixed-block writes of the counting sorts).
+- The benchmark results of 2.1.9 stay the reference: the next series comes
+  with 2.1.11 or 2.1.12 (some benchmark distributions were corrected:
+  `u8` / `i8` Normale 5, `i32` and `f32` Timestamps).
+
 # Version **2.1.9** (December 12<sup>th</sup> 2026)
 
 8-bit keys reworked, small 32-bit arrays, large arrays on Apple Silicon,

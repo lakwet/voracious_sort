@@ -15,8 +15,14 @@ const SMALL: usize = 64;
 fn pick<T>(c: bool, a: *const T, b: *const T) -> *const T {
     #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
     return std::hint::select_unpredictable(c, a, b);
+    // Elsewhere a mask on the addresses (LLVM turns the select into a branch
+    // there); the two pointers' provenance exposed and taken back explicitly
+    // (the exposed-provenance model), so the result may point into either.
     #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
-    return (b as usize ^ ((a as usize ^ b as usize) & (c as usize).wrapping_neg())) as *const T;
+    {
+        let (a, b) = (a.expose_provenance(), b.expose_provenance());
+        std::ptr::with_exposed_provenance(b ^ ((a ^ b) & (c as usize).wrapping_neg()))
+    }
 }
 
 /// Elements of `l` among the first `d` outputs of the merge of `l[..ln]`

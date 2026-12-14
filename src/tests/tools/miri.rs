@@ -214,3 +214,18 @@ fn miri_reduced_lsd() {
         }
     }
 }
+
+/// Key functions that change their mind or panic (`famished::tests`), on
+/// records of 8 bytes (plain, and counting their drops) and of 16 bytes
+/// counting their drops, in the cache and beyond it: no undefined
+/// behaviour (the aborts run as panics here).
+#[test]
+fn miri_records_liar_keys() {
+    use crate::v2::pipelines::famished::tests::{entries_with, Counted, Liar};
+    let sizes: &[usize] = if cfg!(miri) { &[1500] } else { &[300, 1500, 3000] };
+    let lies = |_| vec![Liar::Draw, Liar::Late];
+    let panics = |n: usize| vec![Liar::Late, Liar::PanicAt(n as u64), Liar::PanicAt(2 * n as u64)];
+    entries_with::<(u32, u16)>("8 B", sizes, lies);
+    entries_with::<Counted<u32>>("counted 8 B", sizes, panics);
+    entries_with::<Counted<u64>>("counted 16 B", sizes, panics);
+}

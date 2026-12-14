@@ -247,3 +247,431 @@ fn entry_points() {
         assert!(got == expected, "char {} n={}", shape, c.len());
     });
 }
+
+// Key functions that change their mind or panic: never undefined
+// behaviour. The aborts of `safety` run as panics here (`NoAbort`), on
+// records whose copies may be dropped twice (plain data, or `Counted`,
+// which frees nothing); the real aborts: `tests/correctness/records.rs`.
+
+use std::cell::{Cell, RefCell};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use super::safety::{ABORTED, NO_ABORT};
+
+/// A record whose drops are counted by `id` (`DROPS`). It frees nothing:
+/// a copy dropped twice is seen, not undefined.
+#[derive(Debug)]
+pub(crate) struct Counted<K> {
+    key: K,
+    id: u32,
+}
+
+std::thread_local! {
+    static DROPS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+impl<K> Drop for Counted<K> {
+    fn drop(&mut self) {
+        DROPS.with(|d| {
+            if let Some(c) = d.borrow_mut().get_mut(self.id as usize) {
+                *c += 1;
+            }
+        });
+    }
+}
+
+/// The records of these tests: built from a key and an id, read back.
+pub(crate) trait Record: Sized {
+    fn make(key: u64, id: u32) -> Self;
+    fn key(&self) -> u64;
+    fn id(&self) -> u32;
+}
+
+impl Record for Counted<u32> {
+    fn make(key: u64, id: u32) -> Self { Counted { key: key as u32, id } }
+    fn key(&self) -> u64 { self.key as u64 }
+    fn id(&self) -> u32 { self.id }
+}
+
+impl Record for Counted<u64> {
+    fn make(key: u64, id: u32) -> Self { Counted { key, id } }
+    fn key(&self) -> u64 { self.key }
+    fn id(&self) -> u32 { self.id }
+}
+
+impl Record for (u32, u16) {
+    fn make(key: u64, id: u32) -> Self { (key as u32, id as u16) }
+    fn key(&self) -> u64 { self.0 as u64 }
+    fn id(&self) -> u32 { self.1 as u32 }
+}
+
+impl Record for (u64, u64) {
+    fn make(key: u64, id: u32) -> Self { (key, id as u64) }
+    fn key(&self) -> u64 { self.0 }
+    fn id(&self) -> u32 { self.1 as u32 }
+}
+
+/// 64 bytes: the unstable sort's in-place MSD.
+impl Record for ([u64; 7], u32) {
+    fn make(key: u64, id: u32) -> Self { ([key; 7], id) }
+    fn key(&self) -> u64 { self.0[0] }
+    fn id(&self) -> u32 { self.1 }
+}
+
+/// How a key function changes its mind: a random key on every call
+/// (`Draw`); the key plus the calls so far / n (`Drift`: moves between
+/// passes); the key plus one on every third call (`Third`); the key for the
+/// first 2n calls, then random keys (`Late`: after the first reads); the
+/// key, with a panic at call `k` (`PanicAt`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Liar {
+    Draw,
+    Drift,
+    Third,
+    Late,
+    PanicAt(u64),
+}
+
+/// A key function of a `Liar` kind, counting its calls.
+struct KeyFn {
+    liar: Liar,
+    n: u64,
+    calls: Cell<u64>,
+    seed: Cell<u64>,
+}
+
+impl KeyFn {
+    fn new(liar: Liar, n: usize) -> Self {
+        let seed = Cell::new(0x9E37_79B9_7F4A_7C15);
+        KeyFn { liar, n: n.max(1) as u64, calls: Cell::new(0), seed }
+    }
+
+    fn key(&self, k: u64) -> u64 {
+        let c = self.calls.get();
+        self.calls.set(c + 1);
+        let draw = || {
+            let mut r = Rng(self.seed.get());
+            let v = r.next();
+            self.seed.set(r.0);
+            v
+        };
+        match self.liar {
+            Liar::Draw => draw(),
+            Liar::Drift => k.wrapping_add(c / self.n),
+            Liar::Third => k.wrapping_add(c.is_multiple_of(3) as u64),
+            Liar::Late if c < 2 * self.n => k,
+            Liar::Late => draw(),
+            Liar::PanicAt(p) => {
+                if c == p {
+                    panic!("key function: panic at call {}", c);
+                }
+                k
+            },
+        }
+    }
+}
+
+/// The aborts of `safety` as panics until dropped (this thread).
+pub(crate) struct NoAbort;
+
+impl NoAbort {
+    pub(crate) fn new() -> Self {
+        NO_ABORT.with(|c| c.set(true));
+        ABORTED.with(|c| c.set(false));
+        NoAbort
+    }
+}
+
+impl Drop for NoAbort {
+    fn drop(&mut self) {
+        NO_ABORT.with(|c| c.set(false));
+        ABORTED.with(|c| c.set(false));
+    }
+}
+
+/// Runs `sort` on records `R` of `keys` with a key function of kind `liar`,
+/// a panic caught (`NoAbort` held by the caller). True when the sort would
+/// have aborted; else checks that every record is there once (and dropped
+/// once), and with `ordered` in order when the key function told the truth
+/// to the end.
+pub(crate) fn check_liar<R: Record>(
+    what: &str,
+    keys: &[u64],
+    liar: Liar,
+    ordered: bool,
+    sort: impl FnOnce(&mut [R], &dyn Fn(&R) -> u64),
+) -> bool {
+    let n = keys.len();
+    DROPS.with(|d| *d.borrow_mut() = vec![0; n]);
+    let mut v: Vec<R> = keys.iter().enumerate().map(|(i, &k)| R::make(k, i as u32)).collect();
+    let kf = KeyFn::new(liar, n);
+    let key = |r: &R| kf.key(r.key());
+    let done = catch_unwind(AssertUnwindSafe(|| sort(&mut v, &key))).is_ok();
+    if ABORTED.with(|c| c.replace(false)) {
+        // Copies may be dropped twice, or never: counted, nothing freed.
+        return true;
+    }
+    let mut ids: Vec<u32> = v.iter().map(|r| r.id()).collect();
+    ids.sort_unstable();
+    let all = ids.iter().enumerate().all(|(i, &d)| d == i as u32);
+    assert!(all, "{}: records lost or duplicated", what);
+    if ordered && done && matches!(liar, Liar::PanicAt(_)) {
+        assert!(v.windows(2).all(|w| w[0].key() <= w[1].key()), "{}: not in order", what);
+    }
+    drop(v);
+    if std::mem::needs_drop::<R>() {
+        let once = DROPS.with(|d| d.borrow().iter().all(|&c| c == 1));
+        assert!(once, "{}: a record dropped twice or never", what);
+    }
+    false
+}
+
+/// Shapes for these tests: some of `testing::shapes`, one heavy key (60 %),
+/// two heavy keys, a sorted array with a random tail, five sorted runs.
+pub(crate) fn liar_shapes(n: usize) -> Vec<(&'static str, Vec<u64>)> {
+    let keep = |s: &str| matches!(s, "random" | "few" | "asc" | "desc" | "saw" | "dense");
+    let mut v: Vec<_> = shapes(n, n as u64).into_iter().filter(|(s, _)| keep(s)).collect();
+    let mut r = Rng(n as u64 | 1);
+    let heavy: Vec<u64> =
+        (0..n).map(|_| if r.next() % 10 < 6 { 7 } else { r.next() % 1000 }).collect();
+    v.push(("heavy", heavy));
+    let heavy2: Vec<u64> = (0..n)
+        .map(|_| match r.next() % 10 {
+            0..=3 => 7,
+            4..=7 => 900,
+            _ => r.next() % 1000,
+        })
+        .collect();
+    v.push(("heavy2", heavy2));
+    let mut tail: Vec<u64> = (0..n as u64).map(|i| i * 3).collect();
+    for x in tail.iter_mut().skip(n * 7 / 8) {
+        *x = r.next() % (3 * n as u64 + 1);
+    }
+    v.push(("tail", tail));
+    let run = n / 5 + 1;
+    v.push(("runs", (0..n).map(|i| ((i % run) * 11 + i / run) as u64).collect()));
+    v
+}
+
+/// The entry points, stable and unstable, with the key functions of
+/// `liars(n)`, on records `R`, at sizes that reach the chains' engines in
+/// the cache and beyond it (a 16 KiB cache forced): (sorts, aborts).
+pub(crate) fn entries_with<R: Record>(
+    name: &str,
+    sizes: &[usize],
+    liars: impl Fn(usize) -> Vec<Liar>,
+) -> (usize, usize) {
+    let _no_abort = NoAbort::new();
+    let (mut sorts, mut aborts) = (0, 0);
+    for cache in [0usize, 16 << 10] {
+        let _cache = (cache > 0).then(|| ForcedCache::new(cache));
+        for &n in sizes {
+            for (shape, keys) in liar_shapes(n) {
+                for liar in liars(n) {
+                    for unstable in [false, true] {
+                        let what = format!(
+                            "{} {} n={} {:?} cache {} unstable {}",
+                            name, shape, n, liar, cache, unstable
+                        );
+                        let sort = |v: &mut [R], key: &dyn Fn(&R) -> u64| {
+                            if unstable {
+                                famished_sort_unstable_by_key(v, key)
+                            } else {
+                                famished_sort_by_key(v, key)
+                            }
+                        };
+                        aborts += check_liar(&what, &keys, liar, true, sort) as usize;
+                        sorts += 1;
+                    }
+                }
+            }
+        }
+    }
+    (sorts, aborts)
+}
+
+/// Key functions that change their mind: a random draw, a drift, one call
+/// in three off by one, lying after the first reads.
+pub(crate) fn inconsistent(_n: usize) -> Vec<Liar> {
+    vec![Liar::Draw, Liar::Drift, Liar::Third, Liar::Late]
+}
+
+/// A key function panicking at call k, k from 0 to 6n.
+pub(crate) fn panicking(n: usize) -> Vec<Liar> {
+    [0, n / 2, n, 3 * n / 2, 2 * n, 3 * n, 4 * n, 6 * n]
+        .iter()
+        .map(|&k| Liar::PanicAt(k as u64))
+        .collect()
+}
+
+/// Sizes of the entry tests: the small sorts, the thresholds of the tries,
+/// the in-cache counting and LSD (32768).
+const LIAR_SIZES: &[usize] = &[100, 1000, 5000, 40_000];
+
+/// Key functions that change their mind, through the entry points: the
+/// records all there once, or an abort (some must happen: the checks are
+/// reached).
+#[test]
+fn inconsistent_keys_entries() {
+    let mut aborts = 0;
+    for (sorts, a) in [
+        entries_with::<(u32, u16)>("8 B", LIAR_SIZES, inconsistent),
+        entries_with::<Counted<u32>>("counted 8 B", LIAR_SIZES, inconsistent),
+        entries_with::<(u64, u64)>("16 B", LIAR_SIZES, inconsistent),
+        entries_with::<Counted<u64>>("counted 16 B", LIAR_SIZES, inconsistent),
+        entries_with::<([u64; 7], u32)>("64 B", LIAR_SIZES, inconsistent),
+    ] {
+        println!("inconsistent keys: {} sorts, {} aborts", sorts, a);
+        aborts += a;
+    }
+    assert!(aborts > 0, "no inconsistent key caught");
+}
+
+/// A key function that panics at call k, through the entry points, on
+/// records counting their drops: each record there and dropped once (in
+/// order when no panic came), or an abort.
+#[test]
+fn panicking_keys_entries() {
+    for (sorts, a) in [
+        entries_with::<Counted<u32>>("counted 8 B", LIAR_SIZES, panicking),
+        entries_with::<Counted<u64>>("counted 16 B", LIAR_SIZES, panicking),
+    ] {
+        println!("panicking keys: {} sorts, {} aborts", sorts, a);
+    }
+}
+
+/// An engine of the chains called alone with a key function.
+type Engine<R> = (&'static str, fn(&mut [R], &dyn Fn(&R) -> u64));
+
+/// Sorts `parts` equal segments of `v` by the true key: their bounds.
+fn segments<R: Record>(v: &mut [R], parts: usize) -> Vec<usize> {
+    let n = v.len();
+    let bounds: Vec<usize> = (0..=parts).map(|i| i * n / parts).collect();
+    for w in bounds.windows(2) {
+        v[w[0]..w[1]].sort_by_key(|r| r.key());
+    }
+    bounds
+}
+
+/// The smallest true key and the bits of the true range.
+fn lo_bits<R: Record>(v: &[R]) -> (u128, u32) {
+    let lo = v.iter().map(|r| r.key()).min().unwrap_or(0);
+    let hi = v.iter().map(|r| r.key()).max().unwrap_or(0);
+    (lo as u128, 64 - (hi - lo).leading_zeros())
+}
+
+/// The engines of the chains, each alone. The merges get runs sorted by the
+/// true key; the nested sorts are the entry point, with the same key.
+fn engines<R: Record>() -> [Engine<R>; 18] {
+    [
+        ("few_keys", |v, k| {
+            few::few_keys(v, &|r: &R| k(r) as u128, &Sample::new());
+        }),
+        ("few_keys_wide", |v, k| {
+            few::few_keys_wide(v, &|r: &R| k(r) as u128);
+        }),
+        ("heavy_keys", |v, k| {
+            let again = |a: &mut [R]| famished_sort_by_key(a, k);
+            heavy::heavy_keys(v, &|r: &R| k(r) as u128, &Sample::new(), &again);
+        }),
+        ("lsd11", |v, k| {
+            let lo = lo_bits(v).0 as u64;
+            lsd::lsd11(v, &|r: &R| k(r) as u128, lo);
+        }),
+        ("small lsd", |v, k| {
+            let enc = |r: &R| k(r) as u128;
+            let mut hist = vec![[0usize; 256]; 8];
+            small::scan::<R, _, false, true>(v, &enc, &mut hist);
+            small::lsd::lsd(v, &enc, &hist);
+        }),
+        ("packed in place", |v, k| {
+            let (lo, bits) = lo_bits(v);
+            packed::sort_in_place(v, &|r: &R| k(r) as u128, lo, bits);
+        }),
+        ("packed buffer", |v, k| {
+            let (lo, bits) = lo_bits(v);
+            packed_buffer(v, &|r: &R| k(r) as u128, lo, bits);
+        }),
+        ("verge", |v, k| {
+            let again = |a: &mut [R]| famished_sort_by_key(a, k);
+            verge::verge(v, &|r: &R| k(r) as u128, &again);
+        }),
+        ("verge_if", |v, k| {
+            let again = |a: &mut [R]| famished_sort_by_key(a, k);
+            verge::verge_if(v, &|r: &R| k(r) as u128, true, &again);
+        }),
+        ("small verge", |v, k| {
+            let again = |a: &mut [R]| famished_sort_by_key(a, k);
+            small::verge::verge(v, &|r: &R| k(r) as u128, &again);
+        }),
+        ("ends", |v, k| {
+            let again = |a: &mut [R]| famished_sort_by_key(a, k);
+            ends(v, &|r: &R| k(r) as u128, &mut (0, false), &again);
+        }),
+        ("merge_two", |v, k| {
+            let b = segments(v, 2);
+            merge::merge_two(v, b[1], &|r: &R| k(r) as u128, false);
+        }),
+        ("merge_two branchy", |v, k| {
+            let b = segments(v, 2);
+            merge::merge_two(v, b[1], &|r: &R| k(r) as u128, true);
+        }),
+        ("merge_two_x", |v, k| {
+            let b = segments(v, 2);
+            let mut buf: Vec<MaybeUninit<R>> = Vec::with_capacity(v.len());
+            merge::merge_two_x(v, b[1], &|r: &R| k(r) as u128, &mut buf);
+        }),
+        ("merge_asc_desc", |v, k| {
+            let b = segments(v, 2);
+            v[b[1]..].reverse();
+            merge::merge_asc_desc(v, b[1], &|r: &R| k(r) as u128);
+        }),
+        ("merge_all_kway", |v, k| {
+            let b = segments(v, 5);
+            merge::merge_all_kway(v, &b, &|r: &R| k(r) as u128, false);
+        }),
+        ("merge_all_kway branchy", |v, k| {
+            let b = segments(v, 9);
+            merge::merge_all_kway(v, &b, &|r: &R| k(r) as u128, true);
+        }),
+        ("merge_all_half", |v, k| {
+            let b = segments(v, 5);
+            merge::merge_all_half(v, &b, &|r: &R| k(r) as u128, true);
+        }),
+    ]
+}
+
+/// Each engine alone with each key function, records `R`: (calls, aborts).
+/// No order check: an engine that gives up leaves the records as they were.
+fn engines_with<R: Record>(name: &str) -> (usize, usize) {
+    let _no_abort = NoAbort::new();
+    let (mut calls, mut aborts) = (0, 0);
+    for n in [100usize, 1000, 5000] {
+        for (shape, keys) in liar_shapes(n) {
+            for liar in inconsistent(n).into_iter().chain(panicking(n)) {
+                for &(engine, run) in engines::<R>().iter() {
+                    let what = format!("{} {} {} n={} {:?}", name, engine, shape, n, liar);
+                    let sort = |v: &mut [R], k: &dyn Fn(&R) -> u64| run(v, k);
+                    aborts += check_liar(&what, &keys, liar, false, sort) as usize;
+                    calls += 1;
+                }
+            }
+        }
+    }
+    (calls, aborts)
+}
+
+/// The engines alone with key functions that change their mind or panic:
+/// the records all there once (and dropped once), or an abort.
+#[test]
+fn liar_keys_engines() {
+    for (calls, a) in [
+        engines_with::<(u32, u16)>("8 B"),
+        engines_with::<Counted<u32>>("counted 8 B"),
+        engines_with::<(u64, u64)>("16 B"),
+        engines_with::<Counted<u64>>("counted 16 B"),
+        engines_with::<([u64; 7], u32)>("64 B"),
+    ] {
+        println!("engines: {} calls, {} aborts", calls, a);
+    }
+}

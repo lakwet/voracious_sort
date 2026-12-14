@@ -75,9 +75,6 @@ fn spread_u16(size: usize, k: usize) -> Vec<u16> {
     (0..size).into_par_iter().map(|_| values[crate::generators::rng().random_range(0..k)]).collect()
 }
 
-// Two random values
-pub fn helper_random_array_binary_u16(size: usize) -> Vec<u16> { spread_u16(size, 2) }
-
 // 16 random values
 pub fn helper_random_array_few16_u16(size: usize) -> Vec<u16> { spread_u16(size, 16) }
 
@@ -145,7 +142,6 @@ pub fn generators_u16() -> Vec<(&'static dyn Fn(usize) -> Vec<u16>, &'static str
         (&helper_random_array_allequals_u16, "-- Equal      :"),
         (&helper_random_array_zipf_u16, "-- Zipf       :"),
         (&helper_random_array_fakezipf_u16, "-- FakeZipf   :"),
-        (&helper_random_array_binary_u16, "-- Binary     :"),
         (&helper_random_array_few16_u16, "-- Few 16     :"),
         (&helper_random_array_spread256_u16, "-- Spread 256 :"),
         (&helper_random_array_spread4k_u16, "-- Spread 4k  :"),

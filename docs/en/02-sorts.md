@@ -53,6 +53,16 @@ type implementing [`SortKey`](03-keys.md#sortkey).
 **Arguments.** `key`: computes the key of an element (a field, a cast, a
 computation).
 
+**The key function.** It is called several times per element: it should
+return the same key for the same element every time and not panic. *Since
+2.1.10*, whatever it does, the sort stays sound: if it panics, the panic
+propagates and the slice still holds all its elements, in some order,
+unless elements were being moved at that moment, in which case the process
+aborts; if it returns different keys for the same element, the order is
+unspecified, or the sort panics (the slice still holds its elements), or
+the process aborts with a message. Never undefined
+behaviour.
+
 ```rust
 use voracious_radix_sort::RadixSort;
 
@@ -88,7 +98,7 @@ fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracio
 
 *Since 1.0.* Sorts the slice on `thread_n` threads; the same types as
 `voracious_sort`. Feature [`voracious_multithread`](05-features.md#voracious_multithread).
-In 2.1.9 it is still the multithread sort of 1.x (peeka sort): the work of
+In 2.1.10 it is still the multithread sort of 1.x (peeka sort): the work of
 2.x is not in it yet, its rework is planned.
 
 ```rust

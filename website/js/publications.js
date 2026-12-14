@@ -1,11 +1,19 @@
-// The publications page: the Markdown files of `articles/` on the
-// repository's branch master, listed on the left, the one chosen rendered on
-// the right (markdown.js); later the research papers too. Each publication
-// has a fixed address: publications.html?article=<file name without .md>.
+// The publications page: the Markdown files of `articles/` (Articles) and of
+// `papers/` (Publications: the research papers, none yet) on the repository's
+// working branch dev (online once merged there), listed on the left in two
+// groups, in the order of their file names (`01-...`), the one chosen rendered
+// on the right (markdown.js). Each has a fixed address:
+// publications.html?article=<file name without its order prefix and .md>.
 // Dark by default, light on demand (its own theme, as before in the viewer).
 
-const PUB = { owner: 'lakwet', name: 'voracious_sort', branch: 'master' };
+const PUB = { owner: 'lakwet', name: 'voracious_sort', branch: 'dev' };
 const P = { list: null, error: null, texts: {}, titles: {}, loading: new Set() };
+// The two groups of the menu: their title and folder.
+const GROUPS = [
+  { title: 'Articles', dir: 'articles' },
+  { title: 'Publications', dir: 'papers' },
+];
+const DOC_RE = /^(articles|papers)\/[^/]+\.md$/;
 
 function el(tag, attrs, kids) {
   const e = document.createElement(tag);
@@ -32,15 +40,17 @@ async function cached(key, url, json) {
   return json ? JSON.parse(text) : text;
 }
 
-const slugOf = (path) => path.split('/').pop().replace(/\.md$/, '');
+// The address of a file: its name without the order prefix (`01-`) and `.md`
+// (the addresses of the articles stay the same when they are reordered).
+const slugOf = (path) => path.split('/').pop().replace(/\.md$/, '').replace(/^\d+-/, '');
 const titleOf = (path) => P.titles[path] || slugOf(path).replace(/_/g, ' ');
 
 async function listPublications() {
   const { owner, name, branch } = PUB;
   try {
-    const tree = await cached('vp-tree', `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
+    const tree = await cached('vp-tree:' + branch, `https://api.github.com/repos/${owner}/${name}/git/trees/${branch}?recursive=1`, true);
     P.list = tree.tree
-      .filter((t) => t.type === 'blob' && /^articles\/[^/]+\.md$/.test(t.path))
+      .filter((t) => t.type === 'blob' && DOC_RE.test(t.path))
       .map((t) => t.path)
       .sort();
   } catch (e) {
@@ -54,7 +64,7 @@ async function fetchPublication(path) {
   P.loading.add(path);
   const { owner, name, branch } = PUB;
   try {
-    const text = await cached('vp:' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
+    const text = await cached('vp:' + branch + ':' + path, `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`, false);
     P.texts[path] = text;
     const h = /^#\s+(.+)$/m.exec(text);
     if (h) P.titles[path] = h[1].trim();
@@ -79,7 +89,7 @@ function pubLink(url, image) {
   if (/^(https?:|mailto:|#)/.test(url)) return url;
   const { owner, name, branch } = PUB;
   const [pathPart, hash] = url.split('#');
-  const parts = ['articles'];
+  const parts = [(current() || 'articles/').split('/')[0]];
   for (const seg of pathPart.split('/')) {
     if (seg === '..') parts.pop();
     else if (seg && seg !== '.') parts.push(seg);
@@ -87,7 +97,7 @@ function pubLink(url, image) {
   const path = parts.join('/');
   const anchor = hash ? '#' + hash : '';
   if (image) return `https://raw.githubusercontent.com/${owner}/${name}/${branch}/${path}`;
-  if (/^articles\/[^/]+\.md$/.test(path)) return `?article=${slugOf(path)}${anchor}`;
+  if (DOC_RE.test(path)) return `?article=${slugOf(path)}${anchor}`;
   if (path.startsWith('website/')) return 'viewer.html';
   const kind = pathPart.endsWith('/') ? 'tree' : 'blob';
   return `https://github.com/${owner}/${name}/${kind}/${branch}/${path}${anchor}`;
@@ -112,20 +122,30 @@ function render() {
   const cur = current();
   // Every title is wanted for the menu: the publications are read once (cached).
   for (const p of P.list) fetchPublication(p);
-  const nav = el('nav', { class: 'art-nav', 'aria-label': 'Publications' }, [
-    el('div', { class: 'art-nav-title', text: 'Publications' }),
-    ...P.list.map((p) =>
-      el('a', {
-        class: 'art-link' + (p === cur ? ' active' : ''),
-        href: '?article=' + slugOf(p),
-        onclick: (e) => {
-          e.preventDefault();
-          open(p);
-        },
-        text: titleOf(p),
-      }),
-    ),
-  ]);
+  const inGroup = (g) => P.list.filter((p) => p.startsWith(g.dir + '/'));
+  const nav = el(
+    'nav',
+    { class: 'art-nav', 'aria-label': 'Publications' },
+    GROUPS.flatMap((g) => {
+      const docs = inGroup(g);
+      return [
+        el('div', { class: 'art-nav-title', text: g.title }),
+        ...(docs.length
+          ? docs.map((p) =>
+              el('a', {
+                class: 'art-link' + (p === cur ? ' active' : ''),
+                href: '?article=' + slugOf(p),
+                onclick: (e) => {
+                  e.preventDefault();
+                  open(p);
+                },
+                text: titleOf(p),
+              }),
+            )
+          : [el('div', { class: 'art-nav-empty', text: 'None yet' })]),
+      ];
+    }),
+  );
   const body = el('article', { class: 'art-body' });
   if (!cur) body.append(el('p', { class: 'art-msg', text: 'No publication found.' }));
   else if (!P.texts[cur]) body.append(el('p', { class: 'art-msg', text: 'Loading…' }));
@@ -145,10 +165,16 @@ function render() {
   }
   // Phones: the list as a select above the publication.
   const pick = el('select', { class: 'art-select', 'aria-label': 'Publication', onchange: (e) => open(e.target.value) });
-  for (const p of P.list) {
-    const o = el('option', { value: p, text: titleOf(p) });
-    if (p === cur) o.selected = true;
-    pick.append(o);
+  for (const g of GROUPS) {
+    const docs = inGroup(g);
+    if (!docs.length) continue;
+    const og = el('optgroup', { label: g.title });
+    for (const p of docs) {
+      const o = el('option', { value: p, text: titleOf(p) });
+      if (p === cur) o.selected = true;
+      og.append(o);
+    }
+    pick.append(og);
   }
   main.replaceChildren(el('div', { class: 'articles' }, [nav, pick, body]));
 }

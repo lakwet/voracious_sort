@@ -157,6 +157,77 @@ fn prof(which: &str) {
     );
 }
 
+/// A sort of this example, resolved from its name once, outside the timer.
+#[derive(Clone, Copy)]
+enum I16Sort {
+    Std,
+    Turbo,
+    Gen,
+    Blzx,
+    Xor,
+    Blzu,
+    AsU16,
+    V2,
+}
+
+impl I16Sort {
+    /// Variants that time some work without giving the i16 order.
+    fn timing_only(self) -> bool {
+        matches!(self, I16Sort::Blzx | I16Sort::Xor | I16Sort::Blzu | I16Sort::AsU16)
+    }
+}
+
+fn resolve_i16(name: &str) -> I16Sort {
+    match name {
+        "std" => I16Sort::Std,
+        "turbo" => I16Sort::Turbo,
+        "gen" => I16Sort::Gen,
+        "blzx" => I16Sort::Blzx,
+        "xor" => I16Sort::Xor,
+        "blzu" => I16Sort::Blzu,
+        "asu16" => I16Sort::AsU16,
+        t if t.starts_with("v2") || t == "wrap" => I16Sort::V2,
+        // An unknown name would otherwise be timed as the library.
+        o => panic!("ab_i16: unknown sort {}", o),
+    }
+}
+
+/// The u16 view of i16 keys (same size, every bit pattern valid).
+fn as_u16(w: &mut [i16]) -> &mut [u16] {
+    // SAFETY: i16 and u16 have the same size and alignment, every bit pattern
+    // is valid for both, and the borrow is exclusive.
+    unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr() as *mut u16, w.len()) }
+}
+
+fn run_i16(s: I16Sort, w: &mut [i16]) {
+    match s {
+        I16Sort::Std => w.sort_unstable(),
+        I16Sort::Turbo => turbosort::sort(w),
+        I16Sort::Gen => ab_i16_gen(w),
+        // blazing u16 on the keys xored with the sign bit (the i16 order with
+        // the u16 code; timing only), and the xor alone (to subtract).
+        I16Sort::Blzx => {
+            let b = as_u16(w);
+            for x in b.iter_mut() {
+                *x ^= 0x8000;
+            }
+            blazing_radix::radix_sort::<u16>(b);
+        },
+        I16Sort::Xor => {
+            let b = as_u16(w);
+            for x in b.iter_mut() {
+                *x ^= 0x8000;
+            }
+            std::hint::black_box(&b);
+        },
+        // blazing on the same bits read as u16 (timing only).
+        I16Sort::Blzu => blazing_radix::radix_sort::<u16>(as_u16(w)),
+        // The same work in the u16 instance (wrong order for i16: timing only).
+        I16Sort::AsU16 => voracious_radix_sort::ab_u16_gen(as_u16(w)),
+        I16Sort::V2 => devour_sort(w),
+    }
+}
+
 fn main() {
     if std::env::var("CACHE").is_ok() {
         let (l2, big) = voracious_radix_sort::ab_cache();
@@ -232,60 +303,14 @@ fn main() {
             let arrays: Vec<Vec<i16>> = (0..count).map(|_| gen(n)).collect();
             let mut work = arrays.clone();
             let k = sorts.len() + 2;
+            let kinds: Vec<I16Sort> = sorts.iter().map(|s| resolve_i16(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
                     let v = order(rep, j, k);
                     let sort_one = |w: &mut [i16]| {
                         if v < sorts.len() {
-                            match sorts[v].as_str() {
-                                "std" => w.sort_unstable(),
-                                "turbo" => turbosort::sort(w),
-                                "gen" => ab_i16_gen(w),
-                                // blazing u16 on the keys xored with the sign bit (the
-                                // i16 order with the u16 code; timing only), and the
-                                // xor alone (to subtract).
-                                "blzx" => {
-                                    let b = unsafe {
-                                        std::slice::from_raw_parts_mut(
-                                            w.as_mut_ptr() as *mut u16,
-                                            w.len(),
-                                        )
-                                    };
-                                    for x in b.iter_mut() {
-                                        *x ^= 0x8000;
-                                    }
-                                    blazing_radix::radix_sort::<u16>(b);
-                                },
-                                "xor" => {
-                                    let b = unsafe {
-                                        std::slice::from_raw_parts_mut(
-                                            w.as_mut_ptr() as *mut u16,
-                                            w.len(),
-                                        )
-                                    };
-                                    for x in b.iter_mut() {
-                                        *x ^= 0x8000;
-                                    }
-                                    std::hint::black_box(&b);
-                                },
-                                // blazing on the same bits read as u16 (timing only).
-                                "blzu" => blazing_radix::radix_sort::<u16>(unsafe {
-                                    std::slice::from_raw_parts_mut(
-                                        w.as_mut_ptr() as *mut u16,
-                                        w.len(),
-                                    )
-                                }),
-                                // The same work in the u16 instance (wrong
-                                // order for i16: timing only, COLD=1).
-                                "asu16" => voracious_radix_sort::ab_u16_gen(unsafe {
-                                    std::slice::from_raw_parts_mut(
-                                        w.as_mut_ptr() as *mut u16,
-                                        w.len(),
-                                    )
-                                }),
-                                _ => devour_sort(w),
-                            }
+                            run_i16(kinds[v], w);
                         } else if v == sorts.len() {
                             blazing_radix::radix_sort::<i16>(w);
                         }
@@ -298,7 +323,7 @@ fn main() {
                     let copy_only = v == k - 1;
                     let mut ns = 0u128;
                     if cold && n < 1_000_000 {
-                        for a in arrays.iter() {
+                        for (i, a) in arrays.iter().enumerate() {
                             if copy_only {
                                 let t = Instant::now();
                                 let w = a.clone();
@@ -311,6 +336,13 @@ fn main() {
                                 sort_one(w);
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
+                                // Cold too: the first array checked, outside the timer.
+                                let checked = v == sorts.len() || !kinds[v].timing_only();
+                                if rep == 0 && i == 0 && checked {
+                                    let mut r = a.clone();
+                                    r.sort_unstable();
+                                    assert!(*w == r[..], "{} {} {}", v, n, name);
+                                }
                             }
                         }
                     } else {
@@ -331,7 +363,10 @@ fn main() {
                         }
                     }
                     times[v].push(ns as f64 / (count * n) as f64);
-                    if !cold && rep == 0 && v <= sorts.len() {
+                    if !(cold && n < 1_000_000)
+                        && rep == 0
+                        && (v == sorts.len() || (v < sorts.len() && !kinds[v].timing_only()))
+                    {
                         let mut r = arrays[0].clone();
                         r.sort_unstable();
                         assert!(work[0] == r, "{} {} {}", v, n, name);

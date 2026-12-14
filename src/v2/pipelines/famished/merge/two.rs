@@ -4,6 +4,7 @@
 use std::mem::MaybeUninit;
 
 use super::*;
+use crate::v2::pipelines::famished::safety::Moving;
 
 /// Stable merge of `arr[..m]` and `arr[m..]` with a buffer the size of the
 /// shorter one: each element moved once (the shorter run copied out, the
@@ -53,9 +54,11 @@ pub(crate) fn merge_two_body<T, E: Fn(&T) -> u128, const BRANCHY: bool>(
     // fills the array from the side where the moved-out run was, never
     // overtaking the unread elements of the other run (the write position
     // is always at least as far from that side as the read position), and
-    // every element is moved once; nothing is dropped or duplicated. `enc`
-    // already ran on every element.
+    // every element is moved once, whatever `enc` returns (the block trim
+    // only moves the bound `p` / `q`, any value of which is valid). The
+    // array holds copies until the end: a panic of `enc` aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         if n - m <= m {
             // Right run out; merge from the end.
             let len = n - m;
@@ -121,6 +124,7 @@ pub(crate) fn merge_two_body<T, E: Fn(&T) -> u128, const BRANCHY: bool>(
             }
             std::ptr::copy_nonoverlapping(b.add(i), a.add(k), len - i);
         }
+        moving.done();
     }
 }
 
@@ -156,8 +160,10 @@ pub(crate) fn merge_asc_desc<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc:
     // SAFETY: the descending run is moved out reversed; each later write
     // lands on a slot already read (the back of the array first holds the
     // moved-out run, then slots of the first run already taken); every
-    // element is moved once more. `enc` already ran on every element.
+    // element is moved once more (`gap_right`). A panic of `enc` aborts
+    // (`Moving`).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         let b = buf.as_mut_ptr() as *mut T;
         for k in 0..len {
@@ -166,5 +172,6 @@ pub(crate) fn merge_asc_desc<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc:
         // The descending run, reversed in the buffer, is the right run of a
         // right gap merge.
         gap_right(a, m, b, len, enc);
+        moving.done();
     }
 }
