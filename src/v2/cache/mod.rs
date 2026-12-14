@@ -17,6 +17,9 @@ const DEFAULT_L2: usize = 1 << 20;
 const DEFAULT_PAGE: usize = 4096;
 /// Values read outside these bounds are ignored (bad report).
 const L2_RANGE: (usize, usize) = (128 << 10, 256 << 20);
+/// The L3 sizes taken as plausible: 1 MiB to 2 GiB (the largest last-level
+/// caches sold are some hundreds of MiB; outside, the L2 alone is used).
+const L3_RANGE: (usize, usize) = (1 << 20, 2 << 30);
 /// The same for the page size.
 const PAGE_RANGE: (usize, usize) = (4096, 1 << 20);
 /// Cache line assumed when it cannot be read (x86, most ARM cores).
@@ -161,7 +164,12 @@ pub(crate) fn largest_bytes() -> usize {
         }
     }
     static LARGEST: OnceLock<usize> = OnceLock::new();
-    *LARGEST.get_or_init(|| sizes().l2.max(os::levels()[2].unwrap_or(0)))
+    // The L3 as reported, kept only in a plausible range (a VM or a broken
+    // sysfs can report anything), as the L2.
+    *LARGEST.get_or_init(|| {
+        let l3 = os::levels()[2].filter(|&v| v >= L3_RANGE.0 && v <= L3_RANGE.1);
+        sizes().l2.max(l3.unwrap_or(0))
+    })
 }
 
 // Tests only: a cache size forced for the current thread (0: none), read

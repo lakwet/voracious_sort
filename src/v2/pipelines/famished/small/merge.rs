@@ -2,6 +2,8 @@
 
 use std::mem::MaybeUninit;
 
+use crate::v2::pipelines::famished::safety::Moving;
+
 /// Stable merge of `arr[..m]` and `arr[m..]` with a buffer the size of the
 /// shorter one: each element moved once (the shorter run copied out, the
 /// merge writing from the end or the start into the array).
@@ -15,9 +17,11 @@ pub(super) fn merge_two<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc: &E) 
     // fills the array from the side where the moved-out run was, never
     // overtaking the unread elements of the other run (the write position
     // is always at least as far from that side as the read position), and
-    // every element is moved once; nothing is dropped or duplicated. `enc`
-    // already ran on every element.
+    // every element is moved once whatever `enc` returns (each step writes
+    // one slot already read and reads one unread element). The array holds
+    // copies until the end: a panic of `enc` aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         if n - m <= m {
             // Right run out; merge from the end.
             let len = n - m;
@@ -59,6 +63,7 @@ pub(super) fn merge_two<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc: &E) 
             }
             std::ptr::copy_nonoverlapping(b.add(i), a.add(k), len - i);
         }
+        moving.done();
     }
 }
 
@@ -75,8 +80,10 @@ pub(super) fn merge_all<T, E: Fn(&T) -> u128>(arr: &mut [T], bounds: &[usize], e
     // SAFETY: each round moves every element exactly once from one side to
     // the other (each segment pair merged or copied into the same range);
     // at the end the elements are copied back if they are in the buffer.
-    // Nothing is dropped or duplicated; `enc` already ran on every element.
+    // `merge_into` moves each element once whatever `enc` returns. Nothing
+    // is dropped or duplicated; a panic of `enc` aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         let b = buf.as_mut_ptr() as *mut T;
         while bounds.len() > 2 {
@@ -100,6 +107,7 @@ pub(super) fn merge_all<T, E: Fn(&T) -> u128>(arr: &mut [T], bounds: &[usize], e
         if in_buf {
             std::ptr::copy_nonoverlapping(b, a, n);
         }
+        moving.done();
     }
 }
 

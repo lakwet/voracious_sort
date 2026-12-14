@@ -3,6 +3,8 @@
 
 use std::mem::MaybeUninit;
 
+use super::safety::{inconsistent_key, Moving};
+
 /// Most heavy keys, and the share of the sample each must hold (1/10).
 const HEAVY_MAX: usize = 8;
 /// Keys in the spread sample.
@@ -87,33 +89,61 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     heads[h] = 0;
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
     super::merge::prefault(&mut buf);
-    // SAFETY: every record is moved once into the buffer (the heads cover
-    // 0..n exactly), the others sorted there as a slice of initialised
-    // records, then every record moved once back into the array (the
-    // pieces cover 0..n exactly). `enc` already ran on every record.
+    // SAFETY: every record is copied once into the buffer: a write at n or
+    // beyond, or a piece not filled to its end, aborts (`safety`: the key
+    // function changed its mind), so the pieces cover 0..n exactly. The
+    // others are sorted there as a slice of initialised records, the
+    // places of the heavy keys among them found, then every record copied
+    // once back into the array. The key function runs on the copies in the
+    // buffer (the sort of the others, their places): they are the records
+    // that come back, the array's are stale; a panic there aborts
+    // (`Moving`), since the array would hand back stale copies (a record
+    // the key function changed through a `RefCell`, freed memory).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         let b = buf.as_mut_ptr() as *mut T;
         for i in 0..n {
             let c = class(enc(&*a.add(i)));
-            b.add(heads[c]).write(std::ptr::read(a.add(i)));
+            let at = heads[c];
+            if at >= n {
+                inconsistent_key();
+            }
+            b.add(at).write(std::ptr::read(a.add(i)));
             heads[c] += 1;
+        }
+        let mut end = others;
+        if heads[h] != end {
+            inconsistent_key();
+        }
+        for j in 0..h {
+            end += counts[j];
+            if heads[j] != end {
+                inconsistent_key();
+            }
         }
         let rest = std::slice::from_raw_parts_mut(b, others);
         sort(rest);
+        // The others below each heavy key.
+        let mut below = [0usize; HEAVY_MAX];
+        let mut o = 0;
+        for j in 0..h {
+            o += rest[o..].partition_point(|x| enc(x) < heavy[j]);
+            below[j] = o;
+        }
         // Back: the others below each heavy key, then its block.
         let (mut o, mut d) = (0usize, 0usize);
         let mut block = others;
         for j in 0..h {
-            let below = o + rest[o..].partition_point(|x| enc(x) < heavy[j]);
-            std::ptr::copy_nonoverlapping(b.add(o), a.add(d), below - o);
-            d += below - o;
-            o = below;
+            std::ptr::copy_nonoverlapping(b.add(o), a.add(d), below[j] - o);
+            d += below[j] - o;
+            o = below[j];
             std::ptr::copy_nonoverlapping(b.add(block), a.add(d), counts[j]);
             d += counts[j];
             block += counts[j];
         }
         std::ptr::copy_nonoverlapping(b.add(o), a.add(d), others - o);
+        moving.done();
     }
     true
 }
@@ -133,22 +163,34 @@ fn one_heavy<T, E: Fn(&T) -> u128>(
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(others + 1);
     super::merge::prefault(&mut buf);
     // SAFETY: each record is written both to the array at `w <= i` (kept
-    // when of the heavy key) and to the buffer at `o` (kept otherwise); the
-    // array slot `w` was already read. At the end the array holds the `c`
-    // heavy records in order in 0..c, the buffer the others. The block is
-    // moved (memmove) to its final place, the others copied around it:
-    // every record ends once in the array. `enc` already ran on all.
+    // when of the heavy key) and to the buffer at `o <= others` (kept
+    // otherwise; checked, the buffer holds `others + 1`); the array slot `w`
+    // was already read. At the end (`o == others` checked, else abort: the
+    // key function changed its mind) the array holds the `c` heavy records
+    // in order in 0..c, the buffer the others. The block is moved (memmove)
+    // to its final place, the others copied around it: every record ends
+    // once in the array. The array holds copies from the first write to the
+    // last: a panic there aborts (`Moving`).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         let b = buf.as_mut_ptr() as *mut T;
         let (mut w, mut o) = (0usize, 0usize);
         for i in 0..n {
+            // The key read in place: a copy held across `enc` would be
+            // dropped by a panic.
+            let is = enc(&*a.add(i)) == key;
+            if o > others {
+                inconsistent_key();
+            }
             let x = std::ptr::read(a.add(i));
-            let is = enc(&x) == key;
             b.add(o).write(std::ptr::read(&x));
             a.add(w).write(x);
             w += is as usize;
             o += !is as usize;
+        }
+        if o != others {
+            inconsistent_key();
         }
         let rest = std::slice::from_raw_parts_mut(b, others);
         sort(rest);
@@ -156,5 +198,6 @@ fn one_heavy<T, E: Fn(&T) -> u128>(
         std::ptr::copy(a, a.add(below), c);
         std::ptr::copy_nonoverlapping(b, a, below);
         std::ptr::copy_nonoverlapping(b.add(below), a.add(below + c), others - below);
+        moving.done();
     }
 }

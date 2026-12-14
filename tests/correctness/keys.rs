@@ -118,9 +118,11 @@ integers!(
 fn integers_u128() {
     use crate::generators::int128_extra::extra_u128;
     use crate::generators::unsigned_u128::generators_u128;
+    let mut extra = extra_u128::generators();
+    extra.extend(crate::generators::wide128_extra::generators_u128());
     check_integers(
         generators_u128(),
-        extra_u128::generators(),
+        extra,
         &[
             0u128,
             1,
@@ -140,9 +142,11 @@ fn integers_u128() {
 fn integers_i128() {
     use crate::generators::int128_extra::extra_i128;
     use crate::generators::signed_i128::generators_i128;
+    let mut extra = extra_i128::generators();
+    extra.extend(crate::generators::wide128_extra::generators_i128());
     check_integers(
         generators_i128(),
-        extra_i128::generators(),
+        extra,
         &[
             0i128,
             -1,

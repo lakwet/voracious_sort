@@ -2,7 +2,7 @@
 //! zeros set aside, integer-valued keys, the split by sign. Each leaves the
 //! keys in the float order when it sorts them.
 
-use super::{as_u32, integers, sort_bits, sorted_in_float_order, split};
+use super::{as_u32, integers, is_top, sort_bits, sorted_in_float_order, split};
 
 /// Below this many keys the signed zeros are set aside (from 4096 the
 /// chain's heavy path does better: Zeros +- 10k 1.09, Sparse 90 % 1.31).
@@ -12,8 +12,12 @@ const ZEROS_ASIDE_MAX: usize = 4096;
 /// in 8).
 const SAMPLE_ZEROS: usize = 8;
 
-/// The float steps; true when one of them sorted the keys.
+/// The float steps; true when one of them sorted the keys. On the whole
+/// slice only: a part the chain sorts again keeps the i32 order.
 pub(super) fn float_steps(a: &mut [i32]) -> bool {
+    if !is_top(a) {
+        return false;
+    }
     let u = as_u32(a);
     let sorted = zeros_aside(u) || integers::sort(u) || split::sort(u);
     if sorted {

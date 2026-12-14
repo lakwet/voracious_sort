@@ -286,3 +286,187 @@ fn sort_by_key_stability_large() {
         "stab f64 16 B",
     );
 }
+
+/// Environment variable of the child process of `key_fn_aborts`: the first
+/// case of `key_fn_cases` to run.
+const KEY_FN_CHILD: &str = "VORACIOUS_KEY_FN_CHILD";
+
+/// A key function: a random key on every call (`Draw`), the true key for
+/// the first 2n calls then random keys (`Late`), the true key with a panic
+/// at call `k * n / 2` (`PanicAt(k)`).
+#[derive(Clone, Copy, Debug)]
+enum KeyFn {
+    Draw,
+    Late,
+    PanicAt(usize),
+}
+
+/// The cases of `key_fn_child`: record kind (0: `(u64, String)`, 32 bytes;
+/// 1: `(u32, u32)`, 8 bytes), size, shape, key function, unstable. Sizes
+/// up to beyond the cache for each record size.
+fn key_fn_cases() -> Vec<(usize, usize, usize, KeyFn, bool)> {
+    let mut cases = Vec::new();
+    for (kind, sizes) in [(0, &[1_000, 5_000, 40_000, 400_000][..]), (1, &[5_000, 1_000_000][..])] {
+        for &n in sizes {
+            for shape in 0..5 {
+                let fns: &[KeyFn] = if kind == 0 {
+                    &[
+                        KeyFn::Draw,
+                        KeyFn::Late,
+                        KeyFn::PanicAt(1),
+                        KeyFn::PanicAt(3),
+                        KeyFn::PanicAt(6),
+                    ]
+                } else {
+                    &[KeyFn::Draw, KeyFn::Late]
+                };
+                for &f in fns {
+                    for unstable in [false, true] {
+                        cases.push((kind, n, shape, f, unstable));
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Keys of shape `s`: random, five values, one heavy value (60 %), sorted
+/// with a random tail, five sorted runs.
+fn key_fn_keys(n: usize, s: usize) -> Vec<u64> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ (n as u64);
+    let mut next = move || {
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+    let run = n / 5 + 1;
+    (0..n)
+        .map(|i| match s {
+            0 => next(),
+            1 => next() % 5,
+            2 if next() % 10 < 6 => 7,
+            2 => next() % 1000,
+            3 if i < n * 7 / 8 => i as u64 * 3,
+            3 => next() % (3 * n as u64 + 1),
+            _ => ((i % run) * 11 + i / run) as u64,
+        })
+        .collect()
+}
+
+/// Sorts records made of `keys` and an id with a key function `f`, a panic
+/// caught: every record there once, in key order when no panic came and
+/// the key function told the truth.
+fn key_fn_run<R>(
+    keys: &[u64],
+    make: impl Fn(u64, usize) -> R,
+    key: impl Fn(&R) -> u64,
+    id: impl Fn(&R) -> usize,
+    f: KeyFn,
+    unstable: bool,
+) {
+    let n = keys.len();
+    let mut v: Vec<R> = keys.iter().enumerate().map(|(i, &k)| make(k, i)).collect();
+    let calls = std::cell::Cell::new(0usize);
+    let seed = std::cell::Cell::new(0x2545_F491_4F6C_DD1Du64);
+    let k = |r: &R| {
+        let c = calls.get();
+        calls.set(c + 1);
+        let draw = || {
+            let mut x = seed.get();
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            seed.set(x);
+            x
+        };
+        match f {
+            KeyFn::Draw => draw(),
+            KeyFn::Late if c >= 2 * n => draw(),
+            KeyFn::PanicAt(p) if c == p * n / 2 => panic!("key function: call {}", c),
+            _ => key(r),
+        }
+    };
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if unstable {
+            v.voracious_sort_unstable_by_key(k)
+        } else {
+            v.voracious_sort_by_key(k)
+        }
+    }))
+    .is_ok();
+    let mut ids: Vec<usize> = v.iter().map(&id).collect();
+    ids.sort_unstable();
+    assert!(ids.iter().enumerate().all(|(i, &d)| d == i), "records lost or duplicated");
+    if done && matches!(f, KeyFn::PanicAt(_)) {
+        assert!(v.windows(2).all(|w| key(&w[0]) <= key(&w[1])), "not in order");
+    }
+}
+
+/// The child of `key_fn_aborts` (does nothing unless `KEY_FN_CHILD` is
+/// set): runs the cases from the one named, printing each before it runs.
+#[test]
+fn key_fn_child() {
+    let Some(from) = std::env::var(KEY_FN_CHILD).ok().and_then(|s| s.parse::<usize>().ok()) else {
+        return;
+    };
+    // The panics of the key functions are expected.
+    std::panic::set_hook(Box::new(|_| {}));
+    for (i, &(kind, n, shape, f, unstable)) in key_fn_cases().iter().enumerate().skip(from) {
+        println!("key_fn_child case {}", i);
+        let keys = key_fn_keys(n, shape);
+        if kind == 0 {
+            let make = |k: u64, i: usize| (k, i.to_string());
+            let id = |r: &(u64, String)| r.1.parse::<usize>().unwrap();
+            key_fn_run(&keys, make, |r| r.0, id, f, unstable);
+        } else {
+            let make = |k: u64, i: usize| (k as u32, i as u32);
+            key_fn_run(&keys, make, |r: &(u32, u32)| r.0 as u64, |r| r.1 as usize, f, unstable);
+        }
+    }
+    println!("key_fn_child: all cases done");
+}
+
+/// Key functions that change their mind or panic, on records holding a
+/// `String` (and 8-byte records beyond the cache): each case either leaves
+/// every record there once, or aborts the process with the library's
+/// message (never a crash, a double free, a lost record). The cases run in
+/// a child process (this test binary, `key_fn_child`), started again after
+/// each abort.
+#[test]
+fn key_fn_aborts() {
+    let exe = std::env::current_exe().unwrap();
+    let (mut from, mut aborts) = (0usize, 0usize);
+    loop {
+        let out = std::process::Command::new(&exe)
+            .args(["--exact", "records::key_fn_child", "--nocapture", "--test-threads=1"])
+            .env(KEY_FN_CHILD, from.to_string())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.success() {
+            assert!(stdout.contains("key_fn_child: all cases done"), "no case ran:\n{}", stdout);
+            break;
+        }
+        let last = stdout
+            .lines()
+            .rev()
+            // The first case shares its line with the harness's "test ... ".
+            .find_map(|l| l.split("key_fn_child case ").nth(1))
+            .and_then(|s| s.trim().parse::<usize>().ok());
+        let case = last.map(|i| key_fn_cases()[i]);
+        assert!(
+            stderr.contains("voracious_radix_sort: ") && stderr.contains("aborting"),
+            "case {:?} {:?} failed without the library's abort ({}):\n{}",
+            last,
+            case,
+            out.status,
+            stderr
+        );
+        from = last.expect("aborted before any case") + 1;
+        aborts += 1;
+    }
+    println!("key_fn_aborts: {} cases, {} aborts", key_fn_cases().len(), aborts);
+}

@@ -1,6 +1,7 @@
 mod comparative_sort;
 mod custom;
 mod dedicated;
+mod generators;
 mod histograms;
 mod nan;
 mod regions_graph;
