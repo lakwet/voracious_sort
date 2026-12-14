@@ -72,6 +72,13 @@ const WIDE_MIN: usize = 4 << 11;
 fn wide_cache_max_32() -> usize {
     let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
     if cfg!(not(target_arch = "aarch64")) {
+        #[cfg(feature = "ab")]
+        {
+            let div = WIDE_L3_DIV.load(std::sync::atomic::Ordering::Relaxed);
+            if div > 0 {
+                return base.max(crate::v2::cache::largest_bytes() / div / (2 * 4));
+            }
+        }
         base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
     } else {
         base

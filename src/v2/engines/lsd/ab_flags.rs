@@ -9,6 +9,17 @@
 pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): 11-bit digits kept when a pass looks aliased
+/// (`wide_aliased` answers false; trial: Timestamps, whose 11-bit buckets
+/// hold ~128 keys, 512 bytes apart).
+pub(crate) static WIDE_NO_ALIAS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Dev only (feature `ab`): x86, the 11-bit bound of 32-bit keys at the
+/// largest cache divided by this (keys and buffer; 0: the library's 8).
+pub(crate) static WIDE_L3_DIV: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Dev only (feature `ab`): byte-digit scatter passes of arrays beyond the
 /// largest cache through per-bucket lines (`lsdntN`): 1 the lines flushed
 /// by non-temporal stores (software write-combining + streaming), 2 the

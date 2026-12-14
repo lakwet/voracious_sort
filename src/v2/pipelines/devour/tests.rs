@@ -95,6 +95,38 @@ fn count_all16_matches() {
     }
 }
 
+/// The all-equal test of the 32-bit chains (ARM: blocks of 256 keys on 16
+/// accumulators, of 1024 from 1M keys): an array equal but for one key, at
+/// each edge of the blocks and accumulator rows, is still sorted (u32,
+/// i32, char).
+#[test]
+fn equal_but_one_key() {
+    for &n in [255usize, 256, 257, 1023, 1024, 1025, 4097, 1_000_003].iter() {
+        let at = [1, 15, 16, 17, 255, 256, 257, 1023, 1024, n / 2 - 1, n - 2];
+        for &i in at.iter().filter(|&&i| i < n) {
+            for odd in [3u32, 9] {
+                let mut a = vec![5u32; n];
+                a[i] = odd;
+                let mut want = a.clone();
+                want.sort_unstable();
+                crate::devour_sort(&mut a);
+                assert!(a == want, "u32 n {} odd key at {}", n, i);
+                let mut b: Vec<i32> =
+                    (0..n).map(|j| if j == i { odd as i32 - 6 } else { -1 }).collect();
+                let mut want = b.clone();
+                want.sort_unstable();
+                crate::devour_sort(&mut b);
+                assert!(b == want, "i32 n {} odd key at {}", n, i);
+                let mut c: Vec<char> = (0..n).map(|j| if j == i { 'z' } else { 'm' }).collect();
+                let mut want = c.clone();
+                want.sort_unstable();
+                crate::devour_sort(&mut c);
+                assert!(c == want, "char n {} odd key at {}", n, i);
+            }
+        }
+    }
+}
+
 /// The 16-bit domain count called directly, small enough for Miri: its
 /// word reads (four keys per 64-bit load) give the same result on a
 /// big-endian target (`make test-miri-be`, s390x); `from_le_bytes` swapped

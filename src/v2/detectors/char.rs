@@ -49,42 +49,6 @@ macro_rules! char_detectors {
         /// rule, untested).
         const EQUAL_LONG_MIN: usize = 4_000_000;
 
-        /// Every key equal to the first (ends and middle checked first).
-        #[inline]
-        fn all_equal_xor(b: &[u32]) -> bool {
-            let (n, f) = (b.len(), b[0]);
-            if b[n - 1] != f || b[n / 2] != f {
-                return false;
-            }
-            // 16 independent accumulators per block of 256 (4 NEON
-            // registers, no chain of ORs waiting on each other): cold,
-            // Surface Equal 1k-200k 0.57-0.76 of one accumulator. From
-            // 1M keys, blocks of 1024 (1M-10M 0.96-0.97).
-            if n >= 1_000_000 {
-                return equal_blocks::<1024>(b, f);
-            }
-            equal_blocks::<256>(b, f)
-        }
-
-        /// `all_equal_xor` by blocks of `B` keys on 16 accumulators.
-        #[inline(always)]
-        fn equal_blocks<const B: usize>(b: &[u32], f: u32) -> bool {
-            let (blocks, rest) = b.as_chunks::<B>();
-            for block in blocks {
-                let (rows, _) = block.as_chunks::<16>();
-                let mut acc = [0u32; 16];
-                for r in rows {
-                    for j in 0..16 {
-                        acc[j] |= r[j] ^ f;
-                    }
-                }
-                if acc.iter().fold(0, |a, &v| a | v) != 0 {
-                    return false;
-                }
-            }
-            rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
-        }
-
         /// Length of the ascending prefix of `b` (code points, below 2^31:
         /// compared as i32), blocks of 64 pairs without branch, the
         /// failing block searched for the exact end.
