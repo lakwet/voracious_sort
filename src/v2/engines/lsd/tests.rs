@@ -200,3 +200,173 @@ fn wide_bound() {
     let large = crate::v2::cache::large_pages();
     assert_eq!(super::wide_max_32() == usize::MAX, large, "wide_max_32 and the pages");
 }
+
+/// Digits in runs (counted by blocks of 8 in the histograms): keys rising
+/// by a step with jitter (timestamps), sorted stretches, a run digit broken
+/// at one key of a block; around the 128 keys from which the runs are
+/// looked for (127, 128, 129) and on larger arrays (u32, i32, u64).
+#[test]
+fn run_digits() {
+    let mut s = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for &n in [127usize, 128, 129, 1000, 20_000, 100_000].iter() {
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("timestamps", (0..n as u64).map(|i| 1_700_000_000 + 16 * i + next() % 256).collect()),
+            ("stretches", (0..n as u64).map(|i| ((i / 64) << 20) | (next() % 64)).collect()),
+            ("broken", (0..n as u64).map(|i| if i % 97 == 3 { next() } else { i << 11 }).collect()),
+        ];
+        for (shape, keys) in shapes {
+            let mut a: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            super::wu32::lsd(&mut a);
+            assert!(a == want, "u32 {} n={}", shape, n);
+            let mut b: Vec<u64> = keys.clone();
+            let mut want = b.clone();
+            want.sort_unstable();
+            super::wu64::lsd(&mut b);
+            assert!(b == want, "u64 {} n={}", shape, n);
+            let mut c: Vec<i32> = keys.iter().map(|&k| k as i32).collect();
+            let mut want = c.clone();
+            want.sort_unstable();
+            crate::devour_sort(&mut c);
+            assert!(c == want, "i32 {} n={}", shape, n);
+        }
+    }
+}
+
+/// The top digit's pass through each of its two forms (position resolution
+/// or plain), chosen from a sample of one block of 4 keys per 128 keys (64
+/// blocks from 8192 keys): high values among a few met in short stretches
+/// (resolved), clusters in runs and spread keys (plain), two high values
+/// alternating by blocks of 4 or key by key; from 5 keys, around 256 and
+/// 8192 keys and on larger arrays (u32, u64, i32, f32).
+#[test]
+fn top_digit_shortcut() {
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let highs: Vec<u64> = (0..64).map(|_| next() >> 48 << 48).collect();
+    for &n in [5usize, 255, 256, 257, 1000, 8191, 8192, 8193, 20_000, 300_000].iter() {
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("few highs", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
+            ("clusters", (0..n as u64).map(|i| ((i % 25) << 52) | (next() % 1024)).collect()),
+            ("spread", (0..n).map(|_| next()).collect()),
+            ("two by blocks", (0..n as u64).map(|i| (i / 4 % 2) << 62 | next() >> 8).collect()),
+            ("two by keys", (0..n as u64).map(|i| (i % 2) << 63 | next() >> 8).collect()),
+        ];
+        for (shape, keys) in shapes {
+            let mut a: Vec<u32> = keys.iter().map(|&k| (k >> 32) as u32).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            super::wu32::lsd(&mut a);
+            assert!(a == want, "u32 {} n={}", shape, n);
+            let mut b: Vec<u64> = keys.clone();
+            let mut want = b.clone();
+            want.sort_unstable();
+            super::wu64::lsd(&mut b);
+            assert!(b == want, "u64 {} n={}", shape, n);
+            let mut c: Vec<i32> = keys.iter().map(|&k| (k >> 32) as i32).collect();
+            let mut want = c.clone();
+            want.sort_unstable();
+            crate::devour_sort(&mut c);
+            assert!(c == want, "i32 {} n={}", shape, n);
+            let mut f: Vec<f32> = keys
+                .iter()
+                .map(|&k| f32::from_bits((k >> 32) as u32))
+                .filter(|x| !x.is_nan())
+                .collect();
+            let mut want = f.clone();
+            want.sort_unstable_by(|x, y| x.total_cmp(y));
+            crate::ravenous_sort(&mut f);
+            let same = f.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(same && f.len() == want.len(), "f32 {} n={}", shape, n);
+        }
+    }
+}
+
+/// `hist_const` counts exactly what a key-by-key count gives, around the
+/// 128 keys from which it looks for run digits (127 / 128 / 129) and on
+/// inputs that send digits through blocks of 8 (runs, constant digits) or
+/// key by key (spread keys), every lane count.
+#[test]
+fn hist_const_counts_runs() {
+    use super::digit::Shift;
+    fn naive(bits: &[u32]) -> Vec<[u32; 256]> {
+        let mut t = vec![[0u32; 256]; 4];
+        for &k in bits {
+            for (p, table) in t.iter_mut().enumerate() {
+                table[((k >> (8 * p)) & 0xFF) as usize] += 1;
+            }
+        }
+        t
+    }
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng as u32
+    };
+    for &n in [127usize, 128, 129, 135, 1000, 4099].iter() {
+        let spread: Vec<u32> = (0..n).map(|_| next()).collect();
+        // Timestamps: the middle bytes stay for runs of keys.
+        let runs: Vec<u32> = (0..n as u32).map(|i| 1_700_000_000 + i * 3 + (next() & 1)).collect();
+        // Runs broken at one key, and blocks of equal keys.
+        let mut broken = runs.clone();
+        broken[n / 2] = next();
+        let blocks: Vec<u32> = (0..n).map(|i| (i as u32 / 8) << 16).collect();
+        for (shape, bits) in
+            [("spread", &spread), ("runs", &runs), ("broken", &broken), ("blocks", &blocks)]
+        {
+            let want = naive(bits);
+            let at = |t: usize| Shift(8 * t as u32);
+            let got1 = super::wu32::hist_const::<u32, 256, 4, 1, false, _, _>(bits, at);
+            let got2 = super::wu32::hist_const::<u32, 256, 4, 2, false, _, _>(bits, at);
+            let got4 = super::wu32::hist_const::<u32, 256, 4, 4, false, _, _>(bits, at);
+            for (lanes, got) in [(1, got1), (2, got2), (4, got4)] {
+                assert!(got == want, "{} n={} lanes={}: counts differ", shape, n, lanes);
+            }
+        }
+    }
+}
+
+/// `shortcut_unpredictable` alone: false below one block of 4 keys, on
+/// equal digits and on spread digits; true on blocks mixing two buckets;
+/// at 8192 keys its 64 sampled blocks (one per 128 keys) say true from a
+/// quarter of them mixed (16), false at 15.
+#[test]
+fn shortcut_rule() {
+    use super::digit::Shift;
+    let top = Shift(24);
+    let rule = |keys: &[u32]| super::wu32::shortcut_unpredictable::<256, _>(keys, |k| k, top);
+    let (a, b) = (1u32 << 24, 2u32 << 24);
+    assert!(!rule(&[]));
+    assert!(!rule(&[a, b, a]));
+    for &n in [4usize, 255, 256, 1000, 8192, 100_000].iter() {
+        let mixed: Vec<u32> = (0..n).map(|i| if i % 2 == 0 { a } else { b }).collect();
+        assert!(rule(&mixed), "two buckets alternating, n={}", n);
+        assert!(!rule(&vec![a; n]), "one bucket, n={}", n);
+        let spread: Vec<u32> = (0..n as u32).map(|i| (i % 256) << 24).collect();
+        assert!(!rule(&spread), "spread digits, n={}", n);
+    }
+    // 8192 keys: 2048 blocks, the sample takes blocks 0, 32, 64... (64).
+    for (m, want) in [(15usize, false), (16, true)] {
+        let mut keys = vec![a; 8192];
+        for k in 0..m {
+            let j = 32 * k;
+            keys[4 * j + 1] = b;
+            keys[4 * j + 3] = b;
+        }
+        assert!(rule(&keys) == want, "{} of 64 sampled blocks mixed", m);
+    }
+}

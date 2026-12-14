@@ -79,11 +79,43 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
+/// Dev only (feature `ab`): the DLSD's layout never widened to the whole
+/// key (`PREFIX_ONLY`) for the next sorts, any key type (`v2_pfx`).
+#[doc(hidden)]
+pub fn ab_set_prefix_only(on: bool) {
+    v2::engines::dlsd::PREFIX_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the top digit always resolved (`TOP_ALWAYS`)
+/// for the next sorts, any key type (`v2_tall`).
+#[doc(hidden)]
+pub fn ab_set_top_always(on: bool) {
+    v2::engines::lsd::TOP_ALWAYS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Trial: `f` with the top digit always resolved (`TOP_ALWAYS`), from an
+/// engine name `<x>_tall`; the type's `f` runs `<x>` (`lsd` or the sort).
+fn with_top_always(name: &str, f: impl FnOnce(&str)) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let Some(base) = name.strip_suffix("_tall") else { return false };
+    v2::engines::lsd::TOP_ALWAYS.store(true, Relaxed);
+    f(base);
+    v2::engines::lsd::TOP_ALWAYS.store(false, Relaxed);
+    true
+}
+
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
+    let top = |base: &str| match base {
+        "lsd" => v2::engines::lsd::wu32::lsd(&mut *keys),
+        _ => devour_sort(&mut *keys),
+    };
+    if with_top_always(name, top) {
+        return;
+    }
     match name {
         // The small sorts alone (`ab_small`), and `nw_simd` the SIMD
         // networks (AVX2 / NEON, at most `SIMD_MAX` keys).
@@ -119,21 +151,18 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
         // The library with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), the wide all-equal test (`v2one`), the lengthened
-        // prefix (`v2onv`), few4 in 32-bit lanes (`v2onf`), the count's
-        // write-back by blocks (`v2onc`), or all five (`v2best`).
-        m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+        // (`v2onn`), the lengthened prefix (`v2onv`), few4 in 32-bit lanes
+        // (`v2onf`), the count's write-back by blocks (`v2onc`), or all four
+        // (`v2best`).
+        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE
-                .store(if all || m == "v2one" { 1 } else { 0 }, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             devour_sort(keys);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
@@ -869,6 +898,13 @@ fn lsd_light(keys: &mut [u32], flip: u32) {
 #[doc(hidden)]
 pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
+    let top = |base: &str| match base {
+        "lsd" => ab_i32_lsd(&mut *keys),
+        _ => devour_sort(&mut *keys),
+    };
+    if with_top_always(name, top) {
+        return;
+    }
     let bits = v2::pipelines::devour::keys::bits_of(keys);
     match name {
         // x86 generic builds: the library's sort without the BMI2 twins of
@@ -880,19 +916,16 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
         },
         // v2on with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), and the wide all-equal test (`v2one`).
-        m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+        // (`v2onn`) and the other pending switches (as u32).
+        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE
-                .store(if all || m == "v2one" { 1 } else { 0 }, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             devour_sort(keys);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);

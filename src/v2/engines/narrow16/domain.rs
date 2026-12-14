@@ -34,9 +34,14 @@ macro_rules! narrow16_domain {
         ///   `largest_bytes`): `stream_write`.
         /// - Else `write_buckets`.
         #[inline(never)]
-        fn domain_count16(keys: &mut [u16]) {
+        pub(crate) fn domain_count16(keys: &mut [u16]) {
             let n = keys.len();
             debug_assert!(n <= u32::MAX as usize);
+            // Nothing to sort; the span of an empty sample below would be
+            // `0 - u16::MAX` (a panic under overflow checks).
+            if n < 2 {
+                return;
+            }
             let big = n > crate::v2::cache::largest_bytes();
             let run4 = runs_pay(keys);
             // 16-bit counters on older Intel cores (`small_l2`: the 32-bit table

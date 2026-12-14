@@ -166,3 +166,126 @@ fn bmi2_gate() {
     );
     assert_eq!(first, super::bmi2());
 }
+
+/// Keys whose prefix covers (nearly) the whole key, so that the layout sorts
+/// the whole key in wider digits from `WHOLE_KEY_MIN` keys: tight clusters
+/// (a prefix as long as the key) and composite keys (64 high halves, random
+/// low halves: a prefix two bits short of the key); around the bound and on
+/// larger arrays, unsigned, signed and float modules of 32 and 64 bits.
+#[test]
+fn whole_key_layout() {
+    let mut s = 0xD1B5_4A32_D192_ED03u64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let highs: Vec<u64> = (0..64).map(|_| next() >> 32 << 32).collect();
+    let m = super::WHOLE_KEY_MIN;
+    for &n in [m - 1, m, m + 1, 20_000, 100_000].iter() {
+        let centres: Vec<u64> = (0..n / 200).map(|_| next() >> 1).collect();
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("clusters", (0..n).map(|i| centres[i % centres.len()] + next() % 1024).collect()),
+            ("composite", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
+        ];
+        // Spans of 2^20 to 2^27 (x86: not handed to the LSD, so the widened
+        // passes run there too; the prefix often as long as the whole key's
+        // digits, inexact): clusters and composite keys within the span.
+        for span in [20u32, 22, 24, 27] {
+            let lo = next() as u32 >> 4;
+            let c: Vec<u32> = (0..n / 200).map(|_| next() as u32 & ((1 << span) - 1)).collect();
+            let hi: Vec<u32> =
+                (0..64).map(|_| next() as u32 & ((1 << span) - 1) >> 8 << 8).collect();
+            let spans: [(&str, Vec<u32>); 2] = [
+                ("clusters", (0..n).map(|i| lo + (c[i % c.len()] | next() as u32 & 255)).collect()),
+                (
+                    "composite",
+                    (0..n)
+                        .map(|_| lo + (hi[(next() % 64) as usize] | next() as u32 & 255))
+                        .collect(),
+                ),
+            ];
+            for (shape, k) in spans {
+                let what = |m: &str| format!("{} {} span 2^{} n={}", m, shape, span, n);
+                let mut a = k.clone();
+                super::du32::dlsd(&mut a);
+                assert!(sorted_by(&a, |b| b) && same_values(&a, &k), "{}", what("du32"));
+                let mut a = k.clone();
+                super::di32::dlsd(&mut a);
+                assert!(sorted_by(&a, |b| b ^ 1 << 31) && same_values(&a, &k), "{}", what("di32"));
+            }
+        }
+        for (shape, keys) in shapes {
+            let k32: Vec<u32> = keys.iter().map(|&k| (k >> 32) as u32).collect();
+            let k32: Vec<u32> = if shape == "clusters" {
+                keys.iter().map(|&k| (k >> 33 << 10 | k & 1023) as u32).collect()
+            } else {
+                k32.iter().zip(&keys).map(|(&h, &k)| h & 0xFFFF_0000 | k as u32 & 0xFFFF).collect()
+            };
+            let what = |m: &str| format!("{} {} n={}", m, shape, n);
+            let mut a = k32.clone();
+            super::du32::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, &k32), "{}", what("du32"));
+            let mut a = k32.clone();
+            super::di32::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b ^ 1 << 31) && same_values(&a, &k32), "{}", what("di32"));
+            let mut a = k32.clone();
+            super::d32::dlsd(&mut a);
+            assert!(sorted_by(&a, float_key_32) && same_values(&a, &k32), "{}", what("d32"));
+            let mut a = keys.clone();
+            super::du64::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, &keys), "{}", what("du64"));
+            let mut a = keys.clone();
+            super::d64::dlsd(&mut a);
+            assert!(sorted_by(&a, float_key_64) && same_values(&a, &keys), "{}", what("d64"));
+        }
+    }
+}
+
+/// `Layout::new` alone: the prefix's digits below `WHOLE_KEY_MIN`, the
+/// whole key from it (fewer passes, or as many without the finish), never
+/// for 128-bit keys; on a grid of every key width, prefix and size, the
+/// digits cover the top bit, the lowest digit stays inside the key, and a
+/// widened layout is exact with digits of at most `WHOLE_KEY_DIGIT` bits.
+#[test]
+fn layout_rule() {
+    use super::{du128, du32, du64, WHOLE_KEY_DIGIT, WHOLE_KEY_MIN};
+    // 32 bits, 8191 keys: 4 digits of 9 bits (cap log2(n) - 4).
+    let l = du32::Layout::new(32, 32, WHOLE_KEY_MIN - 1);
+    assert!((l.digits, l.width, l.base) == (4, 9, 0));
+    // 8192 keys: 3 digits of 11 bits instead of 4 of 10.
+    let l = du32::Layout::new(32, 32, WHOLE_KEY_MIN);
+    assert!((l.digits, l.width, l.base, l.exact) == (3, 11, 0, true));
+    // As many passes, the prefix inexact: widened to drop the finish.
+    let l = du32::Layout::new(20, 22, 10_000);
+    assert!((l.digits, l.width, l.base, l.exact) == (2, 11, 0, true));
+    // The whole key would take more passes: the prefix stays.
+    let l = du32::Layout::new(12, 32, 100_000);
+    assert!((l.digits, l.width, l.base, l.exact) == (1, 12, 20, false));
+    // 128-bit keys: never widened.
+    let l = du128::Layout::new(40, 100, 100_000);
+    assert!(!l.exact && l.base > 0);
+    let sizes =
+        [65usize, 1000, WHOLE_KEY_MIN - 1, WHOLE_KEY_MIN, WHOLE_KEY_MIN + 1, 1 << 20, 1 << 30];
+    for &n in sizes.iter() {
+        for top in 1..=64u32 {
+            for prefix in 1..=top {
+                let l = du64::Layout::new(prefix, top, n);
+                let what = format!("prefix {} top {} n {}", prefix, top, n);
+                assert!((1..=12).contains(&l.width), "{}: width {}", what, l.width);
+                assert!(l.digits >= 1 && l.buckets == 1 << l.width, "{}", what);
+                assert!(l.base + l.digits as u32 * l.width >= top, "{}: top uncovered", what);
+                assert!(l.base + (l.digits as u32 - 1) * l.width < top, "{}: digit out", what);
+                assert!(l.exact == (l.base == 0), "{}", what);
+                if n >= WHOLE_KEY_MIN && l.digits == top.div_ceil(WHOLE_KEY_DIGIT) as usize {
+                    assert!(l.exact, "{}: the whole key's digits leave bits out", what);
+                }
+                if top <= 32 {
+                    let s = du32::Layout::new(prefix, top, n);
+                    assert!((s.digits, s.width, s.base) == (l.digits, l.width, l.base), "{}", what);
+                }
+            }
+        }
+    }
+}

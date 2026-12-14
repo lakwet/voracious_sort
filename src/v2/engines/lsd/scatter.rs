@@ -28,10 +28,17 @@ macro_rules! lsd_scatters {
             // number of its keys already written is an unused index below
             // `src.len()` (buckets partition 0..len); `dst` is valid for
             // `src.len()` writes (caller).
-            // Branch-free position resolution on the top digit only
-            // (sign + exponent for floats: few, unbalanced buckets, so
-            // consecutive keys often share a bucket counter).
-            if dig.is_top::<R>(BITS) {
+            // Branch-free position resolution on the top digit, when the
+            // all-equal shortcut below would often mispredict
+            // (`shortcut_unpredictable`).
+            #[cfg(not(feature = "ab"))]
+            let resolve = dig.is_top::<R>(BITS) && shortcut_unpredictable::<R, _>(src, key, dig);
+            // Dev only: `TOP_ALWAYS` resolves without paying for the sample.
+            #[cfg(feature = "ab")]
+            let resolve = dig.is_top::<R>(BITS)
+                && (super::TOP_ALWAYS.load(std::sync::atomic::Ordering::Relaxed)
+                    || shortcut_unpredictable::<R, _>(src, key, dig));
+            if resolve {
                 for block in &mut blocks {
                     let (a, b, c, d) = (key(block[0]), key(block[1]), key(block[2]), key(block[3]));
                     let (da, db) = (dig.get::<R>(a), dig.get::<R>(b));
@@ -99,6 +106,61 @@ macro_rules! lsd_scatters {
                 heads[dk] += C::ONE;
                 unsafe { dst.add(p).write(out(k)) };
             }
+        }
+
+        /// Blocks of 4 keys read by `shortcut_unpredictable`, spread over
+        /// the pass, at most.
+        const SHORTCUT_SAMPLE: usize = 64;
+
+        /// Keys of the pass per sampled block: the sample reads 1 key in 32
+        /// (all 64 blocks from 8192 keys), a small part of the pass it
+        /// decides at every size. 64 blocks at 1000 keys read a quarter of
+        /// them: f32 1k (byte LSD, mixed top digit) 1.07-1.14x slower on the
+        /// Ryzen and the Snapdragon X, 1.08x on the M2. One block per 128
+        /// keys, compares without branches: Ryzen f32 1k 0.92-0.95 of the
+        /// time of 64 blocks (one per 64 keys: 0.92-0.95; M2 0.91-0.93),
+        /// Clusters 1k-100k kept (always resolving: 1.04-1.14x).
+        const KEYS_PER_SAMPLED_BLOCK: usize = 128;
+
+        /// Whether the shortcut of the plain scatter (4 keys of one bucket
+        /// written at once) would mispredict on a quarter of the blocks or
+        /// more: blocks of the sample holding two keys of one bucket but
+        /// not four. Then the position resolution, branch-free, is worth
+        /// its compares (about 6 per block against a misprediction of 15-20
+        /// cycles: even at a quarter). Seen on the top digit only: few
+        /// buckets mixed in short stretches (floats' sign and exponent,
+        /// composite keys whose few high values met in the lower passes'
+        /// order); runs (clusters) and spread digits (uniform keys) keep
+        /// the plain pass. Ryzen, u32 / i32 5k-2M against always
+        /// resolving: Clusters 5k-100k 0.90-0.96 of the time, uniform 1M-2M
+        /// 0.96, timestamps 1M 0.94, Composite kept (34-43 of 64 mixed at
+        /// 200k); a threshold of 4 or 8 lost the Clusters gain at 100k.
+        #[inline(always)]
+        pub(crate) fn shortcut_unpredictable<const R: usize, D: Digit<$uint>>(
+            src: &[$uint],
+            key: impl Fn($uint) -> $uint,
+            dig: D,
+        ) -> bool {
+            let blocks = src.len() / 4;
+            let cap = (src.len() / KEYS_PER_SAMPLED_BLOCK).clamp(1, SHORTCUT_SAMPLE);
+            let mut sampled = 0;
+            let mut mixed = 0;
+            for j in (0..blocks).step_by((blocks / cap).max(1)).take(cap) {
+                let d: [usize; 4] = std::array::from_fn(|i| dig.get::<R>(key(src[4 * j + i])));
+                // `&` and `|`, not `&&` and `||`: on mixed blocks the
+                // short-circuit branches mispredict (half the sample's cost
+                // at 1000 keys, M2).
+                let all = (d[0] == d[1]) & (d[1] == d[2]) & (d[2] == d[3]);
+                let pair = (d[0] == d[1])
+                    | (d[0] == d[2])
+                    | (d[0] == d[3])
+                    | (d[1] == d[2])
+                    | (d[1] == d[3])
+                    | (d[2] == d[3]);
+                mixed += usize::from(pair & !all);
+                sampled += 1;
+            }
+            4 * mixed >= sampled.max(1)
         }
 
         /// From this size the bucket starts are checked for cache aliasing
