@@ -55,8 +55,10 @@ fn sort_large(arr: &mut [Key]) {
 
 /// Dev only (feature `ab`): one test of the chain alone on `arr`
 /// (the cost inventory of the detectors: each timed on inputs
-/// where it does not fire); a test that fires may sort `arr`.
+/// where it does not fire); a test that fires may sort `arr`. Called for
+/// u32 / i32 only (the other instances of the chain leave it unused).
 #[cfg(feature = "ab")]
+#[allow(dead_code)]
 pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
     use std::hint::black_box;
     match step {
