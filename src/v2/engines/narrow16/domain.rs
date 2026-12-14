@@ -34,7 +34,7 @@ macro_rules! narrow16_domain {
         ///   `largest_bytes`): `stream_write`.
         /// - Else `write_buckets`.
         #[inline(never)]
-        fn domain_count16(keys: &mut [u16]) {
+        pub(crate) fn domain_count16(keys: &mut [u16]) {
             let n = keys.len();
             debug_assert!(n <= u32::MAX as usize);
             let big = n > crate::v2::cache::largest_bytes();

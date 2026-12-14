@@ -61,7 +61,10 @@
 //! `BENCH_MIN_ARRAYS` (arrays sorted per measurement at least, default 5),
 //! `BENCH_MIN_SORTS` (arrays sorted at least at given sizes, over the
 //! repetitions, e.g. `2000000:8,10000000:5`), `BENCH_AB=1` (integers: a
-//! "v2 new" column, the v2 with the rule under test on, `v2::dev::ab`).
+//! "v2 new" column, the v2 with the rule under test on, `v2::dev::ab`),
+//! `BENCH_CHECK` (`std`, default: each result compared with the input sorted
+//! by the standard unstable sort, before its time is kept; `order`: only the
+//! order of successive keys, no copy, for arrays too large to copy).
 //! A panic is written to the file before the run stops.
 
 use std::io::Write;
@@ -373,10 +376,26 @@ fn iterations<T>(cfg: &Config, size: usize) -> (usize, usize) {
 /// One distribution: its name and, per sort, the median time in ns per key.
 type Row = (String, Vec<f64>);
 
-/// `out` is `input` sorted: in order, and key for key equivalent to the
-/// input sorted by the standard stable sort with the same order (a sort that
-/// loses or duplicates keys fails, not only one that leaves them unordered).
+/// How the bench checks each sort's result (`BENCH_CHECK`): `std` (default)
+/// against a copy of the input sorted by the standard unstable sort, which
+/// catches lost, duplicated or changed keys and not only a wrong order;
+/// `order` checks only that each key follows the previous one, with no copy,
+/// for arrays whose copy does not fit in the memory (a billion keys and
+/// more).
+fn check_with_std() -> bool {
+    static STD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STD.get_or_init(|| match std::env::var("BENCH_CHECK").as_deref() {
+        Err(_) | Ok("std") => true,
+        Ok("order") => false,
+        Ok(other) => panic!("BENCH_CHECK={}: std or order", other),
+    })
+}
+
+/// `out` is `input` sorted (see `check_with_std`).
 pub(super) fn sorted_copy_of<T: Clone>(out: &[T], input: &[T], ordered: fn(&T, &T) -> bool) -> bool {
+    if !check_with_std() {
+        return out.len() == input.len() && out.windows(2).all(|w| ordered(&w[0], &w[1]));
+    }
     use std::cmp::Ordering;
     let cmp = |a: &T, b: &T| match (ordered(a, b), ordered(b, a)) {
         (true, true) => Ordering::Equal,
@@ -384,7 +403,7 @@ pub(super) fn sorted_copy_of<T: Clone>(out: &[T], input: &[T], ordered: fn(&T, &
         _ => Ordering::Greater,
     };
     let mut want = input.to_vec();
-    want.sort_by(cmp);
+    want.sort_unstable_by(cmp);
     out.len() == want.len() && out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal)
 }
 
@@ -601,8 +620,9 @@ fn bench_sizes<T: Clone>(
     ));
     report.line(&format!("cols,{},size,gen,{}", label, names.join(",")));
     for &size in sizes {
-        // The batch, its working copy and a buffer of the same size.
-        let live = if cfg.min_arrays == 1 { 3 } else { 4 };
+        // The batch, its working copy, a buffer of the same size, and the
+        // check's sorted copy unless `BENCH_CHECK=order`.
+        let live = if cfg.min_arrays == 1 { 3 } else { 4 } + usize::from(check_with_std());
         if size > BIG
             && size.saturating_mul(std::mem::size_of::<T>()).saturating_mul(live) > cfg.memory
         {
@@ -1854,8 +1874,9 @@ pub fn run() {
     // array per measurement.
     if cfg.part("big") {
         use voracious_radix_sort::bench_api::Budget as B;
-        // Three arrays live (batch, working copy, buffer): up to 3/4 of the
-        // RAM unless BENCH_MEM_MB says otherwise.
+        // Three arrays live (batch, working copy, buffer), four with the
+        // check's copy: up to 3/4 of the RAM unless BENCH_MEM_MB says
+        // otherwise; `BENCH_CHECK=order` for the sizes whose copy does not fit.
         let memory = if std::env::var("BENCH_MEM_MB").is_ok() {
             cfg.memory
         } else {

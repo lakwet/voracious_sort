@@ -95,6 +95,34 @@ fn count_all16_matches() {
     }
 }
 
+/// The 16-bit domain count called directly, small enough for Miri: its
+/// word reads (four keys per 64-bit load) give the same result on a
+/// big-endian target (`make test-miri-be`, s390x); `from_le_bytes` swapped
+/// each key there up to 2.1.9.
+#[test]
+fn miri_domain_count16() {
+    use crate::v2::testing::*;
+    // Under Miri each call walks the 65 536 counters (s390x: ~30 min for
+    // every shape): a tail of 1 key after the words, a few shapes.
+    let (sizes, shapes_kept): (&[usize], usize) =
+        if cfg!(miri) { (&[0, 5, 301], 3) } else { (&[0, 1, 3, 4, 5, 9, 300, 5000], usize::MAX) };
+    for &n in sizes {
+        for (shape, raw) in shapes(n, n as u64 + 1).into_iter().take(shapes_kept) {
+            let a: Vec<u16> = raw.iter().map(|&x| (x ^ (x >> 16)) as u16).collect();
+            let mut got = a.clone();
+            crate::v2::pipelines::devour::narrow16::nu16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable();
+            assert!(got == want, "domain_count16 u16 {} n={}", shape, n);
+            let mut got = a.clone();
+            crate::v2::pipelines::devour::narrow16::ni16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable_by_key(|&x| x as i16);
+            assert!(got == want, "domain_count16 i16 {} n={}", shape, n);
+        }
+    }
+}
+
 /// The 16-bit chain's route to `count_all16` (beyond `u32::MAX` keys in the
 /// library), its limit lowered for this thread: arrays above it (the chain
 /// itself starts above 65 536 keys) counted by that path (its calls

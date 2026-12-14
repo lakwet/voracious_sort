@@ -6,7 +6,8 @@ name: CI
 # minimum Rust version. Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
-# the scalar paths). The fuzzy tests are run by hand (`make test-fuzzy`).
+# the scalar paths), and on s390x, interpreted (a big-endian target: byte
+# order mistakes). The fuzzy tests are run by hand (`make test-fuzzy`).
 
 on:
   push:
@@ -57,8 +58,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS ARM NEON, os: macos-latest, rustflags: "" }
-          - { name: Linux x86-64 AVX2, os: ubuntu-latest, rustflags: "-C target-feature=+avx2" }
+          - { name: macOS ARM NEON, os: macos-latest, rustflags: "", target: "" }
+          - { name: Linux x86-64 AVX2, os: ubuntu-latest, rustflags: "-C target-feature=+avx2", target: "" }
+          - { name: s390x big-endian, os: ubuntu-latest, rustflags: "", target: "--target s390x-unknown-linux-gnu" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
@@ -66,4 +68,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      - run: cargo +nightly miri test --lib --features "voracious_multithread" miri_
+      - run: cargo +nightly miri test ${{ matrix.target }} --lib --features "voracious_multithread" miri_

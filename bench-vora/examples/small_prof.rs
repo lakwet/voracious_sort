@@ -28,9 +28,12 @@ fn main() {
         }
         std::hint::black_box(&work);
     }
-    assert!(work.windows(2).all(|w| w[0] <= w[1]));
-    println!(
-        "{sort} n {n}: {:.3} ns/key (copy included)",
-        t.elapsed().as_nanos() as f64 / (rounds * n) as f64
-    );
+    let elapsed = t.elapsed().as_nanos() as f64;
+    // The last array sorted, against the standard sort (outside the time).
+    if rounds > 0 {
+        let mut want = arrays[(rounds - 1) % 64].clone();
+        want.sort_unstable();
+        assert!(work == want, "{} n {}: wrong result", sort, n);
+    }
+    println!("{sort} n {n}: {:.3} ns/key (copy included)", elapsed / (rounds * n) as f64);
 }
