@@ -6,6 +6,12 @@
 fn vendor() -> &'static [u8; 12] {
     static VENDOR: std::sync::OnceLock<[u8; 12]> = std::sync::OnceLock::new();
     VENDOR.get_or_init(|| {
+        // Miri cannot run cpuid (inline assembly): an unknown vendor there,
+        // the default paths (the other choices rest on safe code: the width
+        // of counters, which of two compiled copies runs).
+        if cfg!(miri) {
+            return [0; 12];
+        }
         // SAFETY: cpuid leaf 0 exists on every x86-64 CPU.
         #[allow(unused_unsafe)]
         let id = unsafe { std::arch::x86_64::__cpuid(0) };
