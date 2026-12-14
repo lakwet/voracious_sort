@@ -9,6 +9,12 @@
 pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): the top digit's pass always through the
+/// branch-free position resolution (before the shortcut test), for the A/B
+/// examples (`<lsd|v2>_tall`).
+pub(crate) static TOP_ALWAYS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Dev only (feature `ab`): byte-digit scatter passes of arrays beyond the
 /// largest cache through per-bucket lines (`lsdntN`): 1 the lines flushed
 /// by non-temporal stores (software write-combining + streaming), 2 the

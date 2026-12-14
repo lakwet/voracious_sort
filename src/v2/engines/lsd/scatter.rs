@@ -28,10 +28,17 @@ macro_rules! lsd_scatters {
             // number of its keys already written is an unused index below
             // `src.len()` (buckets partition 0..len); `dst` is valid for
             // `src.len()` writes (caller).
-            // Branch-free position resolution on the top digit only
-            // (sign + exponent for floats: few, unbalanced buckets, so
-            // consecutive keys often share a bucket counter).
-            if dig.is_top::<R>(BITS) {
+            // Branch-free position resolution on the top digit, when the
+            // all-equal shortcut below would often mispredict
+            // (`shortcut_unpredictable`).
+            #[allow(unused_mut)]
+            let mut resolve =
+                dig.is_top::<R>(BITS) && shortcut_unpredictable::<R, _>(src, key, dig);
+            #[cfg(feature = "ab")]
+            if super::TOP_ALWAYS.load(std::sync::atomic::Ordering::Relaxed) {
+                resolve = dig.is_top::<R>(BITS);
+            }
+            if resolve {
                 for block in &mut blocks {
                     let (a, b, c, d) = (key(block[0]), key(block[1]), key(block[2]), key(block[3]));
                     let (da, db) = (dig.get::<R>(a), dig.get::<R>(b));
@@ -99,6 +106,47 @@ macro_rules! lsd_scatters {
                 heads[dk] += C::ONE;
                 unsafe { dst.add(p).write(out(k)) };
             }
+        }
+
+        /// Blocks of 4 keys read by `shortcut_unpredictable`, spread over
+        /// the pass.
+        const SHORTCUT_SAMPLE: usize = 64;
+
+        /// Whether the shortcut of the plain scatter (4 keys of one bucket
+        /// written at once) would mispredict on a quarter of the blocks or
+        /// more: blocks of the sample holding two keys of one bucket but
+        /// not four. Then the position resolution, branch-free, is worth
+        /// its compares (about 6 per block against a misprediction of 15-20
+        /// cycles: even at a quarter). Seen on the top digit only: few
+        /// buckets mixed in short stretches (floats' sign and exponent,
+        /// composite keys whose few high values met in the lower passes'
+        /// order); runs (clusters) and spread digits (uniform keys) keep
+        /// the plain pass. Ryzen, u32 / i32 5k-2M against always
+        /// resolving: Clusters 5k-100k 0.90-0.96 of the time, uniform 1M-2M
+        /// 0.96, timestamps 1M 0.94, Composite kept (34-43 of 64 mixed at
+        /// 200k); a threshold of 4 or 8 lost the Clusters gain at 100k.
+        #[inline(always)]
+        fn shortcut_unpredictable<const R: usize, D: Digit<$uint>>(
+            src: &[$uint],
+            key: impl Fn($uint) -> $uint,
+            dig: D,
+        ) -> bool {
+            let blocks = src.len() / 4;
+            let mut sampled = 0;
+            let mut mixed = 0;
+            for j in (0..blocks).step_by((blocks / SHORTCUT_SAMPLE).max(1)).take(SHORTCUT_SAMPLE) {
+                let d: [usize; 4] = std::array::from_fn(|i| dig.get::<R>(key(src[4 * j + i])));
+                let all = d[0] == d[1] && d[1] == d[2] && d[2] == d[3];
+                let pair = d[0] == d[1]
+                    || d[0] == d[2]
+                    || d[0] == d[3]
+                    || d[1] == d[2]
+                    || d[1] == d[3]
+                    || d[2] == d[3];
+                mixed += usize::from(pair && !all);
+                sampled += 1;
+            }
+            4 * mixed >= sampled.max(1)
         }
 
         /// From this size the bucket starts are checked for cache aliasing

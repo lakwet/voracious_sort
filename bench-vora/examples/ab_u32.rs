@@ -470,6 +470,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
+    // Trial: the library with the top digit always resolved (as before).
+    if name == "v2_tall" {
+        voracious_radix_sort::ab_set_top_always(true);
+        T::v2(w);
+        voracious_radix_sort::ab_set_top_always(false);
+        return;
+    }
     match name {
         "std" => T::reference(w),
         "blz" => T::blz(w),
@@ -487,6 +494,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             T::engine(name, w)
         },
         d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
+        // Trial: the top digit always resolved (`<lsd|v2>_tall`).
+        d if d.ends_with("_tall") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
         d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2onn" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" => {
             T::engine(name, w)

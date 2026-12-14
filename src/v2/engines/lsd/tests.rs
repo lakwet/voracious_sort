@@ -239,3 +239,57 @@ fn run_digits() {
         }
     }
 }
+
+/// The top digit's pass through each of its two forms (position resolution
+/// or plain), chosen from a sample of 64 blocks of 4 keys: high values
+/// among a few met in short stretches (resolved), clusters in runs and
+/// spread keys (plain), two high values alternating by blocks of 4 or key
+/// by key; below and around the sample's 256 keys and on larger arrays
+/// (u32, u64, i32, f32).
+#[test]
+fn top_digit_shortcut() {
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    let highs: Vec<u64> = (0..64).map(|_| next() >> 48 << 48).collect();
+    for &n in [5usize, 255, 256, 257, 1000, 20_000, 300_000].iter() {
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("few highs", (0..n).map(|_| highs[(next() % 64) as usize] | next() >> 32).collect()),
+            ("clusters", (0..n as u64).map(|i| (i % 25) << 52 | next() % 1024).collect()),
+            ("spread", (0..n).map(|_| next()).collect()),
+            ("two by blocks", (0..n as u64).map(|i| (i / 4 % 2) << 62 | next() >> 8).collect()),
+            ("two by keys", (0..n as u64).map(|i| (i % 2) << 63 | next() >> 8).collect()),
+        ];
+        for (shape, keys) in shapes {
+            let mut a: Vec<u32> = keys.iter().map(|&k| (k >> 32) as u32).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            super::wu32::lsd(&mut a);
+            assert!(a == want, "u32 {} n={}", shape, n);
+            let mut b: Vec<u64> = keys.clone();
+            let mut want = b.clone();
+            want.sort_unstable();
+            super::wu64::lsd(&mut b);
+            assert!(b == want, "u64 {} n={}", shape, n);
+            let mut c: Vec<i32> = keys.iter().map(|&k| (k >> 32) as i32).collect();
+            let mut want = c.clone();
+            want.sort_unstable();
+            crate::devour_sort(&mut c);
+            assert!(c == want, "i32 {} n={}", shape, n);
+            let mut f: Vec<f32> = keys
+                .iter()
+                .map(|&k| f32::from_bits((k >> 32) as u32))
+                .filter(|x| !x.is_nan())
+                .collect();
+            let mut want = f.clone();
+            want.sort_unstable_by(|x, y| x.total_cmp(y));
+            crate::ravenous_sort(&mut f);
+            let same = f.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits());
+            assert!(same && f.len() == want.len(), "f32 {} n={}", shape, n);
+        }
+    }
+}
