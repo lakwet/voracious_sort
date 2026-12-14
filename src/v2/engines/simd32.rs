@@ -797,3 +797,5 @@ mod neon {
         }
     }
 }
+
+#[cfg(test)] mod tests;
