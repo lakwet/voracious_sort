@@ -136,7 +136,7 @@ macro_rules! lsd_scatters {
         /// 0.96, timestamps 1M 0.94, Composite kept (34-43 of 64 mixed at
         /// 200k); a threshold of 4 or 8 lost the Clusters gain at 100k.
         #[inline(always)]
-        fn shortcut_unpredictable<const R: usize, D: Digit<$uint>>(
+        pub(crate) fn shortcut_unpredictable<const R: usize, D: Digit<$uint>>(
             src: &[$uint],
             key: impl Fn($uint) -> $uint,
             dig: D,

@@ -70,14 +70,14 @@ macro_rules! dlsd_stack_parts {
         /// The digits of the prefix: `digits` digits of `width` bits, the
         /// prefix being bits `base..top` of `key - min`.
         #[derive(Clone, Copy)]
-        struct Layout {
-            width: u32,
-            digits: usize,
-            base: u32,
-            buckets: usize,
-            mask: $uint,
+        pub(crate) struct Layout {
+            pub(crate) width: u32,
+            pub(crate) digits: usize,
+            pub(crate) base: u32,
+            pub(crate) buckets: usize,
+            pub(crate) mask: $uint,
             /// The prefix holds every varying bit (no finish).
-            exact: bool,
+            pub(crate) exact: bool,
         }
 
         impl Layout {
@@ -88,7 +88,7 @@ macro_rules! dlsd_stack_parts {
             /// `WHOLE_KEY_DIGIT` bits instead, when that takes fewer passes
             /// or as many without the finish (below 128 bits). 128-bit keys
             /// fill the passes paid for (smaller groups left to the finish).
-            fn new(prefix: u32, top: u32, n: usize) -> Self {
+            pub(crate) fn new(prefix: u32, top: u32, n: usize) -> Self {
                 let log_n = usize::BITS - n.leading_zeros();
                 // Digit width cap: log2(n) - 4 (at least 8).
                 let slack = 4;

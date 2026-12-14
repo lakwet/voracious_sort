@@ -339,3 +339,34 @@ fn hist_const_counts_runs() {
         }
     }
 }
+
+/// `shortcut_unpredictable` alone: false below one block of 4 keys, on
+/// equal digits and on spread digits; true on blocks mixing two buckets;
+/// at 8192 keys its 64 sampled blocks (one per 128 keys) say true from a
+/// quarter of them mixed (16), false at 15.
+#[test]
+fn shortcut_rule() {
+    use super::digit::Shift;
+    let top = Shift(24);
+    let rule = |keys: &[u32]| super::wu32::shortcut_unpredictable::<256, _>(keys, |k| k, top);
+    let (a, b) = (1u32 << 24, 2u32 << 24);
+    assert!(!rule(&[]));
+    assert!(!rule(&[a, b, a]));
+    for &n in [4usize, 255, 256, 1000, 8192, 100_000].iter() {
+        let mixed: Vec<u32> = (0..n).map(|i| if i % 2 == 0 { a } else { b }).collect();
+        assert!(rule(&mixed), "two buckets alternating, n={}", n);
+        assert!(!rule(&vec![a; n]), "one bucket, n={}", n);
+        let spread: Vec<u32> = (0..n as u32).map(|i| (i % 256) << 24).collect();
+        assert!(!rule(&spread), "spread digits, n={}", n);
+    }
+    // 8192 keys: 2048 blocks, the sample takes blocks 0, 32, 64... (64).
+    for (m, want) in [(15usize, false), (16, true)] {
+        let mut keys = vec![a; 8192];
+        for k in 0..m {
+            let j = 32 * k;
+            keys[4 * j + 1] = b;
+            keys[4 * j + 3] = b;
+        }
+        assert!(rule(&keys) == want, "{} of 64 sampled blocks mixed", m);
+    }
+}
