@@ -53,8 +53,9 @@ pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// the records were being moved at that moment: then the process aborts
 /// (unwinding would leave some records duplicated). If it returns different
 /// keys for the same record (a counter, a random draw), the order is
-/// unspecified (`arr` holds its records) or the process aborts with a
-/// message. Never undefined behaviour.
+/// unspecified (`arr` holds its records), or the sort panics (a bound
+/// check; `arr` holds its records), or the process aborts with a message.
+/// Never undefined behaviour.
 pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     K::sort_records(arr, &|x: &T| key(x).encode(), false);
 }

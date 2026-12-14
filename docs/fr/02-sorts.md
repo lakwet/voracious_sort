@@ -60,7 +60,8 @@ elle panique, la panique se propage et la slice contient toujours tous ses
 éléments, dans un ordre quelconque, sauf si des éléments étaient en cours
 de déplacement à ce moment-là, auquel cas le processus s'arrête (abort) ;
 si elle rend des clés différentes pour le même élément, l'ordre n'est pas
-défini ou le processus s'arrête avec un message. Jamais de comportement
+défini, ou le tri panique (la slice contient toujours ses éléments), ou le
+processus s'arrête avec un message. Jamais de comportement
 indéfini.
 
 ```rust

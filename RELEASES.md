@@ -19,8 +19,9 @@ sound whatever the key function does, then the work done since 2.1.9 on
   one that panicked while elements were being moved could drop some of them
   twice. Now: if it panics, the panic propagates and the slice holds all its
   elements, unless elements were being moved, in which case the process
-  aborts; if it returns different keys, the order is unspecified or the
-  process aborts with a message. Never undefined behaviour. Documented on
+  aborts; if it returns different keys, the order is unspecified, or the
+  sort panics with the slice holding its elements, or the process aborts
+  with a message. Never undefined behaviour. Documented on
   both functions.
 - Big-endian targets: `u16` / `i16` arrays from 131 072 keys were counted
   with each key's bytes swapped (wrong result); fixed.

@@ -59,7 +59,8 @@ return the same key for the same element every time and not panic. *Since
 propagates and the slice still holds all its elements, in some order,
 unless elements were being moved at that moment, in which case the process
 aborts; if it returns different keys for the same element, the order is
-unspecified or the process aborts with a message. Never undefined
+unspecified, or the sort panics (the slice still holds its elements), or
+the process aborts with a message. Never undefined
 behaviour.
 
 ```rust

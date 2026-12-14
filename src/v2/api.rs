@@ -105,8 +105,9 @@ pub trait RadixSort<T> {
     /// If it panics, the panic propagates and the slice still holds all its
     /// elements, in some order, unless elements were being moved at that
     /// moment: then the process aborts. If it returns different keys for the
-    /// same element, the order is unspecified, or the process aborts with a
-    /// message. Never undefined behaviour.
+    /// same element, the order is unspecified, or the sort panics (the slice
+    /// still holds its elements), or the process aborts with a message.
+    /// Never undefined behaviour.
     fn voracious_sort_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F);
 
     /// Sorts the elements by `key`; elements with equal keys may come out
@@ -121,8 +122,9 @@ pub trait RadixSort<T> {
     /// If it panics, the panic propagates and the slice still holds all its
     /// elements, in some order, unless elements were being moved at that
     /// moment: then the process aborts. If it returns different keys for the
-    /// same element, the order is unspecified, or the process aborts with a
-    /// message. Never undefined behaviour.
+    /// same element, the order is unspecified, or the sort panics (the slice
+    /// still holds its elements), or the process aborts with a message.
+    /// Never undefined behaviour.
     fn voracious_sort_unstable_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F);
 }
 

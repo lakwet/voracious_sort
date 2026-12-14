@@ -94,10 +94,13 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     // function changed its mind), so the pieces cover 0..n exactly. The
     // others are sorted there as a slice of initialised records, the
     // places of the heavy keys among them found, then every record copied
-    // once back into the array. Until that copy (no `enc` call in it) the
-    // array holds its records as they were: a panic leaves it so (the
-    // buffer, MaybeUninit, drops nothing).
+    // once back into the array. The key function runs on the copies in the
+    // buffer (the sort of the others, their places): they are the records
+    // that come back, the array's are stale; a panic there aborts
+    // (`Moving`), since the array would hand back stale copies (a record
+    // the key function changed through a `RefCell`, freed memory).
     unsafe {
+        let moving = Moving;
         let a = arr.as_mut_ptr();
         let b = buf.as_mut_ptr() as *mut T;
         for i in 0..n {
@@ -140,6 +143,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
             block += counts[j];
         }
         std::ptr::copy_nonoverlapping(b.add(o), a.add(d), others - o);
+        moving.done();
     }
     true
 }

@@ -460,9 +460,15 @@ fn measure<T: Clone>(
         }
         // The median of the measurements (the mean of the two middle ones
         // for an even count), given per key for the raw lines and the tools.
+        // A sort that failed or panicked at any repetition gets no time (its
+        // later NaN would sort last and leave a finite median).
         let per_key = times
             .iter_mut()
-            .map(|t| {
+            .zip(&failed)
+            .map(|(t, &failed)| {
+                if failed {
+                    return f64::NAN;
+                }
                 t.sort_by(|a, b| a.total_cmp(b));
                 let m = t.len() / 2;
                 let median = if t.len().is_multiple_of(2) { (t[m - 1] + t[m]) / 2.0 } else { t[m] };
