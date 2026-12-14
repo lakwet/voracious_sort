@@ -304,10 +304,6 @@ macro_rules! lsd_scatters {
         /// Whether one of the passes of the 11-bit histograms `tables`
         /// (counts) would scatter to aliased bucket starts.
         pub(crate) fn wide_aliased<C: Counter>(tables: &[[C; 2048]], size: usize) -> bool {
-            #[cfg(feature = "ab")]
-            if super::WIDE_NO_ALIAS.load(std::sync::atomic::Ordering::Relaxed) {
-                return false;
-            }
             tables.iter().any(|table| {
                 if size < ALIAS_MIN || table.iter().any(|&c| c.get() == size) {
                     return false;

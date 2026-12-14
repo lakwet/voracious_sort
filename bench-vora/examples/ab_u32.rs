@@ -483,10 +483,10 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk"
-        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" | "kmin" | "kspan" => {
+        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
             T::engine(name, w)
         },
-        d if d.starts_with("dv") || d.starts_with("nw_") || d.starts_with("wide_") => T::engine(name, w),
+        d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
         d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2onn" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" => {
             T::engine(name, w)

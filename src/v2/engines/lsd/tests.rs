@@ -200,3 +200,42 @@ fn wide_bound() {
     let large = crate::v2::cache::large_pages();
     assert_eq!(super::wide_max_32() == usize::MAX, large, "wide_max_32 and the pages");
 }
+
+/// Digits in runs (counted by blocks of 8 in the histograms): keys rising
+/// by a step with jitter (timestamps), sorted stretches, a run digit broken
+/// at one key of a block; around the 128 keys from which the runs are
+/// looked for (127, 128, 129) and on larger arrays (u32, i32, u64).
+#[test]
+fn run_digits() {
+    let mut s = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+    for &n in [127usize, 128, 129, 1000, 20_000, 100_000].iter() {
+        let shapes: Vec<(&str, Vec<u64>)> = vec![
+            ("timestamps", (0..n as u64).map(|i| 1_700_000_000 + 16 * i + next() % 256).collect()),
+            ("stretches", (0..n as u64).map(|i| (i / 64) << 20 | next() % 64).collect()),
+            ("broken", (0..n as u64).map(|i| if i % 97 == 3 { next() } else { i << 11 }).collect()),
+        ];
+        for (shape, keys) in shapes {
+            let mut a: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            super::wu32::lsd(&mut a);
+            assert!(a == want, "u32 {} n={}", shape, n);
+            let mut b: Vec<u64> = keys.clone();
+            let mut want = b.clone();
+            want.sort_unstable();
+            super::wu64::lsd(&mut b);
+            assert!(b == want, "u64 {} n={}", shape, n);
+            let mut c: Vec<i32> = keys.iter().map(|&k| k as i32).collect();
+            let mut want = c.clone();
+            want.sort_unstable();
+            crate::devour_sort(&mut c);
+            assert!(c == want, "i32 {} n={}", shape, n);
+        }
+    }
+}

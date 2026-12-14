@@ -67,7 +67,24 @@ macro_rules! lsd_histograms {
                 .step_by((bits.len() / 16).max(1))
                 .take(16)
                 .fold(0, |acc: $uint, &v| acc | (encode(v) ^ first));
-            let flat: [bool; P] = std::array::from_fn(|t| at(t).get::<R>(diff) == 0);
+            let mut flat: [bool; P] = std::array::from_fn(|t| at(t).get::<R>(diff) == 0);
+            // Digits in runs: equal at keys p and p + 7 for `RUN_SEEN_MIN`
+            // of 16 spread p (8 consecutive keys share them: sorted
+            // stretches, a middle digit of timestamps). Counted by blocks
+            // too, else each increment waits on the one just stored.
+            if bits.len() >= 16 * 8 {
+                let step = bits.len() / 16;
+                for (t, f) in flat.iter_mut().enumerate() {
+                    let d = at(t);
+                    let same = (0..16)
+                        .filter(|&i| {
+                            let p = i * step;
+                            d.get::<R>(encode(bits[p])) == d.get::<R>(encode(bits[p + 7]))
+                        })
+                        .count();
+                    *f |= same >= RUN_SEEN_MIN;
+                }
+            }
             if L <= 8 && 8 % L == 0 && flat.iter().any(|&f| f) {
                 let eight = {
                     let mut e = C::ZERO;

@@ -64,6 +64,16 @@ const SHORT_MAX: usize = 4096;
 /// argument, never measured here: to measure.
 const WIDE_MIN: usize = 4 << 11;
 
+/// A digit is counted by blocks of 8 keys when it is equal at keys `p` and
+/// `p + 7` for this many of 16 spread `p`: well above the ~9 of 16 of a
+/// digit that changes every 16 keys (the byte below a run digit, whose
+/// blocks would mix and mispredict), and loose enough that a digit changing
+/// every ~128 keys (a middle digit of timestamps: 7 / 128 of the pairs
+/// straddle a change) is not missed. Ryzen, cold, u32 / i32 5k-2M against
+/// 15 and 12: Timestamps 20k-200k 0.77-0.93 of the time, no control slower
+/// in the chain (12 slowed Exponential 5k).
+const RUN_SEEN_MIN: usize = 13;
+
 /// Up to this size 11-bit digits may be used on 32-bit keys whatever their
 /// passes: while keys and buffer fit in half the L2 (beyond, their 2048
 /// write streams leave the cache). On x86, an eighth of the L3 when larger
@@ -72,13 +82,6 @@ const WIDE_MIN: usize = 4 << 11;
 fn wide_cache_max_32() -> usize {
     let base = crate::v2::cache::budget(crate::v2::cache::Budget::Lsd11) / 2 / (2 * 4);
     if cfg!(not(target_arch = "aarch64")) {
-        #[cfg(feature = "ab")]
-        {
-            let div = WIDE_L3_DIV.load(std::sync::atomic::Ordering::Relaxed);
-            if div > 0 {
-                return base.max(crate::v2::cache::largest_bytes() / div / (2 * 4));
-            }
-        }
         base.max(crate::v2::cache::largest_bytes() / 8 / (2 * 4))
     } else {
         base
@@ -131,7 +134,9 @@ macro_rules! fused_lsd {
     ) => {
         pub(crate) mod $name {
             use super::digit::{Digit, Shift};
-            use super::{wide_max_32, Counter, MaybeUninit, LSD_MIN, SHORT_MAX, WIDE_MIN};
+            use super::{
+                wide_max_32, Counter, MaybeUninit, LSD_MIN, RUN_SEEN_MIN, SHORT_MAX, WIDE_MIN,
+            };
 
             const BITS: u32 = <$uint>::BITS;
 

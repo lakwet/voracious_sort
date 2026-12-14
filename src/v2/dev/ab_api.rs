@@ -82,50 +82,6 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]
-/// Trial (Timestamps, 11-bit digits): `f` run with the aliasing check of
-/// the 11-bit passes off (`na`) and / or the x86 bound at the largest cache
-/// divided by `div` (0: the library's).
-fn with_wide(na: bool, div: usize, f: impl FnOnce()) {
-    use std::sync::atomic::Ordering::Relaxed;
-    v2::engines::lsd::WIDE_NO_ALIAS.store(na, Relaxed);
-    v2::engines::lsd::WIDE_L3_DIV.store(div, Relaxed);
-    f();
-    v2::engines::lsd::WIDE_NO_ALIAS.store(false, Relaxed);
-    v2::engines::lsd::WIDE_L3_DIV.store(0, Relaxed);
-}
-
-/// `wide<base>_<flags>`: `base` lsd or v2, flags `na` (no aliasing check),
-/// `d<k>` (bound at the largest cache / k); `None` for another name.
-fn wide_trial(name: &str) -> Option<(bool, bool, usize)> {
-    let rest = name.strip_prefix("wide_")?;
-    let (base, flags) = rest.split_once('_').unwrap_or((rest, ""));
-    let v2 = match base {
-        "lsd" => false,
-        "v2" => true,
-        _ => return None,
-    };
-    let na = flags.split('-').any(|f| f == "na");
-    let div = flags.split('-').find_map(|f| f.strip_prefix('d')?.parse().ok()).unwrap_or(0);
-    Some((v2, na, div))
-}
-
-/// Smallest and largest key (`(0, 0)` when empty).
-fn min_max(keys: &[u32]) -> (u32, u32) {
-    keys.iter().fold((u32::MAX, 0), |(lo, hi), &k| (lo.min(k), hi.max(k)))
-}
-
-/// Trial: `key - min` in place, the library's LSD (its digits from bit 0
-/// then cover the span only), `min` added back.
-fn kmin_lsd(keys: &mut [u32]) {
-    if keys.is_empty() {
-        return;
-    }
-    let (min, _) = min_max(keys);
-    keys.iter_mut().for_each(|k| *k -= min);
-    v2::engines::lsd::wu32::lsd(keys);
-    keys.iter_mut().for_each(|k| *k += min);
-}
-
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
     match name {
@@ -278,29 +234,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         "dlsds" => v2::engines::dlsd::su32::dlsd(keys),
         "pack" => v2::engines::lsd::ab_packed(keys),
         "roller" => ru32::roller(keys),
-        // Trial (Timestamps): the LSD on `key - min`, whose span may need
-        // fewer digits than the keys from bit 0 (`kmin`); `kspan` the
-        // reduced-buffer LSD when the span holds 17 to 22 bits, else `kmin`.
-        "kmin" => kmin_lsd(keys),
-        w if wide_trial(w).is_some() => {
-            let (v2, na, div) = wide_trial(w).unwrap();
-            with_wide(na, div, || {
-                if v2 {
-                    devour_sort(keys)
-                } else {
-                    v2::engines::lsd::wu32::lsd(keys)
-                }
-            });
-        },
-        "kspan" => {
-            let (min, max) = min_max(keys);
-            let bits = u32::BITS - (max - min).leading_zeros();
-            if (17..=22).contains(&bits) && keys.len() > 1 {
-                v2::engines::lsd::reduced::sort_span(keys, min, max - min);
-            } else {
-                kmin_lsd(keys);
-            }
-        },
         other => panic!("ab_u32_engine: unknown engine {}", other),
     }
 }
@@ -933,10 +866,6 @@ fn lsd_light(keys: &mut [u32], flip: u32) {
 #[doc(hidden)]
 pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
-    if let Some((v2, na, div)) = wide_trial(name) {
-        with_wide(na, div, || if v2 { devour_sort(keys) } else { ab_i32_lsd(keys) });
-        return;
-    }
     let bits = v2::pipelines::devour::keys::bits_of(keys);
     match name {
         // x86 generic builds: the library's sort without the BMI2 twins of
