@@ -30,6 +30,8 @@ macro_rules! detectors_32_char {
         /// `all_equal_xor` by blocks of `B` keys on 16 accumulators.
         #[inline(always)]
         fn equal_blocks<const B: usize>(b: &[u32], f: u32) -> bool {
+            // Whole rows of 16 in every block: none left out of the test.
+            const { assert!(B % 16 == 0) };
             let (blocks, rest) = b.as_chunks::<B>();
             for block in blocks {
                 let (rows, _) = block.as_chunks::<16>();

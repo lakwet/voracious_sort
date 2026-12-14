@@ -1165,6 +1165,8 @@ macro_rules! ordered_by_key {
 pub fn run() {
     let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
     let cfg = Config::from_env();
+    // A wrong `BENCH_CHECK` stops the bench now, not after its first sort.
+    check_with_std();
     // `BENCH_OUT`, else resultsbenchs/<cpu>/; `BENCH_NAME`: the bench
     // (bench, bench-type-u32, bench-big...).
     let dir: std::path::PathBuf = std::env::var("BENCH_OUT").map(Into::into).unwrap_or_else(|_| {

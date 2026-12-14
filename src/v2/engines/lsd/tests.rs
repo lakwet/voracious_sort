@@ -241,11 +241,11 @@ fn run_digits() {
 }
 
 /// The top digit's pass through each of its two forms (position resolution
-/// or plain), chosen from a sample of 64 blocks of 4 keys: high values
-/// among a few met in short stretches (resolved), clusters in runs and
-/// spread keys (plain), two high values alternating by blocks of 4 or key
-/// by key; below and around the sample's 256 keys and on larger arrays
-/// (u32, u64, i32, f32).
+/// or plain), chosen from a sample of one block of 4 keys per 128 keys (64
+/// blocks from 8192 keys): high values among a few met in short stretches
+/// (resolved), clusters in runs and spread keys (plain), two high values
+/// alternating by blocks of 4 or key by key; from 5 keys, around 256 and
+/// 8192 keys and on larger arrays (u32, u64, i32, f32).
 #[test]
 fn top_digit_shortcut() {
     let mut s = 0x9E37_79B9_7F4A_7C15u64;
@@ -290,6 +290,52 @@ fn top_digit_shortcut() {
             crate::ravenous_sort(&mut f);
             let same = f.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits());
             assert!(same && f.len() == want.len(), "f32 {} n={}", shape, n);
+        }
+    }
+}
+
+/// `hist_const` counts exactly what a key-by-key count gives, around the
+/// 128 keys from which it looks for run digits (127 / 128 / 129) and on
+/// inputs that send digits through blocks of 8 (runs, constant digits) or
+/// key by key (spread keys), every lane count.
+#[test]
+fn hist_const_counts_runs() {
+    use super::digit::Shift;
+    fn naive(bits: &[u32]) -> Vec<[u32; 256]> {
+        let mut t = vec![[0u32; 256]; 4];
+        for &k in bits {
+            for (p, table) in t.iter_mut().enumerate() {
+                table[((k >> (8 * p)) & 0xFF) as usize] += 1;
+            }
+        }
+        t
+    }
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng as u32
+    };
+    for &n in [127usize, 128, 129, 135, 1000, 4099].iter() {
+        let spread: Vec<u32> = (0..n).map(|_| next()).collect();
+        // Timestamps: the middle bytes stay for runs of keys.
+        let runs: Vec<u32> = (0..n as u32).map(|i| 1_700_000_000 + i * 3 + (next() & 1)).collect();
+        // Runs broken at one key, and blocks of equal keys.
+        let mut broken = runs.clone();
+        broken[n / 2] = next();
+        let blocks: Vec<u32> = (0..n).map(|i| (i as u32 / 8) << 16).collect();
+        for (shape, bits) in
+            [("spread", &spread), ("runs", &runs), ("broken", &broken), ("blocks", &blocks)]
+        {
+            let want = naive(bits);
+            let at = |t: usize| Shift(8 * t as u32);
+            let got1 = super::wu32::hist_const::<u32, 256, 4, 1, false, _, _>(bits, at);
+            let got2 = super::wu32::hist_const::<u32, 256, 4, 2, false, _, _>(bits, at);
+            let got4 = super::wu32::hist_const::<u32, 256, 4, 4, false, _, _>(bits, at);
+            for (lanes, got) in [(1, got1), (2, got2), (4, got4)] {
+                assert!(got == want, "{} n={} lanes={}: counts differ", shape, n, lanes);
+            }
         }
     }
 }

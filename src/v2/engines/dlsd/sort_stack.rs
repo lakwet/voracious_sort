@@ -83,8 +83,11 @@ macro_rules! dlsd_stack_parts {
         impl Layout {
             /// Digits for a prefix of `prefix` bits under `top`: as few passes
             /// of at most `MAX_DIGIT_BITS` as possible, the prefix split evenly,
-            /// at most about n / 16 digit values. 128-bit keys fill the passes
-            /// paid for (smaller groups left to the finish).
+            /// at most about n / 16 digit values. From `WHOLE_KEY_MIN` keys,
+            /// the whole key (`top` bits) in digits of at most
+            /// `WHOLE_KEY_DIGIT` bits instead, when that takes fewer passes
+            /// or as many without the finish (below 128 bits). 128-bit keys
+            /// fill the passes paid for (smaller groups left to the finish).
             fn new(prefix: u32, top: u32, n: usize) -> Self {
                 let log_n = usize::BITS - n.leading_zeros();
                 // Digit width cap: log2(n) - 4 (at least 8).
