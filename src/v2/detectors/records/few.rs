@@ -2,7 +2,7 @@
 
 use std::mem::MaybeUninit;
 
-use super::safety::inconsistent_key;
+use crate::v2::pipelines::famished::safety::inconsistent_key;
 
 #[allow(unused_imports)]
 use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
@@ -200,7 +200,7 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
         start += counts[h];
     }
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: as `few_keys` (the same checks).
     unsafe {
         let src = arr.as_ptr();

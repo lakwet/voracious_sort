@@ -8,13 +8,14 @@
 //! 512 (`sample_distinct`).
 
 use crate::v2::cache::{budget, Budget};
-use crate::v2::pipelines::famished::few::{few_keys, few_keys_wide};
-use crate::v2::pipelines::famished::heavy::heavy_keys;
+use crate::v2::detectors::records::few::{few_keys, few_keys_wide};
+use crate::v2::detectors::records::heavy::heavy_keys;
+use crate::v2::detectors::records::{nearly_sorted, sample_distinct, Sample};
 #[cfg(feature = "bench_api")] use crate::v2::pipelines::famished::lsd::lsd;
 use crate::v2::pipelines::famished::lsd::lsd11;
 use crate::v2::pipelines::famished::packed::sort_in_place;
 use crate::v2::pipelines::famished::verge::{verge, verge_from_breaks, verge_from_turns, verge_if};
-use crate::v2::pipelines::famished::{self as bk, Sample, Unstable, DROPS_MAX};
+use crate::v2::pipelines::famished::{self as bk, Unstable, DROPS_MAX};
 
 /// A sample of 512 keys holds at least this many distinct: far more than
 /// 4096 distinct keys in the array (about 481 expected for 4096 random keys).
@@ -116,11 +117,11 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         // buffer) unless the stable passes are cheaper: two runs (a pipe
         // organ: one merge) or breaks scattered in ascending order (the
         // repair of nearly sorted data).
-        "msd_unstable" if msd_ok && s.turns > 2 && !bk::nearly_sorted(arr, enc, &s, &drops)
+        "msd_unstable" if msd_ok && s.turns > 2 && !nearly_sorted(arr, enc, &s, &drops)
             => do { crate::v2::engines::msd::msd(arr, enc, s.lo, s.hi) };
         // The MSD, whose buckets of equal keys end at once, was slower.
         "unstable_dups" if small_unstable
-            && bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT
+            && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
         "few" => try few_keys(arr, enc, &sample);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
@@ -146,11 +147,11 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         // distinct keys counted.
         "few_wide" if try_verge
             && (FEW_WIDE_TURN_DIV * s.turns <= n
-                || bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT)
+                || sample_distinct(arr, enc, &sample) < MANY_DISTINCT)
             => try few_keys_wide(arr, enc);
         "few_wide_cache" if !beyond_cache
             && n >= IN_CACHE_MIN
-            && bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT
+            && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => try few_keys_wide(arr, enc);
         "lsd11_cache" if !beyond_cache
             && size <= IN_CACHE_LSD_MAX

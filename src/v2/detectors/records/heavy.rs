@@ -3,7 +3,7 @@
 
 use std::mem::MaybeUninit;
 
-use super::safety::{inconsistent_key, Moving};
+use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 
 /// Most heavy keys, and the share of the sample each must hold (1/10).
 const HEAVY_MAX: usize = 8;
@@ -89,7 +89,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     }
     heads[h] = 0;
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: every record is copied once into the buffer: a write at n or
     // beyond, or a piece not filled to its end, aborts (`safety`: the key
     // function changed its mind), so the pieces cover 0..n exactly. The
@@ -162,7 +162,7 @@ fn one_heavy<T, E: Fn(&T) -> u128>(
     let n = arr.len();
     let c = n - others;
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(others + 1);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: each record is written both to the array at `w <= i` (kept
     // when of the heavy key) and to the buffer at `o <= others` (kept
     // otherwise; checked, the buffer holds `others + 1`); the array slot `w`

@@ -5,14 +5,14 @@
 //! heavy keys, Verge on locally sorted keys, then their own path
 //! (`small_path`: one read with the byte histograms, the LSD on the records).
 
-use crate::v2::pipelines::famished::heavy::heavy_keys;
+use crate::v2::detectors::records::few::few_keys;
+use crate::v2::detectors::records::heavy::heavy_keys;
+use crate::v2::detectors::records::{locally_sorted, sample_distinct, Sample};
 use crate::v2::pipelines::famished::small::lsd::lsd;
 use crate::v2::pipelines::famished::small::verge::verge;
 use crate::v2::pipelines::famished::small::{scan, Scan};
 use crate::v2::pipelines::famished::verge::verge_if;
-use crate::v2::pipelines::famished::{
-    self as bk, few::few_keys, packed::sort_in_place, Sample, Unstable,
-};
+use crate::v2::pipelines::famished::{self as bk, packed::sort_in_place, Unstable};
 
 /// Runs at both ends tried from this length.
 const ENDS_MIN_N: usize = 64;
@@ -52,10 +52,10 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         "ends" if n >= ENDS_MIN_N => try bk::ends(arr, enc, &mut start, &again);
         "std_unstable_dups" if bk::unstable()
             && n >= UNSTABLE_STD_MIN
-            && bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT
+            && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
-        "verge_runs" if n >= VERGE_MIN && bk::locally_sorted(arr, enc)
+        "verge_runs" if n >= VERGE_MIN && locally_sorted(arr, enc)
             => try verge_if(arr, enc, true, &again);
         "small_path" => do { small_path(arr, enc, &sample) };
     }

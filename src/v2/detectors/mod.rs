@@ -6,6 +6,8 @@
 //! - `special`: distributions sorted faster than by a radix sort (narrow
 //!   ranges, few values, heavy hitters, dense ranges, plateaus, floats);
 //! - `shape`: ordered keys and tight clusters, read on samples;
+//! - `records`: the detectors of the records sorts (by key): few keys,
+//!   heavy keys, their shared sample, the order of the keys;
 //! - `verge`: the run search of Verge (long sorted runs kept, the chunks
 //!   between them handed to the chain's engine);
 //! - `chain32`, `char`, `chain64`, `narrow16`: the detectors proper to one
@@ -26,6 +28,7 @@ pub(crate) mod inspect;
 mod narrow16;
 #[macro_use]
 mod shared;
+pub(crate) mod records;
 pub(crate) mod shape;
 #[macro_use]
 pub(crate) mod special;

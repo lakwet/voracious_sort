@@ -3,6 +3,7 @@
 use std::mem::MaybeUninit;
 
 use super::*;
+use crate::v2::detectors::records::{few, heavy, spread, Sample};
 use crate::v2::testing::*;
 
 /// A record: its key, its first position (shows the stability) and a
