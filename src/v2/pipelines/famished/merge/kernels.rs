@@ -23,24 +23,35 @@ pub(crate) unsafe fn merge_into_b<T, E: Fn(&T) -> u128>(
         std::ptr::copy_nonoverlapping(src.add(s), dst.add(s), e - s);
         return;
     }
-    let steps = (m - s).min(e - m);
     let (mut lf, mut le, mut rf, mut re, mut df, mut de) = (s, m, m, e, s, e);
-    for _ in 0..steps {
-        if enc(&*src.add(rf)) < enc(&*src.add(lf)) {
-            dst.add(df).write(std::ptr::read(src.add(rf)));
-            rf += 1;
-        } else {
-            dst.add(df).write(std::ptr::read(src.add(lf)));
-            lf += 1;
+    // Rounds of half the shortest remaining run: a step takes at most one
+    // record from each end of a run, so with two or more left in each, no
+    // chain reads a record another chain has moved out, whatever the key
+    // function does (one that changes a record through a `Cell` or a
+    // `RefCell` changed the stale copy: a use after free; the pairs of
+    // steps ran up to the shortest run, where the fronts and backs meet).
+    loop {
+        let safe = (le - lf).min(re - rf) / 2;
+        if safe == 0 {
+            break;
         }
-        df += 1;
-        de -= 1;
-        if enc(&*src.add(re - 1)) < enc(&*src.add(le - 1)) {
-            le -= 1;
-            dst.add(de).write(std::ptr::read(src.add(le)));
-        } else {
-            re -= 1;
-            dst.add(de).write(std::ptr::read(src.add(re)));
+        for _ in 0..safe {
+            if enc(&*src.add(rf)) < enc(&*src.add(lf)) {
+                dst.add(df).write(std::ptr::read(src.add(rf)));
+                rf += 1;
+            } else {
+                dst.add(df).write(std::ptr::read(src.add(lf)));
+                lf += 1;
+            }
+            df += 1;
+            de -= 1;
+            if enc(&*src.add(re - 1)) < enc(&*src.add(le - 1)) {
+                le -= 1;
+                dst.add(de).write(std::ptr::read(src.add(le)));
+            } else {
+                re -= 1;
+                dst.add(de).write(std::ptr::read(src.add(re)));
+            }
         }
     }
     // Front and back met only if the keys changed between calls (each read
@@ -165,30 +176,40 @@ pub(crate) unsafe fn merge_into_p4<T, E: Fn(&T) -> u128>(
         (src.add(s + i), src.add(m), src.add(m + d - i), src.add(e));
     let (mut adf, mut ade, mut bdf, mut bde) =
         (dst.add(s), dst.add(s + d), dst.add(s + d), dst.add(e));
-    // Right run left after the first half: (e - m) - (d - i), in this
-    // order (e - m - d alone underflows when the half outgrows the run).
-    let steps = i.min(d - i).min(m - s - i).min((e - m) - (d - i));
-    for _ in 0..steps {
-        let r = enc(&*arf) < enc(&*alf);
-        adf.write(std::ptr::read(pick(r, arf, alf)));
-        adf = adf.add(1);
-        arf = arf.add(r as usize);
-        alf = alf.add(!r as usize);
-        let r = enc(&*brf) < enc(&*blf);
-        bdf.write(std::ptr::read(pick(r, brf, blf)));
-        bdf = bdf.add(1);
-        brf = brf.add(r as usize);
-        blf = blf.add(!r as usize);
-        let l = enc(&*are.sub(1)) < enc(&*ale.sub(1));
-        ade = ade.sub(1);
-        ade.write(std::ptr::read(pick(l, ale, are).sub(1)));
-        ale = ale.sub(l as usize);
-        are = are.sub(!l as usize);
-        let l = enc(&*bre.sub(1)) < enc(&*ble.sub(1));
-        bde = bde.sub(1);
-        bde.write(std::ptr::read(pick(l, ble, bre).sub(1)));
-        ble = ble.sub(l as usize);
-        bre = bre.sub(!l as usize);
+    let len = |f: *const T, b: *const T| b.offset_from(f) as usize;
+    // Rounds of half the shortest remaining run: a step takes at most one
+    // record from each end of a run, so with two or more left in each, no
+    // chain reads a record another chain has moved out, whatever the key
+    // function does (one that changes a record through a `Cell` or a
+    // `RefCell` changed the stale copy: a use after free; the pairs of
+    // steps ran up to the shortest run, where the fronts and backs meet).
+    loop {
+        let safe = len(alf, ale).min(len(arf, are)).min(len(blf, ble)).min(len(brf, bre)) / 2;
+        if safe == 0 {
+            break;
+        }
+        for _ in 0..safe {
+            let r = enc(&*arf) < enc(&*alf);
+            adf.write(std::ptr::read(pick(r, arf, alf)));
+            adf = adf.add(1);
+            arf = arf.add(r as usize);
+            alf = alf.add(!r as usize);
+            let r = enc(&*brf) < enc(&*blf);
+            bdf.write(std::ptr::read(pick(r, brf, blf)));
+            bdf = bdf.add(1);
+            brf = brf.add(r as usize);
+            blf = blf.add(!r as usize);
+            let l = enc(&*are.sub(1)) < enc(&*ale.sub(1));
+            ade = ade.sub(1);
+            ade.write(std::ptr::read(pick(l, ale, are).sub(1)));
+            ale = ale.sub(l as usize);
+            are = are.sub(!l as usize);
+            let l = enc(&*bre.sub(1)) < enc(&*ble.sub(1));
+            bde = bde.sub(1);
+            bde.write(std::ptr::read(pick(l, ble, bre).sub(1)));
+            ble = ble.sub(l as usize);
+            bre = bre.sub(!l as usize);
+        }
     }
     let _ = (ade, bde);
     // Fronts and backs met only if the keys changed between calls (each

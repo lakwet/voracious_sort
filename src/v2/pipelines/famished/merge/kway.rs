@@ -271,20 +271,31 @@ pub(crate) unsafe fn merge2r<T, E: Fn(&T) -> u128>(
 ) {
     let (mut lf, mut le, mut rf, mut re) = (x.0, x.1, y.0, y.1);
     let (mut df, mut de) = (d, d + (x.1 - x.0) + (y.1 - y.0));
-    let steps = (x.1 - x.0).min(y.1 - y.0);
-    for _ in 0..steps {
-        let right = enc(&*src.add(rf)) < enc(&*src.add(lf));
-        let from = if right { rf } else { lf };
-        dst.add(df).write(std::ptr::read(src.add(from)));
-        rf += right as usize;
-        lf += (!right) as usize;
-        df += 1;
-        let left = enc(&*src.add(re - 1)) < enc(&*src.add(le - 1));
-        let from = if left { le - 1 } else { re - 1 };
-        de -= 1;
-        dst.add(de).write(std::ptr::read(src.add(from)));
-        le -= left as usize;
-        re -= (!left) as usize;
+    // Rounds of half the shortest remaining run: a step takes at most one
+    // record from each end of a run, so with two or more left in each, no
+    // chain reads a record another chain has moved out, whatever the key
+    // function does (one that changes a record through a `Cell` or a
+    // `RefCell` changed the stale copy: a use after free; the pairs of
+    // steps ran up to the shortest run, where the fronts and backs meet).
+    loop {
+        let safe = (le - lf).min(re - rf) / 2;
+        if safe == 0 {
+            break;
+        }
+        for _ in 0..safe {
+            let right = enc(&*src.add(rf)) < enc(&*src.add(lf));
+            let from = if right { rf } else { lf };
+            dst.add(df).write(std::ptr::read(src.add(from)));
+            rf += right as usize;
+            lf += (!right) as usize;
+            df += 1;
+            let left = enc(&*src.add(re - 1)) < enc(&*src.add(le - 1));
+            let from = if left { le - 1 } else { re - 1 };
+            de -= 1;
+            dst.add(de).write(std::ptr::read(src.add(from)));
+            le -= left as usize;
+            re -= (!left) as usize;
+        }
     }
     // Front and back met only if the keys changed between calls (each read
     // stays in its run): abort.
