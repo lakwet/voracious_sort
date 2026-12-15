@@ -1,9 +1,11 @@
 name: CI
 
 # Every pull request and every push to master or dev: the formatting is checked and
-# the correctness tests run (public API in tests/, unit tests, doc examples)
-# on Linux x86-64, Windows x86-64 and macOS ARM, plus a build with the
-# minimum Rust version. Miri runs on every push to master or dev (one to
+# the correctness tests run (public API in tests/, unit tests, doc examples),
+# plus a build with the minimum Rust version. Pull requests test on Linux
+# x86-64 only (about 30 min); pushes to master or dev also on Windows x86-64
+# and macOS ARM (Windows takes 40 min and more, macOS runners are often
+# unavailable). Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
 # the scalar paths), and on s390x, interpreted (a big-endian target: byte
@@ -33,7 +35,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]')
+          || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
