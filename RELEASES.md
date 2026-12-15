@@ -52,6 +52,12 @@ change.
   value took at least a quarter of the array (each level then shrinks it by
   a quarter), else by the standard unstable sort. Tests: these inputs on a
   1 MiB stack.
+- Fix, time: the counts of few distinct values (integers, `f64`, 128-bit
+  keys, records by key) look keys up in a hash table; keys built so that
+  their hashes fall in one slot made every lookup walk past all the others
+  (2^20 records with 4 096 such keys: 3.3 s instead of 11 ms). The counts
+  now give up past a budget of probes, nothing written, and the radix sort
+  takes over.
 - Fix, multithreaded sort (`voracious_mt_sort`): floats come out in the
   order the documentation gives (-0.0
   before +0.0; they were left mixed); `u16` arrays are sorted once (a
@@ -94,13 +100,19 @@ change.
     keys half the domain away, sizes next to the limits of the code, every
     integer type on the same small arrays (they find the bug above in
     seconds on 2.1.10);
-  - adversarial inputs, for the tests only (never the benchmarks): keys
-    far from a narrow range at the positions no sample reads, top-bit flags
-    and sentinels, values planted at the sample positions level by level,
-    shapes one key breaks, extreme values, sizes next to the limits of the
-    code, and the same one-key changes applied to every ordinary input;
-    used by the unit tests, the end-to-end tests (every key type, records)
-    and the random tests;
+  - adversarial inputs, for the tests only (never the benchmarks), one
+    family per detector: keys that fit a sample, a probe or the first key
+    everywhere except where they look (far keys, ranges wrapping the end of
+    the domain, aligned keys plus one, keys the big arrays' sample never
+    reads), values planted at the sample positions level by level or
+    holding a quarter of the rest at every level, shapes one key breaks
+    (also at a vector block's edge and on the probes), few values reaching
+    the limit late, colliding hashes, runs nested for Verge, nested
+    outliers for the DLSD prefix, code points, sizes next to the limits of
+    the code; used by the unit tests (also with a small cache), the
+    end-to-end tests (every key type, records, the multithreaded sort, the
+    argsort, on a small stack where the sort recurses) and the random
+    tests;
   - Kani proofs: the bounds of short arrays (any length), the digit
     layout of the radix passes (32 and 64 bits), the reduced-buffer LSD;
     Miri on a big-endian target (s390x);
