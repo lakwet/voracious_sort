@@ -309,6 +309,10 @@ macro_rules! streams {
             cut[k] = (a.len(), b.len());
             let mut streams: [std::mem::MaybeUninit<Stream>; 4] =
                 [const { std::mem::MaybeUninit::uninit() }; 4];
+            // One raw pointer for every stream and scalar part: a reborrow of `dst`
+            // (`as_mut_ptr`, `&mut dst[..]`) between them invalidated the earlier
+            // streams' pointers under Stacked Borrows (UB, found by Miri).
+            let d = dst.as_mut_ptr();
             let mut count = 0;
             for p in 0..k {
                 let (sa, sb) = cut[p];
@@ -316,10 +320,14 @@ macro_rules! streams {
                 let (pa, pb) = (&a[sa..ea], &b[sb..eb]);
                 let d0 = sa + sb;
                 if pa.len() >= 4 && pb.len() >= 4 {
-                    streams[count].write(start::<M>(pa, pb, dst.as_mut_ptr().add(d0)));
+                    streams[count].write(start::<M>(pa, pb, d.add(d0)));
                     count += 1;
                 } else {
-                    super::scalar::<E, M>(pa, pb, &mut dst[d0..d0 + pa.len() + pb.len()]);
+                    super::scalar::<E, M>(
+                        pa,
+                        pb,
+                        std::slice::from_raw_parts_mut(d.add(d0), pa.len() + pb.len()),
+                    );
                 }
             }
             // SAFETY: the first `count` streams are written (`Stream` has no

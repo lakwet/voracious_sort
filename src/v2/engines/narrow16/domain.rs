@@ -410,10 +410,12 @@ macro_rules! narrow16_domain {
         unsafe fn stream_write_avx2(keys: &mut [u16], counts: &[u32]) {
             use std::arch::x86_64::*;
             let n = keys.len();
-            let base = keys.as_mut_ptr();
-            let head = ((32 - (base as usize & 31)) & 31) / 2;
+            let head = ((32 - (keys.as_ptr() as usize & 31)) & 31) / 2;
             let head = head.min(n);
             let (d, rem) = stream_head(keys, counts, head);
+            // Taken after `stream_head`: its `&mut keys` would invalidate an
+            // earlier pointer (Stacked Borrows).
+            let base = keys.as_mut_ptr();
             let lanes = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
             // SAFETY: `head <= n`; every 32-byte store below holds 16 keys of
             // `keys` (the counts sum to n), aligned by the head.
@@ -464,10 +466,12 @@ macro_rules! narrow16_domain {
         unsafe fn stream_write_neon(keys: &mut [u16], counts: &[u32]) {
             use std::arch::aarch64::*;
             let n = keys.len();
-            let base = keys.as_mut_ptr();
-            let head = ((32 - (base as usize & 31)) & 31) / 2;
+            let head = ((32 - (keys.as_ptr() as usize & 31)) & 31) / 2;
             let head = head.min(n);
             let (d, rem) = stream_head(keys, counts, head);
+            // Taken after `stream_head`: its `&mut keys` would invalidate an
+            // earlier pointer (Stacked Borrows).
+            let base = keys.as_mut_ptr();
             let (l0, l1): ([u16; 8], [u16; 8]) =
                 ([0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13, 14, 15]);
             // SAFETY: as in `stream_write_avx2`: 16 keys of `keys` per store.
