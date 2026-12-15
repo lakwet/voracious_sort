@@ -99,6 +99,13 @@ reduced_lsd!(lsd_10_10, 10, 10);
 reduced_lsd!(lsd_11_10, 11, 10);
 reduced_lsd!(lsd_11_11, 11, 11);
 
+// A small instance for the Kani proof (2 + 2 bits: the same code, tables of
+// 4 counters).
+#[cfg(kani)]
+reduced_lsd!(lsd_2_2, 2, 2);
+#[cfg(kani)]
+pub(crate) fn kani_lsd_2_2(keys: &mut [u32], min: u32) { lsd_2_2(keys, min) }
+
 /// Sorts keys known to lie in `min..=min + span`, `span` of 17 to 22 bits.
 pub(crate) fn sort_span(keys: &mut [u32], min: u32, span: u32) {
     match u32::BITS - span.leading_zeros() {

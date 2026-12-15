@@ -58,6 +58,43 @@ fn dlsd_layout_covers_the_key() {
     }
 }
 
+/// `dlsd_layout_covers_the_key` for 32-bit keys (`du32`): the same
+/// properties for every key width up to 32 bits.
+#[kani::proof]
+fn dlsd_layout_covers_the_key_32() {
+    use crate::v2::engines::dlsd::du32::Layout;
+    use crate::v2::engines::dlsd::{MAX_DIGIT_BITS, SMALL, WHOLE_KEY_DIGIT, WHOLE_KEY_MIN};
+    let top: u32 = kani::any();
+    let prefix: u32 = kani::any();
+    let n: usize = kani::any();
+    kani::assume(1 <= top && top <= 32 && 1 <= prefix && prefix <= top && n > SMALL);
+    let l = Layout::new(prefix, top, n);
+    assert!(1 <= l.width && l.width <= MAX_DIGIT_BITS);
+    assert!(l.digits >= 1 && l.buckets == 1 << l.width);
+    assert!(l.base + l.digits as u32 * l.width >= top);
+    assert!(l.base + (l.digits as u32 - 1) * l.width < top);
+    assert!(l.exact == (l.base == 0));
+    if n >= WHOLE_KEY_MIN && l.digits == top.div_ceil(WHOLE_KEY_DIGIT) as usize {
+        assert!(l.exact);
+    }
+}
+
+/// The reduced-buffer LSD (a 2 + 2-bit instance of the same code): no
+/// access leaves its tables, its buffer or the keys whatever the keys and
+/// `min` (a key outside the span is masked, sorted wrong but in bounds), and
+/// keys within the span come out sorted.
+#[kani::proof]
+#[kani::unwind(10)]
+fn reduced_lsd_stays_in_bounds() {
+    let mut keys: [u32; 5] = kani::any();
+    let min: u32 = kani::any();
+    let in_span = keys.iter().all(|&k| k.wrapping_sub(min) < 16);
+    crate::v2::engines::lsd::reduced::kani_lsd_2_2(&mut keys, min);
+    if in_span {
+        assert!(keys.windows(2).all(|w| w[0].wrapping_sub(min) <= w[1].wrapping_sub(min)));
+    }
+}
+
 /// The bounds of the short arrays (`short_scan` then `short_bounds`, u32
 /// and i32): when they are given, every key lies within them, for arrays of
 /// any length. The scan folds each key into ORs and a maximum, so the scan
