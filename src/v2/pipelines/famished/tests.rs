@@ -754,8 +754,16 @@ fn merges_check_their_buffer() {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             merge::merge_two_with(&mut got, 3, &enc, &mut short, branchy)
         }));
-        assert!(r.is_err() || short.capacity() >= 3, "merge_two_with: short buffer taken");
-        kept("merge_two_with, short buffer", &a, &got);
+        // With branches the whole shorter run goes to the buffer: the check
+        // fires. Without, balanced runs take `merge_two_x`, which trims
+        // them first ([3, 4, 5] and [1, 2]): two slots are enough there.
+        match r {
+            Err(_) => kept("merge_two_with, short buffer", &a, &got),
+            Ok(()) => {
+                assert!(!branchy, "merge_two_with: short buffer taken");
+                stable("merge_two_with, trimmed runs", &a, &got);
+            },
+        }
     }
     // merge_two_x trims the runs first: [3, 4, 5] and [1, 2] remain.
     let a = records::<4>(&keys);
