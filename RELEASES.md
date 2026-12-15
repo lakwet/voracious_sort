@@ -24,6 +24,17 @@ on short 32-bit arrays (upgrading is recommended), then the work done since
 - Fix: a stable sort of records called from the key function of an
   unstable sort of records took the unstable steps (equal keys could be
   reordered).
+- Robustness, from a review of the whole sort:
+  - sorts by key: records of size 0 return at once; with a key function
+    that returns other keys on each call, the in-place sort of large
+    records ends by insertion instead of recursing until the stack
+    overflows;
+  - internal size conditions that were checked in debug builds only are
+    checked in every build (once per call), or written as the contract of
+    an `unsafe` function that each caller meets;
+  - 32-bit Linux: the page size is read with the right C signature
+    (`sysconf` returns a `long`); big-endian ARM: the non-temporal stores
+    of `u16` / `i16` are used on little-endian only.
 - Large `u32` / `i32` arrays (measured during development, not in a new
   benchmark series):
   - on ARM, arrays of one value are found by the test of `char` (5 000 to
@@ -36,11 +47,22 @@ on short 32-bit arrays (upgrading is recommended), then the work done since
     when that takes no more passes (clusters 10 000 keys: 0.80 on the
     Snapdragon X Elite; composite keys 10 000 to 20 000: 0.88-0.90 on the
     Ryzen).
-- Tests and checks: tests of the SIMD sorting networks of 32-bit keys
-  called directly, Kani proofs (the digit layout of the radix passes, the
-  bounds of short arrays), Miri on a big-endian target (s390x) in the
-  continuous integration, the benchmarks check each result against the
-  standard sort, and the deep checks run mutation testing at each release.
+- Tests and checks:
+  - the paths of processors without AVX2 and of targets without SIMD
+    networks are tested in the continuous integration (tests and Miri):
+    `--cfg voracious_scalar` makes every x86 SIMD detection read false
+    (`make test-scalar`); no test machine took these paths before, and
+    the bug above was there;
+  - the random tests aim at what random keys miss: a narrow range with
+    keys half the domain away, sizes next to the limits of the code, every
+    integer type on the same small arrays (they find the bug above in
+    seconds on 2.1.10);
+  - Kani proofs: the bounds of short arrays (any length), the digit
+    layout of the radix passes (32 and 64 bits), the reduced-buffer LSD;
+    Miri on a big-endian target (s390x);
+  - tests of the SIMD sorting networks of 32-bit keys called directly; the
+    benchmarks check each result against the standard sort (whole records
+    too); the deep checks run mutation testing at each release.
 - The benchmark results of 2.1.9 stay the reference: the next series comes
   with 2.1.12.
 
