@@ -78,6 +78,11 @@ fn merges<const N: usize>() {
                 merge::merge_two_with(&mut got, m, &enc, &mut buf, branchy);
                 stable(&what("merge_two_with"), &a, &got);
             }
+            // The small records' merge, called directly (Verge reaches it
+            // beyond the cache only).
+            let mut got = two.clone();
+            small::merge::merge_two(&mut got, m, &enc);
+            stable(&what("small merge_two"), &a, &got);
             let mut buf: Vec<MaybeUninit<Rec<N>>> = Vec::with_capacity(n);
             let mut got = two.clone();
             merge::merge_two_x(&mut got, m, &enc, &mut buf);
