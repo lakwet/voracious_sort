@@ -75,3 +75,34 @@ fn probes() {
     assert_eq!(probe_pairs(&d).descending, 32);
     assert_eq!(probe_pairs(&[7u32; 100]).equal(), 32);
 }
+
+/// The reverse-checks on arrays shorter than their blocks (0 to 70 keys:
+/// below 2 B for every block size, where `i + B < j - B` underflowed before
+/// 2.1.11, and the middle loop's `j - 1` at 0 keys): non-increasing arrays
+/// reversed, the others left as they were, every key type of the SIMD paths.
+#[test]
+fn reverse_checks_short_arrays() {
+    for n in 0usize..=70 {
+        let desc: Vec<u32> = (0..n as u32).rev().map(|x| x / 2).collect();
+        let mut a = desc.clone();
+        assert!(reversed_if_desc(&mut a), "u32 n={} desc", n);
+        let mut e = desc.clone();
+        e.reverse();
+        assert_eq!(a, e, "u32 n={} reversed", n);
+        let d64: Vec<u64> = desc.iter().map(|&x| x as u64).collect();
+        let mut a = d64.clone();
+        assert!(reversed_if_desc(&mut a), "u64 n={} desc", n);
+        let d16: Vec<u16> = desc.iter().map(|&x| x as u16).collect();
+        let mut a = d16.clone();
+        if let Some(r) = reversed_if_desc16(&mut a, 0) {
+            assert!(r, "u16 n={} desc", n);
+        }
+        if n >= 2 {
+            let mut up: Vec<u32> = desc.clone();
+            up[n - 1] = u32::MAX;
+            let mut a = up.clone();
+            assert!(!reversed_if_desc(&mut a), "u32 n={} not desc", n);
+            assert_eq!(a, up, "u32 n={} untouched", n);
+        }
+    }
+}
