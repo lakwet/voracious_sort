@@ -396,6 +396,33 @@ jobs:
           echo "AddressSanitizer (${{ matrix.arch }}): the v1 / other tests failed" \
             "(report only, see the log)." >> "$GITHUB_STEP_SUMMARY"
 
+  # MemorySanitizer: reads of uninitialised memory at full sizes (Miri sees
+  # them on small arrays only): the stack tables zeroed in part
+  # (count_stack4, the half buffer LSD) and the MaybeUninit buffers. x86-64
+  # only; report only until its first runs are read (the inline assembly of
+  # the streamed stores is not instrumented: its writes may show as
+  # uninitialised).
+  msan:
+    name: MemorySanitizer (x86-64, report only)
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      RUSTFLAGS: -Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: v2 tests (report only)
+        id: msan
+        continue-on-error: true
+        run: >
+          cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --release --lib
+          --features voracious_multithread -- v2:: tests::v2_cases:: tests::v2_matrix:: adversarial::
+      - if: ${{ !cancelled() && steps.msan.outcome == 'failure' }}
+        run: |
+          echo "MemorySanitizer: the v2 tests failed (report only, see the log)." \
+            >> "$GITHUB_STEP_SUMMARY"
+
   # The tests at release speed with overflow checks and debug assertions
   # (`profile.checked`): an overflow or a broken precondition fails here
   # instead of wrapping silently in the release builds of the other jobs.

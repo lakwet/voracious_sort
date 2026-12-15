@@ -260,3 +260,109 @@ fn miri_short_bounds_outlier() {
         assert!(got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()), "f32 n {}", n);
     }
 }
+
+/// The adversarial shapes (`src/adversarial`) under Miri, small cache
+/// forced: integers of 32 and 64 bits, f64, records by key (stable and
+/// unstable). Sizes around the short arrays' limits.
+#[test]
+fn miri_adversarial() {
+    use crate::adversarial::cases;
+    let sizes: &[usize] = if cfg!(miri) { &[65, 300, 700] } else { &[65, 300, 700, 1500, 3000] };
+    with_small_cache(|| {
+        for &n in sizes {
+            for (name, raw) in cases(n, 32, n as u64) {
+                let mut a: Vec<u32> = raw.iter().map(|&x| x as u32).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                devour_sort(&mut a);
+                assert!(a == e, "u32 {} n {}", name, n);
+                let mut a: Vec<i32> = raw.iter().map(|&x| x as u32 as i32).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                devour_sort(&mut a);
+                assert!(a == e, "i32 {} n {}", name, n);
+            }
+            for (name, raw) in cases(n, 64, n as u64) {
+                let mut a: Vec<u64> = raw.iter().map(|&x| x as u64).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                devour_sort(&mut a);
+                assert!(a == e, "u64 {} n {}", name, n);
+                let mut a: Vec<f64> = raw.iter().map(|&x| f64::from_bits(x as u64)).collect();
+                let mut e = a.clone();
+                e.sort_unstable_by(|x, y| x.total_cmp(y));
+                ravenous_sort(&mut a);
+                assert!(
+                    a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()),
+                    "f64 {} {}",
+                    name,
+                    n
+                );
+                let r: Vec<(u64, u32)> =
+                    raw.iter().enumerate().map(|(i, &x)| (x as u64, i as u32)).collect();
+                let mut e = r.clone();
+                e.sort_by_key(|x| x.0);
+                let mut a = r.clone();
+                famished_sort_by_key(&mut a, |x| x.0);
+                assert!(a == e, "records stable {} n {}", name, n);
+                let mut a = r;
+                famished_sort_unstable_by_key(&mut a, |x| x.0);
+                assert!(a.iter().map(|x| x.0).eq(e.iter().map(|x| x.0)), "unstable {} {}", name, n);
+            }
+        }
+    });
+}
+
+/// A record whose key function changes it (rebuilds its `String` through a
+/// `RefCell`) while telling the truth: legal safe code. 2.0.0 to 2.1.10
+/// called it on records already moved (use after free); under Miri (and
+/// AddressSanitizer at full sizes) any stale read shows.
+#[derive(Debug)]
+struct Rebuilt {
+    key: u64,
+    s: std::cell::RefCell<String>,
+}
+
+/// The public entries, stable and unstable, with the key function that
+/// rebuilds each record's `String`: sorted by key (stable: in order of
+/// arrival among equal keys), every string intact. Shapes of the merges
+/// (runs) and of the adversarial generators.
+#[test]
+fn miri_rebuilding_key_entries() {
+    let sizes: &[usize] = if cfg!(miri) { &[300, 1500] } else { &[300, 1500, 5000, 40_000] };
+    let key = |r: &Rebuilt| {
+        *r.s.borrow_mut() = format!("{}", r.key);
+        r.key
+    };
+    with_small_cache(|| {
+        for &n in sizes {
+            let mut shapes = shapes(n, 17);
+            let run = n / 5 + 1;
+            shapes.push(("runs", (0..n).map(|i| ((i % run) * 11 + i / run) as u64).collect()));
+            for (name, raw) in crate::adversarial::far_keys(n, 64, 3) {
+                shapes.push((name, raw.iter().map(|&x| x as u64).collect()));
+            }
+            for (name, keys) in shapes {
+                for unstable in [false, true] {
+                    let mut v: Vec<Rebuilt> = keys
+                        .iter()
+                        .map(|&k| Rebuilt { key: k, s: std::cell::RefCell::new(String::new()) })
+                        .collect();
+                    if unstable {
+                        famished_sort_unstable_by_key(&mut v, key);
+                    } else {
+                        famished_sort_by_key(&mut v, key);
+                    }
+                    let mut e = keys.clone();
+                    e.sort_unstable();
+                    assert!(v.iter().map(|r| r.key).eq(e.iter().copied()), "{} n {}", name, n);
+                    let intact = v.iter().all(|r| {
+                        let s = r.s.borrow();
+                        s.is_empty() || *s == format!("{}", r.key)
+                    });
+                    assert!(intact, "{} n {} unstable {}: a string changed", name, n, unstable);
+                }
+            }
+        }
+    });
+}

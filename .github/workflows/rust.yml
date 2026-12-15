@@ -67,6 +67,21 @@ jobs:
       - name: Correctness tests
         run: cargo +stable test --release --features "voracious_multithread"
 
+  # Every test on threads of 1 MiB (the main thread of Windows; the
+  # documented stack use must fit there): a recursion that grows with the
+  # input fails here before a user's thread does (2.1.11: the heavy and
+  # dominant steps overflowed 1 MiB, found by a review).
+  small-stack:
+    name: Tests (Linux x86-64, 1 MiB stacks)
+    runs-on: ubuntu-latest
+    env:
+      RUST_MIN_STACK: 1048576
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Correctness tests
+        run: cargo +stable test --release --features "voracious_multithread"
+
   # A 32-bit target (i686), with overflow checks: a usize of 32 bits wraps
   # where 64-bit targets do not (2.1.11 fixed five such products, found by
   # reviews, none by a test run). Also the paths of x86 without x86-64 SIMD.

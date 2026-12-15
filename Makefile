@@ -37,6 +37,9 @@ kani: ## Kani model-checker proofs (src/v2/kani.rs; Linux / macOS, `cargo instal
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
+test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
+	@RUST_MIN_STACK=1048576 cargo test --release $(FEATURES)
+
 test-i686: ## correctness tests on 32-bit x86 with overflow checks (Linux: gcc-multilib, rustup target add i686-unknown-linux-gnu)
 	@RUSTFLAGS="-C overflow-checks=on" cargo test --release --target i686-unknown-linux-gnu $(FEATURES)
 
@@ -328,4 +331,4 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help
-.PHONY: test test-scalar test-i686 test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help
+.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help

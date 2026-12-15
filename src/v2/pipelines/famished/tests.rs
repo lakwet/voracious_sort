@@ -901,3 +901,45 @@ fn few_keys_give_up_on_colliding_hashes() {
         }
     }
 }
+
+/// The calls of an honest key function stay within `n * (2 log2 n + 40)`
+/// on every adversarial shape (`adversarial::cases`), through the stable
+/// and unstable entries, in the cache and beyond a small one: a path that
+/// reads the keys again per level or per lookup (quadratic) goes past it
+/// at these sizes. The largest ratio is printed.
+#[test]
+fn honest_key_calls_bounded() {
+    let mut worst = (0.0f64, String::new());
+    for cache in [0usize, 16 << 10] {
+        let _cache = (cache > 0).then(|| ForcedCache::new(cache));
+        for n in [1000usize, 5000, 40_000, 200_000] {
+            let log = (usize::BITS - n.leading_zeros()) as usize;
+            let bound = n * (2 * log + 40);
+            for (shape, raw) in crate::adversarial::cases(n, 64, n as u64) {
+                for unstable in [false, true] {
+                    let mut v: Vec<(u64, u64)> =
+                        raw.iter().enumerate().map(|(i, &x)| (x as u64, i as u64)).collect();
+                    let calls = Cell::new(0usize);
+                    let key = |r: &(u64, u64)| {
+                        calls.set(calls.get() + 1);
+                        r.0
+                    };
+                    if unstable {
+                        famished_sort_unstable_by_key(&mut v, key);
+                    } else {
+                        famished_sort_by_key(&mut v, key);
+                    }
+                    let c = calls.get();
+                    let what = format!("{} n={} cache {} unstable {}", shape, n, cache, unstable);
+                    assert!(v.windows(2).all(|w| w[0].0 <= w[1].0), "{}: not sorted", what);
+                    assert!(c <= bound, "{}: {} key calls, bound {}", what, c, bound);
+                    let ratio = c as f64 / n as f64;
+                    if ratio > worst.0 {
+                        worst = (ratio, what);
+                    }
+                }
+            }
+        }
+    }
+    println!("key calls per record, worst: {:.1} ({})", worst.0, worst.1);
+}
