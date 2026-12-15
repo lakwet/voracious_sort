@@ -149,8 +149,15 @@ fn insertion<T, K: Digits, F: Fn(&T) -> K>(arr: &mut [T], key: &F) {
 /// bucket, each element swapped to the next free slot of its bucket. The
 /// largest bucket is never scanned: it is complete when the others are.
 /// Used by the rollercoaster (`roller`) on keys; records take `cycles`.
+///
+/// # Safety
+///
+/// The regions `heads[b]..ends[b]` split `0..arr.len()` in order, and the
+/// length of each is the number of elements of `arr` whose `digit` is `b`
+/// (so every digit is below `heads.len()`): the writes go unchecked to the
+/// next free slot of a digit's region.
 #[inline(always)]
-pub(crate) fn permute<T, D: Fn(&T) -> usize>(
+pub(crate) unsafe fn permute<T, D: Fn(&T) -> usize>(
     arr: &mut [T],
     heads: &mut [usize],
     ends: &[usize],
@@ -164,7 +171,8 @@ pub(crate) fn permute<T, D: Fn(&T) -> usize>(
     // SAFETY: every index read or written is a slot of a bucket region,
     // below `arr.len()`: `o` runs over `heads[b]..ends[b]` and the head of a
     // bucket stays below its end while elements of that bucket remain to
-    // place (the caller counted exactly the elements of each bucket).
+    // place (the contract: the regions hold exactly the elements of each
+    // digit).
     while !todo.is_empty() {
         todo.retain(|&b| {
             let (start, end) = (heads[b], ends[b]);
@@ -226,8 +234,13 @@ pub(crate) fn permute<T, D: Fn(&T) -> usize>(
 /// goes to an overflow block). 3. Cleanup, buckets in order: the elements
 /// past a bucket's exact end, its buffer and its overflow fill the gaps at
 /// its head and tail.
+///
+/// # Safety
+///
+/// Every element's `digit` is below `k` (the classification writes to that
+/// bucket's buffer unchecked).
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-pub(crate) fn distribute_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> usize>(
+pub(crate) unsafe fn distribute_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> usize>(
     arr: &mut [T],
     k: usize,
     digit: D,
@@ -236,7 +249,9 @@ pub(crate) fn distribute_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> 
     let mut bufs = vec![T::default(); k * b];
     let mut fill = vec![0usize; k];
     let mut blocks = vec![0usize; k];
-    let w = classify_blocks::<B, T, D>(arr, &digit, &mut bufs, &mut fill, &mut blocks);
+    // SAFETY: the digits are below `k` (the contract), the length of `fill`
+    // and `blocks` and the number of buffers in `bufs`.
+    let w = unsafe { classify_blocks::<B, T, D>(arr, &digit, &mut bufs, &mut fill, &mut blocks) };
     let mut starts = vec![0usize; k];
     let mut ends = vec![0usize; k];
     let mut sum = 0;
@@ -279,8 +294,13 @@ pub(crate) fn distribute_blocks<const B: usize, T: Copy + Default, D: Fn(&T) -> 
 /// Phase 1 of `distribute_blocks`: returns the end of the full blocks
 /// written at the front; `bufs` / `fill` keep each bucket's partial buffer,
 /// `blocks` counts its full blocks.
+///
+/// # Safety
+///
+/// Every element's `digit` is below `fill.len()`, `blocks.len()` and
+/// `bufs.len() / B`.
 #[inline(never)]
-fn classify_blocks<const B: usize, T: Copy, D: Fn(&T) -> usize>(
+unsafe fn classify_blocks<const B: usize, T: Copy, D: Fn(&T) -> usize>(
     arr: &mut [T],
     digit: &D,
     bufs: &mut [T],
@@ -291,7 +311,7 @@ fn classify_blocks<const B: usize, T: Copy, D: Fn(&T) -> usize>(
     let p = arr.as_mut_ptr();
     let q = bufs.as_mut_ptr();
     let mut w = 0;
-    // SAFETY: `c < k` (the caller's digit), slots `< B`; a block is written
+    // SAFETY: `c < k` (the contract), slots `< B`; a block is written
     // at `w` only once `B` more elements than written have been read, so
     // `w + B <= r + 1 <= n` and no unread element is overwritten.
     unsafe {

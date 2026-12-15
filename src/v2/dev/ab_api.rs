@@ -503,7 +503,8 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
         sum += counts[b];
         ends[b] = sum;
     }
-    v2::engines::msd::permute(keys, &mut heads, &ends, digit);
+    // SAFETY: the regions count the digits of these keys.
+    unsafe { v2::engines::msd::permute(keys, &mut heads, &ends, digit) };
 }
 
 /// Dev only (feature `ab`): rollercoaster2's first pass by fixed blocks
@@ -828,9 +829,8 @@ fn lsd_light(keys: &mut [u32], flip: u32) {
     let first = keys[0] ^ flip;
     let mut buf = [0u32; LIGHT_LSD_KEYS];
     let mut in_keys = true;
-    for d in 0..4 {
+    for (d, table) in counts.iter_mut().enumerate() {
         let shift = 8 * d as u32;
-        let table = &mut counts[d];
         if table[((first >> shift) & 255) as usize] as usize == n {
             continue;
         }

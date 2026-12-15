@@ -52,3 +52,91 @@ fn lying_keys_end_with_every_record() {
         assert!(same_values(&got, &a), "n={}: records lost", n);
     }
 }
+
+/// Each element in the region of its digit (`ends` the regions' ends, in
+/// order), none lost.
+fn in_regions(what: &str, got: &[(usize, u32)], a: &[(usize, u32)], ends: &[usize]) {
+    assert!(same_values(got, a), "{}: elements lost", what);
+    let mut s = 0;
+    for (b, &e) in ends.iter().enumerate() {
+        assert!(got[s..e].iter().all(|x| x.0 == b), "{}: bucket {}", what, b);
+        s = e;
+    }
+    assert_eq!(s, got.len(), "{}: regions do not cover the array", what);
+}
+
+/// Elements of `n` digits below `k`: random, or skewed (7 in 8 on digit 0,
+/// the largest bucket that `permute` never scans).
+fn digits(n: usize, k: usize, skew: bool, r: &mut Rng) -> Vec<(usize, u32)> {
+    (0..n)
+        .map(|i| {
+            let d = if skew && !r.next().is_multiple_of(8) {
+                0
+            } else {
+                (r.next() % k as u64) as usize
+            };
+            (d, i as u32)
+        })
+        .collect()
+}
+
+/// `permute` meeting its contract (the regions count the digits): 1 to 256
+/// buckets, sizes around its 4-element rounds, random and skewed digits;
+/// every element in its digit's region.
+#[test]
+fn permute_places_each_element_in_its_region() {
+    let mut r = Rng(73);
+    for k in [1usize, 2, 3, 9, 256] {
+        for n in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 63, 64, 65, 1000, 5000] {
+            for skew in [false, true] {
+                let a = digits(n, k, skew, &mut r);
+                let mut heads = vec![0usize; k];
+                let mut ends = vec![0usize; k];
+                let mut sum = 0;
+                for b in 0..k {
+                    heads[b] = sum;
+                    sum += a.iter().filter(|x| x.0 == b).count();
+                    ends[b] = sum;
+                }
+                let mut got = a.clone();
+                // SAFETY: the regions count the digits of `got`.
+                unsafe { permute(&mut got, &mut heads, &ends, |x: &(usize, u32)| x.0) };
+                in_regions(&format!("permute k={} n={} skew={}", k, n, skew), &got, &a, &ends);
+            }
+        }
+    }
+}
+
+/// `distribute_blocks` with digits below `k` (its contract): blocks of 1 to
+/// 64 elements, 1 to 256 buckets, sizes around a block, random and skewed
+/// digits; the returned ends are the counts' prefix sums and every element
+/// lies in its digit's region.
+#[test]
+fn distribute_blocks_places_each_element_in_its_region() {
+    fn run<const B: usize>(r: &mut Rng) {
+        for k in [1usize, 2, 5, 16, 256] {
+            for n in [0usize, 1, 2, B.saturating_sub(1), B, B + 1, 3 * B + 1, 1000, 5000] {
+                for skew in [false, true] {
+                    let a = digits(n, k, skew, r);
+                    let mut got = a.clone();
+                    // SAFETY: every digit is below `k`.
+                    let ends =
+                        unsafe { distribute_blocks::<B, (usize, u32), _>(&mut got, k, |x| x.0) };
+                    let mut sum = 0;
+                    for (b, &e) in ends.iter().enumerate() {
+                        sum += a.iter().filter(|x| x.0 == b).count();
+                        assert_eq!(e, sum, "B={} k={} n={}: end of bucket {}", B, k, n, b);
+                    }
+                    let what = format!("distribute_blocks B={} k={} n={} skew={}", B, k, n, skew);
+                    in_regions(&what, &got, &a, &ends);
+                }
+            }
+        }
+    }
+    let mut r = Rng(79);
+    run::<1>(&mut r);
+    run::<2>(&mut r);
+    run::<4>(&mut r);
+    run::<8>(&mut r);
+    run::<64>(&mut r);
+}

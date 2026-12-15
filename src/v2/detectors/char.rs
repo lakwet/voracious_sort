@@ -118,7 +118,9 @@ macro_rules! char_detectors {
                 return false;
             }
             if hi - lo < 256 {
-                count_stack(bits, lo, (hi - lo) as usize + 1);
+                // SAFETY: the exact bounds of the keys (read above), 256
+                // apart at most.
+                unsafe { count_stack(bits, lo, (hi - lo) as usize + 1) };
             } else {
                 exact_count(bits, lo, (hi - lo) as usize + 1, codec, codec);
             }
