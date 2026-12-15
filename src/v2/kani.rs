@@ -72,6 +72,9 @@ fn short_bounds_hold_every_key() {
     use crate::v2::pipelines::devour::chain32::{ci32, cu32};
     let pair: [u32; 2] = kani::any();
     let (more_up, more_down, more_below, more_max): (u32, u32, bool, u32) = kani::any();
+    // A key's share of `up` (a distance below 2^31) and of `down` (the
+    // complement of a distance of 2^31 or more) never has the top bit.
+    kani::assume(more_up >> 31 == 0 && more_down >> 31 == 0);
     let (up, down, _, e0, below, max) = cu32::short_scan(&pair);
     let (up, down, below, max) =
         (up | more_up, down | more_down, below | more_below, max.max(more_max));
