@@ -368,14 +368,16 @@ macro_rules! narrow16_domain {
         fn stream_write(keys: &mut [u16], counts: &[u32]) -> bool {
             #[cfg(all(target_arch = "x86_64", not(miri)))]
             {
-                if !std::arch::is_x86_feature_detected!("avx2") {
+                if !x86_detected!("avx2") {
                     return false;
                 }
                 // SAFETY: AVX2 checked above.
                 unsafe { stream_write_avx2(keys, counts) };
                 return true;
             }
-            #[cfg(all(target_arch = "aarch64", not(miri)))]
+            // Little-endian only: `stnp` stores the registers' lanes in
+            // memory order, reversed on big-endian aarch64.
+            #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
             {
                 // SAFETY: NEON is part of aarch64.
                 unsafe { stream_write_neon(keys, counts) };
@@ -458,7 +460,7 @@ macro_rules! narrow16_domain {
             keys[n - f..].copy_from_slice(&last[..f]);
         }
 
-        #[cfg(all(target_arch = "aarch64", not(miri)))]
+        #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
         unsafe fn stream_write_neon(keys: &mut [u16], counts: &[u32]) {
             use std::arch::aarch64::*;
             let n = keys.len();

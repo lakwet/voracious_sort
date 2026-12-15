@@ -57,6 +57,9 @@ pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// check; `arr` holds its records), or the process aborts with a message.
 /// Never undefined behaviour.
 pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+    if zero_sized::<T>() {
+        return;
+    }
     K::sort_records(arr, &|x: &T| key(x).encode(), false);
 }
 
@@ -71,8 +74,16 @@ pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F
 ///
 /// **Key function**: as [`famished_sort_by_key`].
 pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+    if zero_sized::<T>() {
+        return;
+    }
     K::sort_records(arr, &|x: &T| key(x).encode(), true);
 }
+
+/// Records of size 0 are all the same value: already sorted (the merges'
+/// pointer differences divide by the size and cannot take them).
+#[inline(always)]
+fn zero_sized<T>() -> bool { std::mem::size_of::<T>() == 0 }
 
 std::thread_local! {
     /// Set while this thread runs the unstable sort.
@@ -167,6 +178,11 @@ pub(crate) fn scan<T, E: Fn(&T) -> u128, const TURNS: bool>(
     turn_at: &mut [usize],
     start: (usize, bool),
 ) -> Scan {
+    // The unchecked stores below need `DROPS_MAX + 1` slots (one check per
+    // scan).
+    if TURNS {
+        assert!(drops.len() > DROPS_MAX && turn_at.len() > DROPS_MAX);
+    }
     let n = arr.len();
     let first = enc(&arr[0]);
     let (mut lo, mut lo2, mut hi2) = (first, first, first);

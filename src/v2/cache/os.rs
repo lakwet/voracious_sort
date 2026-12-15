@@ -176,10 +176,11 @@ mod imp {
 #[cfg(all(target_os = "linux", not(miri)))]
 mod imp {
     extern "C" {
-        fn sysconf(name: i32) -> i64;
+        // `long sysconf(int)`: `c_long` is 32 bits on 32-bit Linux.
+        fn sysconf(name: std::ffi::c_int) -> std::ffi::c_long;
     }
     /// `_SC_PAGESIZE` (glibc and musl).
-    const SC_PAGESIZE: i32 = 30;
+    const SC_PAGESIZE: std::ffi::c_int = 30;
 
     /// The smallest L2 (data or unified) and the page size, in bytes.
     pub(crate) fn query() -> (Option<usize>, Option<usize>) {

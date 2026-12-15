@@ -391,8 +391,15 @@ fn check_with_std() -> bool {
     })
 }
 
-/// `out` is `input` sorted (see `check_with_std`).
-pub(super) fn sorted_copy_of<T: Clone>(out: &[T], input: &[T], ordered: fn(&T, &T) -> bool) -> bool {
+/// `out` is `input` sorted (see `check_with_std`): the same keys in order,
+/// and within each run of equal keys the same elements (records: the
+/// payload too, which holds each record's index: a sort that lost a record
+/// and doubled another of the same key would pass on keys alone).
+pub(super) fn sorted_copy_of<T: Clone + PartialOrd>(
+    out: &[T],
+    input: &[T],
+    ordered: fn(&T, &T) -> bool,
+) -> bool {
     if !check_with_std() {
         return out.len() == input.len() && out.windows(2).all(|w| ordered(&w[0], &w[1]));
     }
@@ -404,10 +411,44 @@ pub(super) fn sorted_copy_of<T: Clone>(out: &[T], input: &[T], ordered: fn(&T, &
     };
     let mut want = input.to_vec();
     want.sort_unstable_by(cmp);
-    out.len() == want.len() && out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal)
+    if out.len() != want.len() || !out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal) {
+        return false;
+    }
+    same_elements_per_key(out, &want, cmp)
 }
 
-fn measure<T: Clone>(
+/// Each run of equal keys of `out` holds the elements of the same run of
+/// `want` (both sorted by `cmp`), compared whole. Elements unequal to
+/// themselves (a NaN key) are taken as equal: their keys already matched.
+fn same_elements_per_key<T: Clone + PartialOrd>(
+    out: &[T],
+    want: &[T],
+    cmp: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> bool {
+    use std::cmp::Ordering;
+    let whole = |a: &T, b: &T| a.partial_cmp(b).unwrap_or(Ordering::Equal);
+    let mut start = 0;
+    while start < out.len() {
+        let mut end = start + 1;
+        while end < out.len() && cmp(&out[start], &out[end]) == Ordering::Equal {
+            end += 1;
+        }
+        if end - start > 1 {
+            let (mut a, mut b) = (out[start..end].to_vec(), want[start..end].to_vec());
+            a.sort_unstable_by(whole);
+            b.sort_unstable_by(whole);
+            if !a.iter().zip(&b).all(|(x, y)| x == y || x != x) {
+                return false;
+            }
+        } else if !(out[start] == want[start] || out[start] != out[start]) {
+            return false;
+        }
+        start = end;
+    }
+    true
+}
+
+fn measure<T: Clone + PartialOrd>(
     report: &mut Report,
     cfg: &Config,
     label: &str,
@@ -502,7 +543,7 @@ fn measure<T: Clone>(
 /// `measure` cold (see `cold.rs`): `cfg.reps` repetitions over arrays that
 /// do not fit in the caches, each sorted once on a fresh copy made outside
 /// the timer (each sort timed alone, nothing subtracted); the median per key.
-fn measure_cold<T: Clone>(
+fn measure_cold<T: Clone + PartialOrd>(
     report: &mut Report,
     cfg: &Config,
     label: &str,
@@ -572,7 +613,7 @@ fn measure_cold<T: Clone>(
 }
 
 /// One type of one part: raw rows and a summary per size.
-fn bench<T: Clone>(
+fn bench<T: Clone + PartialOrd>(
     report: &mut Report,
     cfg: &Config,
     label: &str,
@@ -600,7 +641,7 @@ fn bench<T: Clone>(
 }
 
 /// `bench` at the given sizes.
-fn bench_sizes<T: Clone>(
+fn bench_sizes<T: Clone + PartialOrd>(
     report: &mut Report,
     cfg: &Config,
     label: &str,

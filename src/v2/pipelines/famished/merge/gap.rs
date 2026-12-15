@@ -271,6 +271,9 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
     let e = m + arr[m..].partition_point(|x| enc(x) < top);
     let a = &mut arr[s..e];
     let (m, n) = (m - s, e - s);
+    // The buffer must hold the shorter run (checked: the moves below are
+    // unchecked; one compare per merge).
+    assert!(buf.capacity() >= m.min(n - m));
     let p = a.as_mut_ptr();
     let b = buf.as_mut_ptr() as *mut T;
     // SAFETY: the shorter run is moved to the buffer (the trimmed runs are
@@ -281,11 +284,9 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
     unsafe {
         let moving = Moving;
         if m <= n - m {
-            debug_assert!(buf.capacity() >= m);
             std::ptr::copy_nonoverlapping(p, b, m);
             gap_left(b, m, p.add(m), n - m, p, enc);
         } else {
-            debug_assert!(buf.capacity() >= n - m);
             std::ptr::copy_nonoverlapping(p.add(m), b, n - m);
             gap_right(p, m, b, n - m, enc);
         }

@@ -16,7 +16,7 @@ pub(crate) fn available() -> bool {
     #[cfg(target_arch = "aarch64")]
     return true;
     #[cfg(target_arch = "x86_64")]
-    return std::arch::is_x86_feature_detected!("sse4.1");
+    return x86_detected!("sse4.1");
     #[allow(unreachable_code)]
     false
 }
@@ -95,7 +95,7 @@ pub(crate) fn available64() -> bool {
     #[cfg(target_arch = "aarch64")]
     return true;
     #[cfg(target_arch = "x86_64")]
-    return std::arch::is_x86_feature_detected!("sse4.2");
+    return x86_detected!("sse4.2");
     #[allow(unreachable_code)]
     false
 }

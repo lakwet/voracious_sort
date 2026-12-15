@@ -37,6 +37,8 @@
 
 pub(crate) mod api;
 #[macro_use]
+pub(crate) mod cpu;
+#[macro_use]
 pub(crate) mod dev;
 #[macro_use]
 pub(crate) mod detectors;

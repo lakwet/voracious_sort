@@ -51,9 +51,11 @@ argsort = []
 [lints.rust]
 # The v1 also covers 8- and 128-bit pointer widths (no such target yet).
 # `kani`: set by the Kani model checker (`cargo kani`, proofs in src/v2/kani.rs).
+# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/v2/cpu.rs).
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(target_pointer_width, values("8", "128"))',
     'cfg(kani)',
+    'cfg(voracious_scalar)',
 ] }
 
 [dependencies]

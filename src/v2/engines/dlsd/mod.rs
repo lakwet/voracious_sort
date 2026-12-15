@@ -80,7 +80,7 @@ unsafe fn min_max_avx2(keys: &[u64], flip: u64) -> (u64, u64) {
 #[inline]
 pub(crate) fn min_max_u64_simd(keys: &[u64], flip: u64) -> Option<(u64, u64)> {
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if x86_detected!("avx2") {
         // SAFETY: AVX2 detected.
         return Some(unsafe { min_max_avx2(keys, flip) });
     }
@@ -388,9 +388,7 @@ dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[inline(always)]
 pub(crate) fn bmi2() -> bool {
     static TWIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TWIN.get_or_init(|| {
-        std::arch::is_x86_feature_detected!("bmi2") && crate::v2::engines::vendor::intel()
-    })
+    *TWIN.get_or_init(|| x86_detected!("bmi2") && crate::v2::engines::vendor::intel())
 }
 // Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
 // (the packed LSD `p64`), to port them one by one.

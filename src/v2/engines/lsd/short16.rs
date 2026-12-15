@@ -185,9 +185,11 @@ pub(crate) fn put(a: &mut [u16], at: usize, m: usize, v: u16) {
     const W: usize = 16;
     let n = a.len();
     let p = a.as_mut_ptr();
-    let end = at + m;
+    // Capped at `n`: the scalar tail stays in the slice whatever `at + m`.
+    let end = (at + m).min(n);
     let mut i = at;
-    // SAFETY: every store stays below `n`.
+    // SAFETY: every store stays below `n` (the blocks test `i + W <= n`, the
+    // tail stops at `end <= n`).
     unsafe {
         loop {
             if i + W <= n {

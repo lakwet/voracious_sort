@@ -11,7 +11,7 @@ const W: usize = 8;
 /// The AVX2 merge on: AVX2 present.
 pub(super) fn on() -> bool {
     static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *P.get_or_init(|| std::arch::is_x86_feature_detected!("avx2"))
+    *P.get_or_init(|| x86_detected!("avx2"))
 }
 
 /// `Lane::key` on eight lanes.

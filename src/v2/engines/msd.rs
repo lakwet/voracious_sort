@@ -89,7 +89,16 @@ fn pass<T, K: Digits, F: Fn(&T) -> K>(arr: &mut [T], key: &F, lo: K, hi: K) {
     for b in 0..256 {
         let end = tail[b];
         if end - start > 1 && blo[b] != bhi[b] {
-            pass(&mut arr[start..end], key, blo[b], bhi[b]);
+            // A bucket's keys share the bits above `shift`, so the next
+            // pass works below it and the depth is bounded. A key function
+            // that returns other keys on each call breaks that: insertion
+            // then (it ends whatever the keys) instead of recursing on the
+            // same range until the stack overflows.
+            if (blo[b] ^ bhi[b]).bits() <= shift {
+                pass(&mut arr[start..end], key, blo[b], bhi[b]);
+            } else {
+                insertion(&mut arr[start..end], key);
+            }
         }
         start = end;
     }
