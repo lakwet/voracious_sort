@@ -187,9 +187,10 @@ pub(crate) unsafe fn put_byte<const F: u16, const S: u32>(a: &mut [u16], t: &[u3
 /// value costs one store and no branch taken).
 ///
 /// # Safety
-/// `at + m <= a.len()`. Not checked here: a `min` per value cost 4-22 % at
-/// 500-1000 keys (Ryzen, u16 RootDup, Text bytes, Aligned), where a value is
-/// written per key or nearly; the callers' counts come from the slice itself.
+/// `at + m <= a.len()`. Not checked here: a `min` per value cost 9-21 % at
+/// 500-1000 keys (Ryzen, cold, u16 RootDup, Text bytes, Aligned, Range 16),
+/// where a value is written per key or nearly; the callers' counts come from
+/// the slice itself.
 #[inline(always)]
 pub(crate) unsafe fn put(a: &mut [u16], at: usize, m: usize, v: u16) {
     const W: usize = 16;
