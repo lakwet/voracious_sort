@@ -33,7 +33,8 @@ pub(super) fn permute<T, P: Copy>(
         return;
     }
     let a = arr.as_mut_ptr();
-    if 4 * far > n {
+    // `4 * far > n` without the product (it overflows on 32-bit targets).
+    if far > n / 4 {
         // The span [first, last] is closed under the permutation (the
         // slots outside it are fixed points).
         let span = last + 1 - first;

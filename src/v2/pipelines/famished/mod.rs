@@ -321,7 +321,9 @@ impl Sample {
         let n = arr.len() as u64;
         while keys.len() <= i {
             let j = keys.len() as u64;
-            let pos = (((j.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n) >> 32) as usize;
+            // In u128: the product overflows u64 from 2^32 records.
+            let pos = (((j.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u128 * n as u128) >> 32)
+                as usize;
             keys.push(enc(&arr[pos]));
         }
         keys[i]
@@ -336,12 +338,19 @@ impl Sample {
     }
 }
 
+/// Position `i * n / k` (`i <= k`) computed without overflow (the product
+/// overflows a 32-bit usize from 68 million records at `i = 63`).
+#[inline]
+pub(crate) fn spread(i: usize, k: usize, n: usize) -> usize {
+    (i as u128 * n as u128 / k as u128) as usize
+}
+
 /// 32 pairs of neighbours spread over the array all in order: long runs
 /// likely (random keys pass with odds 2^-32).
 pub(crate) fn locally_sorted<T, E: Fn(&T) -> u128>(arr: &[T], enc: &E) -> bool {
     let n = arr.len();
     (0..32).all(|i| {
-        let j = (2 * i + 1) * (n - 1) / 64;
+        let j = spread(2 * i + 1, 64, n - 1);
         enc(&arr[j]) <= enc(&arr[j + 1])
     })
 }
@@ -415,7 +424,8 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
         return true;
     }
     let (s, sdesc) = run_at_end(arr, enc, p);
-    if 4 * (p + n - s) < 3 * n {
+    // In u128: `3 * n` overflows a 32-bit usize from 1.4 billion records.
+    if 4 * ((p + n - s) as u128) < 3 * (n as u128) {
         return false;
     }
     // A short run at one end joins the middle (merging it apart would move

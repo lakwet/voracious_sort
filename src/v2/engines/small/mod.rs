@@ -37,7 +37,8 @@ pub(crate) fn network_sort<K: Copy + Ord>(
     decode: impl Fn(K) -> K,
 ) {
     let n = keys.len();
-    debug_assert!(n <= NETWORK_MAX);
+    // A hard check (once per call): beyond it the networks sort nothing.
+    assert!(n <= NETWORK_MAX, "network_sort: {} keys", n);
     if n < 2 {
         return;
     }

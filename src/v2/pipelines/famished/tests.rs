@@ -787,3 +787,13 @@ fn scan_checks_its_slots() {
     }));
     assert!(r.is_err(), "scan: too few slots taken");
 }
+
+/// `spread` at the sizes where `i * n` overflows a 32-bit usize, and at the
+/// ends of the array.
+#[test]
+fn spread_without_overflow() {
+    assert_eq!(spread(0, 64, 1000), 0);
+    assert_eq!(spread(64, 64, 1000), 1000);
+    assert_eq!(spread(63, 64, 70_000_000), 68_906_250);
+    assert_eq!(spread(31, 32, usize::MAX), (usize::MAX as u128 * 31 / 32) as usize);
+}

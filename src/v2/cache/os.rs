@@ -105,6 +105,16 @@ mod imp {
             .map(|x| u64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]))
     }
 
+    /// A GROUP_AFFINITY at `o`: its mask (a KAFFINITY, pointer-sized: 4 bytes
+    /// on 32-bit Windows, the group after it) and its group.
+    pub(crate) fn group_mask_at(b: &[u8], o: usize) -> Option<(u64, u16)> {
+        if cfg!(target_pointer_width = "64") {
+            Some((u64_at(b, o)?, u16_at(b, o + 8)?))
+        } else {
+            Some((u32_at(b, o)? as u64, u16_at(b, o + 4)?))
+        }
+    }
+
     /// The logical processors of the cores of the highest efficiency class
     /// (the performance cores of a hybrid CPU; every core when they are all
     /// alike), as (group, mask) pairs. Entries: Relationship u32, Size u32,
@@ -120,7 +130,7 @@ mod imp {
                 break;
             }
             if rel == RELATION_PROCESSOR_CORE {
-                if let (Some(mask), Some(group)) = (u64_at(&b, off + 32), u16_at(&b, off + 40)) {
+                if let Some((mask, group)) = group_mask_at(&b, off + 32) {
                     cores.push((b[off + 9], group, mask));
                 }
             }
@@ -156,11 +166,11 @@ mod imp {
                 let kind = u32_at(&b, off + 16)?;
                 if level == wanted && (kind == CACHE_DATA || kind == CACHE_UNIFIED) {
                     any = Some(any.map_or(cache_size, |s| s.min(cache_size)));
-                    let serves_fast = match (u64_at(&b, off + 40), u16_at(&b, off + 48)) {
-                        (Some(mask), Some(group)) => {
+                    let serves_fast = match group_mask_at(&b, off + 40) {
+                        Some((mask, group)) => {
                             fast.iter().any(|&(g, m)| g == group && m & mask != 0)
                         },
-                        _ => false,
+                        None => false,
                     };
                     if serves_fast {
                         of_fast = Some(of_fast.map_or(cache_size, |s| s.min(cache_size)));
@@ -199,7 +209,7 @@ mod imp {
     }
 
     /// Sizes like "1024K" or "12M".
-    fn parse_size(s: &str) -> Option<usize> {
+    pub(crate) fn parse_size(s: &str) -> Option<usize> {
         let s = s.trim();
         let (num, mult) = match s.chars().last()? {
             'K' => (&s[..s.len() - 1], 1 << 10),
@@ -207,7 +217,8 @@ mod imp {
             'G' => (&s[..s.len() - 1], 1 << 30),
             _ => (s, 1),
         };
-        num.parse::<usize>().ok().map(|v| v * mult)
+        // Checked: an absurd size reads as unknown instead of overflowing.
+        num.parse::<usize>().ok().and_then(|v| v.checked_mul(mult))
     }
 
     /// Smallest data or unified cache of `wanted` level over the CPUs.
@@ -314,4 +325,6 @@ mod imp {
     pub(crate) fn line() -> Option<usize> { None }
 }
 
+#[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
+#[cfg(all(test, target_os = "linux", not(miri)))] pub(super) use imp::parse_size;
 pub(super) use imp::{levels, line, query};
