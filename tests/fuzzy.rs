@@ -24,10 +24,12 @@ impl Rng {
 
 /// Raw 64-bit values of one random shape.
 fn raw(r: &mut Rng) -> Vec<u64> {
-    // Sizes: mostly small (where the thresholds are), sometimes large.
-    let n = match r.below(10) {
-        0..=5 => r.below(300),
-        6..=8 => r.below(20_000),
+    // Sizes: mostly small (where the thresholds are), a third next to a
+    // power of two or a size limit of the code, sometimes large.
+    let n = match r.below(12) {
+        0..=4 => r.below(1200),
+        5..=7 => near_a_limit(r),
+        8..=10 => r.below(20_000),
         _ => r.below(2_000_000),
     } as usize;
     let bits = 1 + r.below(64) as u32;
@@ -67,7 +69,39 @@ fn raw(r: &mut Rng) -> Vec<u64> {
             },
         }
     }
+    // Far keys (one case in four): a narrow range with 1 to 3 keys half the
+    // domain or more away from it, at the start, the end or inside. They
+    // wrap the distances that bound the keys (the short arrays of 2.1.9 and
+    // 2.1.10 lost such a key), and random keys almost never make one.
+    // The width is that of one key type (8 to 64 bits): the far keys stay
+    // far once the keys are cast to it.
+    if n > 0 && r.below(4) == 0 {
+        let width = 8u32 << r.below(4);
+        let wmask = if width == 64 { u64::MAX } else { (1u64 << width) - 1 };
+        let base = r.next() & wmask;
+        let span_bits = r.below(width.min(21) as u64);
+        let span = 1 + r.below(1 << span_bits);
+        v.iter_mut().for_each(|x| *x = base.wrapping_add(r.below(span)) & wmask);
+        for _ in 0..1 + r.below(3) {
+            let at = match r.below(4) {
+                0 => 0,
+                1 => n - 1,
+                2 => n / 2,
+                _ => r.below(n as u64) as usize,
+            };
+            let far = base ^ (1 << (width - 1)) ^ r.below(span);
+            v[at] = if r.below(4) == 0 { wmask } else { far & wmask };
+        }
+    }
     v
+}
+
+/// A size next to a limit of the code: a power of two, or one of the sizes
+/// where the short arrays change path, plus or minus 0 to 2.
+fn near_a_limit(r: &mut Rng) -> u64 {
+    const LIMITS: [u64; 6] = [96, 400, 512, 600, 1000, 8192];
+    let at = if r.below(2) == 0 { 1 << r.below(17) } else { LIMITS[r.below(6) as usize] };
+    (at + r.below(5)).saturating_sub(2)
 }
 
 /// In one case out of three, 1 to 8 keys at random places replaced by edge
@@ -91,12 +125,14 @@ fn check_case(seed: u64) {
     let fail = |ty: &str| {
         format!("type {} n={} seed={} (FUZZ_SEED={} to replay)", ty, v.len(), seed, seed)
     };
+    // Small arrays (cheap): every integer type on the same keys.
+    let all = v.len() <= 4096;
     macro_rules! ints {
         ($($t:ty),*) => {{
             let k = r.below(12);
             let mut i = 0;
             $(
-                if k == i {
+                if all || k == i {
                     let mut a: Vec<$t> = v.iter().map(|&x| x as $t).collect();
                     edges(&mut r, &mut a, &[
                         <$t>::MIN, <$t>::MIN + 1, 0, 1, <$t>::MAX - 1, <$t>::MAX,

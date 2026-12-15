@@ -78,7 +78,10 @@ pub fn build<T: Key>(data: &[u8]) -> Vec<T> {
     if mode % 4 == 0 || rest.len() < 3 {
         return raw_keys(rest, width).into_iter().map(T::from_raw).collect();
     }
-    let len = (u16::from_le_bytes([rest[0], rest[1]]) as usize * 4).min(MAX_LEN);
+    // Every length below 1024 (the thresholds of the short arrays), then by
+    // steps of 4.
+    let raw_len = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+    let len = if raw_len < 1024 { raw_len } else { (raw_len * 4).min(MAX_LEN) };
     let param = rest[2];
     let seeds = raw_keys(&rest[3..], width);
     let mut state = seeds.iter().fold(param as u64, |h, &k| {
@@ -88,7 +91,7 @@ pub fn build<T: Key>(data: &[u8]) -> Vec<T> {
     let mut random = || (next(&mut state) as u128) << 64 | next(&mut state) as u128;
     let keys: Vec<T> = if mode % 4 == 1 {
         // Few distinct values: the seed keys repeated in a random order.
-        let values = if seeds.is_empty() { vec![0] } else { seeds };
+        let values = if seeds.is_empty() { vec![0] } else { seeds.clone() };
         (0..len).map(|_| T::from_raw(values[random() as usize % values.len()])).collect()
     } else {
         // A narrow range: `bits` random bits, shifted, plus an offset.
@@ -100,11 +103,30 @@ pub fn build<T: Key>(data: &[u8]) -> Vec<T> {
             .map(|_| T::from_raw(offset.wrapping_add((random() & mask).wrapping_shl(shift))))
             .collect()
     };
+    // Far keys in a narrow range (bit 1 of the parameter): a key at half the
+    // domain or more from the others, at the start, the end or inside. Such
+    // a key wraps the distances that bound the keys (the short arrays' bug
+    // of 2.1.9 and 2.1.10), and random keys almost never make one.
+    let mut keys = keys;
+    if mode % 4 == 2 && param & 2 != 0 && !keys.is_empty() {
+        let top = 1u128 << (8 * width as u32 - 1);
+        let offset = seeds.first().copied().unwrap_or(0);
+        let far = [u128::MAX, top, offset ^ top, offset.wrapping_add(top), 0];
+        let n = keys.len();
+        for t in 0..1 + (param >> 2) % 3 {
+            let at = match random() % 4 {
+                0 => 0,
+                1 => n - 1,
+                2 => n / 2,
+                _ => random() as usize % n,
+            };
+            keys[at] = T::from_raw(far[(random() as usize + t as usize) % far.len()]);
+        }
+    }
     if mode % 4 != 3 || keys.is_empty() {
         return keys;
     }
     // Sorted or reversed, then a few swaps.
-    let mut keys = keys;
     keys.sort_by(T::order);
     if param & 1 == 1 {
         keys.reverse();
