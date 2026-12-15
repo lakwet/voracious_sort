@@ -174,13 +174,8 @@ fn bmi2_gate() {
 /// larger arrays, unsigned, signed and float modules of 32 and 64 bits.
 #[test]
 fn whole_key_layout() {
-    let mut s = 0xD1B5_4A32_D192_ED03u64;
-    let mut next = move || {
-        s ^= s << 13;
-        s ^= s >> 7;
-        s ^= s << 17;
-        s
-    };
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03u64);
+    let mut next = move || rng.next();
     let highs: Vec<u64> = (0..64).map(|_| next() >> 32 << 32).collect();
     let m = super::WHOLE_KEY_MIN;
     for &n in [m - 1, m, m + 1, 20_000, 100_000].iter() {
@@ -273,7 +268,12 @@ fn layout_rule() {
             for prefix in 1..=top {
                 let l = du64::Layout::new(prefix, top, n);
                 let what = format!("prefix {} top {} n {}", prefix, top, n);
-                assert!((1..=12).contains(&l.width), "{}: width {}", what, l.width);
+                assert!(
+                    (1..=super::MAX_DIGIT_BITS).contains(&l.width),
+                    "{}: width {}",
+                    what,
+                    l.width
+                );
                 assert!(l.digits >= 1 && l.buckets == 1 << l.width, "{}", what);
                 assert!(l.base + l.digits as u32 * l.width >= top, "{}: top uncovered", what);
                 assert!(l.base + (l.digits as u32 - 1) * l.width < top, "{}: digit out", what);

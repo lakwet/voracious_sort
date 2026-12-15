@@ -433,3 +433,25 @@ fn short_bounds_outlier_far_above() {
         }
     }
 }
+
+/// The all-equal test (`all_equal_xor`, shared by chain32 and char) called
+/// directly around its block sizes: blocks of 256 below 1M keys, of 1024
+/// from 1M (999 999, 1 000 000, 1 000 001 keys), one key different at the
+/// ends, in the middle, at the block edges and in the tail out of the blocks.
+#[test]
+fn all_equal_xor_every_block_size() {
+    use crate::v2::pipelines::devour::chain32::cu32;
+    for n in [2usize, 255, 256, 257, 1000, 999_999, 1_000_000, 1_000_001] {
+        let mut b = vec![7u32; n];
+        assert!(cu32::all_equal_xor(&b), "n={} all equal", n);
+        let tail = n / 1024 * 1024;
+        for at in [1, n / 2, n - 1, 255, 256, 1023, 1024, tail, n - 2] {
+            if at == 0 || at >= n {
+                continue;
+            }
+            b[at] = 8;
+            assert!(!cu32::all_equal_xor(&b), "n={} one key different at {}", n, at);
+            b[at] = 7;
+        }
+    }
+}

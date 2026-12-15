@@ -11,7 +11,7 @@ macro_rules! detectors_32_char {
     () => {
         /// Every key equal to the first (ends and middle checked first).
         #[inline]
-        fn all_equal_xor(b: &[u32]) -> bool {
+        pub(crate) fn all_equal_xor(b: &[u32]) -> bool {
             let (n, f) = (b.len(), b[0]);
             if b[n - 1] != f || b[n / 2] != f {
                 return false;
@@ -20,7 +20,9 @@ macro_rules! detectors_32_char {
             // registers, no chain of ORs waiting on each other): cold,
             // Surface Equal 1k-200k 0.57-0.76 of one accumulator (char;
             // u32 / i32 5k-500k 0.61-0.77, level with blazing-radix). From
-            // 1M keys, blocks of 1024 (1M-10M 0.96-0.97).
+            // 1M keys (4 MiB), blocks of 1024: 1M-10M 0.96-0.97 on the
+            // Surface, the only machine measured (u32 / i32 take this test
+            // on ARM only; the M2 to check).
             if n >= 1_000_000 {
                 return equal_blocks::<1024>(b, f);
             }

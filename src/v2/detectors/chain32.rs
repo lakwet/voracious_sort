@@ -135,7 +135,7 @@ macro_rules! chain32_detectors {
         /// (encoded). A key 2^31 or more above the first one wraps and
         /// counts as below: the largest key shows it (`short_bounds`).
         #[inline(always)]
-        fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
+        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
             let e0 = codec(bits[0]);
             let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
                 (0u32, 0u32, 0u32, 0u32, e0),

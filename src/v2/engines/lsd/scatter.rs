@@ -103,7 +103,9 @@ macro_rules! lsd_scatters {
         }
 
         /// Blocks of 4 keys read by `shortcut_unpredictable`, spread over
-        /// the pass, at most.
+        /// the pass, at most: the rule's quarter of mixed blocks then has a
+        /// resolution of 1 / 64, and the sample stays at 256 keys at every
+        /// size (reached from 8192 keys, `KEYS_PER_SAMPLED_BLOCK`).
         const SHORTCUT_SAMPLE: usize = 64;
 
         /// Keys of the pass per sampled block: the sample reads 1 key in 32

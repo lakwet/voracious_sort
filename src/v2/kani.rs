@@ -42,17 +42,43 @@ fn fill_run_writes_every_run_in_order() {
 #[kani::proof]
 fn dlsd_layout_covers_the_key() {
     use crate::v2::engines::dlsd::du64::Layout;
+    use crate::v2::engines::dlsd::{MAX_DIGIT_BITS, SMALL, WHOLE_KEY_DIGIT, WHOLE_KEY_MIN};
     let top: u32 = kani::any();
     let prefix: u32 = kani::any();
     let n: usize = kani::any();
-    kani::assume(1 <= top && top <= 64 && 1 <= prefix && prefix <= top && n >= 65);
+    kani::assume(1 <= top && top <= 64 && 1 <= prefix && prefix <= top && n > SMALL);
     let l = Layout::new(prefix, top, n);
-    assert!(1 <= l.width && l.width <= 12);
+    assert!(1 <= l.width && l.width <= MAX_DIGIT_BITS);
     assert!(l.digits >= 1 && l.buckets == 1 << l.width);
     assert!(l.base + l.digits as u32 * l.width >= top);
     assert!(l.base + (l.digits as u32 - 1) * l.width < top);
     assert!(l.exact == (l.base == 0));
-    if n >= 4 << 11 && l.digits == top.div_ceil(11) as usize {
+    if n >= WHOLE_KEY_MIN && l.digits == top.div_ceil(WHOLE_KEY_DIGIT) as usize {
         assert!(l.exact);
+    }
+}
+
+/// The bounds of the short arrays (`short_scan` then `short_bounds`, u32
+/// and i32): when they are given, every key lies within them, whatever the
+/// 4 keys (the count paths and the short radix after them index their
+/// tables by these bounds; a key 2^31 or more above the first one fell
+/// outside them in 2.1.9 and 2.1.10).
+#[kani::proof]
+#[kani::unwind(5)]
+fn short_bounds_hold_every_key() {
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    let bits: [u32; 4] = kani::any();
+    let (up, down, _, e0, below, max) = cu32::short_scan(&bits);
+    if let Some((lo, hi)) = cu32::short_bounds(up, down, e0, below, max) {
+        for &k in bits.iter() {
+            assert!(lo <= k && k <= hi);
+        }
+    }
+    let (up, down, _, e0, below, max) = ci32::short_scan(&bits);
+    if let Some((lo, hi)) = ci32::short_bounds(up, down, e0, below, max) {
+        for &k in bits.iter() {
+            let e = k ^ 0x8000_0000;
+            assert!(lo <= e && e <= hi);
+        }
     }
 }
