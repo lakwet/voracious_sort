@@ -115,3 +115,25 @@ fn window_count_runs_every_lane_count() {
         }
     }
 }
+
+/// u64 keys in a narrow window and one key 2^32 past it, outside the
+/// window's first range: counted as outside (the window grows or gives up),
+/// never wrapped into the window, on a target whose `usize` has 32 bits too
+/// (`window_offset`; a key 2^32 + 50 read as offset 50 replaced a value).
+#[test]
+fn window_count_far_key_u64() {
+    for n in [1_000usize, 5_000] {
+        for at in [n / 2, n - 1] {
+            let mut a: Vec<u64> = (0..n as u64).map(|i| i % 100).collect();
+            a[at] = (1u64 << 32) + 50;
+            let mut got = a.clone();
+            if window_count(&mut got, 0u64, 99u64, 1 << 16, id64, id64) {
+                let mut e = a.clone();
+                e.sort_unstable();
+                assert!(got == e, "n={} at={}: not the sorted keys", n, at);
+            } else {
+                assert!(got == a, "n={} at={}: gave up but changed", n, at);
+            }
+        }
+    }
+}

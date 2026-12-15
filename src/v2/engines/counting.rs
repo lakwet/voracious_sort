@@ -165,6 +165,20 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
     true
 }
 
+/// The offset of an encoded key in the window from `base`, as an index:
+/// saturated where `usize` has fewer bits than the keys (32-bit targets), so
+/// that a key 2^32 or more past the window still reads as outside it
+/// instead of wrapping into it (a 64-bit target compiles the plain cast).
+#[inline(always)]
+fn window_offset(e: u64, base: u64) -> usize {
+    let d = e.wrapping_sub(base);
+    if usize::BITS < u64::BITS {
+        d.min(usize::MAX as u64) as usize
+    } else {
+        d as usize
+    }
+}
+
 /// Counters of the first window table on the stack: at most `STACK_BUDGET`
 /// bytes (16 KiB, 4096 counters).
 const WIN_STACK: usize = crate::v2::engines::STACK_BUDGET / 4;
@@ -500,7 +514,7 @@ fn count_window<U: Key, E: Fn(U) -> U + Copy>(
     lanes: usize,
     counts: &mut [u32],
 ) -> Option<usize> {
-    let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize;
+    let off = |k: U| window_offset(encode(k).to_u64(), base);
     if lanes == 4 {
         let (c0, rest) = counts.split_at_mut(width);
         let (c1, rest) = rest.split_at_mut(width);
@@ -593,7 +607,7 @@ fn count_window_runs<U: Key, E: Fn(U) -> U + Copy, const R: usize>(
     width: usize,
     counts: &mut [u32],
 ) -> Option<usize> {
-    let off = |k: U| encode(k).to_u64().wrapping_sub(base) as usize;
+    let off = |k: U| window_offset(encode(k).to_u64(), base);
     let (blocks, tail) = keys.as_chunks::<R>();
     let mut i = 0;
     let mut rot = 0;
