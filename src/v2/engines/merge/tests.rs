@@ -141,3 +141,23 @@ fn gap_merges() {
         }
     }
 }
+
+/// The vector merge's key types, by `TypeId`: the six key types only, a
+/// type of the same layout (a newtype of u32) or another width never.
+#[test]
+fn simd_flip_by_type() {
+    #[derive(Clone, Copy)]
+    #[allow(dead_code)]
+    struct U32(u32);
+    assert_eq!(simd_flip::<u32>(), Some((32, 0)));
+    assert_eq!(simd_flip::<i32>(), Some((32, 1)));
+    assert_eq!(simd_flip::<f32>(), Some((32, 2)));
+    let w64 = simd::available64();
+    assert_eq!(simd_flip::<u64>(), if w64 { Some((64, 0)) } else { None });
+    assert_eq!(simd_flip::<i64>(), if w64 { Some((64, 1)) } else { None });
+    assert_eq!(simd_flip::<f64>(), if w64 && SIMD_F64 { Some((64, 2)) } else { None });
+    assert_eq!(simd_flip::<U32>(), None);
+    assert_eq!(simd_flip::<u16>(), None);
+    assert_eq!(simd_flip::<u128>(), None);
+    assert_eq!(simd_flip::<(u32, u32)>(), None);
+}

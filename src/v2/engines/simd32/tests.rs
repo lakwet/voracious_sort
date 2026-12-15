@@ -133,3 +133,31 @@ fn miri_simd32() {
         }
     }
 }
+
+/// `sort_or_range`'s hard check: an empty array (no range) and one key past
+/// its limit panic; one key and the limit are taken.
+#[test]
+fn sort_or_range_checks_its_length() {
+    if !available() {
+        return;
+    }
+    let max = if cfg!(target_arch = "aarch64") { 128 } else { SIMD_MAX };
+    assert!(std::panic::catch_unwind(|| sort_or_range(&mut [], 0, 16)).is_err());
+    let mut over = vec![1u32; max + 1];
+    assert!(std::panic::catch_unwind(move || sort_or_range(&mut over, 0, 16)).is_err());
+    assert_eq!(sort_or_range(&mut [5], 0, 16), Some((5, 5)));
+    let mut full: Vec<u32> = (0..max as u32).rev().collect();
+    let _ = sort_or_range(&mut full, 0, 16);
+}
+
+/// `x86_detected!`: under `--cfg voracious_scalar` the networks are never
+/// available; otherwise they follow the CPU.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn scalar_build_hides_avx2() {
+    if cfg!(voracious_scalar) {
+        assert!(!available());
+    } else {
+        assert_eq!(available(), std::arch::is_x86_feature_detected!("avx2"));
+    }
+}

@@ -290,3 +290,20 @@ fn layout_rule() {
         }
     }
 }
+
+/// The forced-top-digit flag describes the last prefix only: set by an
+/// earlier sort and left by a path that does not consume it (the gapped
+/// sort: 64-bit keys with a constant run inside their varying bits), it is
+/// cleared by the next prefix.
+#[test]
+fn forced_top_flag_cleared_by_each_prefix() {
+    let mut r = Rng(67);
+    for n in [super::GAPPED_MIN, 10_000] {
+        let keys: Vec<u64> = (0..n).map(|_| (r.next() % 16) << 40 | (r.next() & 0xFFFF)).collect();
+        super::FORCED_TOP.with(|f| f.set(true));
+        let mut a = keys.clone();
+        super::du64::dlsd(&mut a);
+        assert!(sorted_by(&a, |b| b) && same_values(&a, &keys), "n={}", n);
+        assert!(!super::FORCED_TOP.with(|f| f.get()), "n={}: flag left set", n);
+    }
+}

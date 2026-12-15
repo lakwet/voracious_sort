@@ -355,3 +355,47 @@ fn shortcut_rule() {
         assert!(rule(&keys) == want, "{} of 64 sampled blocks mixed", m);
     }
 }
+
+/// The 16-bit fill called directly: runs of every length around its blocks
+/// of 16, one after the other, empty values anywhere (also at the end),
+/// each run its value, nothing written past the slice.
+#[test]
+fn short16_put_fills_each_run() {
+    use super::short16::put;
+    for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 47, 100] {
+        for k in [0, 1, n / 2, n.saturating_sub(1), n] {
+            let k = k.min(n);
+            let mut a = vec![0u16; n + 16];
+            let (body, tail) = a.split_at_mut(n);
+            tail.fill(7);
+            // SAFETY: 0 + k <= n, k + 0 <= n, k + (n - k) <= n, n + 0 <= n.
+            unsafe {
+                put(body, 0, k, 1);
+                put(body, k, 0, 9);
+                put(body, k, n - k, 2);
+                put(body, n, 0, 9);
+            }
+            assert!(body[..k].iter().all(|&x| x == 1), "n={} k={}", n, k);
+            assert!(body[k..].iter().all(|&x| x == 2), "n={} k={}", n, k);
+            assert!(tail.iter().all(|&x| x == 7), "n={} k={}: written past", n, k);
+        }
+    }
+}
+
+/// `put_byte` with the counts of the slice's own keys (one byte varies):
+/// the keys come out sorted.
+#[test]
+fn short16_put_byte_sorts_one_byte() {
+    use super::short16::put_byte;
+    let mut r = Rng(61);
+    for n in [1usize, 2, 17, 100, 1000] {
+        let mut a: Vec<u16> = (0..n).map(|_| 0x3400 | (r.next() % 256) as u16).collect();
+        let mut want = a.clone();
+        want.sort_unstable();
+        let mut t = [0u32; 256];
+        a.iter().for_each(|&x| t[(x & 255) as usize] += 1);
+        // SAFETY: `t` counts the keys of `a`.
+        unsafe { put_byte::<0, 0>(&mut a, &t) };
+        assert!(a == want, "n={}", n);
+    }
+}

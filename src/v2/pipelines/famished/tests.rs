@@ -727,3 +727,63 @@ fn stable_large_records_inside_an_unstable_key_function() {
     assert!(inner.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1)));
     assert!(outer.windows(2).all(|w| w[0] <= w[1]));
 }
+
+/// Records of size 0: all equal, returned at once (the key function is not
+/// called; the merges' pointer differences would divide by the size).
+#[test]
+fn zero_sized_records() {
+    let mut a = vec![(); 100_000];
+    famished_sort_by_key(&mut a, |_| -> u32 { panic!("key function called") });
+    famished_sort_unstable_by_key(&mut a, |_| -> u64 { panic!("key function called") });
+    assert_eq!(a.len(), 100_000);
+}
+
+/// The merges' hard check: a buffer shorter than the shorter run panics
+/// before any move (records intact); the exact length is taken.
+#[test]
+fn merges_check_their_buffer() {
+    let keys = [3u64, 4, 5, 1, 2, 6];
+    for branchy in [true, false] {
+        let a = records::<4>(&keys);
+        let mut got = a.clone();
+        let mut buf: Vec<MaybeUninit<Rec<4>>> = Vec::with_capacity(3);
+        merge::merge_two_with(&mut got, 3, &enc, &mut buf, branchy);
+        stable("merge_two_with, exact buffer", &a, &got);
+        let mut got = a.clone();
+        let mut short: Vec<MaybeUninit<Rec<4>>> = Vec::with_capacity(2);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            merge::merge_two_with(&mut got, 3, &enc, &mut short, branchy)
+        }));
+        assert!(r.is_err() || short.capacity() >= 3, "merge_two_with: short buffer taken");
+        kept("merge_two_with, short buffer", &a, &got);
+    }
+    // merge_two_x trims the runs first: [3, 4, 5] and [1, 2] remain.
+    let a = records::<4>(&keys);
+    let mut got = a.clone();
+    let mut buf: Vec<MaybeUninit<Rec<4>>> = Vec::with_capacity(2);
+    merge::merge_two_x(&mut got, 3, &enc, &mut buf);
+    stable("merge_two_x, exact buffer", &a, &got);
+    let mut got = a.clone();
+    let mut short: Vec<MaybeUninit<Rec<4>>> = Vec::with_capacity(1);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        merge::merge_two_x(&mut got, 3, &enc, &mut short)
+    }));
+    assert!(r.is_err() || short.capacity() >= 2, "merge_two_x: short buffer taken");
+    kept("merge_two_x, short buffer", &a, &got);
+}
+
+/// The first scan's hard check: with the turns counted, fewer than
+/// `DROPS_MAX + 1` slots panic; that many are taken.
+#[test]
+fn scan_checks_its_slots() {
+    let a = records::<4>(&[5, 1, 4, 2, 3, 0, 9, 8]);
+    let mut drops = vec![0usize; DROPS_MAX + 1];
+    let mut turns = vec![0usize; DROPS_MAX + 1];
+    let s = scan::<_, _, true>(&a, &enc, &mut drops, &mut turns, (0, false));
+    assert!(!s.ascending && s.drops > 0);
+    let mut short = vec![0usize; DROPS_MAX];
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        scan::<_, _, true>(&a, &enc, &mut short, &mut turns, (0, false));
+    }));
+    assert!(r.is_err(), "scan: too few slots taken");
+}
