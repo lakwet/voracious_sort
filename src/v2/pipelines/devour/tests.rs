@@ -225,6 +225,7 @@ fn profile32_switches() {
         assert_eq!(b, Some((936, 1063)), "bounds without underflow");
     }
     assert_eq!(cu32::short_bounds(62, 0, 0, false, 62), Some((0, 63)), "no key below the first");
+    assert_eq!(cu32::short_bounds(62, 0, 0, false, 63), Some((0, 63)), "largest key on the bound");
     // First key 5, one key u32::MAX: its distance wraps and it counts as
     // below (distance 5, low bound clamped at 0); the largest key drops the
     // bounds (2.1.9 and 2.1.10 kept (0, 132) and lost the key).
@@ -429,7 +430,12 @@ fn short_bounds_outlier_far_above() {
             e.sort_unstable_by(|a, b| a.total_cmp(b));
             let mut got = f.clone();
             crate::ravenous_sort(&mut got);
-            assert!(got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()), "f32 n={}", n);
+            assert!(
+                got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "f32 n={} outlier at {}",
+                n,
+                at
+            );
         }
     }
 }

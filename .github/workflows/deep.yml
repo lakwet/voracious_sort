@@ -105,8 +105,9 @@ jobs:
           # and the equivalent mutants of the machine facts and path choices
           # (cache sizes, CPU vendor and features, the gates between two
           # correct paths): both sides sort, only the speed differs, so no
-          # test can catch them.
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/mod.rs'
+          # test can catch them; and the width test of `window_offset`, whose
+          # saturating branch is compiled on 32-bit targets only.
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/mod.rs|replace < with \S+ in window_offset'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
@@ -168,11 +169,10 @@ jobs:
             mutants.diff
           if-no-files-found: ignore
 
-  # The mutants of every shard and architecture together: a mutant missed
-  # on one architecture only was caught on the other, or sits in code
-  # compiled for the other only (cfg!(target_arch), a constant of the
-  # architecture); the ones missed on every architecture are those to treat
-  # before the next release (a test, or an equivalent path choice).
+  # The mutants of every shard and architecture together: a mutant caught on
+  # one architecture is treated; the ones missed or timed out and caught on
+  # none (code compiled for one architecture only included) are those to
+  # treat before the next release (a test, or an equivalent path choice).
   mutants-report:
     name: Mutants report
     needs: mutants
@@ -182,32 +182,47 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: mutants-*
-      - name: Missed on every architecture
+      - name: Caught on no architecture
         run: |
           archs=$(ls -d mutants-*-shard-* 2>/dev/null | sed 's/^mutants-//; s/-shard-.*//' | sort -u)
-          for a in $archs; do
-            for kind in missed timeout; do
-              cat mutants-$a-shard-*/mutants.out/$kind.txt 2>/dev/null | sort -u > "$kind-$a.txt"
-            done
-          done
-          first=$(echo "$archs" | head -n 1)
-          for kind in missed timeout; do
-            cp "$kind-$first.txt" "$kind-all.txt"
-            for a in $archs; do
-              comm -12 "$kind-all.txt" "$kind-$a.txt" > t && mv t "$kind-all.txt"
-            done
-          done
+          if [ -z "$archs" ]; then
+            echo "### Mutants: no report (no mutants artifact)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
-            echo "### Mutants on every architecture ($(echo $archs))"
-            echo "| missed everywhere | timeout everywhere |"
+            echo "### Mutants per architecture"
+            echo "| arch | shard reports | caught | missed | timeout |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for a in $archs; do
+            for kind in caught missed timeout; do
+              cat mutants-$a-shard-*/mutants.out/$kind.txt 2>/dev/null | sort -u > "$kind-$a.lst"
+            done
+            shards=$(ls -d mutants-$a-shard-*/mutants.out 2>/dev/null | wc -l)
+            echo "| $a | $shards of 4 | $(wc -l < caught-$a.lst) | $(wc -l < missed-$a.lst) | $(wc -l < timeout-$a.lst) |" \
+              >> "$GITHUB_STEP_SUMMARY"
+            if [ "$shards" -lt 4 ]; then
+              echo "Warning: $a has $shards shard reports of 4, its mutants are not all tested." \
+                >> warnings.txt
+            fi
+          done
+          if [ -s warnings.txt ]; then
+            { echo; cat warnings.txt; echo; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat caught-*.lst | sort -u > caught.any
+          cat missed-*.lst | sort -u | comm -23 - caught.any > missed.report
+          cat timeout-*.lst | sort -u | comm -23 - caught.any | comm -23 - missed.report > timeout.report
+          {
+            echo "### Mutants caught on no architecture"
+            echo "| missed | timeout |"
             echo "|---|---|"
-            echo "| $(wc -l < missed-all.txt) | $(wc -l < timeout-all.txt) |"
+            echo "| $(wc -l < missed.report) | $(wc -l < timeout.report) |"
             for kind in missed timeout; do
-              if [ -s "$kind-all.txt" ]; then
-                echo "<details><summary>$kind everywhere</summary>"
+              if [ -s "$kind.report" ]; then
+                echo "<details><summary>$kind, caught nowhere</summary>"
                 echo
                 echo '```'
-                head -n 200 "$kind-all.txt"
+                head -n 200 "$kind.report"
                 echo '```'
                 echo "</details>"
               fi

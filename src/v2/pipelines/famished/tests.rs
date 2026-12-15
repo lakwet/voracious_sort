@@ -704,3 +704,26 @@ fn stable_sort_inside_an_unstable_key_function() {
     assert!(inner.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1)));
     assert!(outer.windows(2).all(|w| w[0] <= w[1]));
 }
+
+/// The same with records of more than 8 bytes (`records::large`, its own
+/// unstable steps for few distinct keys).
+#[test]
+fn stable_large_records_inside_an_unstable_key_function() {
+    use std::cell::{Cell, RefCell};
+    let mut r = Rng(53);
+    let n = 70_000;
+    let inner: Vec<(u64, u64, u32)> =
+        (0..n as u64).map(|id| (r.next() % 4, id, id as u32)).collect();
+    let inner = RefCell::new(inner);
+    let done = Cell::new(false);
+    let mut outer: Vec<u32> = (0..100).rev().collect();
+    famished_sort_unstable_by_key(&mut outer, |&x| {
+        if !done.replace(true) {
+            famished_sort_by_key(&mut inner.borrow_mut()[..], |p| p.0);
+        }
+        x
+    });
+    let inner = inner.into_inner();
+    assert!(inner.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1)));
+    assert!(outer.windows(2).all(|w| w[0] <= w[1]));
+}

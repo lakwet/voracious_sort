@@ -59,26 +59,30 @@ fn dlsd_layout_covers_the_key() {
 }
 
 /// The bounds of the short arrays (`short_scan` then `short_bounds`, u32
-/// and i32): when they are given, every key lies within them, whatever the
-/// 4 keys (the count paths and the short radix after them index their
-/// tables by these bounds; a key 2^31 or more above the first one fell
-/// outside them in 2.1.9 and 2.1.10).
+/// and i32): when they are given, every key lies within them, for arrays of
+/// any length. The scan folds each key into ORs and a maximum, so the scan
+/// of `[e0, e]` with arbitrary bits ORed in and an arbitrary maximum stands
+/// for every array holding `e0` first and `e` anywhere (the other keys only
+/// add bits or raise the maximum). The count paths and the short radix
+/// index their tables by these bounds; a key 2^31 or more above the first
+/// one fell outside them in 2.1.9 and 2.1.10.
 #[kani::proof]
-#[kani::unwind(5)]
+#[kani::unwind(3)]
 fn short_bounds_hold_every_key() {
     use crate::v2::pipelines::devour::chain32::{ci32, cu32};
-    let bits: [u32; 4] = kani::any();
-    let (up, down, _, e0, below, max) = cu32::short_scan(&bits);
+    let pair: [u32; 2] = kani::any();
+    let (more_up, more_down, more_below, more_max): (u32, u32, bool, u32) = kani::any();
+    let (up, down, _, e0, below, max) = cu32::short_scan(&pair);
+    let (up, down, below, max) =
+        (up | more_up, down | more_down, below | more_below, max.max(more_max));
     if let Some((lo, hi)) = cu32::short_bounds(up, down, e0, below, max) {
-        for &k in bits.iter() {
-            assert!(lo <= k && k <= hi);
-        }
+        assert!(lo <= pair[1] && pair[1] <= hi);
     }
-    let (up, down, _, e0, below, max) = ci32::short_scan(&bits);
+    let (up, down, _, e0, below, max) = ci32::short_scan(&pair);
+    let (up, down, below, max) =
+        (up | more_up, down | more_down, below | more_below, max.max(more_max));
     if let Some((lo, hi)) = ci32::short_bounds(up, down, e0, below, max) {
-        for &k in bits.iter() {
-            let e = k ^ 0x8000_0000;
-            assert!(lo <= e && e <= hi);
-        }
+        let e = pair[1] ^ 0x8000_0000;
+        assert!(lo <= e && e <= hi);
     }
 }
