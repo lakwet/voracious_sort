@@ -106,14 +106,9 @@ macro_rules! dlsd_stack_parts {
                 // prefix (fewer passes, or the same without the finish).
                 let whole = top.div_ceil(WHOLE_KEY_DIGIT) as usize;
                 let exact = top <= digits as u32 * width;
-                #[allow(unused_mut)]
-                let mut widen = <$uint>::BITS < 128
+                let widen = <$uint>::BITS < 128
                     && n >= WHOLE_KEY_MIN
                     && (whole < digits || (whole == digits && !exact));
-                #[cfg(feature = "ab")]
-                if crate::v2::engines::dlsd::PREFIX_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
-                    widen = false;
-                }
                 if widen {
                     digits = whole;
                     width = top.div_ceil(whole as u32);

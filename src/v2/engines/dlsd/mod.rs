@@ -9,8 +9,6 @@
 //! One module per key width and codec (`d64`, `du32`, `di128`...), made by
 //! `dlsd_width!` from `sort.rs`, `prefix.rs` and `kernels.rs`.
 
-#[cfg(feature = "ab")] mod ab_flags;
-#[cfg(feature = "ab")] pub(crate) use ab_flags::*;
 #[macro_use]
 mod kernels;
 #[macro_use]

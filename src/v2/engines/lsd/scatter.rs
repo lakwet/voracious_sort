@@ -31,13 +31,7 @@ macro_rules! lsd_scatters {
             // Branch-free position resolution on the top digit, when the
             // all-equal shortcut below would often mispredict
             // (`shortcut_unpredictable`).
-            #[cfg(not(feature = "ab"))]
             let resolve = dig.is_top::<R>(BITS) && shortcut_unpredictable::<R, _>(src, key, dig);
-            // Dev only: `TOP_ALWAYS` resolves without paying for the sample.
-            #[cfg(feature = "ab")]
-            let resolve = dig.is_top::<R>(BITS)
-                && (super::TOP_ALWAYS.load(std::sync::atomic::Ordering::Relaxed)
-                    || shortcut_unpredictable::<R, _>(src, key, dig));
             if resolve {
                 for block in &mut blocks {
                     let (a, b, c, d) = (key(block[0]), key(block[1]), key(block[2]), key(block[3]));
