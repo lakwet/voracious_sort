@@ -7,7 +7,7 @@ use crate::v2::pipelines::famished::safety::Moving;
 /// Stable merge of `arr[..m]` and `arr[m..]` with a buffer the size of the
 /// shorter one: each element moved once (the shorter run copied out, the
 /// merge writing from the end or the start into the array).
-pub(super) fn merge_two<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc: &E) {
+pub(crate) fn merge_two<T, E: Fn(&T) -> u128>(arr: &mut [T], m: usize, enc: &E) {
     let n = arr.len();
     if m == 0 || m == n || enc(&arr[m - 1]) <= enc(&arr[m]) {
         return;

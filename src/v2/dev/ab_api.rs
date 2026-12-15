@@ -79,43 +79,11 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
-/// Dev only (feature `ab`): the DLSD's layout never widened to the whole
-/// key (`PREFIX_ONLY`) for the next sorts, any key type (`v2_pfx`).
-#[doc(hidden)]
-pub fn ab_set_prefix_only(on: bool) {
-    v2::engines::dlsd::PREFIX_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Dev only (feature `ab`): the top digit always resolved (`TOP_ALWAYS`)
-/// for the next sorts, any key type (`v2_tall`).
-#[doc(hidden)]
-pub fn ab_set_top_always(on: bool) {
-    v2::engines::lsd::TOP_ALWAYS.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Trial: `f` with the top digit always resolved (`TOP_ALWAYS`), from an
-/// engine name `<x>_tall`; the type's `f` runs `<x>` (`lsd` or the sort).
-fn with_top_always(name: &str, f: impl FnOnce(&str)) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
-    let Some(base) = name.strip_suffix("_tall") else { return false };
-    v2::engines::lsd::TOP_ALWAYS.store(true, Relaxed);
-    f(base);
-    v2::engines::lsd::TOP_ALWAYS.store(false, Relaxed);
-    true
-}
-
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]
 pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
     use v2::engines::{dlsd::du32, roller::ru32};
-    let top = |base: &str| match base {
-        "lsd" => v2::engines::lsd::wu32::lsd(&mut *keys),
-        _ => devour_sort(&mut *keys),
-    };
-    if with_top_always(name, top) {
-        return;
-    }
     match name {
         // The small sorts alone (`ab_small`), and `nw_simd` the SIMD
         // networks (AVX2 / NEON, at most `SIMD_MAX` keys).
@@ -898,13 +866,6 @@ fn lsd_light(keys: &mut [u32], flip: u32) {
 #[doc(hidden)]
 pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use v2::engines::{dlsd::di32, roller::ri32};
-    let top = |base: &str| match base {
-        "lsd" => ab_i32_lsd(&mut *keys),
-        _ => devour_sort(&mut *keys),
-    };
-    if with_top_always(name, top) {
-        return;
-    }
     let bits = v2::pipelines::devour::keys::bits_of(keys);
     match name {
         // x86 generic builds: the library's sort without the BMI2 twins of

@@ -9,8 +9,6 @@
 //! One module per key width and codec (`d64`, `du32`, `di128`...), made by
 //! `dlsd_width!` from `sort.rs`, `prefix.rs` and `kernels.rs`.
 
-#[cfg(feature = "ab")] mod ab_flags;
-#[cfg(feature = "ab")] pub(crate) use ab_flags::*;
 #[macro_use]
 mod kernels;
 #[macro_use]
@@ -33,11 +31,11 @@ mod sort;
 use std::mem::MaybeUninit;
 
 /// Up to this size: `sort_unstable` on the encoded keys.
-const SMALL: usize = 64;
+pub(crate) const SMALL: usize = 64;
 /// Up to this size on 128-bit keys: `sort_unstable`.
 const SMALL_128: usize = 256;
 /// Widest digit (4096 buckets: their write streams still fit in L1/L2).
-const MAX_DIGIT_BITS: u32 = 12;
+pub(crate) const MAX_DIGIT_BITS: u32 = 12;
 /// From this size the layout may sort the whole key in digits wider than
 /// the prefix's (capped at log2(n) - 4 bits) when that takes no more passes:
 /// 4 keys per bucket of 2^11, the fused LSD's bound for 11-bit digits. Tight
@@ -45,12 +43,12 @@ const MAX_DIGIT_BITS: u32 = 12;
 /// 10 bits at 10 000 keys instead of 3 of 11. u32 / i32 10k-20k: Clusters
 /// 0.80 of the time (Snapdragon X), Composite 0.88-0.90 (Ryzen); from every
 /// size, 2 000 keys lost up to 1.3x (2 048 buckets for 2 000 keys).
-const WHOLE_KEY_MIN: usize = 4 << 11;
+pub(crate) const WHOLE_KEY_MIN: usize = crate::v2::engines::lsd::WIDE_MIN;
 /// Widest digit of the whole-key layout: the fused LSD's (2048 buckets).
 /// With `MAX_DIGIT_BITS` (12) the 64-bit leaves of 1M-2M keys took 5 passes
 /// of 12 bits instead of 6 of 11 (Clusters, Composite 1.07-1.17x slower on
 /// the Ryzen and the Snapdragon X).
-const WHOLE_KEY_DIGIT: u32 = 11;
+pub(crate) const WHOLE_KEY_DIGIT: u32 = 11;
 /// Min / max of 64-bit keys `^ flip` compiled for AVX2: its 64-bit compares
 /// vectorise them; the generic (SSE2) build has none, so its min / max is a
 /// chain of conditional moves, each waiting on the previous key (aarch64

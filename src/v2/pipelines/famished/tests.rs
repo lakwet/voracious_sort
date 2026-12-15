@@ -78,6 +78,11 @@ fn merges<const N: usize>() {
                 merge::merge_two_with(&mut got, m, &enc, &mut buf, branchy);
                 stable(&what("merge_two_with"), &a, &got);
             }
+            // The small records' merge, called directly (Verge reaches it
+            // beyond the cache only).
+            let mut got = two.clone();
+            small::merge::merge_two(&mut got, m, &enc);
+            stable(&what("small merge_two"), &a, &got);
             let mut buf: Vec<MaybeUninit<Rec<N>>> = Vec::with_capacity(n);
             let mut got = two.clone();
             merge::merge_two_x(&mut got, m, &enc, &mut buf);
@@ -674,4 +679,28 @@ fn liar_keys_engines() {
     ] {
         println!("engines: {} calls, {} aborts", calls, a);
     }
+}
+
+/// A stable sort called from the key function of an unstable one, on the
+/// same thread: the outer sort's unstable flag must not reach it (it took
+/// the unstable steps: `sort_unstable_by_key` on 65 536 small records or
+/// more with few keys, equal keys out of order).
+#[test]
+fn stable_sort_inside_an_unstable_key_function() {
+    use std::cell::{Cell, RefCell};
+    let mut r = Rng(47);
+    let n = 70_000;
+    let inner: Vec<(u32, u32)> = (0..n as u32).map(|id| ((r.next() % 4) as u32, id)).collect();
+    let inner = RefCell::new(inner);
+    let done = Cell::new(false);
+    let mut outer: Vec<u32> = (0..100).rev().collect();
+    famished_sort_unstable_by_key(&mut outer, |&x| {
+        if !done.replace(true) {
+            famished_sort_by_key(&mut inner.borrow_mut()[..], |p| p.0);
+        }
+        x
+    });
+    let inner = inner.into_inner();
+    assert!(inner.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 < w[1].1)));
+    assert!(outer.windows(2).all(|w| w[0] <= w[1]));
 }

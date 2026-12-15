@@ -217,12 +217,18 @@ fn profile32_switches() {
     assert_eq!(fp::roller_min(), roller, "f32 roller_min from the L2");
     // First key 37, keys down to 0 (distance 37: 64 after rounding) and up to
     // 99 (distance 62: 63).
-    assert_eq!(cu32::short_bounds(62, 37, 37, true), Some((0, 100)), "u32: low bound clamped");
-    assert_eq!(cf32::short_bounds(62, 37, 37, true), Some((0, 100)), "f32: low bound clamped");
-    for b in [cu32::short_bounds(62, 37, 1000, true), cf32::short_bounds(62, 37, 1000, true)] {
+    assert_eq!(cu32::short_bounds(62, 37, 37, true, 99), Some((0, 100)), "u32: low bound clamped");
+    assert_eq!(cf32::short_bounds(62, 37, 37, true, 99), Some((0, 100)), "f32: low bound clamped");
+    for b in
+        [cu32::short_bounds(62, 37, 1000, true, 1062), cf32::short_bounds(62, 37, 1000, true, 1062)]
+    {
         assert_eq!(b, Some((936, 1063)), "bounds without underflow");
     }
-    assert_eq!(cu32::short_bounds(62, 0, 0, false), Some((0, 63)), "no key below the first");
+    assert_eq!(cu32::short_bounds(62, 0, 0, false, 62), Some((0, 63)), "no key below the first");
+    // First key 5, one key u32::MAX: its distance wraps and it counts as
+    // below (distance 5, low bound clamped at 0); the largest key drops the
+    // bounds (2.1.9 and 2.1.10 kept (0, 132) and lost the key).
+    assert_eq!(cu32::short_bounds(127, 5, 5, true, u32::MAX), None, "key 2^31 above the first");
     // Probes at 0, 8, ..., 56 of 64 keys: the span set by the key at 56.
     let probes = |last: u32| -> Vec<u32> {
         let mut v = vec![0u32; 64];
@@ -388,6 +394,64 @@ fn light32_early_range_boundary() {
                 crate::v2::pipelines::devour::chain32::ci32::sort(&mut got);
                 assert!(got == want, "i32 n={} span={} base={}", n, span, base);
             }
+        }
+    }
+}
+
+/// The short arrays' bounds (`short_scan` / `short_bounds`) with one key 2^31
+/// or more above the first key: its wrapped distance counted it below the
+/// first key, the low bound clamped at 0 left it outside both bounds, and
+/// the count paths lost it (513-600 keys) or the radix of `short_radix` wrote
+/// out of its tables (97-400 keys without AVX2). Every type of the chain,
+/// every size of the short path, the outlier at the end, in the middle, next
+/// to the first key.
+#[test]
+fn short_bounds_outlier_far_above() {
+    let mut r = Rng(43);
+    for n in [97usize, 100, 128, 300, 400, 512, 513, 550, 600] {
+        for at in [1, n / 2, n - 1] {
+            let mut u: Vec<u32> = (0..n).map(|_| (r.next() % 101) as u32).collect();
+            u[0] = 5;
+            u[at] = u32::MAX - (r.next() % 3) as u32;
+            let mut e = u.clone();
+            e.sort_unstable();
+            let mut got = u.clone();
+            crate::devour_sort(&mut got);
+            assert!(got == e, "u32 n={} outlier at {}", n, at);
+            let i: Vec<i32> = u.iter().map(|&x| (x ^ 0x8000_0000) as i32).collect();
+            let mut e = i.clone();
+            e.sort_unstable();
+            let mut got = i.clone();
+            crate::devour_sort(&mut got);
+            assert!(got == e, "i32 n={} outlier at {}", n, at);
+            let f: Vec<f32> = u.iter().map(|&x| x as f32 - 1e9).collect();
+            let mut e = f.clone();
+            e.sort_unstable_by(|a, b| a.total_cmp(b));
+            let mut got = f.clone();
+            crate::ravenous_sort(&mut got);
+            assert!(got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()), "f32 n={}", n);
+        }
+    }
+}
+
+/// The all-equal test (`all_equal_xor`, shared by chain32 and char) called
+/// directly around its block sizes: blocks of 256 below 1M keys, of 1024
+/// from 1M (999 999, 1 000 000, 1 000 001 keys), one key different at the
+/// ends, in the middle, at the block edges and in the tail out of the blocks.
+#[test]
+fn all_equal_xor_every_block_size() {
+    use crate::v2::pipelines::devour::chain32::cu32;
+    for n in [2usize, 255, 256, 257, 1000, 999_999, 1_000_000, 1_000_001] {
+        let mut b = vec![7u32; n];
+        assert!(cu32::all_equal_xor(&b), "n={} all equal", n);
+        let tail = n / 1024 * 1024;
+        for at in [1, n / 2, n - 1, 255, 256, 1023, 1024, tail, n - 2] {
+            if at == 0 || at >= n {
+                continue;
+            }
+            b[at] = 8;
+            assert!(!cu32::all_equal_xor(&b), "n={} one key different at {}", n, at);
+            b[at] = 7;
         }
     }
 }

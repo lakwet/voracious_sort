@@ -207,13 +207,8 @@ fn wide_bound() {
 /// looked for (127, 128, 129) and on larger arrays (u32, i32, u64).
 #[test]
 fn run_digits() {
-    let mut s = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move || {
-        s ^= s << 13;
-        s ^= s >> 7;
-        s ^= s << 17;
-        s
-    };
+    let mut rng = Rng(0x2545_F491_4F6C_DD1Du64);
+    let mut next = move || rng.next();
     for &n in [127usize, 128, 129, 1000, 20_000, 100_000].iter() {
         let shapes: Vec<(&str, Vec<u64>)> = vec![
             ("timestamps", (0..n as u64).map(|i| 1_700_000_000 + 16 * i + next() % 256).collect()),
@@ -248,13 +243,8 @@ fn run_digits() {
 /// 8192 keys and on larger arrays (u32, u64, i32, f32).
 #[test]
 fn top_digit_shortcut() {
-    let mut s = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = move || {
-        s ^= s << 13;
-        s ^= s >> 7;
-        s ^= s << 17;
-        s
-    };
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15u64);
+    let mut next = move || rng.next();
     let highs: Vec<u64> = (0..64).map(|_| next() >> 48 << 48).collect();
     for &n in [5usize, 255, 256, 257, 1000, 8191, 8192, 8193, 20_000, 300_000].iter() {
         let shapes: Vec<(&str, Vec<u64>)> = vec![
@@ -310,13 +300,8 @@ fn hist_const_counts_runs() {
         }
         t
     }
-    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = move || {
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
-        rng as u32
-    };
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut next = move || rng.next() as u32;
     for &n in [127usize, 128, 129, 135, 1000, 4099].iter() {
         let spread: Vec<u32> = (0..n).map(|_| next()).collect();
         // Timestamps: the middle bytes stay for runs of keys.

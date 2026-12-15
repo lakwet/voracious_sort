@@ -112,3 +112,32 @@ fn merge_probes() {
     assert!(predictable_pair(&apart[..mid], &apart[mid..]));
     assert!(!predictable_pair(&random[..mid], &random[mid..]));
 }
+
+/// The gap merge called directly (the chains take it for a lone balanced
+/// merge beyond the cache only, which a test machine with a large L2 never
+/// reaches): two sorted runs, every split from skewed to balanced, few and
+/// many distinct keys, both ends shorter than `gap::SMALL` and longer.
+#[test]
+fn gap_merges() {
+    let mut r = Rng(17);
+    for &n in [2usize, 63, 64, 65, 129, 1000, 4097, 40_000].iter() {
+        for &m in [1, n / 8, n / 2 - 1, n / 2, n / 2 + 1, n - n / 8, n - 1].iter() {
+            if m == 0 || m >= n {
+                continue;
+            }
+            for &distinct in [4u64, 1 << 32].iter() {
+                let mut a: Vec<Rec> = (0..n as u32)
+                    .map(|pos| Rec { key: (r.next() % distinct) as u32, pos })
+                    .collect();
+                a[..m].sort_by_key(|x| x.key);
+                a[m..].sort_by_key(|x| x.key);
+                let mut expected = a.clone();
+                expected.sort_by_key(|x| x.key);
+                let mut buf = Vec::new();
+                gap::merge_two_gap(&mut a, m, &mut buf);
+                let same = a.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "n={} m={} distinct={}: not the stable order", n, m, distinct);
+            }
+        }
+    }
+}
