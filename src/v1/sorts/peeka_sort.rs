@@ -64,11 +64,10 @@ fn peeka_sort_rec<T: Radixable<K>, K: RadixKey>(
     previous_block_count: usize,
     init_size: usize,
 ) {
-    let mut block_count = if previous_block_count * arr.len() / init_size == 0 {
-        1
-    } else {
-        previous_block_count * arr.len() / init_size
-    };
+    // In u64: the product overflows a 32-bit usize from a few thousand keys
+    // (a panic with overflow checks).
+    let share = (previous_block_count as u64 * arr.len() as u64 / init_size as u64) as usize;
+    let mut block_count = if share == 0 { 1 } else { share };
     let mut block_size = if arr.len() / block_count < FALLBACK_THRESHOLD {
         FALLBACK_THRESHOLD
     } else {
