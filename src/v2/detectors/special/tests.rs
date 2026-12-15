@@ -243,3 +243,40 @@ fn few_probe_budget_saturates() {
     assert_eq!(few_probe_budget(usize::MAX / 2, FEW_TABLE), usize::MAX);
     assert_eq!(few_probe_budget(usize::MAX, 1), usize::MAX);
 }
+
+/// Values heavy in the sample only (16 copies at the spread positions):
+/// the rest goes back through the chain with the heavy step off (counted),
+/// sorted; the step is on again afterwards. 32 and 64-bit keys, char, at
+/// sizes where the chains reach the heavy step.
+#[test]
+fn heavy_rest_sorted_with_the_step_off() {
+    use crate::adversarial::{spread_position, Rng as ARng};
+    use heavy::{heavy_off, RESTS_OFF};
+    for n in [50_000usize, 100_000, 1_000_000] {
+        let mut r = ARng(n as u64);
+        let mut a: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+        for i in 0..16 {
+            a[spread_position(i * 4, n)] = 77;
+        }
+        let b: Vec<u64> = a.iter().map(|&x| (x as u64) << 20 | 5).collect();
+        let c: Vec<char> = a.iter().map(|&x| char::from_u32(x % 0xD000).unwrap()).collect();
+        RESTS_OFF.with(|x| x.set(0));
+        let mut got = a.clone();
+        crate::v2::pipelines::devour::u32::sort(&mut got);
+        let mut e = a.clone();
+        e.sort_unstable();
+        assert!(got == e, "u32 n={}", n);
+        let mut got = b.clone();
+        crate::v2::pipelines::devour::u64::sort(&mut got);
+        let mut e = b.clone();
+        e.sort_unstable();
+        assert!(got == e, "u64 n={}", n);
+        let mut got = c.clone();
+        crate::v2::pipelines::devour::char::sort(&mut got);
+        let mut e = c.clone();
+        e.sort_unstable();
+        assert!(got == e, "char n={}", n);
+        assert!(RESTS_OFF.with(|x| x.get()) >= 1, "n={}: no rest sorted with the step off", n);
+        assert!(!heavy_off(), "n={}: the step left off", n);
+    }
+}

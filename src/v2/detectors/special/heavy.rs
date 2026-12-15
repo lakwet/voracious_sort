@@ -2,6 +2,36 @@
 
 use super::{DENSE_MIN, SAMPLE};
 
+std::thread_local! {
+    /// Set while the rest of an extraction whose values held less than a
+    /// quarter of the keys is sorted: the heavy step stays off inside it,
+    /// so the rest goes through the chain's engines (radix) without
+    /// recursing on values planted at the sample (depth 1).
+    static HEAVY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turns the heavy step off until dropped (restores the previous state,
+/// also on a panic).
+struct HeavyOff(bool);
+
+impl HeavyOff {
+    fn new() -> Self { HeavyOff(HEAVY_OFF.with(|c| c.replace(true))) }
+}
+
+impl Drop for HeavyOff {
+    fn drop(&mut self) { HEAVY_OFF.with(|c| c.set(self.0)); }
+}
+
+/// Whether the heavy step is turned off on this thread (tests).
+#[cfg(test)]
+pub(crate) fn heavy_off() -> bool { HEAVY_OFF.with(|c| c.get()) }
+
+#[cfg(test)]
+std::thread_local! {
+    /// Rests sorted with the step off (tests).
+    pub(crate) static RESTS_OFF: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Shortest array tried for heavy hitters (keys of 8 to 64 bits; below
 /// `DENSE_MIN` after the `may_be_heavy` filter). Lower than 4096 so that
 /// sparse data of a few thousand keys is caught (four times faster than
@@ -120,7 +150,7 @@ pub(crate) fn heavy_sorted_inline<
     lt: L,
 ) -> bool {
     let n = arr.len();
-    if n < min {
+    if n < min || HEAVY_OFF.with(|c| c.get()) {
         return false;
     }
     let mut values = [arr[0]; 4];
@@ -146,23 +176,21 @@ pub(crate) fn heavy_sorted_inline<
         3 => compact::<T, E, 3>(arr, values, eq),
         _ => compact::<T, E, 4>(arr, values, eq),
     };
-    // Back into the chain only when the heavy values held a quarter of the
-    // keys or more (the depth stays logarithmic); values heavy in the sample
-    // only (planted at the sampled positions, level after level) recursed
-    // once per level: 30 000 u32 overflowed a 1 MiB stack, in quadratic
-    // time. The rest is then sorted without the chain.
+    // Back into the chain: with this step on when the heavy values held a
+    // quarter of the keys or more (the depth stays logarithmic), off
+    // otherwise. Values heavy in the sample only (planted at the sampled
+    // positions, level after level) recursed once per level (30 000 u32
+    // overflowed a 1 MiB stack, in quadratic time); the standard sort that
+    // replaced it in 2.1.11 took 3x the time of a random array (u32,
+    // 10 000 to 4M keys, Snapdragon X Elite): the chain without this step
+    // sorts the rest by radix, one level deep.
     if 4 * (n - rest) >= n {
         sort(&mut arr[..rest]);
     } else {
-        arr[..rest].sort_unstable_by(|&x, &y| {
-            if lt(x, y) {
-                std::cmp::Ordering::Less
-            } else if lt(y, x) {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        let _off = HeavyOff::new();
+        #[cfg(test)]
+        RESTS_OFF.with(|c| c.set(c.get() + 1));
+        sort(&mut arr[..rest]);
     }
     // Heavy values in ascending order (the sample was sorted), inserted from
     // the largest: the keys above it move to the end, then its run.
