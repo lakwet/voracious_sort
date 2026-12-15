@@ -647,7 +647,13 @@ fn test_v2_devour_sort_both_ends() {
 /// generator, with the extremes.
 #[test]
 fn test_v2_devour_sort_pointer_width() {
+    #[cfg(target_pointer_width = "32")]
+    use super::super::generators::signed_i32::generators_isize;
+    #[cfg(target_pointer_width = "64")]
     use super::super::generators::signed_i64::generators_isize;
+    #[cfg(target_pointer_width = "32")]
+    use super::super::generators::unsigned_u32::generators_usize;
+    #[cfg(target_pointer_width = "64")]
     use super::super::generators::unsigned_u64::generators_usize;
     for &size in &[0usize, 1, 33, 500, 10_000, 200_000] {
         for (gen, name) in generators_usize().iter() {

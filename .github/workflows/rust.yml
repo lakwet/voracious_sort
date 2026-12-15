@@ -67,6 +67,21 @@ jobs:
       - name: Correctness tests
         run: cargo +stable test --release --features "voracious_multithread"
 
+  # A 32-bit target (i686), with overflow checks: a usize of 32 bits wraps
+  # where 64-bit targets do not (2.1.11 fixed five such products, found by
+  # reviews, none by a test run). Also the paths of x86 without x86-64 SIMD.
+  i686:
+    name: Tests (Linux i686, 32-bit, overflow checks)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -C overflow-checks=on
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: rustup toolchain install stable --profile minimal --target i686-unknown-linux-gnu
+      - name: Correctness tests
+        run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread"
+
   msrv:
     name: Minimum Rust version (1.88)
     runs-on: ubuntu-latest

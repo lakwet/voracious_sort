@@ -268,7 +268,13 @@ fn simd_or_split<const B: usize, T: Copy + PartialOrd + 'static>(
 
 /// The SIMD reverse-check of 64-bit keys: blocks of 8 keys at both ends,
 /// each checked non-increasing with the key beyond it, then exchanged
-/// reversed; the middle by the scalar loop. `None`: no SIMD path here.
+/// reversed; the middle by the scalar loop. `None`: no SIMD path here
+/// (targets other than aarch64 and x86-64: the arguments and the scalar
+/// middles unused there).
+#[cfg_attr(
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    allow(unused_variables, dead_code)
+)]
 mod simd_rev {
     /// `signed`: the keys are i64 bits.
     pub(super) fn reverse_checked_u64(a: &mut [u64], signed: bool) -> Option<Result<(), usize>> {
