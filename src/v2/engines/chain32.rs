@@ -161,11 +161,16 @@ macro_rules! chain32_engines {
         #[inline(always)]
         fn radix_one_pass(bits: &mut [u32], lo: u32, base: u32, p: u32) {
             let n = bits.len();
-            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) as usize;
+            // Masked to `p` bits: the indices stay in the table whatever
+            // the bounds say (a key outside them sorts wrong, never out of
+            // bounds; 2.1.9-2.1.10 wrote past the table on bounds that missed
+            // a key).
+            let mask = (1usize << p) - 1;
+            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) as usize & mask;
             let mut c = [0u32; 256];
             let c = &mut c[..1 << p];
             for &b in bits.iter() {
-                // SAFETY: key < 2^p <= 256.
+                // SAFETY: key < 2^p <= 256 (masked).
                 unsafe { *c.get_unchecked_mut(key(b)) += 1 };
             }
             let mut sum = 0;
@@ -198,11 +203,14 @@ macro_rules! chain32_engines {
             let n = bits.len();
             let w0 = p / 2;
             let m0 = (1u32 << w0) - 1;
-            let key = |b: u32| codec(b).wrapping_sub(lo) >> base;
+            // Masked to `p` bits (see `radix_one_pass`): both digits below
+            // 128 whatever the bounds say.
+            let mp = (1u32 << p) - 1;
+            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) & mp;
             let (mut c0, mut c1) = ([0u32; 128], [0u32; 128]);
             for &b in bits.iter() {
                 let k = key(b);
-                // SAFETY: k < 2^p, p <= 12, so both digits are below 128.
+                // SAFETY: k < 2^p (masked), p <= 12, so both digits are below 128.
                 unsafe {
                     *c0.get_unchecked_mut((k & m0) as usize) += 1;
                     *c1.get_unchecked_mut((k >> w0) as usize) += 1;

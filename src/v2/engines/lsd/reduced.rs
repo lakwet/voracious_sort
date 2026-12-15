@@ -69,7 +69,10 @@ macro_rules! reduced_lsd {
                 // SAFETY: bucket offsets of n keys.
                 unsafe {
                     let i = at1.get_unchecked_mut((x & m1) as usize);
-                    *bp.add(*i) = (x >> $b1) as u16;
+                    // The high digit masked as counted in `h2`: pass 2's
+                    // indices stay in its table even for a key outside the
+                    // span (sorted wrong, never out of bounds).
+                    *bp.add(*i) = ((x >> $b1) & m2) as u16;
                     *i += 1;
                 }
             }

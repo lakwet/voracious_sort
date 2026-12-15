@@ -90,6 +90,11 @@ impl Unstable {
     /// Marks the current sort unstable until dropped (restores the previous
     /// state).
     pub(crate) fn enter() -> Self { Unstable(UNSTABLE.with(|u| u.replace(true))) }
+
+    /// Marks the current sort stable until dropped: a stable sort called
+    /// from the key function of an unstable one on the same thread must not
+    /// see the outer sort's flag (it took the unstable steps, 2.0-2.1.10).
+    pub(crate) fn stable() -> Self { Unstable(UNSTABLE.with(|u| u.replace(false))) }
 }
 
 impl Drop for Unstable {

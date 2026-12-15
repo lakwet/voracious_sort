@@ -30,7 +30,7 @@ fn short32(arr: &mut [Key]) {
         small_dlsd(bits_of(arr));
         return;
     }
-    let (up, down, desc, e0, any_below) = short_scan(bits_of(arr));
+    let (up, down, desc, e0, any_below, max) = short_scan(bits_of(arr));
     if desc == 0 {
         trace!("short32_sorted");
         return;
@@ -40,7 +40,7 @@ fn short32(arr: &mut [Key]) {
         arr.reverse();
         return;
     }
-    let bounds = short_bounds(up, down, e0, any_below);
+    let bounds = short_bounds(up, down, e0, any_below, max);
     if let Some((lo, hi)) = bounds {
         // Counted up to n values (as blazing-radix); up to 256 on the
         // stack.

@@ -131,30 +131,38 @@ macro_rules! chain32_detectors {
 
         /// The one pass of `short32` on raw bits: the ORs of the distances
         /// to the first key above and below it, the descents, the first
-        /// key (encoded), whether a key lies below it.
+        /// key (encoded), whether a key lies below it, the largest key
+        /// (encoded). A key 2^31 or more above the first one wraps and
+        /// counts as below: the largest key shows it (`short_bounds`).
         #[inline(always)]
-        fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool) {
+        fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
             let e0 = codec(bits[0]);
-            let (up, down, desc, any) = bits.iter().zip(&bits[1..]).fold(
-                (0u32, 0u32, 0u32, 0u32),
-                |(u, dn, d, a_), (&a, &b)| {
+            let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
+                (0u32, 0u32, 0u32, 0u32, e0),
+                |(u, dn, d, a_, m), (&a, &b)| {
                     let (ea, eb) = (codec(a), codec(b));
                     let x = eb.wrapping_sub(e0);
                     let below = ((x as i32) >> 31) as u32;
-                    (u | (x & !below), dn | (!x & below), d + (ea > eb) as u32, a_ | below)
+                    let up = u | (x & !below);
+                    (up, dn | (!x & below), d + (ea > eb) as u32, a_ | below, m.max(eb))
                 },
             );
-            (up, down, desc as usize, e0, any != 0)
+            (up, down, desc as usize, e0, any != 0, max)
         }
 
         /// Bounds of the encoded keys from the scan of `short32` (powers of
-        /// two around the first key); `None` beyond 30 bits either side.
+        /// two around the first key); `None` beyond 30 bits either side, and
+        /// when the largest key `max` lies above the high bound (a key 2^31
+        /// or more above the first one, taken for a key below it: with the
+        /// low bound clamped at 0 it fell outside both bounds; the count and
+        /// radix paths after it index their tables by these bounds).
         #[inline(always)]
         pub(crate) fn short_bounds(
             up: u32,
             down: u32,
             e0: u32,
             any_below: bool,
+            max: u32,
         ) -> Option<(u32, u32)> {
             let tp = 32 - up.leading_zeros();
             let tn = 32 - down.leading_zeros();
@@ -169,7 +177,7 @@ macro_rules! chain32_detectors {
                     e0.checked_sub(below)
                 };
                 match (low, e0.checked_add((1u32 << tp) - 1)) {
-                    (Some(l), Some(h)) => Some((l, h)),
+                    (Some(l), Some(h)) if max <= h => Some((l, h)),
                     _ => None,
                 }
             } else {
