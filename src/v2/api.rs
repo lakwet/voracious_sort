@@ -133,8 +133,10 @@ pub trait RadixSort<T> {
     where
         T: Sortable;
 
-    /// Sorts the slice on `thread_n` threads (the 1.x multithread sort,
-    /// peeka sort, not reworked yet in 2.0).
+    /// Sorts the slice on `thread_n` threads (`0`: rayon's default;
+    /// the 1.x multithread sort, peeka sort, not reworked yet in 2.0). Below
+    /// a size that depends on the type, and for `bool`, it sorts on one
+    /// thread; some steps run on rayon's global pool, whatever `thread_n`.
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt_sort(&mut self, thread_n: usize)
     where
