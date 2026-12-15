@@ -159,7 +159,7 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
     // initialised (keys of 16 bytes: 8 KiB per table otherwise).
     let mut keys = [std::mem::MaybeUninit::<T>::uninit(); FEW_TABLE];
     let mut used = [false; FEW_TABLE];
-    let mut probes = crate::v2::detectors::special::FEW_PROBES * n + FEW_TABLE;
+    let mut probes = crate::v2::detectors::special::few_probe_budget(n, FEW_TABLE);
     // None: the probe budget is spent (colliding hashes).
     let mut find = |v: T, used: &mut [bool; FEW_TABLE]| -> Option<(usize, bool)> {
         let mut h = hash(v);

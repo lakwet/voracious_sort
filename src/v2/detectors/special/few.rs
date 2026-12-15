@@ -65,7 +65,7 @@ macro_rules! int_few {
             let mut used = [false; TABLE];
             let mut counts = [[0u32; TABLE]; 4];
             let mut distinct = 0;
-            let mut probes = crate::v2::detectors::special::FEW_PROBES * n + TABLE;
+            let mut probes = crate::v2::detectors::special::few_probe_budget(n, TABLE);
             let mut find = |v: $t, distinct: &mut usize| -> Option<usize> {
                 let mut h = hash(v);
                 while used[h] && keys[h] != v {

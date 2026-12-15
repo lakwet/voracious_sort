@@ -46,6 +46,13 @@ pub(crate) const FEW_TABLE: usize = 1 << FEW_TABLE_BITS;
 /// the budget the count gives up with nothing written, and the radix path
 /// sorts.
 pub(crate) const FEW_PROBES: usize = 4;
+
+/// The probe budget of a count of `n` keys in a table of `table` slots
+/// (`FEW_PROBES` per key plus one per slot), saturating: from 2^30 keys
+/// the product overflows a 32-bit `usize`.
+pub(crate) fn few_probe_budget(n: usize, table: usize) -> usize {
+    FEW_PROBES.saturating_mul(n).saturating_add(table)
+}
 /// The larger table taken when the sample already shows many values (from
 /// `FEW_BIG_MIN` keys): four times `FEW_TABLE`. No measure stated: to derive
 /// from the L1 (2048 slots of key and count, about 16-24 KiB).

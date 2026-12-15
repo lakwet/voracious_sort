@@ -256,7 +256,7 @@ macro_rules! float_detect {
             let mut counts = [[0usize; FEW_TABLE]; 4];
             let mut distinct = 0;
             let mut quads = values.chunks_exact(4);
-            let mut probes = crate::v2::detectors::special::FEW_PROBES * n + FEW_TABLE;
+            let mut probes = crate::v2::detectors::special::few_probe_budget(n, FEW_TABLE);
             let mut find = |b: $uint, distinct: &mut usize| -> Option<usize> {
                 let mut h = hash(b);
                 while used[h] && keys[h] != b {

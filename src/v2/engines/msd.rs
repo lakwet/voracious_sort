@@ -97,11 +97,20 @@ fn pass<T, K: Digits, F: Fn(&T) -> K>(arr: &mut [T], key: &F, lo: K, hi: K) {
             if (blo[b] ^ bhi[b]).bits() <= shift {
                 pass(&mut arr[start..end], key, blo[b], bhi[b]);
             } else {
+                #[cfg(test)]
+                INSERTION_GUARD.with(|c| c.set(c.get() + 1));
                 insertion(&mut arr[start..end], key);
             }
         }
         start = end;
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Buckets finished by insertion because their keys did not share the
+    /// bits above the pass (a key function returning other keys): tests.
+    pub(crate) static INSERTION_GUARD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Cycles: the record at the head of bucket `b` goes to the head of its own

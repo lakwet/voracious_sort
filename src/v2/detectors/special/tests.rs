@@ -233,3 +233,13 @@ fn few_counts_give_up_on_colliding_hashes() {
         }
     }
 }
+
+/// The probe budget saturates instead of overflowing (2^30 keys and more
+/// on a 32-bit target: a panic in debug builds), and is exact below.
+#[test]
+fn few_probe_budget_saturates() {
+    assert_eq!(few_probe_budget(1000, FEW_TABLE), FEW_PROBES * 1000 + FEW_TABLE);
+    assert_eq!(few_probe_budget(0, FEW_TABLE), FEW_TABLE);
+    assert_eq!(few_probe_budget(usize::MAX / 2, FEW_TABLE), usize::MAX);
+    assert_eq!(few_probe_budget(usize::MAX, 1), usize::MAX);
+}
