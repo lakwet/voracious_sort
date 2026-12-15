@@ -7,6 +7,9 @@
 
 use voracious_radix_sort::RadixSort;
 
+// Tests only, never the benchmarks.
+#[path = "../src/adversarial/mod.rs"] mod adversarial;
+
 /// splitmix64: one seed gives the whole case.
 struct Rng(u64);
 
@@ -94,6 +97,14 @@ fn raw(r: &mut Rng) -> Vec<u64> {
             let far = base.wrapping_add((1 << (width - 1)) + r.below(span));
             v[at] = if r.below(4) == 0 { wmask } else { far & wmask };
         }
+    }
+    // One case in eight: a shape of the adversarial generators
+    // (`src/adversarial`) at this size, 64-bit raw keys.
+    if n > 0 && r.below(8) == 0 {
+        let width = [8u32, 16, 32, 64][r.below(4) as usize];
+        let all = adversarial::cases(n, width, r.next());
+        let pick = r.below(all.len() as u64) as usize;
+        return all[pick].1.iter().map(|&x| x as u64).collect();
     }
     v
 }
