@@ -168,6 +168,52 @@ jobs:
             mutants.diff
           if-no-files-found: ignore
 
+  # The mutants of every shard and architecture together: a mutant missed
+  # on one architecture only was caught on the other, or sits in code
+  # compiled for the other only (cfg!(target_arch), a constant of the
+  # architecture); the ones missed on every architecture are those to treat
+  # before the next release (a test, or an equivalent path choice).
+  mutants-report:
+    name: Mutants report
+    needs: mutants
+    if: ${{ !cancelled() && needs.mutants.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutants-*
+      - name: Missed on every architecture
+        run: |
+          archs=$(ls -d mutants-*-shard-* 2>/dev/null | sed 's/^mutants-//; s/-shard-.*//' | sort -u)
+          for a in $archs; do
+            for kind in missed timeout; do
+              cat mutants-$a-shard-*/mutants.out/$kind.txt 2>/dev/null | sort -u > "$kind-$a.txt"
+            done
+          done
+          first=$(echo "$archs" | head -n 1)
+          for kind in missed timeout; do
+            cp "$kind-$first.txt" "$kind-all.txt"
+            for a in $archs; do
+              comm -12 "$kind-all.txt" "$kind-$a.txt" > t && mv t "$kind-all.txt"
+            done
+          done
+          {
+            echo "### Mutants on every architecture ($(echo $archs))"
+            echo "| missed everywhere | timeout everywhere |"
+            echo "|---|---|"
+            echo "| $(wc -l < missed-all.txt) | $(wc -l < timeout-all.txt) |"
+            for kind in missed timeout; do
+              if [ -s "$kind-all.txt" ]; then
+                echo "<details><summary>$kind everywhere</summary>"
+                echo
+                echo '```'
+                head -n 200 "$kind-all.txt"
+                echo '```'
+                echo "</details>"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Coverage (cargo-llvm-cov) of the whole test suite (unit tests, public
   # API tests) with the multithread feature, in parallel parts (one runner
   # each: on ARM the whole suite took more than the 330 minutes of a job,
