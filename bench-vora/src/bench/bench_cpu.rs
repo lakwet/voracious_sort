@@ -433,7 +433,8 @@ fn same_elements_per_key<T: Clone + PartialOrd>(
         while end < out.len() && cmp(&out[start], &out[end]) == Ordering::Equal {
             end += 1;
         }
-        if end - start > 1 {
+        let alike = |s: &[T]| s.iter().all(|x| x == &s[0]);
+        if end - start > 1 && !(alike(&out[start..end]) && alike(&want[start..end])) {
             let (mut a, mut b) = (out[start..end].to_vec(), want[start..end].to_vec());
             a.sort_unstable_by(whole);
             b.sort_unstable_by(whole);

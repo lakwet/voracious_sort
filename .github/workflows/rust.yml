@@ -9,7 +9,12 @@ name: CI
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
 # the scalar paths), and on s390x, interpreted (a big-endian target: byte
-# order mistakes). The fuzzy tests are run by hand (`make test-fuzzy`).
+# order mistakes), and on Linux x86-64 at its baseline (no AVX2: what a CPU
+# without it runs; Miri detects only the features enabled at compile time,
+# so `--cfg voracious_scalar` there only documents it). The `scalar` job
+# runs the tests natively with the x86 SIMD never detected
+# (`--cfg voracious_scalar`). The fuzzy tests are run by hand
+# (`make test-fuzzy`).
 
 on:
   push:

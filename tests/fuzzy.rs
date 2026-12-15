@@ -24,7 +24,7 @@ impl Rng {
 
 /// Raw 64-bit values of one random shape.
 fn raw(r: &mut Rng) -> Vec<u64> {
-    // Sizes: mostly small (where the thresholds are), a third next to a
+    // Sizes: mostly small (where the thresholds are), a quarter next to a
     // power of two or a size limit of the code, sometimes large.
     let n = match r.below(12) {
         0..=4 => r.below(1200),
@@ -79,7 +79,9 @@ fn raw(r: &mut Rng) -> Vec<u64> {
         let width = 8u32 << r.below(4);
         let wmask = if width == 64 { u64::MAX } else { (1u64 << width) - 1 };
         let base = r.next() & wmask;
-        let span_bits = r.below(width.min(21) as u64);
+        // The range stays within an eighth of the domain: the far keys,
+        // half the domain above its base, stay outside it.
+        let span_bits = r.below((width - 3).min(21) as u64);
         let span = 1 + r.below(1 << span_bits);
         v.iter_mut().for_each(|x| *x = base.wrapping_add(r.below(span)) & wmask);
         for _ in 0..1 + r.below(3) {
@@ -89,7 +91,7 @@ fn raw(r: &mut Rng) -> Vec<u64> {
                 2 => n / 2,
                 _ => r.below(n as u64) as usize,
             };
-            let far = base ^ (1 << (width - 1)) ^ r.below(span);
+            let far = base.wrapping_add((1 << (width - 1)) + r.below(span));
             v[at] = if r.below(4) == 0 { wmask } else { far & wmask };
         }
     }

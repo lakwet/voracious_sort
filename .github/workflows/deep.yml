@@ -120,6 +120,8 @@ jobs:
             -- --lib
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          # Kept with the report: 124 marks a shard stopped at its time limit.
+          if [ -d mutants.out ]; then echo "$rc" > mutants.out/exit_code.txt; fi
           # 0: all caught, 2: missed mutants, 3: timeouts, 124: stopped at
           # the time limit (partial report). Anything else is a real failure
           # (bad arguments, the unmutated tests failing).
@@ -189,6 +191,11 @@ jobs:
             echo "### Mutants: no report (no mutants artifact)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # An empty diff: no line changed since the tag, so no mutant at all.
+          if ! find mutants-*-shard-* -name mutants.diff -size +0c | grep -q .; then
+            echo "### Mutants: no change in src/ since the tag, no mutant" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo "### Mutants per architecture"
             echo "| arch | shard reports | caught | missed | timeout |"
@@ -203,6 +210,11 @@ jobs:
               >> "$GITHUB_STEP_SUMMARY"
             if [ "$shards" -lt 4 ]; then
               echo "Warning: $a has $shards shard reports of 4, its mutants are not all tested." \
+                >> warnings.txt
+            fi
+            stopped=$(cat mutants-$a-shard-*/mutants.out/exit_code.txt 2>/dev/null | grep -c '^124$' || true)
+            if [ "$stopped" -gt 0 ]; then
+              echo "Warning: $a has $stopped shards stopped at their time limit (partial reports)." \
                 >> warnings.txt
             fi
           done

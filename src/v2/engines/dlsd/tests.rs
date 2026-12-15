@@ -162,7 +162,8 @@ fn bmi2_gate() {
     assert!(!first || std::arch::is_x86_feature_detected!("bmi2"));
     assert_eq!(
         first,
-        crate::v2::engines::vendor::intel() && std::arch::is_x86_feature_detected!("bmi2")
+        // `x86_detected!`: false under `--cfg voracious_scalar`, as the gate.
+        crate::v2::engines::vendor::intel() && x86_detected!("bmi2")
     );
     assert_eq!(first, super::bmi2());
 }

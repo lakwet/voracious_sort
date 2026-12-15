@@ -89,9 +89,16 @@ fn reduced_lsd_stays_in_bounds() {
     let mut keys: [u32; 5] = kani::any();
     let min: u32 = kani::any();
     let in_span = keys.iter().all(|&k| k.wrapping_sub(min) < 16);
+    let before = keys;
     crate::v2::engines::lsd::reduced::kani_lsd_2_2(&mut keys, min);
     if in_span {
         assert!(keys.windows(2).all(|w| w[0].wrapping_sub(min) <= w[1].wrapping_sub(min)));
+        // A permutation: each key as many times as in the input.
+        for &k in before.iter() {
+            let a = before.iter().filter(|&&x| x == k).count();
+            let b = keys.iter().filter(|&&x| x == k).count();
+            assert!(a == b);
+        }
     }
 }
 

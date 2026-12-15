@@ -81,7 +81,7 @@ pub fn build<T: Key>(data: &[u8]) -> Vec<T> {
     // Every length below 1024 (the thresholds of the short arrays), then by
     // steps of 4.
     let raw_len = u16::from_le_bytes([rest[0], rest[1]]) as usize;
-    let len = if raw_len < 1024 { raw_len } else { (raw_len * 4).min(MAX_LEN) };
+    let len = if raw_len < 1024 { raw_len } else { (1024 + (raw_len - 1024) * 4).min(MAX_LEN) };
     let param = rest[2];
     let seeds = raw_keys(&rest[3..], width);
     let mut state = seeds.iter().fold(param as u64, |h, &k| {
@@ -120,7 +120,7 @@ pub fn build<T: Key>(data: &[u8]) -> Vec<T> {
                 2 => n / 2,
                 _ => random() as usize % n,
             };
-            keys[at] = T::from_raw(far[(random() as usize + t as usize) % far.len()]);
+            keys[at] = T::from_raw(far[(random() as usize).wrapping_add(t as usize) % far.len()]);
         }
     }
     if mode % 4 != 3 || keys.is_empty() {
