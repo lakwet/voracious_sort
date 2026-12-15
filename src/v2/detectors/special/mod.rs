@@ -37,6 +37,15 @@ pub(crate) const DENSE_MIN: usize = 4096;
 pub(crate) const FEW_MAX: usize = 256;
 pub(crate) const FEW_TABLE_BITS: u32 = 9;
 pub(crate) const FEW_TABLE: usize = 1 << FEW_TABLE_BITS;
+/// Probes past the first slot allowed to a count of few values, per key on
+/// average (plus one per slot of the table): in a table at most half full,
+/// linear probing takes about 0.5 more per key found and 1.5 per key absent
+/// (Knuth), so 4 is reached only when the hashes collide. Keys built for it
+/// (256 values in one slot) made the count 10x slower, and 4096 values in
+/// the records' wide table 300x (3.3 s for 2^20 records, Snapdragon); past
+/// the budget the count gives up with nothing written, and the radix path
+/// sorts.
+pub(crate) const FEW_PROBES: usize = 4;
 /// The larger table taken when the sample already shows many values (from
 /// `FEW_BIG_MIN` keys): four times `FEW_TABLE`. No measure stated: to derive
 /// from the L1 (2048 slots of key and count, about 16-24 KiB).

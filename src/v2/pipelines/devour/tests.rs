@@ -571,3 +571,75 @@ fn half_buffer_lsd_sorts_code_points() {
         }
     }
 }
+
+/// Integer keys whose hashes all fall in one slot of the few-values table
+/// (`special/few.rs`, 256 values, 9 and 11 bits): sorted; the time printed
+/// next to as many values that do not collide.
+#[test]
+fn few_values_hash_collisions() {
+    use crate::adversarial::{draw, hash_collide};
+    let n = 1 << 20;
+    for (width, bits) in [(64u32, 9u32), (64, 11), (32, 9), (32, 11)] {
+        let collide = hash_collide(256, width, bits, 5);
+        let mut r = crate::adversarial::Rng(13);
+        let plain: Vec<u128> =
+            (0..256).map(|_| (r.next() as u128) & crate::adversarial::mask(width)).collect();
+        for (what, values) in [("colliding", collide), ("plain", plain)] {
+            let keys = draw(&values, n, 9);
+            if width == 64 {
+                let mut a: Vec<u64> = keys.iter().map(|&x| x as u64).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                let t = std::time::Instant::now();
+                super::u64::sort(&mut a);
+                eprintln!("few u64 {} bits={}: {:?}", what, bits, t.elapsed());
+                assert!(a == e, "u64 {} bits={}", what, bits);
+            } else {
+                let mut a: Vec<u32> = keys.iter().map(|&x| x as u32).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                let t = std::time::Instant::now();
+                super::u32::sort(&mut a);
+                eprintln!("few u32 {} bits={}: {:?}", what, bits, t.elapsed());
+                assert!(a == e, "u32 {} bits={}", what, bits);
+            }
+        }
+    }
+}
+
+/// Every adversarial shape through the integer chains with a small L2
+/// forced (the paths of the small caches: Haswell-like 256 KiB), up to
+/// 2^18 keys.
+#[test]
+fn adversarial_cases_small_l2() {
+    let _cache = ForcedCache::new(256 << 10);
+    for n in crate::adversarial::sizes(1 << 18) {
+        for width in [16u32, 32, 64] {
+            for (shape, raw) in crate::adversarial::cases(n, width, n as u64) {
+                match width {
+                    16 => {
+                        let mut a: Vec<u16> = raw.iter().map(|&x| x as u16).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::u16::sort(&mut a);
+                        assert!(a == e, "u16 {} n={}", shape, n);
+                    },
+                    32 => {
+                        let mut a: Vec<i32> = raw.iter().map(|&x| x as u32 as i32).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::i32::sort(&mut a);
+                        assert!(a == e, "i32 {} n={}", shape, n);
+                    },
+                    _ => {
+                        let mut a: Vec<u64> = raw.iter().map(|&x| x as u64).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::u64::sort(&mut a);
+                        assert!(a == e, "u64 {} n={}", shape, n);
+                    },
+                }
+            }
+        }
+    }
+}

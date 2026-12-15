@@ -805,3 +805,99 @@ fn spread_without_overflow() {
     assert_eq!(spread(63, 64, 70_000_000), 68_906_250);
     assert_eq!(spread(31, 32, usize::MAX), (usize::MAX as u128 * 31 / 32) as usize);
 }
+
+/// Runs nested at the end (`adversarial::nested_tail_runs`) on records of
+/// 8 bytes beyond a small L2 (their Verge sorts each gap by the same path,
+/// one level per run), on a thread with a 1 MiB stack: sorted, stable.
+/// The time is printed next to the same records shuffled.
+#[test]
+fn small_records_verge_nested_runs() {
+    for n in [1usize << 16, 1 << 18, 1 << 20] {
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let _cache = ForcedCache::new(64 << 10);
+                let raw = crate::adversarial::nested_tail_runs(n, 32, 7);
+                let a: Vec<(u32, u32)> =
+                    raw.iter().enumerate().map(|(i, &x)| (x as u32, i as u32)).collect();
+                let mut e = a.clone();
+                e.sort_by_key(|x| x.0);
+                let mut got = a.clone();
+                let t = std::time::Instant::now();
+                famished_sort_by_key(&mut got, |x| x.0);
+                let nested = t.elapsed();
+                assert!(got == e, "n={}", n);
+                let mut shuffled = a.clone();
+                let mut r = Rng(11);
+                for i in (1..n).rev() {
+                    shuffled.swap(i, r.next() as usize % (i + 1));
+                }
+                let t = std::time::Instant::now();
+                famished_sort_by_key(&mut shuffled, |x| x.0);
+                eprintln!("verge nested n={}: {:?} (shuffled {:?})", n, nested, t.elapsed());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
+
+/// Keys whose hashes all fall in one slot of the few-keys tables
+/// (`adversarial::hash_collide`): 256 values (the small table) and 4096
+/// (the wide one), records of 64-bit keys, sorted and stable; the time is
+/// printed next to as many values that do not collide.
+#[test]
+fn few_keys_hash_collisions() {
+    use crate::adversarial::{draw, hash_collide};
+    for (d, bits, n) in [(256usize, 9u32, 1usize << 20), (4096, 13, 1 << 20)] {
+        let collide = hash_collide(d, 64, bits, 5);
+        let mut r = crate::adversarial::Rng(13);
+        let plain: Vec<u128> = (0..d).map(|_| r.next() as u128).collect();
+        for (what, values) in [("colliding", collide), ("plain", plain)] {
+            let keys = draw(&values, n, 9);
+            let a: Vec<(u64, u32)> =
+                keys.iter().enumerate().map(|(i, &x)| (x as u64, i as u32)).collect();
+            let mut e = a.clone();
+            e.sort_by_key(|x| x.0);
+            let mut got = a.clone();
+            let t = std::time::Instant::now();
+            famished_sort_by_key(&mut got, |x| x.0);
+            eprintln!("few keys {} d={} n={}: {:?}", what, d, n, t.elapsed());
+            assert!(got == e, "{} d={}", what, d);
+        }
+    }
+}
+
+/// The probe budget of the records' few-keys counts: keys whose hashes
+/// fall in one slot (64 for `few_keys`, 4096 for `few_keys_wide`) make
+/// them give up, records untouched; as many keys whose hashes spread are
+/// counted, sorted and stable.
+#[test]
+fn few_keys_give_up_on_colliding_hashes() {
+    use crate::adversarial::{draw, hash_collide, Rng as ARng};
+    let n = 1 << 16;
+    // `few_keys` samples first (at most half the sample distinct): 64 keys.
+    for (d, bits) in [(64usize, crate::v2::detectors::special::FEW_TABLE_BITS), (4096, 13)] {
+        let mut r = ARng(3);
+        let spread_values: Vec<u128> = (0..d).map(|_| r.next() as u128).collect();
+        let collide = hash_collide(d, 64, bits, 5);
+        for (what, values, counted) in
+            [("colliding", collide, false), ("spread", spread_values, true)]
+        {
+            let keys: Vec<u64> = draw(&values, n, 7).iter().map(|&x| x as u64).collect();
+            let a = records::<4>(&keys);
+            let mut got = a.clone();
+            let done = if d == 64 {
+                few::few_keys(&mut got, &enc, &Sample::new())
+            } else {
+                few::few_keys_wide(&mut got, &enc)
+            };
+            assert_eq!(done, counted, "d={} {}", d, what);
+            if done {
+                stable(&format!("d={} {}", d, what), &a, &got);
+            } else {
+                kept(&format!("d={} {}", d, what), &a, &got);
+            }
+        }
+    }
+}
