@@ -20,7 +20,16 @@ macro_rules! chain32_engines {
                 arr[r] = x;
                 r += usize::from(x != v);
             }
-            sort(&mut arr[..r]);
+            // Back into the chain only when `v` held a quarter of the keys or
+            // more (the depth stays logarithmic); a value that only looked
+            // dominant in the sample (planted at the sampled positions, level
+            // after level) recursed once per level: 8192 keys overflowed a
+            // 1 MiB stack. The rest is then sorted without the chain.
+            if 4 * (n - r) >= n {
+                sort(&mut arr[..r]);
+            } else {
+                arr[..r].sort_unstable();
+            }
             let lt = arr[..r].partition_point(|&x| x < v);
             let c = n - r;
             arr.copy_within(lt..r, lt + c);
