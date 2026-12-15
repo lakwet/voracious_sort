@@ -153,7 +153,7 @@ pub fn top_flags(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128
         out.push(("top flags", a));
     }
     // One sentinel at the top bit among small values.
-    let mut a: Vec<u128> = (0..n).map(|_| r.next() as u128 & 0x3FF).collect();
+    let mut a: Vec<u128> = (0..n).map(|_| r.next() as u128 & 0x3FF & mask(width)).collect();
     if n > 0 {
         let at = r.below(n as u128) as usize;
         a[at] = 1 << (width - 1);
@@ -236,7 +236,7 @@ pub fn one_breaks(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u12
     a[n - 1] = 0;
     out.push(("sorted but last", a));
     let mut a: Vec<u128> = sorted.iter().rev().copied().collect();
-    a.swap(n / 2, n / 2 + 1);
+    a.swap((n - 1) / 2, (n - 1) / 2 + 1);
     out.push(("reversed but one", a));
     let v = r.below(m) & m;
     let mut a = vec![v; n];

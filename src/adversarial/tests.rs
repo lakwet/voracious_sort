@@ -101,3 +101,22 @@ fn adversarialize_moves_one_key() {
         assert!(changed <= 2, "{}: {} keys changed", name, changed);
     }
 }
+
+/// Every generator at every small size and width: no panic, keys within the
+/// width, arrays of the size asked (a swap past the end at 2 keys was found
+/// by the end-to-end tests).
+#[test]
+fn every_generator_at_every_small_size() {
+    for width in [8u32, 16, 32, 64, 128] {
+        for n in 0..=70 {
+            for (name, a) in cases(n, width, n as u64) {
+                assert_eq!(a.len(), n, "{} width {} n {}", name, width, n);
+                assert!(a.iter().all(|&x| x <= mask(width)), "{} width {}", name, width);
+            }
+            let base: Vec<u128> = (0..n as u128).collect();
+            for (name, a) in adversarialize(&base, width, 5) {
+                assert_eq!(a.len(), n, "{} width {} n {}", name, width, n);
+            }
+        }
+    }
+}
