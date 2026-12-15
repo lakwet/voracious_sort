@@ -1,3 +1,49 @@
+# Version **2.1.11** (December 15<sup>th</sup> 2026)
+
+A fix release: a wrong result and out-of-bounds writes in 2.1.9 and 2.1.10
+on short 32-bit arrays (upgrading is recommended), then the work done since
+2.1.10 on large 32-bit arrays. No API change.
+
+- **Fix, `u32` / `i32` / `f32` arrays of 97 to 600 keys (2.1.9 and
+  2.1.10).** A key 2^31 or more above the first key of the array (for
+  example `[5, 3, ..., 3_000_000_000]`) was taken for a key below it, and
+  the bounds of the keys computed from the first one left it out:
+  - from 513 to 600 keys, on every target, the sort could lose that key
+    (wrong result);
+  - on targets without the SIMD sorting networks (x86-64 without AVX2,
+    32-bit x86, WebAssembly, RISC-V, s390x, ...), from 97 keys: the same
+    wrong result, and from 97 to 400 keys the short radix sort could write
+    outside its tables (undefined behaviour reachable from safe code).
+
+  The bounds now hold every key (proved for arrays of any length with the
+  Kani model checker), and the short radix sort masks its indices, so that
+  no bound can send a write out of its tables. Tests: the far key at 97 to
+  600 keys for the three types, also under Miri on s390x.
+- Fix, 32-bit targets: the window count of `u64` / `i64` keys could take a
+  key 2^32 or more past the window for a key inside it (a wrong result).
+- Fix: a stable sort of records called from the key function of an
+  unstable sort of records took the unstable steps (equal keys could be
+  reordered).
+- Large `u32` / `i32` arrays (measured during development, not in a new
+  benchmark series):
+  - on ARM, arrays of one value are found by the test of `char` (5 000 to
+    500 000 keys: 0.61-0.77 of the time on a Snapdragon X Elite);
+  - the radix passes count by blocks the digits that come in runs
+    (timestamps: 0.77-0.93 of the time on a Ryzen 9 3950X);
+  - the top digit's branch-free pass only where the plain pass would
+    mispredict (clusters 5 000 to 100 000 keys: 0.91-0.96);
+  - from 8 192 keys, the layout of the radix passes covers the whole key
+    when that takes no more passes (clusters 10 000 keys: 0.80 on the
+    Snapdragon X Elite; composite keys 10 000 to 20 000: 0.88-0.90 on the
+    Ryzen).
+- Tests and checks: tests of the SIMD sorting networks of 32-bit keys
+  called directly, Kani proofs (the digit layout of the radix passes, the
+  bounds of short arrays), Miri on a big-endian target (s390x) in the
+  continuous integration, the benchmarks check each result against the
+  standard sort, and the deep checks run mutation testing at each release.
+- The benchmark results of 2.1.9 stay the reference: the next series comes
+  with 2.1.12.
+
 # Version **2.1.10** (December 14<sup>th</sup> 2026)
 
 A fix release: one wrong result in 2.1.8 and 2.1.9, the sorts by key made
