@@ -47,8 +47,11 @@ macro_rules! integers {
                 }
             }
             // Heavy (16 of the 64 sample keys) and dominant (9 of the first
-            // 16) values planted level by level.
-            for (k, window, top) in [(16usize, 64usize, 30_000usize), (9, 16, 8_192)] {
+            // 16) values planted level by level (16 bits and more: 8-bit
+            // keys are counted, and hold too few distinct values).
+            let plants: &[(usize, usize, usize)] =
+                if $width >= 16 { &[(16, 64, 30_000), (9, 16, 8_192)] } else { &[] };
+            for &(k, window, top) in plants {
                 let a: Vec<$t> =
                     planted(600, top, k, window, $width, 23).into_iter().map(from).collect();
                 on_small_stack(move || {

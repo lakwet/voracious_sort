@@ -81,6 +81,23 @@ fn planted_values_hold_the_sample() {
     }
 }
 
+/// 8-bit keys hold too few distinct values for a new one per level: a
+/// panic, not an endless draw (the end-to-end tests hung on u8 / i8).
+#[test]
+#[should_panic(expected = "16 bits")]
+fn planted_refuses_8_bit_keys() { planted(600, 30_000, 16, 64, 8, 13); }
+
+/// At 16 bits (the narrowest width it takes) the draw ends: every level
+/// planted, the base values distinct.
+#[test]
+fn planted_ends_at_16_bits() {
+    for (k, window, top) in [(16usize, 64usize, 30_000usize), (9, 16, 8_192)] {
+        let a = planted(600, top, k, window, 16, 13);
+        assert!(a.len() >= 600 && a.len() <= top, "k {}: {} keys", k, a.len());
+        assert!(a.iter().all(|&x| x <= mask(16)));
+    }
+}
+
 #[test]
 fn one_breaks_break_once() {
     let cases = one_breaks(500, 32, 17);

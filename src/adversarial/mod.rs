@@ -168,7 +168,10 @@ pub fn top_flags(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128
 /// detector extracting it as heavy (16 of 64) or dominant (9 of the first
 /// 16) finds only those copies and recurses on the rest, again and again.
 /// Attacks the recursion of the heavy and dominant steps: a stack overflow
-/// at 30 000 u32 (heavy) and 8192 (dominant) before 2.1.11.
+/// at 30 000 u32 (heavy) and 8192 (dominant) before 2.1.11. Keys of 16
+/// bits or more: every value is new, and 8 bits hold too few of them (the
+/// draw of a new value would never end); 8-bit keys are counted, with no
+/// heavy or dominant step.
 pub fn planted(
     base: usize,
     top: usize,
@@ -177,6 +180,7 @@ pub fn planted(
     width: u32,
     seed: u64,
 ) -> Vec<u128> {
+    assert!(width >= 16, "planted: keys of 16 bits or more");
     let mut r = Rng(seed | 1);
     let m = mask(width);
     let mut used = std::collections::BTreeSet::new();
