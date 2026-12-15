@@ -105,6 +105,23 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
             let sample = spread(arr);
             black_box(dominant16(&sample[..16]));
         },
+        // The light chain's last test (from `DENSE_MIN` keys): the sample
+        // sorted, then `dense`.
+        "dense" => {
+            let mut sorted = spread(arr);
+            sorted.sort_unstable();
+            black_box(detectors::dense(arr, &sorted));
+        },
+        // The engine's trend gate (`sort_chunk`, from 4096 keys): two
+        // samples of 64 pairs.
+        "trend" => {
+            let bits = bits_of(arr);
+            black_box(globally_ordered(bits) && !locally_ordered(bits));
+        },
+        // The 16-key span of the light chain (`narrow16`).
+        "narrow16" => {
+            black_box(narrow16(arr));
+        },
         // The spread sample's statistics, printed (choosing the
         // network / DLSD switch from data): distinct values, distinct
         // high halves, distinct top bytes, span bits, sorted-sample

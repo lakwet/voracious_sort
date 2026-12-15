@@ -48,7 +48,7 @@ dependencies = [
  "rdst",
  "turbosort",
  "voracious_radix_sort 1.2.2",
- "voracious_radix_sort 2.1.10",
+ "voracious_radix_sort 2.1.11",
 ]
 
 [[package]]

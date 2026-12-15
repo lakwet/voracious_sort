@@ -691,7 +691,9 @@ cols,{},size,gen,{}",
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
                                 // Cold too: the first array checked (outside the timer).
-                                if rep == 0 && i == 0 {
+                                // (`step_` names time one test of the chain
+                                // alone: they do not sort.)
+                                if rep == 0 && i == 0 && !sorts[v].starts_with("step_") {
                                     let mut r = a.clone();
                                     T::reference(&mut r);
                                     assert!(same_bits(w, &r), "{} {} {}", sorts[v], n, title);
