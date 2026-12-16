@@ -282,6 +282,8 @@ macro_rules! dlsd_stack_parts {
             layout: &Layout,
         ) -> bool {
             let n = keys.len();
+            #[cfg(feature = "ab")]
+            let t0 = std::time::Instant::now();
             let first = enc::<RAW>(keys[0]);
             let mut v16 = 0 as $uint;
             for i in 0..16 {
@@ -300,7 +302,7 @@ macro_rules! dlsd_stack_parts {
             if !has_gap(var) || (guard && var.count_ones() >= range_bits) {
                 return false;
             }
-            let Some((shifts, d, covered)) = gapped_digits(var, layout) else {
+            let Some((shifts, d, covered)) = gapped_digits(var, layout, n) else {
                 return false;
             };
             trace!("dlsd_gapped");
@@ -324,15 +326,29 @@ macro_rules! dlsd_stack_parts {
             let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(0, t0);
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
             let tables = count_by::<RAW>(keys, |k: $uint| k, dig, r, d, &mut stack, &mut heap);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(1, t1);
+            #[cfg(feature = "ab")]
+            let t2 = std::time::Instant::now();
             let pass = move |t: usize| {
                 let sh = shifts[t];
                 move |k: $uint| ((k >> sh) & mask) as usize
             };
             scatter_passes_by::<RAW, _>(keys, scratch, tables, dig, pass, r, d, exact);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(2, t2);
+            #[cfg(feature = "ab")]
+            let t3 = std::time::Instant::now();
             if !exact && !finish_by_insertion(keys) {
                 finish_groups_by(keys, scratch, |k: $uint| k & covered);
             }
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(3, t3);
             true
         }
 
@@ -341,9 +357,16 @@ macro_rules! dlsd_stack_parts {
         /// each digit `layout.width` bits wide starting at the highest
         /// varying bit left, until the layout's prefix bits are covered.
         /// `None` beyond 4 digits.
-        fn gapped_digits(var: $uint, layout: &Layout) -> Option<([u32; 4], usize, $uint)> {
+        fn gapped_digits(var: $uint, layout: &Layout, n: usize) -> Option<([u32; 4], usize, $uint)> {
             let width = layout.width;
-            let want = (layout.digits as u32 * width).min(var.count_ones());
+            // Trial 512 (dev only): at least log2(n) + 3 varying bits sorted
+            // (about one key per 8 buckets: blazing-radix's rule).
+            let dense = if super::finish_trial() & 512 != 0 {
+                usize::BITS - n.leading_zeros() + 3
+            } else {
+                0
+            };
+            let want = (layout.digits as u32 * width).max(dense).min(var.count_ones());
             let low = var.trailing_zeros();
             let mut shifts = [0u32; 4];
             let (mut d, mut covered) = (0, 0 as $uint);
@@ -452,8 +475,12 @@ macro_rules! dlsd_stack_parts {
             }
             if !done {
                 let base = layout.base;
+                #[cfg(feature = "ab")]
+                let t7 = std::time::Instant::now();
                 // SAFETY: as above.
                 unsafe { finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base) };
+                #[cfg(feature = "ab")]
+                crate::v2::pipelines::devour::ab_prof(7, t7);
             }
         }
 

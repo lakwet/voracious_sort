@@ -1000,6 +1000,16 @@ pub fn ab_set_mid(m: u32) {
     v2::pipelines::devour::chain64::AB_MID.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Dev only (feature `ab`): the profiling marks on (`ab_prof`) or off.
+#[doc(hidden)]
+pub fn ab_set_prof(on: bool) {
+    v2::pipelines::devour::AB_PROF.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the profiling marks' means since the last call.
+#[doc(hidden)]
+pub fn ab_prof_report() -> String { v2::pipelines::devour::ab_prof_dump() }
+
 /// Dev only (feature `ab`): the DLSD's finish trial mode (0: the library's).
 #[doc(hidden)]
 pub fn ab_set_finish(m: u32) {
