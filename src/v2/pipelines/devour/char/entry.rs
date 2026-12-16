@@ -170,7 +170,7 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
 /// near-sorted repair when nearly all spread pairs go one way, then
 /// few4, range, a dominant value, few, dense on the spread sample;
 /// then the engine (no plateaus, heavy, Verge).
-fn light(arr: &mut [Key], known: Unsorted) {
+pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
     // Nearly all pairs in one direction (30 of 32: saw teeth show

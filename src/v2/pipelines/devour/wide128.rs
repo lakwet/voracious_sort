@@ -184,7 +184,7 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
     for i in 0..s as u64 {
         let v = match spread {
             Some(sp) if (i as usize) < SAMPLE => sp[i as usize],
-            _ => arr[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize],
+            _ => arr[crate::v2::detectors::special::spread_at(i as usize, n)],
         };
         let Some((h, new)) = find(v, &mut used) else {
             return false;

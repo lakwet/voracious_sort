@@ -615,3 +615,114 @@ fn few_on_four_singletons() {
         }
     }
 }
+
+/// `sample_in_order_pays` called directly: never below `HEAVY_MIN` keys;
+/// below `DENSE_MIN` the answer of `may_be_heavy` (the dense test is not
+/// asked); from `DENSE_MIN` the dense test or a counter at `SAMPLE / 8`.
+#[test]
+fn sample_in_order_pays_asks_each_refusal() {
+    use super::heavy::{may_be_heavy, sample_in_order_pays, HEAVY_MIN};
+    let distinct: [u8; SAMPLE] = std::array::from_fn(|i| i as u8);
+    let mut heavy = distinct;
+    for k in 0..SAMPLE / 8 {
+        heavy[k * 8 + 1] = 200;
+    }
+    for sample in [&distinct, &heavy] {
+        assert!(!sample_in_order_pays(HEAVY_MIN - 1, sample, || panic!("asked"), |x| x));
+        for n in [HEAVY_MIN, DENSE_MIN - 1] {
+            assert_eq!(
+                sample_in_order_pays(n, sample, || panic!("asked"), |x| x),
+                may_be_heavy(sample, |x, y| x == y)
+            );
+        }
+    }
+    for n in [DENSE_MIN, 1 << 20] {
+        assert!(!sample_in_order_pays(n, &distinct, || false, |x| x));
+        assert!(sample_in_order_pays(n, &distinct, || true, |x| x));
+        assert!(sample_in_order_pays(n, &heavy, || false, |x| x));
+    }
+}
+
+/// `HeavyOff`: the step is off while a guard lives, nested guards restore
+/// the state they found, and a panic under a guard restores it too.
+#[test]
+fn heavy_off_guard_restores_its_state() {
+    use super::heavy::{heavy_off, HeavyOff};
+    assert!(!heavy_off());
+    {
+        let _outer = HeavyOff::new();
+        assert!(heavy_off());
+        {
+            let _inner = HeavyOff::new();
+            assert!(heavy_off());
+        }
+        assert!(heavy_off(), "the inner guard turned the step back on");
+    }
+    assert!(!heavy_off());
+    let caught = std::panic::catch_unwind(|| {
+        let _guard = HeavyOff::new();
+        panic!("under the guard");
+    });
+    assert!(caught.is_err());
+    assert!(!heavy_off(), "a panic left the step off");
+}
+
+/// `heavy_sorted_by` called directly on its three branches: a value heavy
+/// in the sample only (the rest is sorted with the step off, counted); a
+/// value heavy in the array (the rest sorted with the step on); the step
+/// off (declined, nothing moved).
+#[test]
+fn heavy_sorted_by_branches() {
+    use super::heavy::{heavy_off, heavy_sorted_by, HeavyOff, RESTS_OFF};
+    let eq = |x: u64, y: u64| x == y;
+    let lt = |x: u64, y: u64| x < y;
+    let mut r = Rng(5);
+    let n = 5000;
+    // The sample: 32 copies of 7, then distinct keys above it, in order.
+    let sample: [u64; SAMPLE] = std::array::from_fn(|i| if i < 32 { 7 } else { 1000 + i as u64 });
+    for (copies, off) in [(10usize, true), (n / 2, false)] {
+        let mut a: Vec<u64> = (0..n).map(|_| 100 + r.next() % 1_000_000).collect();
+        for slot in a.iter_mut().take(copies) {
+            *slot = 7;
+        }
+        let seen_off = std::cell::Cell::new(None);
+        let sort = |rest: &mut [u64]| {
+            seen_off.set(Some(heavy_off()));
+            rest.sort_unstable();
+        };
+        let before = RESTS_OFF.with(|c| c.get());
+        let mut got = a.clone();
+        assert!(heavy_sorted_by(&mut got, &sample, 0, &sort, eq, lt), "copies={}", copies);
+        a.sort_unstable();
+        assert!(got == a, "copies={}: not sorted", copies);
+        assert_eq!(seen_off.get(), Some(off), "copies={}", copies);
+        assert_eq!(RESTS_OFF.with(|c| c.get()) - before, off as usize, "copies={}", copies);
+        assert!(!heavy_off(), "copies={}: the step left off", copies);
+    }
+    let a: Vec<u64> = (0..n).map(|i| if i % 2 == 0 { 7 } else { 100 + r.next() % 1000 }).collect();
+    let mut got = a.clone();
+    let _guard = HeavyOff::new();
+    assert!(!heavy_sorted_by(&mut got, &sample, 0, &|_: &mut [u64]| panic!("sorted"), eq, lt));
+    assert!(got == a);
+}
+
+/// The spread positions beyond 2^32 keys (a slice of a zero-sized type
+/// costs no memory): inside the array, spread over all of it, and no
+/// overflow in the product (it passed 2^64 at position 3 of 5 x 2^30 keys).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn spread_positions_beyond_4g_keys() {
+    let n = 5usize << 30;
+    let units = vec![(); n];
+    let _ = spread(&units);
+    for i in 0..256 {
+        assert!(spread_at(i, n) < n);
+    }
+    assert!((0..64).any(|i| spread_at(i, n) > u32::MAX as usize));
+    // Below 2^32 keys: the positions as before.
+    for (i, n) in [(3usize, 1000usize), (63, 1 << 20), (255, u32::MAX as usize)] {
+        let old =
+            ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize;
+        assert_eq!(spread_at(i, n), old);
+    }
+}

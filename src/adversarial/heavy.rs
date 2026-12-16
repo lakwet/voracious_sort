@@ -122,3 +122,29 @@ pub fn heavy_per_level(
     }
     a
 }
+
+/// A key dominant in the sample only: 8 keys drawn at random, and one of
+/// them written on two thirds of the first 256 positions of the detectors'
+/// spread sample (rare elsewhere: an eighth of the records). The few-keys
+/// count of the small records then leaves the array to the heavy step
+/// (`few_keys(dominant_aside)`), which finds the key at an eighth of the
+/// records: the array must come out sorted whichever step takes it.
+pub fn dominant_sample(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 4096 || width < 8 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut values = std::collections::BTreeSet::new();
+    while values.len() < 8 {
+        values.insert(r.below(m) & m);
+    }
+    let values: Vec<u128> = values.into_iter().collect();
+    let mut a: Vec<u128> = (0..n).map(|_| values[r.next() as usize % 8]).collect();
+    for i in 0..256 {
+        if i % 3 != 2 {
+            a[super::spread_position(i, n)] = values[0];
+        }
+    }
+    vec![("dominant in the sample", a)]
+}

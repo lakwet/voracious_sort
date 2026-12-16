@@ -182,3 +182,14 @@ fn miri_merge_four_streams() {
         assert!(a == want, "{} + {}", l, rr);
     }
 }
+
+/// `kway::skewed`: a short run under a quarter of the merge, without
+/// wrapping on a 32-bit usize (4 x 2^30 = 2^32: a balanced merge of 2^31
+/// one-byte keys looked skewed there, and panicked under overflow checks).
+#[test]
+fn skewed_does_not_wrap_on_32_bits() {
+    use super::kway::kernel::skewed;
+    assert!(skewed(1, 5));
+    assert!(!skewed(1, 4));
+    assert!(!skewed(1 << 30, (1 << 31) - 1));
+}

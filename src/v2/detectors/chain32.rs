@@ -48,6 +48,12 @@ macro_rules! chain32_detectors {
             true
         }
 
+        /// Dev only (feature `ab`): the key's bits as an unsigned value
+        /// (`few4_k32`).
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        fn bits_of_one(v: Key) -> u32 { v as u32 }
+
         /// Dev only (feature `ab`): `few4_k` with 32-bit counters on the
         /// keys' bits, 4 lanes per value (the 64-bit counters halve the
         /// vector lanes; one counter per value chains its adds).
@@ -235,7 +241,7 @@ macro_rules! chain32_detectors {
         /// The detectors, on one spread sample (sorted once, only when the detectors
         /// that need it in order are reached). `equal_pairs`: equal pairs among the
         /// probes of the near-sorted repair.
-        fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
+        pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
             let mut sample = spread(arr);
             chain! {
                 return true;

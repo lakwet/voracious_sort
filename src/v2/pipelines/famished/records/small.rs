@@ -39,7 +39,7 @@ pub(crate) fn sort_unstable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
 }
 
 /// The chain (first matching rule wins).
-fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
+pub(crate) fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     let n = arr.len();
     if n < 2 {
         return;
@@ -72,7 +72,12 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
 /// The small records' own path, after one read of the keys. `sample`: the
 /// key sample of the chain (same array, nothing moved since). `try_few`:
 /// the few-keys count not yet tried on this array (the gaps of Verge).
-fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample, try_few: bool) {
+pub(crate) fn small_path<T, E: Fn(&T) -> u128>(
+    arr: &mut [T],
+    enc: &E,
+    sample: &Sample,
+    try_few: bool,
+) {
     let n = arr.len();
     if n < 2 {
         return;

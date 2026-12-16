@@ -235,7 +235,7 @@ macro_rules! chain64_detectors {
         /// The detectors, on one spread sample (sorted once, only when the
         /// detectors that need it in order are reached). `equal_pairs`:
         /// equal pairs among the probes of the near-sorted repair.
-        fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
+        pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
             let mut sample = spread(arr);
             chain! {
                 return true;

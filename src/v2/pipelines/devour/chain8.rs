@@ -6,7 +6,7 @@ use std::mem::MaybeUninit;
 
 use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
 use crate::v2::detectors::special::heavy::{
-    dominant, heavy_possible, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+    dominant, heavy_sorted_by, sample_in_order_pays, HEAVY_MIN,
 };
 use crate::v2::detectors::special::plateaus::plateaus;
 use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};
@@ -78,7 +78,7 @@ fn sort_large(arr: &mut [Key]) {
 /// The detectors, on one spread sample (sorted once, only when the detectors
 /// that need it in order are reached). `equal_pairs`: equal pairs among the
 /// probes of the near-sorted repair.
-fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
+pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
     let mut sample = spread(arr);
     chain! {
         return true;
@@ -92,15 +92,9 @@ fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
         "few" => try detectors::few(arr, &sample);
     }
     // Heavy keys and dense ranges: the sample in order.
-    if arr.len() < HEAVY_MIN || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y)) {
-        return false;
-    }
-    // From `DENSE_MIN` keys the two exact refusals (as the wider chains):
-    // the sample sorted only when a step that needs it in order can fire.
-    if arr.len() >= DENSE_MIN
-        && !detectors::dense_possible(arr.len(), &sample)
-        && !heavy_possible(&sample, |x| x as u8)
-    {
+    // One counter per byte value: the heavy refusal is exact.
+    let n = arr.len();
+    if !sample_in_order_pays(n, &sample, || detectors::dense_possible(n, &sample), |x| x as u8) {
         return false;
     }
     sample.sort_unstable();

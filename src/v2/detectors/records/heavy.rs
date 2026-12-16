@@ -9,7 +9,8 @@ use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 const HEAVY_MAX: usize = 8;
 /// Keys in the spread sample.
 const SAMPLE: usize = 256;
-/// Shortest array the heavy step takes.
+/// Shortest array the heavy step takes: the step's limit since 2.0.0 (a
+/// literal until 2.1.12), kept as it was; not measured again.
 pub(crate) const HEAVY_MIN: usize = 4096;
 
 /// Heavy keys: a spread sample of 256 keys names the keys holding at least

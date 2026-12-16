@@ -1030,3 +1030,79 @@ fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
         }
     }
 }
+
+/// The small records' `chain` and `small_path` called directly (stable):
+/// few keys, random keys, a key dominant in the sample only
+/// (`adversarial::dominant_sample`); `small_path` with and without its
+/// few-keys count (`try_few`).
+#[test]
+fn small_records_chain_and_path_called_directly() {
+    use crate::v2::pipelines::famished::records::small::{chain, small_path};
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let mut r = Rng(17);
+    for n in [300usize, 4096, 30_000] {
+        let few: Vec<u32> = (0..n).map(|_| (r.next() % 16) as u32 * 1000).collect();
+        let random: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+        let mut sets = vec![("few", few), ("random", random)];
+        for (name, raw) in crate::adversarial::dominant_sample(n, 32, 7) {
+            sets.push((name, raw.iter().map(|&x| x as u32).collect()));
+        }
+        for (name, keys) in sets {
+            let a: Vec<(u32, u32)> = keys.iter().enumerate().map(|(i, &k)| (k, i as u32)).collect();
+            let mut expected = a.clone();
+            expected.sort();
+            let mut got = a.clone();
+            chain(&mut got, &enc);
+            assert!(got == expected, "chain {} n={}", name, n);
+            for try_few in [true, false] {
+                let mut got = a.clone();
+                small_path(&mut got, &enc, &Sample::new(), try_few);
+                assert!(got == expected, "small_path {} n={} try_few={}", name, n, try_few);
+            }
+        }
+    }
+}
+
+/// The records' key sample and shape tests (moved to `detectors::records`):
+/// `Sample::at` / `first` read the spread positions, each once;
+/// `sample_distinct` counts the distinct keys of 512 of them;
+/// `locally_sorted` holds on sorted keys and not on random ones.
+#[test]
+fn records_sample_and_shape() {
+    use crate::v2::detectors::records::{locally_sorted, sample_distinct};
+    let n = 10_000usize;
+    let a: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, i)).collect();
+    let reads = std::cell::Cell::new(0usize);
+    let enc = |x: &(u32, u32)| {
+        reads.set(reads.get() + 1);
+        x.0 as u128
+    };
+    let sample = Sample::new();
+    let at = |i: u64| (((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as u128;
+    assert_eq!(sample.at(&a, &enc, 5), at(5));
+    assert_eq!(reads.get(), 6);
+    let first = sample.first(&a, &enc, 64);
+    assert_eq!(reads.get(), 64, "keys already read are not read again");
+    assert!(first.iter().enumerate().all(|(i, &k)| k == at(i as u64)));
+    assert_eq!(sample_distinct(&a, &enc, &sample), 512);
+    assert_eq!(reads.get(), 512);
+    assert_eq!(sample_distinct(&a, &enc, &sample), 512);
+    assert_eq!(reads.get(), 512, "the count is kept");
+    let few: Vec<(u32, u32)> = (0..n as u32).map(|i| (i % 16, i)).collect();
+    assert_eq!(sample_distinct(&few, &|x: &(u32, u32)| x.0 as u128, &Sample::new()), 16);
+    assert!(locally_sorted(&a, &|x: &(u32, u32)| x.0 as u128));
+    let mut r = Rng(3);
+    let random: Vec<(u32, u32)> = (0..n as u32).map(|i| (r.next() as u32, i)).collect();
+    assert!(!locally_sorted(&random, &|x: &(u32, u32)| x.0 as u128));
+}
+
+/// `short_end`: under an eighth of the records, without wrapping on a
+/// 32-bit usize (8 x 2^29 = 2^32).
+#[test]
+fn short_end_does_not_wrap_on_32_bits() {
+    assert!(!super::short_end(1 << 29, (1 << 30) + 2));
+    assert!(!super::short_end((1 << 29) + 5, (1 << 31) + 100));
+    assert!(super::short_end(7, 64));
+    assert!(!super::short_end(8, 64));
+    assert!(super::short_end(0, 1));
+}

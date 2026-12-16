@@ -50,13 +50,6 @@ macro_rules! detectors_32_char {
             rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
         }
 
-        /// Dev only (feature `ab`): the key's bits as an unsigned value
-        /// (`few4_k32`).
-        #[cfg(feature = "ab")]
-        #[allow(dead_code)]
-        #[inline(always)]
-        fn bits_of_one(v: Key) -> u32 { v as u32 }
-
         /// The 8 spread probes hold at most 4 values spanning at least n
         /// (Few 4, Sparse; not a narrow range like Binary, left to the
         /// range count): out at the 5th distinct value (random keys:
@@ -173,22 +166,20 @@ macro_rules! detectors_32_char {
 /// value and the distinct values on 16 sample keys, at most 4 values.
 macro_rules! detectors_32_64 {
     () => {
-        /// Whether `detect` sorts its sample: the heavy step or `dense` can
-        /// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8
-        /// picks (`may_be_heavy`); from `DENSE_MIN` the two exact refusals
-        /// (`dense_possible`, `heavy_possible`: 4 and 60 ns against 385 for
-        /// the sort, which random keys paid for nothing).
+        /// Whether `detect` sorts its sample (`sample_in_order_pays` with this
+        /// type's `dense_possible` and counter slots).
         #[inline(always)]
         pub(crate) fn sorted_sample_pays(
             n: usize,
             sample: &[Key; crate::v2::detectors::special::SAMPLE],
         ) -> bool {
-            use crate::v2::detectors::special::heavy::{heavy_possible, may_be_heavy, HEAVY_MIN};
-            use crate::v2::detectors::special::{slot8, DENSE_MIN};
-            if n < DENSE_MIN {
-                return n >= HEAVY_MIN && may_be_heavy(sample, |x, y| x == y);
-            }
-            detectors::dense_possible(n, sample) || heavy_possible(sample, |x| slot8(x as u64))
+            use crate::v2::detectors::special::slot8;
+            crate::v2::detectors::special::heavy::sample_in_order_pays(
+                n,
+                sample,
+                || detectors::dense_possible(n, sample),
+                |x| slot8(x as u64),
+            )
         }
 
         /// One dominant value with a long tail of distinct values (Sparse)

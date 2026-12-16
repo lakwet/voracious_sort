@@ -891,10 +891,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
         },
-        // The trials of the detectors' rationalisation: the sample sorted
-        // only when `dense` / heavy can fire (`v2h8p` pairs test, `v2h8q`
-        // quartiles test), the sample of `few` stopped at 64 distinct keys
-        // (`v2h9`), both (`v2h89`: pairs + stop).
         "lsdlight" => {
             if bits.len() <= LIGHT_LSD_KEYS {
                 lsd_light(bits, 0x8000_0000);

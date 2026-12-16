@@ -753,3 +753,90 @@ fn short_scan_facts_and_short32_on_ordered_arrays() {
         }
     }
 }
+
+/// `detect` and `light` of each chain called directly on every test case
+/// of their sizes: `light` sorts; `detect` sorts when it says so and keeps
+/// every key otherwise. Also the heavy arms of the 128-bit and `f64` chains
+/// and `char`'s `heavy_try` (their counter slots), through arrays where one
+/// value holds half the keys.
+#[test]
+fn detect_and_light_called_directly() {
+    use crate::v2::detectors::inspect::presorted::Unsorted;
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    let mut lights = 0;
+    macro_rules! chain {
+        ($t:ty, $u:ty, $detect:expr, $light:expr) => {
+            for_each_case::<$u>(|shape, raw| {
+                let a: Vec<$t> = raw.iter().map(|&x| x as $t).collect();
+                let n = a.len();
+                if n < 601 {
+                    return;
+                }
+                let mut expected = a.clone();
+                expected.sort_unstable();
+                let mut got = a.clone();
+                let done = ($detect)(&mut got);
+                if !done {
+                    got.sort_unstable();
+                }
+                assert!(got == expected, "{} detect {} n={}", stringify!($t), shape, n);
+                if n <= 8192 {
+                    let mut got = a.clone();
+                    ($light)(&mut got);
+                    assert!(got == expected, "{} light {} n={}", stringify!($t), shape, n);
+                    lights += 1;
+                }
+            });
+        };
+    }
+    chain!(u32, u32, |a: &mut [u32]| cu32::detect(a, 0), |a: &mut [u32]| cu32::light(
+        a,
+        Unsorted::default()
+    ));
+    chain!(i32, u32, |a: &mut [i32]| ci32::detect(a, 0), |a: &mut [i32]| ci32::light(
+        a,
+        Unsorted::default()
+    ));
+    chain!(u64, u64, |a: &mut [u64]| cu64::detect(a, 0), |a: &mut [u64]| cu64::light(
+        a,
+        &|c: &mut [u64]| c.sort_unstable()
+    ));
+    chain!(i64, u64, |a: &mut [i64]| ci64::detect(a, 0), |a: &mut [i64]| ci64::light(
+        a,
+        &|c: &mut [i64]| c.sort_unstable()
+    ));
+    chain!(u8, u8, |a: &mut [u8]| super::u8::detect(a, 0), |a: &mut [u8]| a.sort_unstable());
+    chain!(i8, u8, |a: &mut [i8]| super::i8::detect(a, 0), |a: &mut [i8]| a.sort_unstable());
+    assert!(lights > 0);
+    let mut r = Rng(91);
+    for n in [4096usize, 30_000] {
+        let half: Vec<u64> =
+            (0..n).map(|_| if r.next() % 2 == 0 { 42 } else { r.next() }).collect();
+        let wide: Vec<u128> = half.iter().map(|&x| (x as u128) << 40 | x as u128).collect();
+        let mut expected = wide.clone();
+        expected.sort_unstable();
+        let mut got = wide.clone();
+        super::u128::sort(&mut got);
+        assert!(got == expected, "u128 n={}", n);
+        let signed: Vec<i128> = wide.iter().map(|&x| x as i128 - (1 << 100)).collect();
+        let mut expected = signed.clone();
+        expected.sort_unstable();
+        let mut got = signed.clone();
+        super::i128::sort(&mut got);
+        assert!(got == expected, "i128 n={}", n);
+        let floats: Vec<f64> = half.iter().map(|&x| (x >> 11) as f64 - 1e15).collect();
+        let mut expected = floats.clone();
+        expected.sort_unstable_by(|a, b| a.total_cmp(b));
+        let mut got = floats.clone();
+        crate::ravenous_sort(&mut got);
+        assert!(got.iter().zip(&expected).all(|(a, b)| a.to_bits() == b.to_bits()), "f64 n={}", n);
+        let text: Vec<char> =
+            half.iter().map(|&x| std::char::from_u32((x % 0xD000) as u32).unwrap_or('a')).collect();
+        let mut expected = text.clone();
+        expected.sort_unstable();
+        let mut got = text.clone();
+        super::char::sort(&mut got);
+        assert!(got == expected, "char n={}", n);
+    }
+}

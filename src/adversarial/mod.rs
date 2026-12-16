@@ -127,6 +127,7 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.extend(dense_plant(n, width, seed ^ 11));
     out.extend(distinct_sample(n, width, seed ^ 12));
     out.extend(singletons_alone(n, width, seed ^ 13));
+    out.extend(dominant_sample(n, width, seed ^ 14));
     out
 }
 

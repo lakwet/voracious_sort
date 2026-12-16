@@ -257,7 +257,7 @@ macro_rules! char_detectors {
         // The detectors of the larger arrays, the range first.
         /// The detectors, on one spread sample (sorted once, only when the detectors
         /// that need it in order are reached).
-        fn detect(arr: &mut [Key]) -> bool {
+        pub(crate) fn detect(arr: &mut [Key]) -> bool {
             let mut sample = spread(arr);
             chain! {
                 return true;

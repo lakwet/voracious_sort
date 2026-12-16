@@ -391,3 +391,33 @@ fn char_generators_give_code_points() {
         assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
     }
 }
+
+/// `dominant_sample`: 8 keys, one of them on two thirds of the first 256
+/// sample positions and on less than a quarter of the records.
+#[test]
+fn dominant_sample_plants_two_thirds_of_the_sample() {
+    for (n, width) in [(4096usize, 8u32), (30_000, 32), (100_000, 64)] {
+        let a = &dominant_sample(n, width, 11)[0].1;
+        assert_eq!(a.len(), n);
+        assert_eq!(distinct(a).len(), 8);
+        let top = distinct(a)[0];
+        let sampled = (0..256).filter(|&i| a[spread_position(i, n)] == top).count();
+        assert!(3 * sampled >= 2 * 256, "n {}: {} of 256", n, sampled);
+        let copies = a.iter().filter(|&&x| x == top).count();
+        assert!(4 * copies < n, "n {}: {} copies", n, copies);
+    }
+    assert!(dominant_sample(4095, 32, 11).is_empty());
+}
+
+/// `char_block_outliers` at a size whose placement product passes 2^32
+/// (it overflowed a 32-bit usize): the outliers are all placed, off the
+/// sample positions.
+#[test]
+fn char_block_outliers_past_the_32_bit_product() {
+    let n = 9_000_000;
+    let c = char_block_outliers(n, 3);
+    let (_, a) = &c[1];
+    assert_eq!(a.len(), n);
+    assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), n / 16);
+    assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
+}

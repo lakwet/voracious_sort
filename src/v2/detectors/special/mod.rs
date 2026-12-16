@@ -63,10 +63,10 @@ pub(crate) const FEW_BIG_MIN: usize = 16384;
 /// Spread sample of `SAMPLE` keys at the positions frac(i x golden ratio) x n.
 #[inline]
 pub(crate) fn spread<T: Copy>(arr: &[T]) -> [T; SAMPLE] {
-    let n = arr.len() as u64;
+    let n = arr.len();
     let mut sample = [arr[0]; SAMPLE];
     for (i, slot) in sample.iter_mut().enumerate() {
-        *slot = arr[((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n) >> 32) as usize];
+        *slot = arr[spread_at(i, n)];
     }
     sample
 }
@@ -80,11 +80,11 @@ pub(crate) fn spread<T: Copy>(arr: &[T]) -> [T; SAMPLE] {
 const SINGLETONS_ALONE: usize = 4;
 
 /// Repeated values of the sample (seen twice or more) up to which they are
-/// read as heavy hitters over a tail of rare values. More of them: a set
-/// whose values each repeat a little (integers in 0..100, a Zipf law), the
-/// singletons being members of the same set. The value of the 32-bit
-/// chains' rule since 2.1.3 (measured there on Heavy 4, 4 repeated values,
-/// against Int 0..100, dozens).
+/// read as heavy hitters over a tail of rare values: a heavy hitter holds
+/// an eighth of the sample (the share the heavy step asks for), so a
+/// sample holds 8 of them at most. More repeated values: a set whose
+/// values each repeat a little (integers in a small range, a Zipf law),
+/// the singletons being members of the same set.
 const REPEATED_MAX: usize = 8;
 
 /// More than `FEW_MAX` distinct values foreseen in an array of `n` keys
@@ -169,13 +169,22 @@ pub(crate) fn few_sample<K: Copy + PartialEq>(
 }
 
 /// Keys read by `few_sample` in an array of `n` keys: `n / 32`, 16 to 256.
+/// At most `FEW_MAX`: the half-distinct stop then refuses from 129 values
+/// seen, half of what a count takes, and more keys would say nothing more
+/// before it. One key in 32 and the floor of 16 are the detectors' values
+/// since 2.0.0, kept as measured then (short arrays: the sample must stay
+/// a small part of the sort), not derived.
 #[inline(always)]
 pub(crate) fn few_sample_len(n: usize) -> usize { (n / 32).clamp(16, 256) }
 
-/// Position `i` of the spread sample in an array of `n` keys (`spread`).
+/// Position `i` of the spread sample in an array of `n` keys (`spread`):
+/// frac(i x golden ratio) x n. In u128: the product passes 2^64 beyond 2^32
+/// keys (it wrapped, the positions staying in the first 2^32 keys, and
+/// panicked under overflow checks).
 #[inline(always)]
 pub(crate) fn spread_at(i: usize, n: usize) -> usize {
-    ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize
+    let frac = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    ((frac as u128 * n as u128) >> 32) as usize
 }
 
 /// One of 256 counters for a key's bits (the counters of `heavy_possible`):

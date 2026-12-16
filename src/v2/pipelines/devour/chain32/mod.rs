@@ -139,6 +139,8 @@ macro_rules! chain32 {
 
             // The parts of the chain, one file per idea.
             include!("entry.rs");
+            #[cfg(feature = "ab")]
+            include!("entry_ab.rs");
             include!("short.rs");
             include!("path.rs");
 

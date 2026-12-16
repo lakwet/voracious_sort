@@ -12,10 +12,10 @@ std::thread_local! {
 
 /// Turns the heavy step off until dropped (restores the previous state,
 /// also on a panic).
-struct HeavyOff(bool);
+pub(crate) struct HeavyOff(bool);
 
 impl HeavyOff {
-    fn new() -> Self { HeavyOff(HEAVY_OFF.with(|c| c.replace(true))) }
+    pub(crate) fn new() -> Self { HeavyOff(HEAVY_OFF.with(|c| c.replace(true))) }
 }
 
 impl Drop for HeavyOff {
@@ -128,6 +128,25 @@ pub(crate) fn may_be_heavy<T: Copy, E: Fn(T, T) -> bool + Copy>(
         let v = sample[k * (SAMPLE / 8)];
         sample.iter().fold(0usize, |c, &x| c + eq(x, v) as usize) >= SAMPLE / 8
     })
+}
+
+/// Whether a chain sorts its spread sample: the heavy step or `dense` can
+/// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8 picks
+/// (`may_be_heavy`); from `DENSE_MIN` the two exact refusals
+/// (`dense_possible`, asked through the closure, and `heavy_possible`: 4
+/// and 60 ns on a Snapdragon X against 385 for the sort, which random keys
+/// paid for nothing).
+#[inline(always)]
+pub(crate) fn sample_in_order_pays<T: Copy + PartialEq>(
+    n: usize,
+    sample: &[T; SAMPLE],
+    dense_possible: impl FnOnce() -> bool,
+    slot: impl Fn(T) -> u8,
+) -> bool {
+    if n < DENSE_MIN {
+        return n >= HEAVY_MIN && may_be_heavy(sample, |x, y| x == y);
+    }
+    dense_possible() || heavy_possible(sample, slot)
 }
 
 /// Whether the heavy step can still take a value of this sample, read

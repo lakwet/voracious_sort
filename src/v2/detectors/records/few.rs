@@ -7,17 +7,22 @@ use crate::v2::pipelines::famished::safety::inconsistent_key;
 #[allow(unused_imports)]
 use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
+/// Share of the sample (`DOMINANT.0 / DOMINANT.1`) from which one key is
+/// left to the heavy step by `few_keys(dominant_aside)`. Measured, records
+/// of 8 bytes, one key for a share of the records and 4 to 200 others,
+/// 4096 to 1M records, stable sort: the count first wins up to 60 %, the
+/// heavy step first from 70 % (Snapdragon X: 1.1 to 2.3 times).
+const DOMINANT: (usize, usize) = (2, 3);
+
 /// Few distinct keys: the sample rule of the few-values family first
 /// (`special::few_sample`); else one pass counts the keys in a hash table (giving up
 /// beyond `FEW_MAX`, nothing moved), the distinct keys are sorted, and one
 /// pass moves every element to its key's next slot in a buffer (stable),
-/// copied back. `dominant_aside`: also declined when one key holds two
-/// thirds of the sample or more, left to the heavy step of the caller (in
-/// place: one pass sets the key aside and the rest, a third of the records
-/// at most, is sorted; the count moves every record to a buffer and back.
-/// Records of 8 bytes, one key for a share of the records and 4 to 200
-/// others, 4096 to 1M records, Snapdragon X: the count first up to 60 %,
-/// the heavy step first from 70 %, 1.1 to 2.3 times faster).
+/// copied back. `dominant_aside`: also declined when one key holds
+/// `DOMINANT` of the sample or more, left to the heavy step of the caller
+/// (in place: one pass sets the key aside and the rest, a third of the
+/// records at most, is sorted; the count moves every record to a buffer
+/// and back).
 pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     arr: &mut [T],
     enc: &E,
@@ -61,7 +66,7 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     let Some((_, top)) = few_sample(n, |i| sample.at(arr, enc, i), hash) else {
         return false;
     };
-    if dominant_aside && 3 * top >= 2 * few_sample_len(n).min(255) {
+    if dominant_aside && DOMINANT.1 * top >= DOMINANT.0 * few_sample_len(n).min(255) {
         return false;
     }
     let mut distinct = 0;

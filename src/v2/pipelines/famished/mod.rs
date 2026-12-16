@@ -327,8 +327,8 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
     }
     // A short run at one end joins the middle (merging it apart would move
     // the whole array once more).
-    let (p, pdesc) = if 8 * p < n { (0, false) } else { (p, pdesc) };
-    let (s, sdesc) = if 8 * (n - s) < n { (n, false) } else { (s, sdesc) };
+    let (p, pdesc) = if short_end(p, n) { (0, false) } else { (p, pdesc) };
+    let (s, sdesc) = if short_end(n - s, n) { (n, false) } else { (s, sdesc) };
     // Pipe organ: no middle, ascending then descending.
     if s == p && !pdesc && sdesc {
         merge::merge_asc_desc(arr, p, enc);
@@ -353,6 +353,13 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
     }
     true
 }
+
+/// A run of `len` records at one end of `n` is short (under an eighth): it
+/// joins the middle. In u64: `8 * len` wraps a 32-bit usize from 2^29
+/// records (two sorted halves of 1.1 billion 1-byte records then looked
+/// short, and `ends` called itself on the whole array without end).
+#[inline(always)]
+pub(crate) fn short_end(len: usize, n: usize) -> bool { 8 * (len as u64) < n as u64 }
 
 /// The packed (key, index) sort through a buffer.
 pub(crate) fn packed_buffer<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, lo: u128, key_bits: u32) {
