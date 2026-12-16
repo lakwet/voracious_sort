@@ -476,24 +476,32 @@ fn slot8_spreads_keys() {
     assert!(counts.iter().filter(|&&c| c > 0).count() > SAMPLE / 2);
 }
 
-/// `few_hopeless` (Chao1): the values seen, plus what the singletons
-/// foresee, against `FEW_MAX`.
+/// `few_hopeless`: the values seen plus the ones foreseen, against
+/// `FEW_MAX`; the two cases of the foresight.
 #[test]
 fn few_hopeless_foresees_the_values_not_seen() {
+    let (n, s) = (8192, 256);
     // No value seen once: only the values seen count.
-    assert!(!few_hopeless(FEW_MAX, 0, 0));
-    assert!(few_hopeless(FEW_MAX + 1, 0, 0));
-    // One singleton foresees nothing.
-    assert!(!few_hopeless(FEW_MAX, 1, 0));
-    // 90 % of one value, the rest distinct, 256 keys read: 26 values, 25
-    // seen once, none twice: 26 + 25 x 24 / 2.
-    assert!(few_hopeless(26, 25, 0));
-    // 100 values in equal shares, 256 keys read (about 92 seen, 20 once, 25
-    // twice): 92 + 20 x 19 / 52 = 99.
-    assert!(!few_hopeless(92, 20, 25));
-    // The values seen twice temper the singletons: 22 x 21 / 2 = 231 alone.
-    assert!(few_hopeless(30, 22, 0));
-    assert!(!few_hopeless(30, 22, 1));
+    assert!(!few_hopeless(FEW_MAX, 0, 0, n, s));
+    assert!(few_hopeless(FEW_MAX + 1, 0, 0, n, s));
+    // Up to 3 singletons and no pair: Chao1 (3 values at most).
+    assert!(!few_hopeless(FEW_MAX - 3, 3, 0, n, s));
+    assert!(!few_hopeless(10, 3, 0, 1 << 30, s));
+    // 4 singletons and no pair: met at the sample's rate along the array,
+    // 4 x (n - 256) / 256 more values.
+    assert!(!few_hopeless(10, 4, 0, 256 + 61 * 256, s));
+    assert!(few_hopeless(10, 4, 0, 256 + 62 * 256, s));
+    assert!(few_hopeless(10, 4, 0, usize::MAX, s));
+    // One value for 9 keys of 10, the rest distinct, 4096 keys (128 read:
+    // 14 values, 13 once): 13 x 31 more.
+    assert!(few_hopeless(14, 13, 0, 4096, 128));
+    // The same shape at 2000 keys (62 read, 6 once): 7 + 187 values.
+    assert!(!few_hopeless(7, 6, 0, 2000, 62));
+    // A value seen twice: Chao1, whatever the length. 100 values in equal
+    // shares (about 92 seen, 20 once, 25 twice): 92 + 20 x 19 / 52 = 99.
+    assert!(!few_hopeless(92, 20, 25, 1 << 30, s));
+    assert!(!few_hopeless(30, 22, 1, 1 << 30, s));
+    assert!(few_hopeless(30, 31, 1, n, s));
 }
 
 /// `few_sample` called directly: the distinct values of the sample when a

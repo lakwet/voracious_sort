@@ -256,7 +256,6 @@ macro_rules! chain64_detectors {
                 // std partition settles the keys equal to its pivot in one
                 // pass.
                 "dominant" if arr.len() < DENSE_MIN
-                    && crate::v2::detectors::special::old_sample_tests()
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 "few" => try few_values(arr, &sample);

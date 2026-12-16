@@ -100,16 +100,37 @@ pub(crate) fn old_values_rule() -> bool {
     false
 }
 
-/// More than `FEW_MAX` distinct values foreseen from a sample holding
-/// `distinct` values, `once` of them seen once and `twice` seen twice:
-/// Chao1's lower bound of the number of values, `distinct + once (once - 1)
-/// / (2 (twice + 1))` (the values seen once foresee the ones not seen; the
-/// ones seen twice temper them). It does not depend on the array's length:
-/// a rule on the singletons' share of the keys refused arrays of a few
-/// hundred values from 30 000 keys.
+/// Values seen once in the sample, none seen twice, from which the rare
+/// values are taken as never repeating (`few_hopeless`). A geometric tail
+/// (each value half as frequent as the one before: about log2(n) values,
+/// a count that succeeds) shows 4 singletons and no pair in 2 to 3 % of
+/// its samples (simulated, 256 keys read of 30 000 to 1M); 1 % of distinct
+/// keys among 100 000 (1000 values: a count that fails) shows them in a
+/// quarter of its samples, 2 % in four fifths, 10 % always.
+const SINGLETONS_ALONE: usize = 4;
+
+/// More than `FEW_MAX` distinct values foreseen in an array of `n` keys
+/// from `s` sampled keys holding `distinct` values, `once` of them seen
+/// once and `twice` seen twice. Two cases:
+/// - no value seen twice and `SINGLETONS_ALONE` or more seen once: nothing
+///   says the rare values repeat, so they are met all along the array at
+///   the sample's rate, `once (n - s) / s` more values (one value for 9
+///   keys of 10 and the others distinct: a failed count read two thirds of
+///   4096 keys, 1.6 times the sort's time on a Snapdragon X);
+/// - else Chao1's lower bound of the values not seen, `once (once - 1) /
+///   (2 (twice + 1))`: the values seen twice show that the rare ones
+///   repeat (a Zipf law over 200 values, a geometric tail), and the bound
+///   does not grow with the array (the first case alone, used by the
+///   32-bit chains before, refused arrays of a few dozen values from
+///   30 000 keys).
 #[inline(always)]
-pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize) -> bool {
-    distinct + once * once.saturating_sub(1) / (2 * (twice + 1)) > FEW_MAX
+pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize, n: usize, s: usize) -> bool {
+    let not_seen = if twice == 0 && once >= SINGLETONS_ALONE {
+        (once as u128 * (n - s) as u128 / s as u128).min(usize::MAX as u128) as usize
+    } else {
+        once * once.saturating_sub(1) / (2 * (twice + 1))
+    };
+    distinct.saturating_add(not_seen) > FEW_MAX
 }
 
 /// The sample rule of the few-values detectors, one for every key type
@@ -161,7 +182,7 @@ pub(crate) fn few_sample<K: Copy + PartialEq>(
         }
         seen[h] = seen[h].saturating_add(1);
     }
-    if !old_values_rule() && few_hopeless(distinct, once, twice) {
+    if !old_values_rule() && few_hopeless(distinct, once, twice, n, s) {
         return None;
     }
     Some(distinct)
