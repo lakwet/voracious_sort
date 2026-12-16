@@ -17,7 +17,10 @@ for very large arrays. No API change.
   overflow checks (`make test-i686`, a CI job; with two minutes of random
   arrays against the standard sort), and on stacks of 1 MiB
   (`make test-small-stack`, a CI job). No overflow was found in the
-  library; three were found and fixed in the tests' own generators.
+  library; three were found and fixed in the tests' own generators. The
+  mutation run of 2.1.11 is treated: every surviving change of the code is
+  now caught by a unit test, or explained as a choice between two correct
+  paths; one unused form of the reversal check was removed.
 - **Heavy values, the rest of the keys.** When a few values hold a large
   share of the keys they are set aside and the other keys sorted. When the
   values held less than a quarter of the keys (a sample that
