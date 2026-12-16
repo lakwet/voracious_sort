@@ -262,6 +262,26 @@ macro_rules! chain32_detectors {
             {
                 return false;
             }
+            // Trial (`AB_DENSE_PRE`): no value seen often enough for the
+            // heavy step and no window for `dense`: the sample is not
+            // sorted.
+            #[cfg(feature = "ab")]
+            {
+                let pre = crate::v2::pipelines::devour::AB_DENSE_PRE
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if pre != 0 && arr.len() >= DENSE_MIN {
+                    let slot = |v: Key| (bits_of_one(v).wrapping_mul(0x9E37_79B9) >> 24) as u8;
+                    let dense_may = match pre {
+                        1 => detectors::dense_possible(arr.len(), &sample),
+                        _ => detectors::dense_possible_quartiles(arr.len(), &sample),
+                    };
+                    if !dense_may
+                        && !crate::v2::detectors::special::heavy::heavy_possible(&sample, slot)
+                    {
+                        return false;
+                    }
+                }
+            }
             sample.sort_unstable();
             chain! {
                 return true;

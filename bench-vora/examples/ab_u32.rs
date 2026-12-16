@@ -379,7 +379,7 @@ impl Key for f32 {
     fn turbo(w: &mut [f32]) { turbosort::sort(w) }
     fn rads(w: &mut [f32]) { radsort::sort(w) }
     fn std_enc(w: &mut [f32]) { f32_as_u32(w, |u| u.sort_unstable()) }
-    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, |u| glidesort::sort(u)) }
+    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, glidesort::sort) }
     fn std_pcmp(w: &mut [f32]) { w.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap()) }
     fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
     // The whole u32 chain on the encoded keys.
@@ -507,6 +507,8 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
         },
+        // The trials of the detectors' rationalisation (u32, i32).
+        d if d.starts_with("v2h") => T::engine(name, w),
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
         // columns measured the library; `raw_e_lsd` was the rollercoaster).

@@ -40,6 +40,16 @@ macro_rules! int_few {
                     if distinct > s / 2 {
                         return false;
                     }
+                    // Trial (`AB_FEW_STOP`, as `few_sampled`): the shared
+                    // sample all distinct.
+                    #[cfg(feature = "ab")]
+                    if distinct == SAMPLE
+                        && i as usize == SAMPLE - 1
+                        && crate::v2::pipelines::devour::AB_FEW_STOP
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        return false;
+                    }
                 }
             }
             // Many values in the sample: a table 4 times larger, so that

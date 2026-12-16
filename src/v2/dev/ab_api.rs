@@ -135,6 +135,23 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
         },
+        // The trials of the detectors' rationalisation: the sample sorted
+        // only when `dense` / heavy can fire (`v2h8p` pairs test, `v2h8q`
+        // quartiles test), the sample of `few` stopped at 64 distinct keys
+        // (`v2h9`), both (`v2h89`: pairs + stop).
+        m @ ("v2h8p" | "v2h8q" | "v2h9" | "v2h89") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let pre = match m {
+                "v2h8p" | "v2h89" => 1,
+                "v2h8q" => 2,
+                _ => 0,
+            };
+            v2::pipelines::devour::AB_DENSE_PRE.store(pre, Relaxed);
+            v2::pipelines::devour::AB_FEW_STOP.store(m == "v2h9" || m == "v2h89", Relaxed);
+            devour_sort(keys);
+            v2::pipelines::devour::AB_DENSE_PRE.store(0, Relaxed);
+            v2::pipelines::devour::AB_FEW_STOP.store(false, Relaxed);
+        },
         // One test of the chain alone (`step_<test>`, `chain32::ab_step`).
         st if st.starts_with("step_") => {
             v2::pipelines::devour::chain32::cu32::ab_step(&st[5..], keys)
@@ -890,6 +907,23 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
+        },
+        // The trials of the detectors' rationalisation: the sample sorted
+        // only when `dense` / heavy can fire (`v2h8p` pairs test, `v2h8q`
+        // quartiles test), the sample of `few` stopped at 64 distinct keys
+        // (`v2h9`), both (`v2h89`: pairs + stop).
+        m @ ("v2h8p" | "v2h8q" | "v2h9" | "v2h89") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let pre = match m {
+                "v2h8p" | "v2h89" => 1,
+                "v2h8q" => 2,
+                _ => 0,
+            };
+            v2::pipelines::devour::AB_DENSE_PRE.store(pre, Relaxed);
+            v2::pipelines::devour::AB_FEW_STOP.store(m == "v2h9" || m == "v2h89", Relaxed);
+            devour_sort(keys);
+            v2::pipelines::devour::AB_DENSE_PRE.store(0, Relaxed);
+            v2::pipelines::devour::AB_FEW_STOP.store(false, Relaxed);
         },
         "lsdlight" => {
             if bits.len() <= LIGHT_LSD_KEYS {

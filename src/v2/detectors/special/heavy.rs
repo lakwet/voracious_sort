@@ -122,6 +122,24 @@ pub(crate) fn may_be_heavy<T: Copy, E: Fn(T, T) -> bool + Copy>(
     })
 }
 
+/// Trial (feature `ab`, `AB_DENSE_PRE`): whether the heavy step can still
+/// take a value of this sample, read before sorting it. The step needs a
+/// value seen `SAMPLE / 8` times; equal keys share a counter (`slot`: any
+/// function of the key's value), so no counter reaching `SAMPLE / 8`
+/// refutes it, and the sample need not be sorted for this step.
+#[cfg(any(feature = "ab", test))]
+#[allow(dead_code)]
+pub(crate) fn heavy_possible<T: Copy>(sample: &[T; SAMPLE], slot: impl Fn(T) -> u8) -> bool {
+    let mut counts = [0u8; 256];
+    let mut most = 0;
+    for &v in sample {
+        let c = &mut counts[slot(v) as usize];
+        *c += 1;
+        most = most.max(*c);
+    }
+    most as usize >= SAMPLE / 8
+}
+
 /// `heavy_by` on a spread sample already sorted (by `lt`).
 pub(crate) fn heavy_sorted_by<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T) -> bool + Copy>(
     arr: &mut [T],

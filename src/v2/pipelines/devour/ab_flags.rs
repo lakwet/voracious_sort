@@ -50,6 +50,17 @@ pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool =
 pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Dev only (feature `ab`): chain32 sorts its spread sample only when a
+/// detector that needs it in order can still fire (`dense_possible`,
+/// `heavy_possible`): 0 the library (always sorted), 1 the pairs test,
+/// 2 the quartiles test.
+pub(crate) static AB_DENSE_PRE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Dev only (feature `ab`): the sample of `few` / `few_sampled` stops when
+/// its first `SAMPLE` keys are all distinct.
+pub(crate) static AB_FEW_STOP: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

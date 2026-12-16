@@ -94,6 +94,19 @@ macro_rules! detectors_32_char {
                         if distinct > s / 2 {
                             return false;
                         }
+                        // Trial (`AB_FEW_STOP`): the shared sample all
+                        // distinct. At most `FEW_MAX` values in equal
+                        // shares (the case with the fewest repeats) give
+                        // 64 distinct draws with odds below
+                        // exp(-64 x 63 / 512) = 0.04 %.
+                        #[cfg(feature = "ab")]
+                        if distinct == SAMPLE
+                            && i as usize == SAMPLE - 1
+                            && crate::v2::pipelines::devour::AB_FEW_STOP
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                        {
+                            return false;
+                        }
                     },
                     1 => once -= 1,
                     _ => {},

@@ -280,3 +280,105 @@ fn heavy_rest_sorted_with_the_step_off() {
         assert!(!heavy_off(), "n={}: the step left off", n);
     }
 }
+
+/// Most keys of a sorted sample inside a window narrower than `w` (the
+/// rule of `dense`, counted key by key).
+fn best_window(sample: &[u32; SAMPLE], w: u128) -> usize {
+    let mut s = *sample;
+    s.sort_unstable();
+    (0..SAMPLE).map(|i| s[i..].iter().filter(|&&x| ((x - s[i]) as u128) < w).count()).max().unwrap()
+}
+
+/// A sample with `inside` keys in a window narrower than `w` and the
+/// others far apart, each outsider in its own pair of neighbours
+/// (`paired` false) or the outsiders packed in pairs.
+fn windowed_sample(inside: usize, w: u32, paired: bool) -> [u32; SAMPLE] {
+    let mut s = [0u32; SAMPLE];
+    let out = SAMPLE - inside;
+    for (i, slot) in s.iter_mut().enumerate() {
+        let outsider = if paired { i < out } else { i % 2 == 0 && i / 2 < out };
+        *slot =
+            if outsider { (1 << 30) + (i as u32) * (4 * w) } else { 1000 + (i as u32 * 7919) % w };
+    }
+    s
+}
+
+/// The trial's tests asked before sorting the sample never refuse a
+/// sample `dense` would accept: at the limit (3 / 4 of the keys in the
+/// window, the outsiders spoiling as many pairs as they can), on every
+/// test case, for several sizes; and they refuse spread keys.
+#[test]
+fn dense_possible_never_refuses_a_dense_sample() {
+    use crate::v2::pipelines::devour::u32::detectors as d;
+    for n in [DENSE_MIN, 8192, 100_000, 1 << 20] {
+        let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u32;
+        // Exactly 3 / 4 inside, one outsider per pair: SAMPLE / 4 close pairs.
+        let limit = windowed_sample(3 * SAMPLE / 4, w, false);
+        assert_eq!(best_window(&limit, w as u128), 3 * SAMPLE / 4);
+        assert!(d::dense_possible(n, &limit), "pairs: limit refused, n={}", n);
+        assert!(d::dense_possible_quartiles(n, &limit), "quartiles: limit refused, n={}", n);
+        // One key fewer inside: `dense` refuses, and so do both tests.
+        let under = windowed_sample(3 * SAMPLE / 4 - 1, w, false);
+        assert!(4 * best_window(&under, w as u128) < 3 * SAMPLE);
+        assert!(!d::dense_possible(n, &under), "pairs: 47 inside accepted, n={}", n);
+        assert!(!d::dense_possible_quartiles(n, &under), "quartiles: 47 inside accepted");
+        // Outsiders packed in pairs: more close pairs than needed.
+        assert!(d::dense_possible(n, &windowed_sample(3 * SAMPLE / 4, w, true)));
+        // Spread keys: refused.
+        let mut spread_keys = [0u32; SAMPLE];
+        for (i, slot) in spread_keys.iter_mut().enumerate() {
+            *slot = (i as u32).wrapping_mul(0x9E37_79B9);
+        }
+        assert!(!d::dense_possible(n, &spread_keys));
+        assert!(!d::dense_possible_quartiles(n, &spread_keys));
+    }
+    let mut dense_samples = 0;
+    for_each_case::<u32>(|shape, a| {
+        if a.is_empty() {
+            return;
+        }
+        let sample = spread(&a);
+        for n in [DENSE_MIN, 8192, 100_000, 1 << 20] {
+            let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u128;
+            if 4 * best_window(&sample, w) >= 3 * SAMPLE {
+                dense_samples += 1;
+                assert!(d::dense_possible(n, &sample), "pairs: {} n={}", shape, n);
+                assert!(d::dense_possible_quartiles(n, &sample), "quartiles: {} n={}", shape, n);
+            }
+        }
+    });
+    assert!(dense_samples > 0, "no test case has a dense sample");
+}
+
+/// The trial's heavy test never refuses a sample holding a value
+/// `SAMPLE / 8` times (wherever its copies lie), and refuses a sample
+/// whose values are all seen less often (slots without collision).
+#[test]
+fn heavy_possible_never_refuses_a_heavy_sample() {
+    use super::heavy::heavy_possible;
+    let slot = |v: u32| (v.wrapping_mul(0x9E37_79B9) >> 24) as u8;
+    for step in [1, 3, 7, 8] {
+        let mut s: [u32; SAMPLE] = std::array::from_fn(|i| 1000 + i as u32);
+        for k in 0..SAMPLE / 8 {
+            s[(k * step) % SAMPLE] = 77;
+        }
+        assert!(heavy_possible(&s, slot), "8 copies refused, step {}", step);
+        assert!(heavy_possible(&s, |_| 0), "one slot for all");
+    }
+    // Every value 7 times at most (9 values x 7 + 1), one slot per value.
+    let s: [u32; SAMPLE] = std::array::from_fn(|i| (i / (SAMPLE / 8 - 1)) as u32);
+    assert!(!heavy_possible(&s, |v| v as u8));
+    // All distinct.
+    let s: [u32; SAMPLE] = std::array::from_fn(|i| i as u32);
+    assert!(!heavy_possible(&s, |v| v as u8));
+    for_each_case::<u32>(|shape, a| {
+        if a.is_empty() {
+            return;
+        }
+        let sample = spread(&a);
+        let most = sample.iter().map(|&v| sample.iter().filter(|&&x| x == v).count()).max();
+        if most.unwrap() >= SAMPLE / 8 {
+            assert!(heavy_possible(&sample, slot), "{} n={}", shape, a.len());
+        }
+    });
+}
