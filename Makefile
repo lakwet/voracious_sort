@@ -38,7 +38,7 @@ test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar p
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
 test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
-	@RUST_MIN_STACK=1048576 cargo test --release $(FEATURES)
+	@RUST_MIN_STACK=1048576 cargo test --release $(FEATURES) --lib --tests
 
 # The end-to-end tests two at a time: run all together, their large arrays
 # exhaust the 4 GiB address space of a 32-bit process (an allocation of

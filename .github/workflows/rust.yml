@@ -79,8 +79,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
+      # Library and end-to-end tests, not the documentation examples: the
+      # variable also shrinks the threads of rustdoc's compiler, which
+      # overflowed 1 MiB while building them (they run in the jobs above).
       - name: Correctness tests
-        run: cargo +stable test --release --features "voracious_multithread"
+        run: cargo +stable test --release --features "voracious_multithread" --lib --tests
 
   # A 32-bit target (i686), with overflow checks: a usize of 32 bits wraps
   # where 64-bit targets do not (2.1.11 fixed five such products, found by
