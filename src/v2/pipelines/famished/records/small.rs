@@ -26,7 +26,10 @@ use super::UNSTABLE_STD_MIN;
 const SMALL_VERGE_MIN: usize = 4096;
 
 /// Sorts `arr` by its encoded keys (`enc`), stably.
-pub(crate) fn sort_stable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) { chain(arr, enc); }
+pub(crate) fn sort_stable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
+    let _stable = Unstable::stable();
+    chain(arr, enc);
+}
 
 /// Sorts `arr` by its encoded keys, unstably (equal keys in any order):
 /// the same chain with its unstable steps on.
@@ -84,7 +87,7 @@ fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
         "reversed" if s.strictly_descending => do { arr.reverse() };
         "few" => try few_keys(arr, enc, sample);
         // Few turns: long runs likely.
-        "verge" if beyond_cache && n >= SMALL_VERGE_MIN && 8 * s.turns <= n
+        "verge" if beyond_cache && n >= SMALL_VERGE_MIN && s.turns <= n / 8
             => try verge(arr, enc, &again);
         "lsd" if beyond_cache && s.hi <= u64::MAX as u128 => do { lsd(arr, enc, &hist) };
         // Beyond the cache the permutation applied in place; in it, the

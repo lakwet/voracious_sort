@@ -152,28 +152,40 @@ pub(crate) unsafe fn merge_ext4<T, E: Fn(&T) -> u128>(
     let (mut alf, mut ale, mut arf, mut are) = (l, l.add(i), r, r.add(h - i));
     let (mut blf, mut ble, mut brf, mut bre) = (l.add(i), l.add(ln), r.add(h - i), r.add(rn));
     let (mut adf, mut ade, mut bdf, mut bde) = (d, d.add(h), d.add(h), d.add(ln + rn));
-    let steps = i.min(h - i).min(ln - i).min(rn - (h - i));
-    for _ in 0..steps {
-        let t = enc(&*arf) < enc(&*alf);
-        adf.write(std::ptr::read(pick(t, arf, alf)));
-        adf = adf.add(1);
-        arf = arf.add(t as usize);
-        alf = alf.add(!t as usize);
-        let t = enc(&*brf) < enc(&*blf);
-        bdf.write(std::ptr::read(pick(t, brf, blf)));
-        bdf = bdf.add(1);
-        brf = brf.add(t as usize);
-        blf = blf.add(!t as usize);
-        let t = enc(&*are.sub(1)) < enc(&*ale.sub(1));
-        ade = ade.sub(1);
-        ade.write(std::ptr::read(pick(t, ale, are).sub(1)));
-        ale = ale.sub(t as usize);
-        are = are.sub(!t as usize);
-        let t = enc(&*bre.sub(1)) < enc(&*ble.sub(1));
-        bde = bde.sub(1);
-        bde.write(std::ptr::read(pick(t, ble, bre).sub(1)));
-        ble = ble.sub(t as usize);
-        bre = bre.sub(!t as usize);
+    let len = |a: *const T, b: *const T| b.offset_from(a) as usize;
+    // Rounds of half the shortest remaining run: a step takes at most one
+    // record from each end of a run, so with two or more left in each, no
+    // chain reads a record another chain has moved out, whatever the key
+    // function does (one that changes a record through a `Cell` or a
+    // `RefCell` changed the stale copy: a use after free; the pairs of
+    // steps ran up to the shortest run, where the fronts and backs meet).
+    loop {
+        let safe = len(alf, ale).min(len(arf, are)).min(len(blf, ble)).min(len(brf, bre)) / 2;
+        if safe == 0 {
+            break;
+        }
+        for _ in 0..safe {
+            let t = enc(&*arf) < enc(&*alf);
+            adf.write(std::ptr::read(pick(t, arf, alf)));
+            adf = adf.add(1);
+            arf = arf.add(t as usize);
+            alf = alf.add(!t as usize);
+            let t = enc(&*brf) < enc(&*blf);
+            bdf.write(std::ptr::read(pick(t, brf, blf)));
+            bdf = bdf.add(1);
+            brf = brf.add(t as usize);
+            blf = blf.add(!t as usize);
+            let t = enc(&*are.sub(1)) < enc(&*ale.sub(1));
+            ade = ade.sub(1);
+            ade.write(std::ptr::read(pick(t, ale, are).sub(1)));
+            ale = ale.sub(t as usize);
+            are = are.sub(!t as usize);
+            let t = enc(&*bre.sub(1)) < enc(&*ble.sub(1));
+            bde = bde.sub(1);
+            bde.write(std::ptr::read(pick(t, ble, bre).sub(1)));
+            ble = ble.sub(t as usize);
+            bre = bre.sub(!t as usize);
+        }
     }
     let _ = (ade, bde);
     // Fronts and backs met only if the keys changed between calls (each
@@ -181,7 +193,6 @@ pub(crate) unsafe fn merge_ext4<T, E: Fn(&T) -> u128>(
     if alf > ale || arf > are || blf > ble || brf > bre {
         inconsistent_key();
     }
-    let len = |a: *const T, b: *const T| b.offset_from(a) as usize;
     merge_fwd_b_ptr(alf, len(alf, ale), arf, len(arf, are), adf, enc);
     merge_fwd_b_ptr(blf, len(blf, ble), brf, len(brf, bre), bdf, enc);
 }
@@ -271,6 +282,9 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
     let e = m + arr[m..].partition_point(|x| enc(x) < top);
     let a = &mut arr[s..e];
     let (m, n) = (m - s, e - s);
+    // The buffer must hold the shorter run (checked: the moves below are
+    // unchecked; one compare per merge).
+    assert!(buf.capacity() >= m.min(n - m));
     let p = a.as_mut_ptr();
     let b = buf.as_mut_ptr() as *mut T;
     // SAFETY: the shorter run is moved to the buffer (the trimmed runs are
@@ -281,11 +295,9 @@ pub(crate) fn merge_two_x<T, E: Fn(&T) -> u128>(
     unsafe {
         let moving = Moving;
         if m <= n - m {
-            debug_assert!(buf.capacity() >= m);
             std::ptr::copy_nonoverlapping(p, b, m);
             gap_left(b, m, p.add(m), n - m, p, enc);
         } else {
-            debug_assert!(buf.capacity() >= n - m);
             std::ptr::copy_nonoverlapping(p.add(m), b, n - m);
             gap_right(p, m, b, n - m, enc);
         }

@@ -48,7 +48,11 @@ where
             let mut v = item.into_key_type();
             for level in (0..max_level).rev() {
                 expected[level][dummy.keytype_to_usize(v & mask)] += 1;
-                v = v >> shift;
+                // No shift after the top level: a shift by the whole key width (u8, radix 8)
+                // overflows, and the checked profile panics on it.
+                if level > 0 {
+                    v = v >> shift;
+                }
             }
         }
         let got = dummy.get_full_histograms(arr, &p);

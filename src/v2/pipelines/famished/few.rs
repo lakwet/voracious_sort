@@ -27,24 +27,35 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     };
     let mut keys = [0u128; FEW_TABLE];
     let mut used = [false; FEW_TABLE];
-    let find =
-        |e: u128, keys: &mut [u128; FEW_TABLE], used: &mut [bool; FEW_TABLE]| -> (usize, bool) {
-            let mut h = hash(e);
-            while used[h] && keys[h] != e {
-                h = (h + 1) & (FEW_TABLE - 1);
+    let mut probes = crate::v2::detectors::special::few_probe_budget(n, FEW_TABLE);
+    // None: the probe budget is spent (colliding hashes).
+    let mut find = |e: u128,
+                    keys: &mut [u128; FEW_TABLE],
+                    used: &mut [bool; FEW_TABLE]|
+     -> Option<(usize, bool)> {
+        let mut h = hash(e);
+        while used[h] && keys[h] != e {
+            if probes == 0 {
+                return None;
             }
-            let new = !used[h];
-            if new {
-                used[h] = true;
-                keys[h] = e;
-            }
-            (h, new)
-        };
+            probes -= 1;
+            h = (h + 1) & (FEW_TABLE - 1);
+        }
+        let new = !used[h];
+        if new {
+            used[h] = true;
+            keys[h] = e;
+        }
+        Some((h, new))
+    };
     let s = (n / 32).clamp(16, 256);
     let mut distinct = 0;
     for i in 0..s {
         let e = sample.at(arr, enc, i);
-        if find(e, &mut keys, &mut used).1 {
+        let Some((_, new)) = find(e, &mut keys, &mut used) else {
+            return false;
+        };
+        if new {
             distinct += 1;
             if distinct > s / 2 {
                 return false;
@@ -53,7 +64,9 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     }
     let mut counts = [0usize; FEW_TABLE];
     for x in arr.iter() {
-        let (h, new) = find(enc(x), &mut keys, &mut used);
+        let Some((h, new)) = find(enc(x), &mut keys, &mut used) else {
+            return false;
+        };
         if new {
             distinct += 1;
             if distinct > FEW_MAX {
@@ -150,12 +163,18 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
     let mut used = vec![false; TABLE];
     let mut counts = vec![0usize; TABLE];
     let mut distinct = 0;
+    let mut probes = crate::v2::detectors::special::few_probe_budget(n, TABLE);
     let (mut last_key, mut last_slot) = (enc(&arr[0]), usize::MAX);
     for x in arr.iter() {
         let e = enc(x);
         if e != last_key || last_slot == usize::MAX {
             let mut h = hash(e);
             while used[h] && keys[h] != e {
+                // Colliding hashes: give up past the budget.
+                if probes == 0 {
+                    return false;
+                }
+                probes -= 1;
                 h = (h + 1) & (TABLE - 1);
             }
             if !used[h] {

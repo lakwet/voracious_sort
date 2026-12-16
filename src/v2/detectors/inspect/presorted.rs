@@ -185,7 +185,7 @@ pub(crate) fn fused_desc_64(n: usize) -> bool {
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::arch::is_x86_feature_detected!("avx2")
+        x86_detected!("avx2")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -279,7 +279,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2(a, signed) });
             }
@@ -292,7 +292,7 @@ mod simd_rev {
     /// vector loop.
     fn middle(a: &mut [u64], i: usize, j: usize, signed: bool) -> Result<(), usize> {
         let ge = |x: u64, y: u64| if signed { x as i64 >= y as i64 } else { x >= y };
-        for k in i..j - 1 {
+        for k in i..j.saturating_sub(1) {
             if !ge(a[k], a[k + 1]) {
                 return Err(i);
             }
@@ -310,7 +310,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2_32(a, signed) });
             }
@@ -322,7 +322,7 @@ mod simd_rev {
     /// `middle` for 32-bit keys.
     fn middle32(a: &mut [u32], i: usize, j: usize, signed: bool) -> Result<(), usize> {
         let ge = |x: u32, y: u32| if signed { x as i32 >= y as i32 } else { x >= y };
-        for k in i..j - 1 {
+        for k in i..j.saturating_sub(1) {
             if !ge(a[k], a[k + 1]) {
                 return Err(i);
             }
@@ -354,7 +354,7 @@ mod simd_rev {
                 vextq_u32(r, r, 2)
             }};
         }
-        while i + 16 < j - 16 {
+        while j - i > 2 * 16 {
             // SAFETY: i + 17 <= j - 16 and j <= n: every access is inside
             // a[i..j], front block i..i+17, back block j-17..j.
             unsafe {
@@ -424,7 +424,7 @@ mod simd_rev {
                 _mm256_loadu_si256(base.add($k) as *const __m256i)
             };
         }
-        while i + 16 < j - 16 {
+        while j - i > 2 * 16 {
             // SAFETY: i + 17 <= j - 16 and j <= n: every access is inside
             // a[i..j], front block i..i+17, back block j-17..j.
             unsafe {
@@ -460,7 +460,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2_16(a, flip) });
             }
@@ -471,7 +471,7 @@ mod simd_rev {
 
     /// `middle` for 16-bit keys.
     fn middle16(a: &mut [u16], i: usize, j: usize, flip: u16) -> Result<(), usize> {
-        for k in i..j - 1 {
+        for k in i..j.saturating_sub(1) {
             if (a[k] ^ flip) < (a[k + 1] ^ flip) {
                 return Err(i);
             }
@@ -500,7 +500,7 @@ mod simd_rev {
                 vextq_u16(r, r, 4)
             }};
         }
-        while i + 32 < j - 32 {
+        while j - i > 2 * 32 {
             // SAFETY: i + 33 <= j - 32 and j <= n: every access is inside
             // a[i..j], front block i..i+33, back block j-33..j.
             unsafe {
@@ -575,7 +575,7 @@ mod simd_rev {
                 _mm256_loadu_si256(base.add($k) as *const __m256i)
             };
         }
-        while i + 32 < j - 32 {
+        while j - i > 2 * 32 {
             // SAFETY: i + 33 <= j - 32 and j <= n: every access is inside
             // a[i..j], front block i..i+33, back block j-33..j.
             unsafe {
@@ -623,7 +623,7 @@ mod simd_rev {
                 vextq_u64($v, $v, 1)
             };
         }
-        while i + 8 < j - 8 {
+        while j - i > 2 * 8 {
             // SAFETY: i + 9 <= j - 8 and j <= n: every load and store is
             // inside a[i..j], front block i..i+9, back block j-9..j.
             unsafe {
@@ -694,7 +694,7 @@ mod simd_rev {
                 _mm256_loadu_si256(base.add($k) as *const __m256i)
             };
         }
-        while i + 8 < j - 8 {
+        while j - i > 2 * 8 {
             // SAFETY: i + 9 <= j - 8 and j <= n: every load and store is
             // inside a[i..j], front block i..i+9, back block j-9..j.
             unsafe {
@@ -759,7 +759,7 @@ fn reverse_checked_split<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) ->
         i += B;
     }
     let j = n - i;
-    for k in i..j - 1 {
+    for k in i..j.saturating_sub(1) {
         if arr[k] < arr[k + 1] {
             return Err(i);
         }
@@ -779,7 +779,7 @@ fn reverse_checked<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) -> Resul
     use std::convert::TryInto;
     let n = arr.len();
     let (mut i, mut j) = (0, n);
-    while i + B < j - B {
+    while j - i > 2 * B {
         let fx: &[T; B] = arr[i..i + B].try_into().unwrap();
         let fy: &[T; B] = arr[i + 1..i + B + 1].try_into().unwrap();
         let bx: &[T; B] = arr[j - B - 1..j - 1].try_into().unwrap();
@@ -801,7 +801,7 @@ fn reverse_checked<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) -> Resul
         i += B;
         j -= B;
     }
-    for k in i..j - 1 {
+    for k in i..j.saturating_sub(1) {
         if arr[k] < arr[k + 1] {
             return Err(i);
         }

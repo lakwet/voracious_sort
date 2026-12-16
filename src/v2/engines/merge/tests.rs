@@ -112,3 +112,73 @@ fn merge_probes() {
     assert!(predictable_pair(&apart[..mid], &apart[mid..]));
     assert!(!predictable_pair(&random[..mid], &random[mid..]));
 }
+
+/// The gap merge called directly (the chains take it for a lone balanced
+/// merge beyond the cache only, which a test machine with a large L2 never
+/// reaches): two sorted runs, every split from skewed to balanced, few and
+/// many distinct keys, both ends shorter than `gap::SMALL` and longer.
+#[test]
+fn gap_merges() {
+    let mut r = Rng(17);
+    for &n in [2usize, 63, 64, 65, 129, 1000, 4097, 40_000].iter() {
+        for &m in [1, n / 8, n / 2 - 1, n / 2, n / 2 + 1, n - n / 8, n - 1].iter() {
+            if m == 0 || m >= n {
+                continue;
+            }
+            for &distinct in [4u64, 1 << 32].iter() {
+                let mut a: Vec<Rec> = (0..n as u32)
+                    .map(|pos| Rec { key: (r.next() % distinct) as u32, pos })
+                    .collect();
+                a[..m].sort_by_key(|x| x.key);
+                a[m..].sort_by_key(|x| x.key);
+                let mut expected = a.clone();
+                expected.sort_by_key(|x| x.key);
+                let mut buf = Vec::new();
+                gap::merge_two_gap(&mut a, m, &mut buf);
+                let same = a.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "n={} m={} distinct={}: not the stable order", n, m, distinct);
+            }
+        }
+    }
+}
+
+/// The vector merge's key types, by `TypeId`: the six key types only, a
+/// type of the same layout (a newtype of u32) or another width never.
+#[test]
+fn simd_flip_by_type() {
+    #[derive(Clone, Copy)]
+    #[allow(dead_code)]
+    struct U32(u32);
+    assert_eq!(simd_flip::<u32>(), Some((32, 0)));
+    assert_eq!(simd_flip::<i32>(), Some((32, 1)));
+    assert_eq!(simd_flip::<f32>(), Some((32, 2)));
+    let w64 = simd::available64();
+    assert_eq!(simd_flip::<u64>(), if w64 { Some((64, 0)) } else { None });
+    assert_eq!(simd_flip::<i64>(), if w64 { Some((64, 1)) } else { None });
+    assert_eq!(simd_flip::<f64>(), if w64 && SIMD_F64 { Some((64, 2)) } else { None });
+    assert_eq!(simd_flip::<U32>(), None);
+    assert_eq!(simd_flip::<u16>(), None);
+    assert_eq!(simd_flip::<u128>(), None);
+    assert_eq!(simd_flip::<(u32, u32)>(), None);
+}
+
+/// The vector merge of two runs of 600 keys (four streams from 1024 keys),
+/// small enough for Miri: every stream writes through one pointer to the
+/// destination (a reborrow between them was UB under Stacked Borrows).
+#[test]
+fn miri_merge_four_streams() {
+    let mut r = Rng(103);
+    for (l, rr) in [(600usize, 600usize), (520, 700), (1000, 30)] {
+        let mut left: Vec<u32> = (0..l).map(|_| r.next() as u32).collect();
+        let mut right: Vec<u32> = (0..rr).map(|_| r.next() as u32).collect();
+        left.sort_unstable();
+        right.sort_unstable();
+        let mut a = left.clone();
+        a.extend(&right);
+        let mut want = a.clone();
+        want.sort_unstable();
+        let mut separators = vec![0, l, l + rr];
+        merge_runs_simd(&mut a, &mut separators);
+        assert!(a == want, "{} + {}", l, rr);
+    }
+}

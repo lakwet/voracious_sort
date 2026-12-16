@@ -9,6 +9,47 @@
 /// The detectors identical in `chain32` and `char`.
 macro_rules! detectors_32_char {
     () => {
+        /// Every key equal to the first (ends and middle checked first).
+        #[inline]
+        pub(crate) fn all_equal_xor(b: &[u32]) -> bool {
+            let (n, f) = (b.len(), b[0]);
+            if b[n - 1] != f || b[n / 2] != f {
+                return false;
+            }
+            // 16 independent accumulators per block of 256 (4 NEON
+            // registers, no chain of ORs waiting on each other): cold,
+            // Surface Equal 1k-200k 0.57-0.76 of one accumulator (char;
+            // u32 / i32 5k-500k 0.61-0.77, level with blazing-radix). From
+            // 1M keys (4 MiB), blocks of 1024: 1M-10M 0.96-0.97 on the
+            // Surface, the only machine measured (u32 / i32 take this test
+            // on ARM only; the M2 to check).
+            if n >= 1_000_000 {
+                return equal_blocks::<1024>(b, f);
+            }
+            equal_blocks::<256>(b, f)
+        }
+
+        /// `all_equal_xor` by blocks of `B` keys on 16 accumulators.
+        #[inline(always)]
+        fn equal_blocks<const B: usize>(b: &[u32], f: u32) -> bool {
+            // Whole rows of 16 in every block: none left out of the test.
+            const { assert!(B % 16 == 0) };
+            let (blocks, rest) = b.as_chunks::<B>();
+            for block in blocks {
+                let (rows, _) = block.as_chunks::<16>();
+                let mut acc = [0u32; 16];
+                for r in rows {
+                    for j in 0..16 {
+                        acc[j] |= r[j] ^ f;
+                    }
+                }
+                if acc.iter().fold(0, |a, &v| a | v) != 0 {
+                    return false;
+                }
+            }
+            rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
+        }
+
         /// `few` that also gives up on a heavy-hitter
         /// sample: at most 8 values repeated and the values seen once
         /// foreseeing more than `FEW_MAX` distinct values (their share of

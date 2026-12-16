@@ -22,7 +22,9 @@ fn short32(arr: &mut [Key]) {
         if ((hi - lo) as usize) < 2 * n {
             if hi - lo < 256 {
                 trace!("short32_count_stack");
-                count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
+                // SAFETY: `short_bounds` holds every key (proved by Kani),
+                // 256 apart at most.
+                unsafe { count_stack(bits_of(arr), lo, (hi - lo) as usize + 1) };
                 return;
             }
             trace!("short32_count");

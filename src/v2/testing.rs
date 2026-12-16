@@ -103,12 +103,18 @@ pub(crate) fn float_key_64(b: u64) -> u64 { b ^ ((((b as i64) >> 63) as u64) | (
 /// and from the high bits (64-bit: byte-swapped; 128-bit: `wide`).
 pub(crate) trait FromRaw: Copy + Ord + std::fmt::Debug {
     fn from_raw(x: u64) -> [Self; 2];
+    /// Width of the key, for the adversarial generators (`src/adversarial`).
+    const WIDTH: u32;
+    /// The low `WIDTH` bits of an adversarial key.
+    fn from_wide(x: u128) -> Self;
 }
 
 macro_rules! from_raw {
     ($($u:ty),*) => {$(
         impl FromRaw for $u {
             fn from_raw(x: u64) -> [$u; 2] { [x as $u, (x >> (64 - <$u>::BITS)) as $u] }
+            const WIDTH: u32 = <$u>::BITS;
+            fn from_wide(x: u128) -> $u { x as $u }
         }
     )*};
 }
@@ -116,10 +122,14 @@ from_raw!(u8, u16, u32);
 
 impl FromRaw for u64 {
     fn from_raw(x: u64) -> [u64; 2] { [x, x.swap_bytes()] }
+    const WIDTH: u32 = 64;
+    fn from_wide(x: u128) -> u64 { x as u64 }
 }
 
 impl FromRaw for u128 {
     fn from_raw(x: u64) -> [u128; 2] { [x as u128, wide(x)] }
+    const WIDTH: u32 = 128;
+    fn from_wide(x: u128) -> u128 { x }
 }
 
 /// Calls `f` on every test array of `T`: every shape at every size of
@@ -133,6 +143,12 @@ pub(crate) fn for_each_case<T: FromRaw>(mut f: impl FnMut(&str, Vec<T>)) {
             }
             for way in 0..2 {
                 f(shape, raw.iter().map(|&x| T::from_raw(x)[way]).collect());
+            }
+        }
+        // The adversarial shapes (`src/adversarial`), up to 20 000 keys.
+        if n <= 20_000 {
+            for (shape, raw) in crate::adversarial::cases(n, T::WIDTH, n as u64) {
+                f(shape, raw.iter().map(|&x| T::from_wide(x)).collect());
             }
         }
     }

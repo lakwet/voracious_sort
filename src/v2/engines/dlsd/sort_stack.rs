@@ -70,22 +70,25 @@ macro_rules! dlsd_stack_parts {
         /// The digits of the prefix: `digits` digits of `width` bits, the
         /// prefix being bits `base..top` of `key - min`.
         #[derive(Clone, Copy)]
-        struct Layout {
-            width: u32,
-            digits: usize,
-            base: u32,
-            buckets: usize,
-            mask: $uint,
+        pub(crate) struct Layout {
+            pub(crate) width: u32,
+            pub(crate) digits: usize,
+            pub(crate) base: u32,
+            pub(crate) buckets: usize,
+            pub(crate) mask: $uint,
             /// The prefix holds every varying bit (no finish).
-            exact: bool,
+            pub(crate) exact: bool,
         }
 
         impl Layout {
             /// Digits for a prefix of `prefix` bits under `top`: as few passes
             /// of at most `MAX_DIGIT_BITS` as possible, the prefix split evenly,
-            /// at most about n / 16 digit values. 128-bit keys fill the passes
-            /// paid for (smaller groups left to the finish).
-            fn new(prefix: u32, top: u32, n: usize) -> Self {
+            /// at most about n / 16 digit values. From `WHOLE_KEY_MIN` keys,
+            /// the whole key (`top` bits) in digits of at most
+            /// `WHOLE_KEY_DIGIT` bits instead, when that takes fewer passes
+            /// or as many without the finish (below 128 bits). 128-bit keys
+            /// fill the passes paid for (smaller groups left to the finish).
+            pub(crate) fn new(prefix: u32, top: u32, n: usize) -> Self {
                 let log_n = usize::BITS - n.leading_zeros();
                 // Digit width cap: log2(n) - 4 (at least 8).
                 let slack = 4;
@@ -97,7 +100,19 @@ macro_rules! dlsd_stack_parts {
                 }
                 let passes = bits.div_ceil(max_digit);
                 let width = bits.div_ceil(passes).min(log_n.saturating_sub(slack).max(8)).max(1);
-                let digits = bits.div_ceil(width) as usize;
+                let mut digits = bits.div_ceil(width) as usize;
+                let mut width = width;
+                // The whole key when it needs no more passes than the
+                // prefix (fewer passes, or the same without the finish).
+                let whole = top.div_ceil(WHOLE_KEY_DIGIT) as usize;
+                let exact = top <= digits as u32 * width;
+                let widen = <$uint>::BITS < 128
+                    && n >= WHOLE_KEY_MIN
+                    && (whole < digits || (whole == digits && !exact));
+                if widen {
+                    digits = whole;
+                    width = top.div_ceil(whole as u32);
+                }
                 let base = top.saturating_sub(digits as u32 * width);
                 let buckets = 1usize << width;
                 Layout {

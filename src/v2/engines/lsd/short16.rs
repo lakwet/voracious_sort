@@ -120,8 +120,9 @@ fn lsd<const F: u16, const L: usize>(a: &mut [u16]) {
     let hi_varies = hi[(ord(a[0]) >> 8) as usize] as usize != n;
     match (lo_varies, hi_varies) {
         (false, false) => return,
-        (true, false) => return put_byte::<F, 0>(a, &lo),
-        (false, true) => return put_byte::<F, 8>(a, &hi),
+        // SAFETY: `lo` and `hi` count the keys of `a`: each adds up to `n`.
+        (true, false) => return unsafe { put_byte::<F, 0>(a, &lo) },
+        (false, true) => return unsafe { put_byte::<F, 8>(a, &hi) },
         _ => {},
     }
     // Both prefix sums in one loop: two independent chains.
@@ -167,12 +168,16 @@ unsafe fn passes<const F: u16>(
 
 /// One byte varies (shift `S`), its counts `t`: each count is one value
 /// (the other byte that of `a[0]`), written in order.
-pub(crate) fn put_byte<const F: u16, const S: u32>(a: &mut [u16], t: &[u32; 256]) {
+///
+/// # Safety
+/// The counts `t` add up to at most `a.len()` (the counts of `a`'s keys).
+pub(crate) unsafe fn put_byte<const F: u16, const S: u32>(a: &mut [u16], t: &[u32; 256]) {
     let rest = (a[0] ^ F) & !(255 << S);
     let mut at = 0;
     for (d, &c) in t.iter().enumerate() {
         let m = c as usize;
-        put(a, at, m, (rest | ((d as u16) << S)) ^ F);
+        // SAFETY: `at + m` is a prefix sum of `t`, at most `a.len()`.
+        unsafe { put(a, at, m, (rest | ((d as u16) << S)) ^ F) };
         at += m;
     }
 }
@@ -180,14 +185,21 @@ pub(crate) fn put_byte<const F: u16, const S: u32>(a: &mut [u16], t: &[u32; 256]
 /// `m` copies of `v` from `at`, by blocks of 16 while 16 slots remain (a
 /// block may spill over the next values' slots, written after; an empty
 /// value costs one store and no branch taken).
+///
+/// # Safety
+/// `at + m <= a.len()`. Not checked here: a `min` per value cost 9-21 % at
+/// 500-1000 keys (Ryzen, cold, u16 RootDup, Text bytes, Aligned, Range 16),
+/// where a value is written per key or nearly; the callers' counts come from
+/// the slice itself.
 #[inline(always)]
-pub(crate) fn put(a: &mut [u16], at: usize, m: usize, v: u16) {
+pub(crate) unsafe fn put(a: &mut [u16], at: usize, m: usize, v: u16) {
     const W: usize = 16;
     let n = a.len();
     let p = a.as_mut_ptr();
     let end = at + m;
     let mut i = at;
-    // SAFETY: every store stays below `n`.
+    // SAFETY: every store stays below `n`: the blocks test `i + W <= n`, the
+    // tail stops at `end <= n` (the caller's contract).
     unsafe {
         loop {
             if i + W <= n {

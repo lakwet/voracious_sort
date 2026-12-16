@@ -119,21 +119,18 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
         // The library with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), the wide all-equal test (`v2one`), the lengthened
-        // prefix (`v2onv`), few4 in 32-bit lanes (`v2onf`), the count's
-        // write-back by blocks (`v2onc`), or all five (`v2best`).
-        m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+        // (`v2onn`), the lengthened prefix (`v2onv`), few4 in 32-bit lanes
+        // (`v2onf`), the count's write-back by blocks (`v2onc`), or all four
+        // (`v2best`).
+        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE
-                .store(if all || m == "v2one" { 1 } else { 0 }, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             devour_sort(keys);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);
@@ -506,7 +503,8 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
         sum += counts[b];
         ends[b] = sum;
     }
-    v2::engines::msd::permute(keys, &mut heads, &ends, digit);
+    // SAFETY: the regions count the digits of these keys.
+    unsafe { v2::engines::msd::permute(keys, &mut heads, &ends, digit) };
 }
 
 /// Dev only (feature `ab`): rollercoaster2's first pass by fixed blocks
@@ -831,9 +829,8 @@ fn lsd_light(keys: &mut [u32], flip: u32) {
     let first = keys[0] ^ flip;
     let mut buf = [0u32; LIGHT_LSD_KEYS];
     let mut in_keys = true;
-    for d in 0..4 {
+    for (d, table) in counts.iter_mut().enumerate() {
         let shift = 8 * d as u32;
-        let table = &mut counts[d];
         if table[((first >> shift) & 255) as usize] as usize == n {
             continue;
         }
@@ -880,19 +877,16 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
         },
         // v2on with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), and the wide all-equal test (`v2one`).
-        m @ ("v2onn" | "v2one" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
+        // (`v2onn`) and the other pending switches (as u32).
+        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
             let all = m == "v2best";
             use std::sync::atomic::Ordering::Relaxed;
             v2::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE
-                .store(if all || m == "v2one" { 1 } else { 0 }, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
             devour_sort(keys);
             v2::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            v2::pipelines::devour::AB_EQ_MODE.store(0, Relaxed);
             v2::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
             v2::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
             v2::pipelines::devour::AB_COUNT4.store(false, Relaxed);

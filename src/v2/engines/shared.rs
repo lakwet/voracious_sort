@@ -43,7 +43,9 @@ macro_rules! engines_32_char {
                 },
                 Some((lo, hi)) if hi - lo < 256 => {
                     trace!("simd32_count");
-                    count_stack(bits_of(arr), lo, (hi - lo) as usize + 1);
+                    // SAFETY: the exact bounds of the keys (`sort_or_range`),
+                    // 256 apart at most.
+                    unsafe { count_stack(bits_of(arr), lo, (hi - lo) as usize + 1) };
                 },
                 Some((lo, hi)) => {
                     trace!("simd32_count");

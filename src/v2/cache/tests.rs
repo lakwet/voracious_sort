@@ -31,3 +31,41 @@ fn crowded_streams() {
     let small = (0..64).map(|i| (i * page, 512));
     assert!(!crowded(small), "small streams not counted");
 }
+
+/// Linux cache sizes as sysfs writes them; an absurd one reads as unknown
+/// (the multiplication is checked) instead of overflowing.
+#[cfg(all(target_os = "linux", not(miri)))]
+#[test]
+fn parse_size_checks_its_product() {
+    use super::os::parse_size;
+    assert_eq!(
+        parse_size(
+            "48K
+"
+        ),
+        Some(48 << 10)
+    );
+    assert_eq!(parse_size("2M"), Some(2 << 20));
+    assert_eq!(parse_size("1G"), Some(1 << 30));
+    assert_eq!(parse_size("512"), Some(512));
+    assert_eq!(parse_size(&format!("{}G", usize::MAX)), None);
+    assert_eq!(parse_size("K"), None);
+}
+
+/// A GROUP_AFFINITY read at the pointer width of the target: the mask then
+/// the group (8 + 2 bytes on 64-bit Windows, 4 + 2 on 32-bit).
+#[cfg(all(windows, not(miri)))]
+#[test]
+fn group_mask_by_pointer_width() {
+    use super::os::group_mask_at;
+    let mut b = vec![0u8; 16];
+    b[..8].copy_from_slice(&0x0000_0003_0000_00F0u64.to_le_bytes());
+    if cfg!(target_pointer_width = "64") {
+        b[8..10].copy_from_slice(&7u16.to_le_bytes());
+        assert_eq!(group_mask_at(&b, 0), Some((0x0000_0003_0000_00F0, 7)));
+    } else {
+        b[4..6].copy_from_slice(&7u16.to_le_bytes());
+        assert_eq!(group_mask_at(&b, 0), Some((0xF0, 7)));
+    }
+    assert_eq!(group_mask_at(&b[..5], 0), None);
+}

@@ -20,7 +20,16 @@ macro_rules! chain32_engines {
                 arr[r] = x;
                 r += usize::from(x != v);
             }
-            sort(&mut arr[..r]);
+            // Back into the chain only when `v` held a quarter of the keys or
+            // more (the depth stays logarithmic); a value that only looked
+            // dominant in the sample (planted at the sampled positions, level
+            // after level) recursed once per level: 8192 keys overflowed a
+            // 1 MiB stack. The rest is then sorted without the chain.
+            if 4 * (n - r) >= n {
+                sort(&mut arr[..r]);
+            } else {
+                arr[..r].sort_unstable();
+            }
             let lt = arr[..r].partition_point(|&x| x < v);
             let c = n - r;
             arr.copy_within(lt..r, lt + c);
@@ -41,8 +50,15 @@ macro_rules! chain32_engines {
         /// Keys within `lo..lo + width` (`width` at most 256), counted in
         /// two tables on the stack (consecutive keys alternate), written
         /// back.
+        ///
+        /// # Safety
+        ///
+        /// `width` is at most 256 and every key lies in `lo..lo + width`.
+        /// This version indexes checked (a key outside sorts wrong, never
+        /// out of bounds); the contract is the char chain's `count_stack`,
+        /// whose 4 lanes rely on it, for the call sites both chains share.
         #[inline(never)]
-        fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
+        pub(crate) unsafe fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
             let mut a = [0u32; 256];
             let mut b = [0u32; 256];
             let off = |k: u32| (codec(k).wrapping_sub(lo) & 255) as usize;
@@ -134,9 +150,12 @@ macro_rules! chain32_engines {
         /// counters on the stack; then an insertion sort finishes the keys
         /// sharing a prefix (`sort_unstable` beyond 2n moves: clustered
         /// keys). No sample, no allocation (the 16-bit short LSD's approach).
-        fn short_radix(bits: &mut [u32], lo: u32, hi: u32) {
+        pub(crate) fn short_radix(bits: &mut [u32], lo: u32, hi: u32) {
             let n = bits.len();
-            debug_assert!(n <= SHORT_MAX);
+            // Below 2048 keys, p is at most 14 and the two digits of
+            // `radix_two_passes` index its tables of 128 unchecked.
+            const { assert!(SHORT_MAX < 2048) };
+            assert!(n <= SHORT_MAX, "short_radix: {} keys", n);
             let range = hi - lo;
             if range == 0 {
                 return;
@@ -161,11 +180,16 @@ macro_rules! chain32_engines {
         #[inline(always)]
         fn radix_one_pass(bits: &mut [u32], lo: u32, base: u32, p: u32) {
             let n = bits.len();
-            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) as usize;
+            // Masked to `p` bits: the indices stay in the table whatever
+            // the bounds say (a key outside them sorts wrong, never out of
+            // bounds; 2.1.9-2.1.10 wrote past the table on bounds that missed
+            // a key).
+            let mask = (1usize << p) - 1;
+            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) as usize & mask;
             let mut c = [0u32; 256];
             let c = &mut c[..1 << p];
             for &b in bits.iter() {
-                // SAFETY: key < 2^p <= 256.
+                // SAFETY: key < 2^p <= 256 (masked).
                 unsafe { *c.get_unchecked_mut(key(b)) += 1 };
             }
             let mut sum = 0;
@@ -198,11 +222,15 @@ macro_rules! chain32_engines {
             let n = bits.len();
             let w0 = p / 2;
             let m0 = (1u32 << w0) - 1;
-            let key = |b: u32| codec(b).wrapping_sub(lo) >> base;
+            // Masked to `p` bits (see `radix_one_pass`): both digits below
+            // 128 whatever the bounds say.
+            let mp = (1u32 << p) - 1;
+            let key = |b: u32| (codec(b).wrapping_sub(lo) >> base) & mp;
             let (mut c0, mut c1) = ([0u32; 128], [0u32; 128]);
             for &b in bits.iter() {
                 let k = key(b);
-                // SAFETY: k < 2^p, p <= 12, so both digits are below 128.
+                // SAFETY: k < 2^p (masked), p <= 14 (n <= SHORT_MAX < 2048,
+                // asserted by `short_radix`), so both digits are below 128.
                 unsafe {
                     *c0.get_unchecked_mut((k & m0) as usize) += 1;
                     *c1.get_unchecked_mut((k >> w0) as usize) += 1;

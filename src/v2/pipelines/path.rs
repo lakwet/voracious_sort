@@ -62,7 +62,7 @@ pub(crate) fn can_skip_verge<T: Copy + PartialOrd>(arr: &[T]) -> bool {
 /// of the largest cache, dense merges (one element per comparison) also
 /// count from `DENSE_LEVELS` levels. Only run-run pairs are sampled: the
 /// chunks are not sorted yet.
-pub(crate) fn merges_unpredictable<T: Copy + PartialOrd>(
+pub(crate) fn merges_unpredictable<T: Copy + PartialOrd + 'static>(
     arr: &[T],
     separators: &[usize],
     chunks: &[(usize, usize)],

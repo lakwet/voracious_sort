@@ -49,6 +49,9 @@ pub(crate) fn merge_two_body<T, E: Fn(&T) -> u128, const BRANCHY: bool>(
     if m == 0 || m == n || enc(&arr[m - 1]) <= enc(&arr[m]) {
         return;
     }
+    // The buffer must hold the shorter run (checked: the writes below are
+    // unchecked; one compare per merge).
+    assert!(buf.capacity() >= m.min(n - m));
     let a = arr.as_mut_ptr();
     // SAFETY: the shorter run is moved out to the buffer; the merge then
     // fills the array from the side where the moved-out run was, never
@@ -62,7 +65,6 @@ pub(crate) fn merge_two_body<T, E: Fn(&T) -> u128, const BRANCHY: bool>(
         if n - m <= m {
             // Right run out; merge from the end.
             let len = n - m;
-            debug_assert!(buf.capacity() >= len);
             let b = buf.as_mut_ptr() as *mut T;
             std::ptr::copy_nonoverlapping(a.add(m), b, len);
             // The left keys above every right key move as one block.
@@ -93,7 +95,6 @@ pub(crate) fn merge_two_body<T, E: Fn(&T) -> u128, const BRANCHY: bool>(
         } else {
             // Left run out; merge from the start.
             let len = m;
-            debug_assert!(buf.capacity() >= len);
             let b = buf.as_mut_ptr() as *mut T;
             std::ptr::copy_nonoverlapping(a, b, len);
             // The right keys below every left key move as one block.

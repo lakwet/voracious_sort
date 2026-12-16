@@ -14,7 +14,12 @@ macro_rules! char_engines {
         /// each zeroed. Cold, 100-600 keys: Yes / No 0.63-0.91, Padded 90 %
         /// 0.82-0.98, Plateaus 0.86-0.97 (Ryzen, Haswell, Surface); text of
         /// many values 1.03-1.18 on the Ryzen, hence `repeats_near`.
-        fn count_stack4(bits: &mut [u32], lo: u32, width: usize) {
+        ///
+        /// # Safety
+        ///
+        /// `width` is at most 256 and every key lies in `lo..lo + width`:
+        /// only those counters are zeroed, the others are never read.
+        pub(crate) unsafe fn count_stack4(bits: &mut [u32], lo: u32, width: usize) {
             let mut t = [std::mem::MaybeUninit::<[u32; 256]>::uninit(); 4];
             for l in t.iter_mut() {
                 // SAFETY: the first `width` counters of each lane are
@@ -54,12 +59,18 @@ macro_rules! char_engines {
         /// Keys within `lo..lo + width` (`width` at most 256), counted in
         /// two tables on the stack (consecutive keys alternate), written
         /// back.
+        ///
+        /// # Safety
+        ///
+        /// `width` is at most 256 and every key lies in `lo..lo + width`
+        /// (`count_stack4`'s contract).
         #[inline(never)]
-        fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
+        pub(crate) unsafe fn count_stack(bits: &mut [u32], lo: u32, width: usize) {
             // Neighbours often equal (Yes / No, padding, plateaus): 4 lanes,
             // the increments of one counter would wait on each other on 2.
             if width > 4 && repeats_near(bits) {
-                count_stack4(bits, lo, width);
+                // SAFETY: the contract.
+                unsafe { count_stack4(bits, lo, width) };
                 return;
             }
             let mut a = [0u32; 256];
@@ -116,8 +127,18 @@ macro_rules! char_engines {
 /// 1.3-1.5x slower; Ryzen and Surface 8 to 10 best up to 524k (0.77-0.93),
 /// 12 from 1M (0.66-0.76; at 1 000 000 keys 9 bits 1.10x slower on the
 /// Surface).
-pub(crate) fn half_buffer_lsd(keys: &mut [u32]) {
+///
+/// # Safety
+///
+/// Every key is below 2^21 (a code point: the tables are indexed unchecked
+/// by its two parts).
+pub(crate) unsafe fn half_buffer_lsd(keys: &mut [u32]) {
+    assert!(keys.len() <= u32::MAX as usize, "half_buffer_lsd: u32 counters");
     let n = keys.len();
+    if n < 2 {
+        // (log2 of 0 below: nothing to sort.)
+        return;
+    }
     let lb = if n >= HALF_BIG_DIGIT {
         12
     } else if n >= 1 << 16 && !crate::v2::cache::small_l2() {
@@ -125,13 +146,16 @@ pub(crate) fn half_buffer_lsd(keys: &mut [u32]) {
     } else {
         (usize::BITS - 1 - n.leading_zeros()).saturating_sub(4).clamp(10, 13)
     };
-    match lb {
-        8 => half_buffer_lsd_with::<8>(keys),
-        9 => half_buffer_lsd_with::<9>(keys),
-        10 => half_buffer_lsd_with::<10>(keys),
-        11 => half_buffer_lsd_with::<11>(keys),
-        12 => half_buffer_lsd_with::<12>(keys),
-        _ => half_buffer_lsd_with::<13>(keys),
+    // SAFETY: the contract, and the length asserted above.
+    unsafe {
+        match lb {
+            8 => half_buffer_lsd_with::<8>(keys),
+            9 => half_buffer_lsd_with::<9>(keys),
+            10 => half_buffer_lsd_with::<10>(keys),
+            11 => half_buffer_lsd_with::<11>(keys),
+            12 => half_buffer_lsd_with::<12>(keys),
+            _ => half_buffer_lsd_with::<13>(keys),
+        }
     }
 }
 
@@ -261,8 +285,12 @@ const HALF_BIG_DIGIT: usize = 3 << 18;
 /// `half_buffer_lsd` with a first digit of `LB` bits: counters on the stack,
 /// 4 keys per round in the histograms and the first pass, the bucket ends of
 /// the first pass reused by the second (one function: hot loops).
+///
+/// # Safety
+///
+/// Every key is below 2^21 and there are at most `u32::MAX` keys.
 #[inline(always)]
-fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
+unsafe fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
     const { assert!(LB >= 8 && LB <= 13) };
     let low = 1usize << LB;
     let n = keys.len();
@@ -279,7 +307,7 @@ fn half_buffer_lsd_with<const LB: u32>(keys: &mut [u32]) {
         unsafe { std::slice::from_raw_parts_mut(hi_raw.as_mut_ptr() as *mut u32, hn) };
     let lmask = low - 1;
     let (quads, tail) = keys.as_chunks::<4>();
-    // SAFETY (whole function): a code point is below 2^21, so its low part is
+    // SAFETY (whole function): a key is below 2^21 (the contract), so its low part is
     // below `low` <= 8192 and its high part below 2^(21 - LB) <= 8192; the
     // heads stay within their buckets, below n.
     unsafe {

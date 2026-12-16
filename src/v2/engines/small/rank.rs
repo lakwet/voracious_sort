@@ -58,7 +58,7 @@ pub(crate) fn rank_max() -> usize {
     // Without AVX2 a conservative cap, from an SSE2-only build of the
     // i5-4690K (no CPU without AVX2 measured).
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    return if std::arch::is_x86_feature_detected!("avx2") { UPTO } else { RANK_MIN };
+    return if x86_detected!("avx2") { UPTO } else { RANK_MIN };
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
     return 0;
 }
@@ -71,7 +71,7 @@ pub(crate) fn rank_sort(keys: &mut [u8], flip: u8) {
     // have it (its byte broadcast is one instruction, SSE2's a chain of
     // shuffles).
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if x86_detected!("avx2") {
         // SAFETY: the CPU has AVX2 (detected at run time).
         return unsafe { rank_sort_avx2(keys, flip) };
     }

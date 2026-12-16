@@ -28,10 +28,12 @@ Un tri strictement sur place est prévu.
 
 Certaines voies utilisent la pile : jusqu'à 256 Kio pour des tableaux
 `u16` / `i16` de 131 072 clés ou plus, quelques dizaines de Kio pour des
-clés 32 bits sous 4096 clés. Les piles par défaut (1 Mio pour le thread
-principal sous Windows, 2 Mio pour les threads de Rust, rayon ou tokio,
-8 Mio sous Linux et macOS) suffisent ; un thread créé avec une pile plus
-petite peut ne pas suffire.
+clés 32 bits sous 4096 clés, environ 14 Kio par octet de clé pour le tri
+instable par clé d'enregistrements de 64 octets ou plus (environ 300 Kio
+avec des clés de 128 bits, 120 Kio avec des clés de 64 bits). Les piles par
+défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads
+de Rust, rayon ou tokio, 8 Mio sous Linux et macOS) suffisent ; un thread
+créé avec une pile plus petite peut ne pas suffire.
 
 ## Plateformes
 

@@ -182,10 +182,12 @@ macro_rules! chain64_detectors {
                 crate::v2::engines::counting::exact_count(bits, lo, width, code, code);
                 return true;
             }
-            if cfg!(target_arch = "aarch64") && var.count_ones() <= EXACT_MAX {
+            // The flip of the encoding (the sign bit for i64).
+            if cfg!(target_arch = "aarch64")
+                && var.count_ones() <= EXACT_MAX
+                && sort_exact(bits, code(0), var)
+            {
                 trace!("light_windows");
-                // The flip of the encoding (the sign bit for i64).
-                sort_exact(bits, code(0), var);
                 return true;
             }
             false

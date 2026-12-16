@@ -103,7 +103,9 @@ macro_rules! roller_width {
                     std::iter::once(0).chain(ends[..ends.len() - 1].iter().copied()).collect();
                 let t2 = Instant::now();
                 if ends.len() > 1 {
-                    permute(keys, &mut starts.clone(), &ends, min, shift, &map);
+                    // SAFETY: groups of the histogram of these keys, same
+                    // `min` and `shift`.
+                    unsafe { permute(keys, &mut starts.clone(), &ends, min, shift, &map) };
                 }
                 let t3 = Instant::now();
                 let mut scratch: Vec<MaybeUninit<$uint>> = Vec::new();
@@ -156,7 +158,9 @@ macro_rules! roller_width {
                 let starts: Vec<usize> =
                     std::iter::once(0).chain(ends[..ends.len() - 1].iter().copied()).collect();
                 if ends.len() > 1 {
-                    permute(keys, &mut starts.clone(), &ends, min, shift, &map);
+                    // SAFETY: groups of the histogram of these keys, same
+                    // `min` and `shift`.
+                    unsafe { permute(keys, &mut starts.clone(), &ends, min, shift, &map) };
                 }
                 for (&start, &end) in starts.iter().zip(ends.iter()) {
                     let bucket = &mut keys[start..end];
@@ -206,11 +210,14 @@ macro_rules! roller_width {
                     return false;
                 }
                 trace!("roller_spread");
-                let ends = super::super::msd::distribute_blocks::<SPREAD_BLOCK, $uint, _>(
-                    keys,
-                    1 << width,
-                    digit,
-                );
+                // SAFETY: the digit is masked to `width` bits.
+                let ends = unsafe {
+                    super::super::msd::distribute_blocks::<SPREAD_BLOCK, $uint, _>(
+                        keys,
+                        1 << width,
+                        digit,
+                    )
+                };
                 let mut start = 0;
                 for &end in ends.iter() {
                     let bucket = &mut keys[start..end];
@@ -308,7 +315,13 @@ macro_rules! roller_width {
 
             /// In-place permutation by bucket `map[(key - min) >> shift]`
             /// (`msd::permute`).
-            fn permute(
+            ///
+            /// # Safety
+            ///
+            /// `heads` / `ends` and `map` are the groups of `group_digits`
+            /// over the `histogram` of these keys with the same `min` and
+            /// `shift` (`msd::permute`'s contract).
+            unsafe fn permute(
                 keys: &mut [$uint],
                 heads: &mut [usize],
                 ends: &[usize],
@@ -321,7 +334,8 @@ macro_rules! roller_width {
                 let digit = |k: &$uint| unsafe {
                     *map.get_unchecked(((k.wrapping_sub(min) >> shift) & mask) as usize) as usize
                 };
-                super::super::msd::permute(keys, heads, ends, digit);
+                // SAFETY: the contract (the regions count these digits).
+                unsafe { super::super::msd::permute(keys, heads, ends, digit) };
             }
         }
     };

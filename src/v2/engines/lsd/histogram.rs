@@ -57,44 +57,62 @@ macro_rules! lsd_histograms {
         ) -> Vec<[C; R]> {
             let encode = |v: $uint| if ENC { encode(v) } else { v };
             let mut lanes = vec![[[C::ZERO; R]; P]; L];
-            // Digits constant on 16 spread keys: counted by blocks of 8
-            // keys sharing the digit (one addition of 8 instead of 8
-            // increments waiting on each other); the others key by key. 8:
-            // an unrolling that every lane count used (1, 2, 4) divides.
+            // Digits constant on `RUN_SAMPLE` spread keys: counted by blocks
+            // of `RUN_BLOCK` keys sharing the digit (one addition instead of
+            // increments waiting on each other); the others key by key.
             let first = encode(bits[0]);
             let diff = bits
                 .iter()
-                .step_by((bits.len() / 16).max(1))
-                .take(16)
+                .step_by((bits.len() / RUN_SAMPLE).max(1))
+                .take(RUN_SAMPLE)
                 .fold(0, |acc: $uint, &v| acc | (encode(v) ^ first));
-            let flat: [bool; P] = std::array::from_fn(|t| at(t).get::<R>(diff) == 0);
-            if L <= 8 && 8 % L == 0 && flat.iter().any(|&f| f) {
-                let eight = {
+            let mut flat: [bool; P] = std::array::from_fn(|t| at(t).get::<R>(diff) == 0);
+            // Digits in runs: equal at keys p and p + RUN_BLOCK - 1 for
+            // `RUN_SEEN_MIN` of `RUN_SAMPLE` spread p (a block of keys shares
+            // them: sorted stretches, a middle digit of timestamps). Counted
+            // by blocks too, else each increment waits on the one just stored.
+            if bits.len() >= RUN_SAMPLE * RUN_BLOCK {
+                let step = bits.len() / RUN_SAMPLE;
+                let last = RUN_BLOCK - 1;
+                for (t, f) in flat.iter_mut().enumerate() {
+                    let d = at(t);
+                    let same = (0..RUN_SAMPLE)
+                        .filter(|&i| {
+                            let p = i * step;
+                            d.get::<R>(encode(bits[p])) == d.get::<R>(encode(bits[p + last]))
+                        })
+                        .count();
+                    *f |= same >= RUN_SEEN_MIN;
+                }
+            }
+            if L <= RUN_BLOCK && RUN_BLOCK % L == 0 && flat.iter().any(|&f| f) {
+                let block = {
                     let mut e = C::ZERO;
-                    for _ in 0..8 {
+                    for _ in 0..RUN_BLOCK {
                         e += C::ONE;
                     }
                     e
                 };
-                let mut blocks = bits.chunks_exact(8);
+                let mut blocks = bits.chunks_exact(RUN_BLOCK);
                 for b in &mut blocks {
-                    let keys: [$uint; 8] = std::array::from_fn(|i| encode(b[i]));
+                    let keys: [$uint; RUN_BLOCK] = std::array::from_fn(|i| encode(b[i]));
                     for t in 0..P {
-                        let d: [usize; 8] = std::array::from_fn(|i| at(t).get::<R>(keys[i]));
+                        let d: [usize; RUN_BLOCK] =
+                            std::array::from_fn(|i| at(t).get::<R>(keys[i]));
                         if !flat[t] {
-                            for i in 0..8 {
+                            for i in 0..RUN_BLOCK {
                                 lanes[i % L][t][d[i]] += C::ONE;
                             }
                             continue;
                         }
                         let mut same = true;
-                        for i in 1..8 {
+                        for i in 1..RUN_BLOCK {
                             same &= d[i] == d[0];
                         }
                         if same {
-                            lanes[0][t][d[0]] += eight;
+                            lanes[0][t][d[0]] += block;
                         } else {
-                            for i in 0..8 {
+                            for i in 0..RUN_BLOCK {
                                 lanes[i % L][t][d[i]] += C::ONE;
                             }
                         }

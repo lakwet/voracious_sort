@@ -97,3 +97,48 @@ fn rank_bounds() {
     assert!(max <= rank::RANK_MAX);
     assert_eq!(rank::RANK_MIN, NETWORK_MAX, "the network keeps the arrays under 32 keys");
 }
+
+/// The two windows of `sort_exact`: one or two bytes of varying bits
+/// sorted, three (4 bits at 0, 20 and 40: at most `EXACT_MAX` bits) or more
+/// than `EXACT_KEYS` keys declined with the keys untouched.
+#[test]
+fn windows64_declines_three_windows() {
+    use super::windows64::{sort_exact, windows, EXACT_KEYS};
+    assert_eq!(windows(0), None);
+    assert_eq!(windows(0xF0), Some(([0, 0], 1)));
+    assert_eq!(windows(0xF << 40 | 0xF), Some(([36, 0], 2)));
+    assert_eq!(windows(0xF << 40 | 0xF << 20 | 0xF), None);
+    let mut r = Rng(97);
+    for (var, ok) in
+        [(0xFFu64, true), (0xF << 40 | 0xF, true), (0xF << 40 | 0xF << 20 | 0xF, false)]
+    {
+        for n in [2usize, 100, EXACT_KEYS, EXACT_KEYS + 1] {
+            for flip in [0, 1u64 << 63] {
+                let a: Vec<u64> =
+                    (0..n).map(|_| 0x5500_0000_0000_0000 | (r.next() & var)).collect();
+                let mut got = a.clone();
+                let done = sort_exact(&mut got, flip, var);
+                assert_eq!(done, ok && n <= EXACT_KEYS, "var={:#x} n={}", var, n);
+                if done {
+                    let mut e = a.clone();
+                    e.sort_unstable_by_key(|k| k ^ flip);
+                    assert!(got == e, "var={:#x} n={}", var, n);
+                } else {
+                    assert!(got == a, "var={:#x} n={}: declined but changed", var, n);
+                }
+            }
+        }
+    }
+}
+
+/// `network_sort`'s hard check: `NETWORK_MAX` keys sorted, one more panics
+/// (the networks would sort nothing).
+#[test]
+fn network_sort_checks_its_length() {
+    let mut a: Vec<u32> = (0..NETWORK_MAX as u32).rev().collect();
+    network_sort(&mut a, |k| k, |k| k);
+    assert!(a.windows(2).all(|w| w[0] <= w[1]));
+    let mut over: Vec<u32> = (0..NETWORK_MAX as u32 + 1).rev().collect();
+    let r = std::panic::catch_unwind(move || network_sort(&mut over, |k| k, |k| k));
+    assert!(r.is_err());
+}

@@ -97,6 +97,12 @@ impl Key for i32 {
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
 
+/// f32 engines on the encoded keys (`ab_f32_engine`), by name prefix and
+/// by name.
+const F32_PREFIXES: [&str; 8] =
+    ["u_", "raw_e_", "step_", "roller2_", "p_flag", "p_scat", "p_r2", "p_blk"];
+const F32_NAMES: [&str; 5] = ["v2onn", "v2onv", "v2onf", "v2onc", "v2best"];
+
 /// The `char` as its code points (`u32`, same order).
 fn codes(w: &mut [char]) -> &mut [u32] {
     // SAFETY: `char` has the size and alignment of `u32`, every `char` is a valid `u32`.
@@ -488,7 +494,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if d.starts_with("u_") || d.starts_with("raw_e_") || d.starts_with("step_") || d.starts_with("roller2_") || d.starts_with("p_flag") || d.starts_with("p_scat") || d.starts_with("p_r2") || d.starts_with("p_blk") || d == "v2onn" || d == "v2one" || d == "v2onv" || d == "v2onf" || d == "v2onc" || d == "v2best" => {
+        d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) || F32_NAMES.contains(&d) => {
             T::engine(name, w)
         },
         "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),

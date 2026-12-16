@@ -10,50 +10,6 @@ macro_rules! chain32_detectors {
         // Identical in the 32-bit, char and 64-bit chains (`detectors/shared.rs`).
         detectors_32_64!();
 
-        // The equal tests.
-        /// Every key equal to the first (ends and middle checked first).
-        #[inline]
-        fn all_equal_xor(b: &[u32]) -> bool {
-            let (n, f) = (b.len(), b[0]);
-            if b[n - 1] != f || b[n / 2] != f {
-                return false;
-            }
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_EQ_MODE.load(std::sync::atomic::Ordering::Relaxed)
-                == 1
-            {
-                return all_equal_wide(b, f);
-            }
-            let (blocks, rest) = b.as_chunks::<256>();
-            for block in blocks {
-                if block.iter().fold(0, |a, &v| a | (v ^ f)) != 0 {
-                    return false;
-                }
-            }
-            rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
-        }
-
-        /// Dev only (feature `ab`): `all_equal_xor` with 16 independent
-        /// accumulators (4 NEON / 2 AVX2 registers: the single
-        /// accumulator's OR chain read 40 KB in 600 ns, blazing 360 ns).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        fn all_equal_wide(b: &[u32], f: u32) -> bool {
-            let (blocks, rest) = b.as_chunks::<256>();
-            for block in blocks {
-                let mut acc = [0u32; 16];
-                for c in block.as_chunks::<16>().0 {
-                    for j in 0..16 {
-                        acc[j] |= c[j] ^ f;
-                    }
-                }
-                if acc.iter().fold(0, |a, &v| a | v) != 0 {
-                    return false;
-                }
-            }
-            rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
-        }
-
         // A dominant value (its vote), the passes of the 4-value test.
         /// The majority vote of 16 sample keys (Boyer-Moore): the dominant
         /// value when one holds more than half of them.
@@ -175,45 +131,53 @@ macro_rules! chain32_detectors {
 
         /// The one pass of `short32` on raw bits: the ORs of the distances
         /// to the first key above and below it, the descents, the first
-        /// key (encoded), whether a key lies below it.
+        /// key (encoded), whether a key lies below it, the largest key
+        /// (encoded). A key 2^31 or more above the first one wraps and
+        /// counts as below: the largest key shows it (`short_bounds`).
         #[inline(always)]
-        fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool) {
+        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
             let e0 = codec(bits[0]);
-            let (up, down, desc, any) = bits.iter().zip(&bits[1..]).fold(
-                (0u32, 0u32, 0u32, 0u32),
-                |(u, dn, d, a_), (&a, &b)| {
+            let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
+                (0u32, 0u32, 0u32, 0u32, e0),
+                |(u, dn, d, a_, m), (&a, &b)| {
                     let (ea, eb) = (codec(a), codec(b));
                     let x = eb.wrapping_sub(e0);
                     let below = ((x as i32) >> 31) as u32;
-                    (u | (x & !below), dn | (!x & below), d + (ea > eb) as u32, a_ | below)
+                    let up = u | (x & !below);
+                    (up, dn | (!x & below), d + (ea > eb) as u32, a_ | below, m.max(eb))
                 },
             );
-            (up, down, desc as usize, e0, any != 0)
+            (up, down, desc as usize, e0, any != 0, max)
         }
 
         /// Bounds of the encoded keys from the scan of `short32` (powers of
-        /// two around the first key); `None` beyond 30 bits either side.
+        /// two around the first key); `None` beyond 30 bits either side, and
+        /// when the largest key `max` lies above the high bound (a key 2^31
+        /// or more above the first one, taken for a key below it: with the
+        /// low bound clamped at 0 it fell outside both bounds; the count and
+        /// radix paths after it index their tables by these bounds).
         #[inline(always)]
         pub(crate) fn short_bounds(
             up: u32,
             down: u32,
             e0: u32,
             any_below: bool,
+            max: u32,
         ) -> Option<(u32, u32)> {
             let tp = 32 - up.leading_zeros();
             let tn = 32 - down.leading_zeros();
             // No key below the first one: the low bound is the first key
             // (`e0 - 1` underflowed at 0 and dropped the bounds: saws, Int
             // 0..n starting at their minimum).
-            let below = if !any_below { 0 } else { 1u32 << tn };
             if tp < 31 && tn < 31 {
+                let below = if !any_below { 0 } else { 1u32 << tn };
                 let low = if profile::BOUNDS_FIX {
                     Some(e0.saturating_sub(below))
                 } else {
                     e0.checked_sub(below)
                 };
                 match (low, e0.checked_add((1u32 << tp) - 1)) {
-                    (Some(l), Some(h)) => Some((l, h)),
+                    (Some(l), Some(h)) if max <= h => Some((l, h)),
                     _ => None,
                 }
             } else {

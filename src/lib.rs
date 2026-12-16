@@ -77,6 +77,8 @@
 #[cfg(feature = "voracious_multithread")]
 #[cfg(test)]
 mod generators;
+// Adversarial generators: tests only, never the benchmarks (`src/adversarial`).
+#[cfg(test)] mod adversarial;
 #[cfg(feature = "voracious_multithread")]
 #[cfg(test)]
 mod tests;
