@@ -439,10 +439,10 @@ fn heavy_from_spread_refuses_without_sorting_the_sample() {
     let mut r = Rng(71);
     for n in [DENSE_MIN - 1, DENSE_MIN, 8192, 50_000] {
         let heavy: Vec<u64> =
-            (0..n).map(|_| if r.next() % 2 == 0 { 42 } else { r.next() }).collect();
+            (0..n).map(|_| if r.next().is_multiple_of(2) { 42 } else { r.next() }).collect();
         let mut got = heavy.clone();
         assert!(
-            heavy_from_spread(&mut got, spread(&heavy), 0, &sort, eq, lt, |x| slot8(x)),
+            heavy_from_spread(&mut got, spread(&heavy), 0, &sort, eq, lt, slot8),
             "n={}: heavy value missed",
             n
         );
@@ -547,10 +547,10 @@ fn few_sample_rules() {
     assert_eq!(run(8192, &many), (None, 64 + 97));
     // A heavy-hitter shape: one value for 9 keys of 10, the others distinct
     // (26 values, 25 seen once): the estimate refuses at the end.
-    let sparse = |i: usize| if i % 10 == 0 { 1000 + i as u64 } else { 0 };
+    let sparse = |i: usize| if i.is_multiple_of(10) { 1000 + i as u64 } else { 0 };
     assert_eq!(run(8192, &sparse), (None, 256));
     // The same shape with every rare value seen three times: accepted.
-    let repeated = |i: usize| if i % 10 == 0 { 1000 + (i / 30) as u64 } else { 0 };
+    let repeated = |i: usize| if i.is_multiple_of(10) { 1000 + (i / 30) as u64 } else { 0 };
     assert!(run(8192, &repeated).0.is_some());
     // The copies of the most frequent value (at most 255), and the keys read.
     assert_eq!(few_sample(8192, |_| 7u64, hash), Some((1, 255)));
@@ -578,7 +578,7 @@ fn few_refuses_values_foreseen_by_the_singletons() {
     for n in [8192usize, 100_000] {
         let mut r = Rng(n as u64);
         let a: Vec<u64> =
-            (0..n).map(|_| if r.next() % 5 == 0 { r.next() | 1 } else { 0 }).collect();
+            (0..n).map(|_| if r.next().is_multiple_of(5) { r.next() | 1 } else { 0 }).collect();
         let mut got = a.clone();
         assert!(!crate::v2::pipelines::devour::u64::detectors::few(&mut got, &spread(&a)));
         assert!(got == a, "n={}: refused but changed", n);

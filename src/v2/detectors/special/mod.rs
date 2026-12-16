@@ -124,6 +124,7 @@ pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize, n: usize,
 ///   misses: 393 ns to 139 on 8192 random keys, Snapdragon X),
 /// - or, at the end, more than `FEW_MAX` values are foreseen
 ///   (`few_hopeless`).
+///
 /// Else the distinct values of the sample and the copies of its most
 /// frequent one (at most 255). Reads `few_sample_len(n)` keys.
 #[inline(always)]

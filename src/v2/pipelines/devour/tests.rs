@@ -812,7 +812,7 @@ fn detect_and_light_called_directly() {
     let mut r = Rng(91);
     for n in [4096usize, 30_000] {
         let half: Vec<u64> =
-            (0..n).map(|_| if r.next() % 2 == 0 { 42 } else { r.next() }).collect();
+            (0..n).map(|_| if r.next().is_multiple_of(2) { 42 } else { r.next() }).collect();
         let wide: Vec<u128> = half.iter().map(|&x| (x as u128) << 40 | x as u128).collect();
         let mut expected = wide.clone();
         expected.sort_unstable();

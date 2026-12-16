@@ -954,7 +954,7 @@ fn few_keys_refuses_keys_foreseen_by_the_singletons() {
     for n in [8192usize, 100_000] {
         let mut r = Rng(n as u64 + 1);
         let keys: Vec<u64> =
-            (0..n).map(|_| if r.next() % 5 == 0 { r.next() | 1 } else { 0 }).collect();
+            (0..n).map(|_| if r.next().is_multiple_of(5) { r.next() | 1 } else { 0 }).collect();
         let a = records::<4>(&keys);
         let mut got = a.clone();
         assert!(!few::few_keys(&mut got, &enc, &Sample::new(), false), "n={}", n);

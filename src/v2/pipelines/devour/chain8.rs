@@ -78,6 +78,8 @@ fn sort_large(arr: &mut [Key]) {
 /// The detectors, on one spread sample (sorted once, only when the detectors
 /// that need it in order are reached). `equal_pairs`: equal pairs among the
 /// probes of the near-sorted repair.
+// `x as u8`: a cast for i8, none for u8.
+#[allow(clippy::unnecessary_cast)]
 pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
     let mut sample = spread(arr);
     chain! {

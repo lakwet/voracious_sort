@@ -26,6 +26,8 @@ fn roller_min() -> usize { budget(Budget::Roller128) / 24 }
 /// the narrowing to 64 or 32 bits when the range allows, else the radix
 /// path (few values, heavy keys; DLSD, or the rollercoaster beyond the
 /// cache).
+// `x as u128` in the heavy arm: a cast for i128, none for u128.
+#[allow(clippy::unnecessary_cast)]
 pub(crate) fn sort(arr: &mut [Key]) {
     let n = arr.len();
     chain! {
