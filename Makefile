@@ -27,8 +27,15 @@ test-miri-avx2: ## test-miri on x86-64 with AVX2 enabled (interpreted on any hos
 	@rustup component add miri rust-src --toolchain nightly
 	@RUSTFLAGS="-C target-feature=+avx2" cargo +nightly miri test --target x86_64-unknown-linux-gnu --lib $(FEATURES) miri_
 
+test-miri-be: ## test-miri on s390x, a big-endian target (interpreted on any host)
+	@rustup component add miri rust-src --toolchain nightly
+	@cargo +nightly miri test --target s390x-unknown-linux-gnu --lib $(FEATURES) miri_
+
 kani: ## Kani model-checker proofs (src/v2/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
 	@cargo kani --lib
+
+test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
+	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
 test-fuzzy: ## random arrays against the standard sort for FUZZ_SECONDS (60); FUZZ_SEED=<seed> replays a case
 	@cargo test --release $(FEATURES) --test fuzzy -- --ignored --nocapture
@@ -318,4 +325,4 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help
-.PHONY: test test-miri test-miri-avx2 test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help
+.PHONY: test test-scalar test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help

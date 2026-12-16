@@ -12,7 +12,7 @@ const INSERT_MAX: usize = 16;
 /// cache merged from both ends into `copy`; skewed runs by galloping;
 /// others by the classic merge (shorter run copied out). `only`: the one
 /// merge of two runs covering the array.
-pub(super) fn merge_in_place<T: Copy + PartialOrd>(
+pub(super) fn merge_in_place<T: Copy + PartialOrd + 'static>(
     arr: &mut [T],
     copy: &mut Vec<T>,
     start: usize,

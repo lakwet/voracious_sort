@@ -98,9 +98,11 @@ entrées.
 fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
 ```
 
-*Depuis la 1.0.* Trie la slice sur `thread_n` threads ; les mêmes types que
-`voracious_sort`. Feature
-[`voracious_multithread`](05-features.md#voracious_multithread). En 2.1.10,
+*Depuis la 1.0.* Trie la slice sur `thread_n` threads (`0` : le
+défaut de rayon) ; les mêmes types que `voracious_sort`. Sous une taille qui
+dépend du type, et pour `bool`, il trie sur un seul thread ; certaines étapes
+tournent sur le pool global de rayon, quel que soit `thread_n`. Feature
+[`voracious_multithread`](05-features.md#voracious_multithread). En 2.1.11,
 c'est encore le tri multithread de la 1.x (peeka sort) : le travail de la
 2.x n'y est pas encore, sa refonte est prévue.
 

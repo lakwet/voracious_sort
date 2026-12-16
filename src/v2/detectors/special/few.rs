@@ -65,9 +65,15 @@ macro_rules! int_few {
             let mut used = [false; TABLE];
             let mut counts = [[0u32; TABLE]; 4];
             let mut distinct = 0;
+            let mut probes = crate::v2::detectors::special::few_probe_budget(n, TABLE);
             let mut find = |v: $t, distinct: &mut usize| -> Option<usize> {
                 let mut h = hash(v);
                 while used[h] && keys[h] != v {
+                    // Colliding hashes: give up past the budget.
+                    if probes == 0 {
+                        return None;
+                    }
+                    probes -= 1;
                     h = (h + 1) & mask;
                 }
                 if !used[h] {

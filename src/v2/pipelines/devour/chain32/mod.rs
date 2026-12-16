@@ -97,7 +97,7 @@ macro_rules! chain32 {
             /// Up to this many keys `short32` ends with the short radix sort on
             /// x86 (it beats the DLSD on 22-28 cells at 170-300 keys, loses
             /// 26-30 from 500).
-            const SHORT_MAX: usize = 400;
+            pub(crate) const SHORT_MAX: usize = 400;
 
             /// Below this many keys a chunk goes to the DLSD. No provenance
             /// on record (inventory of 2026-12-09): to derive or document at

@@ -1,0 +1,352 @@
+//! Unit tests of the adversarial generators: each builds what it claims
+//! (a wrong generator would let the tests pass on the inputs it misses).
+
+use super::*;
+
+#[test]
+fn sizes_sorted_and_around_the_limits() {
+    let s = sizes(1 << 20);
+    assert!(s.windows(2).all(|w| w[0] < w[1]));
+    for n in [0, 70, 95, 96, 97, 511, 512, 513, 8191, 8192, 8193] {
+        assert!(s.contains(&n), "{}", n);
+    }
+    assert!(*s.last().unwrap() <= 1 << 20);
+}
+
+#[test]
+fn spread_position_matches_the_detectors() {
+    for n in [1usize, 100, 5000, 1 << 20] {
+        for i in 0..64 {
+            assert!(spread_position(i, n) < n);
+        }
+    }
+}
+
+/// Every far-key array: the other keys within an eighth of the domain of
+/// each other, the far key at half the domain or more from them.
+#[test]
+fn far_keys_are_far() {
+    for width in [8u32, 16, 32, 64, 128] {
+        for n in [2usize, 97, 600, 5000] {
+            for (name, a) in far_keys(n, width, 7) {
+                assert_eq!(a.len(), n);
+                let m = mask(width);
+                assert!(a.iter().all(|&x| x <= m), "{} width {}", name, width);
+                let mut s = a.clone();
+                s.sort_unstable();
+                // The gap between neighbours (with the wrap from the largest
+                // key to the smallest): one of them is an eighth of the
+                // domain or more.
+                let gaps =
+                    s.windows(2).map(|w| w[1] - w[0]).chain([s[0].wrapping_sub(s[n - 1]) & m]);
+                assert!(gaps.max().unwrap() >= m / 8, "{} width {} n {}", name, width, n);
+            }
+        }
+    }
+}
+
+#[test]
+fn top_flags_use_the_top_bits() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let cases = top_flags(1000, width, 11);
+        assert!(cases.iter().all(|(_, a)| a.iter().all(|&x| x <= mask(width))));
+        assert!(cases[3].1.iter().any(|&x| x >> (width - 3) == 7));
+        assert!(cases[4].1.iter().any(|&x| x == 1 << (width - 1)));
+    }
+}
+
+/// The planted arrays: at the top level the spread sample of the whole
+/// array shows the last value planted `k` times (what a heavy or dominant
+/// detector sees), and the array is as long as asked or close to it.
+#[test]
+fn planted_values_hold_the_sample() {
+    for (k, window) in [(16usize, 64usize), (9, 16)] {
+        let a = planted(600, 30_000, k, window, 32, 13);
+        let n = a.len();
+        assert!(n + k > 30_000 - 30_000 / 8 || n >= 600);
+        let sample: Vec<u128> = (0..window).map(|i| a[spread_position(i, n)]).collect();
+        let most = sample.iter().map(|v| sample.iter().filter(|&w| w == v).count()).max().unwrap();
+        assert!(most >= k, "k {} window {}: {} copies in the sample", k, window, most);
+        let copies = a
+            .iter()
+            .filter(|&&x| {
+                x == sample
+                    .iter()
+                    .copied()
+                    .max_by_key(|v| sample.iter().filter(|&w| w == v).count())
+                    .unwrap()
+            })
+            .count();
+        assert!(copies < n / 4, "k {}: the planted value holds too much", k);
+    }
+}
+
+/// 8-bit keys hold too few distinct values for a new one per level: a
+/// panic, not an endless draw (the end-to-end tests hung on u8 / i8).
+#[test]
+#[should_panic(expected = "16 bits")]
+fn planted_refuses_8_bit_keys() { planted(600, 30_000, 16, 64, 8, 13); }
+
+/// At 16 bits (the narrowest width it takes) the draw ends: every level
+/// planted, the base values distinct.
+#[test]
+fn planted_ends_at_16_bits() {
+    for (k, window, top) in [(16usize, 64usize, 30_000usize), (9, 16, 8_192)] {
+        let a = planted(600, top, k, window, 16, 13);
+        assert!(a.len() >= 600 && a.len() <= top, "k {}: {} keys", k, a.len());
+        assert!(a.iter().all(|&x| x <= mask(16)));
+    }
+}
+
+#[test]
+fn one_breaks_break_once() {
+    let cases = one_breaks(500, 32, 17);
+    let sorted_but_last = &cases[0].1;
+    assert!(sorted_but_last[..499].windows(2).all(|w| w[0] <= w[1]));
+    assert!(sorted_but_last[498] > sorted_but_last[499] || sorted_but_last[499] == 0);
+    let equal_but_last = &cases[2].1;
+    assert!(equal_but_last[..499].iter().all(|&x| x == equal_but_last[0]));
+    assert!(equal_but_last[499] != equal_but_last[0]);
+}
+
+#[test]
+fn adversarialize_moves_one_key() {
+    let base: Vec<u128> = (0..1000).map(|i| i as u128).collect();
+    for (name, a) in adversarialize(&base, 32, 19) {
+        assert_eq!(a.len(), base.len(), "{}", name);
+        let changed = a.iter().zip(&base).filter(|(x, y)| x != y).count();
+        assert!(changed <= 2, "{}: {} keys changed", name, changed);
+    }
+}
+
+/// Every generator at every small size and width: no panic, keys within the
+/// width, arrays of the size asked (a swap past the end at 2 keys was found
+/// by the end-to-end tests).
+#[test]
+fn every_generator_at_every_small_size() {
+    for width in [8u32, 16, 32, 64, 128] {
+        for n in (0..=70).chain([127, 128, 129, 511, 512, 513, 1100]) {
+            for (name, a) in cases(n, width, n as u64) {
+                assert_eq!(a.len(), n, "{} width {} n {}", name, width, n);
+                assert!(a.iter().all(|&x| x <= mask(width)), "{} width {}", name, width);
+            }
+            let base: Vec<u128> = (0..n as u128).collect();
+            for (name, a) in adversarialize(&base, width, 5) {
+                assert_eq!(a.len(), n, "{} width {} n {}", name, width, n);
+            }
+        }
+    }
+}
+
+/// The keys of a case as a sorted list of distinct values.
+fn distinct(a: &[u128]) -> Vec<u128> {
+    let mut d = a.to_vec();
+    d.sort_unstable();
+    d.dedup();
+    d
+}
+
+#[test]
+fn sizes_reach_the_new_limits() {
+    let s = sizes(1 << 20);
+    for n in [79, 80, 81, 150, 24_575, 24_576, 50_000, 50_001, 327_680] {
+        assert!(s.contains(&n), "{}", n);
+    }
+}
+
+/// The wrapped range crosses the end of the domain, one key half of it
+/// away.
+#[test]
+fn wrapped_narrow_wraps() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let m = mask(width);
+        let (_, a) = &wrapped_narrow(1000, width, 3)[0];
+        let near_end = |x: u128| x > m - m / 8 || x < m / 8;
+        assert!(a.iter().filter(|&&x| !near_end(x)).count() == 1, "width {}", width);
+        assert!(a.iter().any(|&x| x > m - m / 8) && a.iter().any(|&x| x < m / 8));
+    }
+}
+
+/// Both ends only, then one key in the middle.
+#[test]
+fn both_ends_hold_the_ends() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let m = mask(width);
+        let c = both_ends(1000, width, 3);
+        let middle = |a: &Vec<u128>| a.iter().filter(|&&x| x > m / 4 && x < m - m / 4).count();
+        assert_eq!(middle(&c[0].1), 0, "width {}", width);
+        assert_eq!(middle(&c[1].1), 1, "width {}", width);
+    }
+}
+
+/// Aligned keys share their low bits; one odd key in the second array.
+#[test]
+fn aligned_plus_odd_breaks_the_alignment_once() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let c = aligned_plus_odd(1000, width, 3);
+        assert!(c[0].1.iter().all(|&x| x & 3 == 0), "width {}", width);
+        assert_eq!(c[1].1.iter().filter(|&&x| x & 1 == 1).count(), 1, "width {}", width);
+    }
+}
+
+/// The far keys of the tail sit where the 256 regular sample points do not
+/// read, 1 to 3 of them, one in the tail.
+#[test]
+fn unsampled_tail_far_avoids_the_sample() {
+    for n in [50_000usize, 262_145] {
+        let c = unsampled_tail_far(n, 32, 5);
+        let step = n / 256;
+        for (count, (_, a)) in c.iter().enumerate() {
+            let m = *a.iter().min().unwrap();
+            let far: Vec<usize> =
+                (0..n).filter(|&i| a[i].wrapping_sub(m) & mask(32) > 1 << 28).collect();
+            assert!(!far.is_empty() && far.len() <= count + 1, "n {} count {}", n, count);
+            assert!(far.iter().all(|&i| i % step != 0 || i > 255 * step), "n {}: sampled", n);
+            assert!(far.iter().any(|&i| i > 255 * step), "n {}: none in the tail", n);
+        }
+    }
+}
+
+/// 48 of the 64 spread positions within one window of 256 values.
+#[test]
+fn dense_plant_fills_the_sample() {
+    for n in [4096usize, 50_000] {
+        let a = &dense_plant(n, 32, 9)[0].1;
+        let s: Vec<u128> = (0..48).map(|i| a[spread_position(i, n)]).collect();
+        let (lo, hi) = (*s.iter().min().unwrap(), *s.iter().max().unwrap());
+        assert!(hi - lo < 256, "n {}", n);
+    }
+}
+
+/// At every level the most frequent value holds a quarter of what is left
+/// and `k` of its spread positions; removing it leaves the next level.
+#[test]
+fn heavy_per_level_holds_a_quarter_at_every_level() {
+    for (k, window) in [(16usize, 64usize), (9, 16)] {
+        let mut a = heavy_per_level(600, 100_000, k, window, 32, 21);
+        let mut levels = 0;
+        while a.len() > 600 {
+            let n = a.len();
+            let mut counts = std::collections::BTreeMap::new();
+            a.iter().for_each(|&x| *counts.entry(x).or_insert(0usize) += 1);
+            let (&v, &c) = counts.iter().max_by_key(|e| *e.1).unwrap();
+            assert!(4 * c >= n, "k {} level {}: {} of {}", k, levels, c, n);
+            let seen = (0..window).filter(|&i| a[spread_position(i, n)] == v).count();
+            assert!(seen >= k, "k {} level {}: {} in the sample", k, levels, seen);
+            a.retain(|&x| x != v);
+            levels += 1;
+        }
+        assert!(levels >= 10, "k {}: {} levels", k, levels);
+    }
+}
+
+#[test]
+#[should_panic(expected = "16 bits")]
+fn heavy_per_level_refuses_8_bit_keys() { heavy_per_level(600, 30_000, 16, 64, 8, 13); }
+
+/// One ascending pair in a descending array.
+#[test]
+fn desc_broken_at_block_breaks_once() {
+    for n in [4usize, 33, 2047, 2048, 2049] {
+        for (_, a) in desc_broken_at_block(n, 64, 3) {
+            assert_eq!(a.windows(2).filter(|w| w[0] < w[1]).count(), 1, "n {}", n);
+        }
+    }
+}
+
+/// Nearly sorted and not sorted.
+#[test]
+fn late_give_up_is_nearly_sorted() {
+    let a = &late_give_up(4000, 32, 3)[0].1;
+    let descents = a.windows(2).filter(|w| w[0] > w[1]).count();
+    assert!(descents > 8 && descents <= 4000 / 40 * 2 + 16, "{}", descents);
+}
+
+/// The probes hold 2 or 4 values.
+#[test]
+fn probe_plants_fill_the_probes() {
+    let n = 500;
+    let c = probe_plants(n, 32, 3);
+    for (j, (_, a)) in c.iter().enumerate() {
+        let few = if j < 2 { 2 } else { 4 };
+        let at: Vec<usize> = if j % 2 == 0 {
+            (0..8).map(|i| i * (n - 1) / 7).collect()
+        } else {
+            (0..16).chain([n / 2, n - 1]).collect()
+        };
+        let probed: Vec<u128> = at.iter().map(|&i| a[i]).collect();
+        assert!(distinct(&probed).len() <= few, "case {}", j);
+    }
+}
+
+/// 257 values, the last one alone at n - 2.
+#[test]
+fn skewed_few_has_257_values() {
+    let a = &skewed_few(10_000, 32, 3)[0].1;
+    assert_eq!(distinct(a).len(), 257);
+    assert_eq!(a.iter().filter(|&&x| x == a[10_000 - 2]).count(), 1);
+}
+
+/// Every value in the same slot of the table, all distinct, in the width.
+#[test]
+fn hash_collide_hits_one_slot() {
+    for (width, bits) in [(32u32, 9u32), (64, 9), (64, 13), (32, 11)] {
+        let v = hash_collide(256, width, bits, 7);
+        assert_eq!(distinct(&v).len(), 256);
+        assert!(v.iter().all(|&x| x <= mask(width)));
+        let slot = |x: u128| (x as u64).wrapping_mul(HASH_G) >> (64 - bits);
+        assert!(v.iter().all(|&x| slot(x) == slot(v[0])), "width {} bits {}", width, bits);
+    }
+}
+
+/// Each level's last run counts for Verge at that level's length, and the
+/// gap in front of it ends with the previous one.
+#[test]
+fn nested_tail_runs_nest() {
+    let a = nested_tail_runs(1 << 16, 32, 3);
+    assert_eq!(a.len(), 1 << 16);
+    let mut end = a.len();
+    let mut levels = 0;
+    while end > 4096 {
+        let mut s = end - 1;
+        while s > 0 && a[s - 1] <= a[s] {
+            s -= 1;
+        }
+        let long = (end as f64 / (end as f64).log2()) as usize;
+        assert!(end - s >= long, "level {}: run {} of {}", levels, end - s, end);
+        end = s;
+        levels += 1;
+    }
+    assert!(levels >= 20, "{} levels", levels);
+}
+
+/// 21 rungs of 17 copies or more.
+#[test]
+fn dlsd_ladder_has_its_rungs() {
+    let a = dlsd_ladder(1000, 64, 3);
+    assert_eq!(a.len(), 1000);
+    for j in 0..21u32 {
+        let rung = 1u128 << (63 - 3 * j);
+        assert!(a.iter().filter(|&&x| x >> 3 == rung >> 3).count() >= 17, "rung {}", j);
+    }
+}
+
+/// Valid code points; the far ones 0x8000 or more from the block; the
+/// outliers off the sample, as many as asked.
+#[test]
+fn char_generators_give_code_points() {
+    for n in [1usize, 97, 600, 1100] {
+        for (_, a) in char_far(n, 3) {
+            assert!(a.iter().all(|&c| char::from_u32(c).is_some()));
+            let lo = *a.iter().min().unwrap();
+            assert!(a.iter().any(|&c| c >= lo + 0x8000) || n == 1);
+        }
+    }
+    let n = 10_000;
+    let c = char_block_outliers(n, 3);
+    for ((_, a), count) in c.iter().zip([9, n / 16, n / 16 + 1]) {
+        assert!(a.iter().all(|&c| char::from_u32(c).is_some()));
+        assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), count);
+        assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
+    }
+}

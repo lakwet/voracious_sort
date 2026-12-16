@@ -1,6 +1,6 @@
 [package]
 name = "voracious_radix_sort"
-version = "2.1.10"
+version = "2.1.11"
 authors = ["Axelle Piot <axelle.piot@lyart.fr>"]
 edition = "2018"
 # Minimum Rust: 1.88 (std::hint::select_unpredictable in the v2 merges; 1.87 fails).
@@ -51,9 +51,11 @@ argsort = []
 [lints.rust]
 # The v1 also covers 8- and 128-bit pointer widths (no such target yet).
 # `kani`: set by the Kani model checker (`cargo kani`, proofs in src/v2/kani.rs).
+# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/v2/cpu.rs).
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(target_pointer_width, values("8", "128"))',
     'cfg(kani)',
+    'cfg(voracious_scalar)',
 ] }
 
 [dependencies]
@@ -67,6 +69,9 @@ rayon = { version = "1.12.0", optional = true }
 inherits = "release"
 overflow-checks = true
 debug-assertions = true
+# One codegen unit: with several, rustc 1.100 crashes in LLVM's machine
+# scheduler on this crate when debug assertions meet opt-level 3 (x86-64).
+codegen-units = 1
 
 [dev-dependencies]
 rayon = "1.12.0"

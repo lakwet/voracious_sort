@@ -11,7 +11,7 @@ const W: usize = 8;
 /// The AVX2 merge on: AVX2 present.
 pub(super) fn on() -> bool {
     static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *P.get_or_init(|| std::arch::is_x86_feature_detected!("avx2"))
+    *P.get_or_init(|| x86_detected!("avx2"))
 }
 
 /// `Lane::key` on eight lanes.
@@ -213,6 +213,10 @@ pub(super) unsafe fn merge_split<const M: u8>(a: &[E], b: &[E], dst: &mut [E], k
     cut[k] = (a.len(), b.len());
     let mut streams: [std::mem::MaybeUninit<Stream>; 4] =
         [const { std::mem::MaybeUninit::uninit() }; 4];
+    // One raw pointer for every stream and scalar part: a reborrow of `dst`
+    // (`as_mut_ptr`, `&mut dst[..]`) between them invalidated the earlier
+    // streams' pointers under Stacked Borrows (UB, found by Miri).
+    let d = dst.as_mut_ptr();
     let mut count = 0;
     for p in 0..k {
         let (sa, sb) = cut[p];
@@ -220,10 +224,14 @@ pub(super) unsafe fn merge_split<const M: u8>(a: &[E], b: &[E], dst: &mut [E], k
         let (pa, pb) = (&a[sa..ea], &b[sb..eb]);
         let d0 = sa + sb;
         if pa.len() >= W && pb.len() >= W {
-            streams[count].write(start::<M>(pa, pb, dst.as_mut_ptr().add(d0)));
+            streams[count].write(start::<M>(pa, pb, d.add(d0)));
             count += 1;
         } else {
-            super::scalar::<E, M>(pa, pb, &mut dst[d0..d0 + pa.len() + pb.len()]);
+            super::scalar::<E, M>(
+                pa,
+                pb,
+                std::slice::from_raw_parts_mut(d.add(d0), pa.len() + pb.len()),
+            );
         }
     }
     let streams = std::slice::from_raw_parts_mut(streams.as_mut_ptr() as *mut Stream, count);

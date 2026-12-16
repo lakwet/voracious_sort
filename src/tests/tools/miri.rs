@@ -229,3 +229,34 @@ fn miri_records_liar_keys() {
     entries_with::<Counted<u32>>("counted 8 B", sizes, panics);
     entries_with::<Counted<u64>>("counted 16 B", sizes, panics);
 }
+
+/// A key 2^31 or more above the first key of a short 32-bit array (2.1.9 and
+/// 2.1.10 lost it at 513-600 keys and wrote past the short radix's tables at
+/// 97-400 keys on targets without the SIMD networks: this run reaches that
+/// radix on s390x and on x86-64 without AVX2).
+#[test]
+fn miri_short_bounds_outlier() {
+    let mut r = Rng(59);
+    for n in [97usize, 200, 400, 550] {
+        let mut u: Vec<u32> = (0..n).map(|_| (r.next() % 101) as u32).collect();
+        u[0] = 5;
+        u[n - 1] = u32::MAX;
+        let mut e = u.clone();
+        e.sort_unstable();
+        let mut got = u.clone();
+        devour_sort(&mut got);
+        assert!(got == e, "u32 n {}", n);
+        let i: Vec<i32> = u.iter().map(|&x| (x ^ 0x8000_0000) as i32).collect();
+        let mut e = i.clone();
+        e.sort_unstable();
+        let mut got = i.clone();
+        devour_sort(&mut got);
+        assert!(got == e, "i32 n {}", n);
+        let f: Vec<f32> = u.iter().map(|&x| x as f32 - 1e9).collect();
+        let mut e = f.clone();
+        e.sort_unstable_by(|a, b| a.total_cmp(b));
+        let mut got = f.clone();
+        ravenous_sort(&mut got);
+        assert!(got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()), "f32 n {}", n);
+    }
+}

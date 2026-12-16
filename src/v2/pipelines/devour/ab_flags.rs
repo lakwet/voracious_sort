@@ -41,10 +41,6 @@ pub fn ab_prof_dump() -> String {
 pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): chain32's all-equal test with 16 accumulators
-/// (mode 1; 0: the library's).
-pub(crate) static AB_EQ_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 /// Dev only (feature `ab`): the 32-bit stack DLSD's prefix lengthened by the
 /// constant bits inside it.
 pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool =

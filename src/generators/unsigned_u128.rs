@@ -27,10 +27,7 @@ pub fn generators_usize() -> Vec<(&'static dyn Fn(usize) -> Vec<usize>, &'static
         .into_iter()
         .map(|(gen, title)| {
             let new_gen = move |size: usize| -> Vec<usize> {
-                unsafe {
-                    let arr = gen(size);
-                    std::mem::transmute::<Vec<u128>, Vec<usize>>(arr)
-                }
+                gen(size).into_iter().map(|x| x as usize).collect()
             };
 
             (Box::leak(Box::new(new_gen)) as &'static dyn Fn(usize) -> Vec<usize>, title)

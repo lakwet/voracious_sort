@@ -1,3 +1,127 @@
+# Version **2.1.11** (December 15<sup>th</sup> 2026)
+
+A fix release: a wrong result and out-of-bounds writes in 2.1.9 and 2.1.10
+on short 32-bit arrays, undefined behaviour in the merges since 2.0.0, stack
+overflows on inputs built against the sample tests (upgrading is
+recommended), then the work done since 2.1.10 on large 32-bit arrays. No API
+change.
+
+- **Fix, `u32` / `i32` / `f32` arrays of 97 to 600 keys (2.1.9 and
+  2.1.10).** A key 2^31 or more above the first key of the array (for
+  example `[5, 3, ..., 3_000_000_000]`) was taken for a key below it, and
+  the bounds of the keys computed from the first one left it out:
+  - from 513 to 600 keys, on every target, the sort could lose that key
+    (wrong result);
+  - on targets without the SIMD sorting networks (x86-64 without AVX2,
+    32-bit x86, WebAssembly, RISC-V, s390x, ...), from 97 keys: the same
+    wrong result, and from 97 to 400 keys the short radix sort could write
+    outside its tables (undefined behaviour reachable from safe code).
+
+  The bounds now hold every key (proved for arrays of any length with the
+  Kani model checker), and the short radix sort masks its indices, so that
+  no bound can send a write out of its tables. Tests: the far key at 97 to
+  600 keys for the three types, also under Miri on s390x.
+- Fix, 32-bit targets: the window count of `u64` / `i64` keys could take a
+  key 2^32 or more past the window for a key inside it (a wrong result).
+- Fix: a stable sort of records called from the key function of an
+  unstable sort of records took the unstable steps (equal keys could be
+  reordered).
+- **Fix, sorts of records by key (undefined behaviour, 2.0.0 to 2.1.10).**
+  The merges of sorted runs work from both ends of each run at once. Near
+  the middle, a step could call the key function on a record the other end
+  had already moved: harmless for a key function that only reads, but one
+  that changes the record through a `Cell` or a `RefCell` (safe code, the
+  key itself unchanged) changed a stale copy, for example freed a `String`
+  the moved record still owned (use after free, double free). The merges
+  now go in rounds of half the shortest remaining run, so that the two ends
+  never meet. Tests: records holding a `String` rebuilt by the key
+  function, in every merge, also under Miri.
+- **Fix, merges of `u32` / `i32` / `f32` / `u64` / `i64` / `f64` (undefined
+  behaviour, 2.0.0 to 2.1.10).** The vector merges of 1 024 keys and more
+  (for example an array made of two sorted runs) wrote through pointers a
+  later borrow of the output had invalidated (Rust's aliasing rules,
+  reported by Miri; no wrong result was seen). The 16-bit streamed writes
+  had the same mistake. One pointer now serves every write. Test: the four
+  streams of a merge under Miri.
+- **Fix, stack overflow (2.1.4 to 2.1.10).** When a value held many of the
+  positions a sample reads, it was set aside and the rest sorted again
+  from the start of the sort; an input with a new such value at each level
+  recursed once per value: a stack overflow on a 1 MiB stack from 30 000
+  `u32` keys (8 192 keys for the dominant value of 32-bit keys, since
+  2.1.8), and quadratic time. The rest is now sorted again only when the
+  value took at least a quarter of the array (each level then shrinks it by
+  a quarter), else by the standard unstable sort. Tests: these inputs on a
+  1 MiB stack.
+- Fix, time: the counts of few distinct values (integers, `f64`, 128-bit
+  keys, records by key) look keys up in a hash table; keys built so that
+  their hashes fall in one slot made every lookup walk past all the others
+  (2^20 records with 4 096 such keys: 3.3 s instead of 11 ms). The counts
+  now give up past a budget of probes, nothing written, and the radix sort
+  takes over.
+- Fix, multithreaded sort (`voracious_mt_sort`): floats come out in the
+  order the documentation gives (-0.0
+  before +0.0; they were left mixed); `u16` arrays are sorted once (a
+  stray pass ran before the sort); on 32-bit targets, the block count no
+  longer overflows (a panic in debug builds from a few thousand keys).
+- Robustness, from a review of the whole sort:
+  - sorts by key: records of size 0 return at once; with a key function
+    that returns other keys on each call, the in-place sort of large
+    records ends by insertion instead of recursing until the stack
+    overflows;
+  - internal size conditions that were checked in debug builds only are
+    checked in every build (once per call), or written as the contract of
+    an `unsafe` function that each caller meets;
+  - 32-bit targets: the sample positions and the run and density tests of
+    the sorts of records are computed without overflow (a panic in debug
+    builds from 68 million records); the Linux cache sizes are read with a
+    checked product; the Windows core masks at the pointer's width;
+  - 32-bit Linux: the page size is read with the right C signature
+    (`sysconf` returns a `long`); big-endian ARM: the non-temporal stores
+    of `u16` / `i16` are used on little-endian only.
+- Large `u32` / `i32` arrays (measured during development, not in a new
+  benchmark series):
+  - on ARM, arrays of one value are found by the test of `char` (5 000 to
+    500 000 keys: 0.61-0.77 of the time on a Snapdragon X Elite);
+  - the radix passes count by blocks the digits that come in runs
+    (timestamps: 0.77-0.93 of the time on a Ryzen 9 3950X);
+  - the top digit's branch-free pass only where the plain pass would
+    mispredict (clusters 5 000 to 100 000 keys: 0.91-0.96);
+  - from 8 192 keys, the layout of the radix passes covers the whole key
+    when that takes no more passes (clusters 10 000 keys: 0.80 on the
+    Snapdragon X Elite; composite keys 10 000 to 20 000: 0.88-0.90 on the
+    Ryzen).
+- Tests and checks:
+  - the paths of processors without AVX2 and of targets without SIMD
+    networks are tested in the continuous integration (tests and Miri):
+    `--cfg voracious_scalar` makes every x86 SIMD detection read false
+    (`make test-scalar`); no test machine took these paths before, and
+    the bug above was there;
+  - the random tests aim at what random keys miss: a narrow range with
+    keys half the domain away, sizes next to the limits of the code, every
+    integer type on the same small arrays (they find the bug above in
+    seconds on 2.1.10);
+  - adversarial inputs, for the tests only (never the benchmarks), one
+    family per detector: keys that fit a sample, a probe or the first key
+    everywhere except where they look (far keys, ranges wrapping the end of
+    the domain, aligned keys plus one, keys the big arrays' sample never
+    reads), values planted at the sample positions level by level or
+    holding a quarter of the rest at every level, shapes one key breaks
+    (also at a vector block's edge and on the probes), few values reaching
+    the limit late, colliding hashes, runs nested for Verge, nested
+    outliers for the DLSD prefix, code points, sizes next to the limits of
+    the code; used by the unit tests (also with a small cache), the
+    end-to-end tests (every key type, records, the multithreaded sort, the
+    argsort, on a small stack where the sort recurses) and the random
+    tests;
+  - Kani proofs: the bounds of short arrays (any length), the digit
+    layout of the radix passes (32 and 64 bits), the reduced-buffer LSD;
+    Miri on a big-endian target (s390x);
+  - tests of the SIMD sorting networks of 32-bit keys called directly; the
+    benchmarks check each result against the standard sort (whole records
+    too); the deep checks run mutation testing at each release.
+- The benchmark results of 2.1.9 stay the reference: the next series comes
+  with a later release.
+
 # Version **2.1.10** (December 14<sup>th</sup> 2026)
 
 A fix release: one wrong result in 2.1.8 and 2.1.9, the sorts by key made

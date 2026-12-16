@@ -40,7 +40,9 @@ macro_rules! int_dense {
             // The inside keys expected from the sample must fill the window
             // as densely as a narrow range (`RANGE_KEYS_PER_COUNTER`):
             // otherwise counting them costs more than a radix sort.
-            if (best * n) < RANGE_KEYS_PER_COUNTER * (hi - lo + 1) as usize * SAMPLE {
+            // In u128: `best * n` overflows a 32-bit usize from 89 million keys.
+            let inside = best as u128 * n as u128;
+            if inside < (RANGE_KEYS_PER_COUNTER * SAMPLE) as u128 * (hi - lo + 1) as u128 {
                 return false;
             }
             let (lo, hi) = (lo as $t, hi as $t);

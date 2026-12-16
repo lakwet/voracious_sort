@@ -1,12 +1,20 @@
 name: CI
 
 # Every pull request and every push to master or dev: the formatting is checked and
-# the correctness tests run (public API in tests/, unit tests, doc examples)
-# on Linux x86-64, Windows x86-64 and macOS ARM, plus a build with the
-# minimum Rust version. Miri runs on every push to master or dev (one to
+# the correctness tests run (public API in tests/, unit tests, doc examples),
+# plus a build with the minimum Rust version. Pull requests test on Linux
+# x86-64 only (about 30 min); pushes to master or dev also on Windows x86-64
+# and macOS ARM (Windows takes 40 min and more, macOS runners are often
+# unavailable). Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
-# the scalar paths). The fuzzy tests are run by hand (`make test-fuzzy`).
+# the scalar paths), and on s390x, interpreted (a big-endian target: byte
+# order mistakes), and on Linux x86-64 at its baseline (no AVX2: what a CPU
+# without it runs; Miri detects only the features enabled at compile time,
+# so `--cfg voracious_scalar` there only documents it). The `scalar` job
+# runs the tests natively with the x86 SIMD never detected
+# (`--cfg voracious_scalar`). The fuzzy tests are run by hand
+# (`make test-fuzzy`).
 
 on:
   push:
@@ -32,7 +40,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]')
+          || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +50,22 @@ jobs:
         run: cargo +stable test --release --features "voracious_multithread"
       - name: Build without the multithread sort
         run: cargo +stable build --release
+
+  # The x86 SIMD never detected (`--cfg voracious_scalar`, src/v2/cpu.rs):
+  # the scalar paths, those of x86-64 without AVX2 and of every target with
+  # no SIMD networks, which no runner takes otherwise (all have AVX2). The
+  # short arrays' bounds bug of 2.1.9 and 2.1.10 wrote out of its tables
+  # there only.
+  scalar:
+    name: Tests (Linux x86-64, scalar paths)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: --cfg voracious_scalar
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Correctness tests
+        run: cargo +stable test --release --features "voracious_multithread"
 
   msrv:
     name: Minimum Rust version (1.88)
@@ -57,8 +82,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS ARM NEON, os: macos-latest, rustflags: "" }
-          - { name: Linux x86-64 AVX2, os: ubuntu-latest, rustflags: "-C target-feature=+avx2" }
+          - { name: macOS ARM NEON, os: macos-latest, rustflags: "", target: "" }
+          - { name: Linux x86-64 AVX2, os: ubuntu-latest, rustflags: "-C target-feature=+avx2", target: "" }
+          - { name: Linux x86-64 scalar, os: ubuntu-latest, rustflags: "--cfg voracious_scalar", target: "" }
+          - { name: s390x big-endian, os: ubuntu-latest, rustflags: "", target: "--target s390x-unknown-linux-gnu" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     env:
@@ -66,4 +93,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      - run: cargo +nightly miri test --lib --features "voracious_multithread" miri_
+      - run: cargo +nightly miri test ${{ matrix.target }} --lib --features "voracious_multithread" miri_

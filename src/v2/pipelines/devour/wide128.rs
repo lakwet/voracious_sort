@@ -159,10 +159,16 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
     // initialised (keys of 16 bytes: 8 KiB per table otherwise).
     let mut keys = [std::mem::MaybeUninit::<T>::uninit(); FEW_TABLE];
     let mut used = [false; FEW_TABLE];
-    let mut find = |v: T, used: &mut [bool; FEW_TABLE]| -> (usize, bool) {
+    let mut probes = crate::v2::detectors::special::few_probe_budget(n, FEW_TABLE);
+    // None: the probe budget is spent (colliding hashes).
+    let mut find = |v: T, used: &mut [bool; FEW_TABLE]| -> Option<(usize, bool)> {
         let mut h = hash(v);
         // SAFETY: `keys[h]` is read only where `used[h]`, set with it.
         while used[h] && unsafe { keys[h].assume_init() } != v {
+            if probes == 0 {
+                return None;
+            }
+            probes -= 1;
             h = (h + 1) & (FEW_TABLE - 1);
         }
         let new = !used[h];
@@ -170,7 +176,7 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
             used[h] = true;
             keys[h].write(v);
         }
-        (h, new)
+        Some((h, new))
     };
     let s = (n / 32).clamp(16, 256);
     let mut distinct = 0;
@@ -180,7 +186,9 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
             Some(sp) if (i as usize) < SAMPLE => sp[i as usize],
             _ => arr[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize],
         };
-        let (h, new) = find(v, &mut used);
+        let Some((h, new)) = find(v, &mut used) else {
+            return false;
+        };
         seen[h] = seen[h].saturating_add(1);
         if new {
             distinct += 1;
@@ -197,7 +205,9 @@ pub(crate) fn few<T: Key128>(arr: &mut [T], spread: Option<&[T; SAMPLE]>) -> boo
     // The sampled values stay in the table, with no count yet.
     let mut counts = [0u32; FEW_TABLE];
     for &v in arr.iter() {
-        let (h, new) = find(v, &mut used);
+        let Some((h, new)) = find(v, &mut used) else {
+            return false;
+        };
         if new {
             distinct += 1;
             if distinct > FEW_MAX {

@@ -18,7 +18,7 @@
 //! Keys too wide for a u128 with their index fall back to `sort_by`.
 
 pub(crate) mod lsd;
-mod merge;
+pub(crate) mod merge;
 pub(crate) mod verge;
 
 /// What one read of the keys learned.

@@ -78,3 +78,81 @@ fn exact_and_window() {
     ranges!(u64, id64);
     ranges!(u64, flip64);
 }
+
+/// `window_count_runs` on keys in runs of 8 (its blocks of one value
+/// counted at once on ARM), with the window's table on 4 lanes and on one
+/// (wider than `LANES_MAX_WIDTH`, or more than half the keys), and a window
+/// that grows (keys past the first and middle keys' range at the end):
+/// sorted when it returns `true`, untouched otherwise.
+#[test]
+fn window_count_runs_every_lane_count() {
+    let mut r = Rng(29);
+    // (keys, distinct values, spread of the values)
+    let cases = [(10_000, 50, 100), (1_024, 100, 1_000), (100_000, 2_000, 10_000)];
+    for &(n, values, spread) in cases.iter() {
+        for &late in [false, true].iter() {
+            let mut a: Vec<u32> = (0..n / 8)
+                .flat_map(|_| {
+                    let v = 1_000 + (r.next() % values) as u32 * (spread / values as u32);
+                    std::iter::repeat_n(v, 8)
+                })
+                .collect();
+            if late {
+                let k = a.len();
+                a[k - 8..].fill(1_000 + 3 * spread);
+            }
+            let what = format!("n={} values={} spread={} late={}", n, values, spread, late);
+            let lo = a.iter().copied().min().unwrap();
+            let (x, y) = (a[0], a[a.len() / 2]);
+            let (s, t) = (x.min(y).min(lo), x.max(y));
+            let mut got = a.clone();
+            if window_count_runs(&mut got, s, t, 1 << 16, id32, id32) {
+                assert!(sorted_by(&got, id32), "{}: not sorted", what);
+                assert!(same_values(&got, &a), "{}: values changed", what);
+            } else {
+                assert!(got == a, "{}: gave up but changed", what);
+            }
+        }
+    }
+}
+
+/// u64 keys in a narrow window and one key 2^32 past it, outside the
+/// window's first range: counted as outside (the window grows or gives up),
+/// never wrapped into the window, on a target whose `usize` has 32 bits too
+/// (`window_offset`; a key 2^32 + 50 read as offset 50 replaced a value).
+#[test]
+fn window_count_far_key_u64() {
+    for n in [1_000usize, 5_000] {
+        for at in [n / 2, n - 1] {
+            let mut a: Vec<u64> = (0..n as u64).map(|i| i % 100).collect();
+            a[at] = (1u64 << 32) + 50;
+            let mut got = a.clone();
+            if window_count(&mut got, 0u64, 99u64, 1 << 16, id64, id64) {
+                let mut e = a.clone();
+                e.sort_unstable();
+                assert!(got == e, "n={} at={}: not the sorted keys", n, at);
+            } else {
+                assert!(got == a, "n={} at={}: gave up but changed", n, at);
+            }
+        }
+    }
+}
+
+/// The wrapped window count's split below the window's base (the split
+/// offset saturates at 0) and past its end (at the width): the keys sorted
+/// either way, every key kept.
+#[test]
+fn window_count_split_outside_the_window() {
+    let mut r = Rng(71);
+    for split in [0u64, 50, 1 << 40] {
+        let a: Vec<u64> = (0..2000).map(|_| 1000 + r.next() % 100).collect();
+        let mut got = a.clone();
+        if window_count_split(&mut got, 1000u64, 1099u64, 1 << 16, id64, id64, split) {
+            let mut e = a.clone();
+            e.sort_unstable();
+            assert!(got == e, "split={}", split);
+        } else {
+            assert!(got == a, "split={}: gave up but changed", split);
+        }
+    }
+}

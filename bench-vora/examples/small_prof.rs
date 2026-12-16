@@ -3,6 +3,9 @@
 //! dlsds, blz), n, total keys. Same arrays for every sort (fixed seed).
 //! cargo build --release --example small_prof --features "bench ab"
 
+/// Arrays sorted in turn (fresh data in each round).
+const ARRAYS: usize = 64;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let sort = args.get(1).map_or("v2", |s| s.as_str()).to_string();
@@ -15,12 +18,12 @@ fn main() {
         s ^= s << 17;
         s
     };
-    let arrays: Vec<Vec<u64>> = (0..64).map(|_| (0..n).map(|_| next()).collect()).collect();
+    let arrays: Vec<Vec<u64>> = (0..ARRAYS).map(|_| (0..n).map(|_| next()).collect()).collect();
     let mut work = vec![0u64; n];
     let t = std::time::Instant::now();
     let rounds = total / n;
     for r in 0..rounds {
-        work.copy_from_slice(&arrays[r % 64]);
+        work.copy_from_slice(&arrays[r % ARRAYS]);
         match sort.as_str() {
             "v2" => voracious_radix_sort::devour_sort(&mut work),
             "blz" => blazing_radix::radix_sort(&mut work),
@@ -28,9 +31,12 @@ fn main() {
         }
         std::hint::black_box(&work);
     }
-    assert!(work.windows(2).all(|w| w[0] <= w[1]));
-    println!(
-        "{sort} n {n}: {:.3} ns/key (copy included)",
-        t.elapsed().as_nanos() as f64 / (rounds * n) as f64
-    );
+    let elapsed = t.elapsed().as_nanos() as f64;
+    // The last array sorted, against the standard sort (outside the time).
+    if rounds > 0 {
+        let mut want = arrays[(rounds - 1) % ARRAYS].clone();
+        want.sort_unstable();
+        assert!(work == want, "{} n {}: wrong result", sort, n);
+    }
+    println!("{sort} n {n}: {:.3} ns/key (copy included)", elapsed / (rounds * n) as f64);
 }

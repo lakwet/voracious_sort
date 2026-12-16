@@ -52,7 +52,10 @@ use super::UNSTABLE_STD_MIN;
 const UNSTABLE_WIDE_BITS: u32 = 40;
 
 /// Sorts `arr` by its encoded keys (`enc`), stably.
-pub(crate) fn sort_stable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) { chain(arr, enc); }
+pub(crate) fn sort_stable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
+    let _stable = Unstable::stable();
+    chain(arr, enc);
+}
 
 /// Sorts `arr` by its encoded keys, unstably (equal keys in any order):
 /// the same chain with its unstable steps on.
