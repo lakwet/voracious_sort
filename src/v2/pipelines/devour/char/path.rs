@@ -20,14 +20,16 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         // at 100k-200k: ARM keeps the LSD).
         if cfg!(not(target_arch = "aarch64")) && n >= HALF_MIN {
             trace!("lsd_trend_half");
-            super::half_buffer_lsd(bits);
+            // SAFETY: the raw bits of `char`s, code points below 2^21.
+            unsafe { super::half_buffer_lsd(bits) };
             return;
         }
         trace!("lsd_trend");
         ls_eng::lsd(bits);
     } else if (HALF_MIN..DLSD_MAX).contains(&n) {
         trace!("half_lsd");
-        super::half_buffer_lsd(bits);
+        // SAFETY: the raw bits of `char`s, code points below 2^21.
+        unsafe { super::half_buffer_lsd(bits) };
     } else if n < DLSD_MAX {
         trace!("dlsd");
         st_eng::dlsd(bits);
@@ -36,7 +38,8 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         ro_eng::roller(bits);
     } else if half_up_to(n) && !arm_trend(bits) {
         trace!("half_lsd");
-        super::half_buffer_lsd(bits);
+        // SAFETY: the raw bits of `char`s, code points below 2^21.
+        unsafe { super::half_buffer_lsd(bits) };
     } else if big_to_dlsd(bits) {
         trace!("big_dlsd");
     } else {

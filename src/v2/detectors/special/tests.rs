@@ -186,3 +186,60 @@ fn float_detectors() {
     // 32-bit chain's profile, tested end to end with the sorts).
     floats!(f64, floats::detect64, floats::few64, |x: f64| float_key_64(x.to_bits()));
 }
+
+/// The probe budget of the few-values counts (`FEW_PROBES`): 256 values
+/// whose hashes fall in one slot make the count give up, nothing written;
+/// 256 values whose hashes spread are counted. Integer count (both table
+/// sizes) and the float count, called directly.
+#[test]
+fn few_counts_give_up_on_colliding_hashes() {
+    use crate::adversarial::{draw, hash_collide, Rng as ARng};
+    use crate::v2::pipelines::devour::u64::detectors as d;
+    let n = 1 << 16;
+    let mut r = ARng(3);
+    let spread_values: Vec<u128> = (0..256).map(|_| r.next() as u128).collect();
+    for bits in [FEW_TABLE_BITS, FEW_TABLE_BITS + 2] {
+        let collide = hash_collide(256, 64, bits, 5);
+        for (what, values, counted) in
+            [("colliding", collide, false), ("spread", spread_values.clone(), true)]
+        {
+            let a: Vec<u64> = draw(&values, n, 7).iter().map(|&x| x as u64).collect();
+            let mut got = a.clone();
+            let done = if bits == FEW_TABLE_BITS {
+                d::few_count::<FEW_TABLE>(&mut got)
+            } else {
+                d::few_count::<FEW_TABLE_BIG>(&mut got)
+            };
+            assert_eq!(done, counted, "u64 {} bits {}", what, bits);
+            if done {
+                assert!(sorted_by(&got, |x| x) && same_values(&got, &a), "u64 {}", what);
+            } else {
+                assert!(got == a, "u64 {} bits {}: gave up but changed", what, bits);
+            }
+            // The float count samples first (at most half the sample
+            // distinct): 64 values.
+            let few_values = if counted { &spread_values[..64] } else { &values[..64] };
+            let f: Vec<f64> =
+                draw(few_values, n, 9).iter().map(|&x| f64::from_bits(x as u64)).collect();
+            if bits == FEW_TABLE_BITS {
+                let mut got = f.clone();
+                let done = floats::few64(&mut got, None);
+                assert_eq!(done, counted, "f64 {}", what);
+                if !done {
+                    let same = got.iter().zip(&f).all(|(x, y)| x.to_bits() == y.to_bits());
+                    assert!(same, "f64 {}: gave up but changed", what);
+                }
+            }
+        }
+    }
+}
+
+/// The probe budget saturates instead of overflowing (2^30 keys and more
+/// on a 32-bit target: a panic in debug builds), and is exact below.
+#[test]
+fn few_probe_budget_saturates() {
+    assert_eq!(few_probe_budget(1000, FEW_TABLE), FEW_PROBES * 1000 + FEW_TABLE);
+    assert_eq!(few_probe_budget(0, FEW_TABLE), FEW_TABLE);
+    assert_eq!(few_probe_budget(usize::MAX / 2, FEW_TABLE), usize::MAX);
+    assert_eq!(few_probe_budget(usize::MAX, 1), usize::MAX);
+}

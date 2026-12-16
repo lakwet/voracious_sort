@@ -169,8 +169,8 @@ macro_rules! chain32_detectors {
             // No key below the first one: the low bound is the first key
             // (`e0 - 1` underflowed at 0 and dropped the bounds: saws, Int
             // 0..n starting at their minimum).
-            let below = if !any_below { 0 } else { 1u32 << tn };
             if tp < 31 && tn < 31 {
+                let below = if !any_below { 0 } else { 1u32 << tn };
                 let low = if profile::BOUNDS_FIX {
                     Some(e0.saturating_sub(below))
                 } else {

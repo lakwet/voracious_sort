@@ -185,7 +185,7 @@ pub(crate) fn fused_desc_64(n: usize) -> bool {
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::arch::is_x86_feature_detected!("avx2")
+        x86_detected!("avx2")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -279,7 +279,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2(a, signed) });
             }
@@ -310,7 +310,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2_32(a, signed) });
             }
@@ -460,7 +460,7 @@ mod simd_rev {
         }
         #[cfg(target_arch = "x86_64")]
         {
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if x86_detected!("avx2") {
                 // SAFETY: AVX2 detected.
                 return Some(unsafe { avx2_16(a, flip) });
             }

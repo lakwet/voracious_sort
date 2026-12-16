@@ -18,23 +18,31 @@ pub(crate) use predictable::{dense_merge, predictable_merge};
 pub(crate) const SIMD_LEVELS: usize = 3;
 
 /// Whether the SIMD block merge applies to keys of type `T`.
-pub(crate) fn simd_applies<T>() -> bool {
+pub(crate) fn simd_applies<T: 'static>() -> bool {
     simd_flip::<T>().is_some_and(|(w, _)| w == 64 || simd::available())
 }
 
 /// Keys the vector merge takes: (bits, mode of `simd::Lane::key`): u32,
 /// i32, f32 (32 bits), u64, i64, f64 (64 bits; modes 0 unsigned, 1 signed,
 /// 2 float).
-fn simd_flip<T>() -> Option<(u32, u8)> {
+fn simd_flip<T: 'static>() -> Option<(u32, u8)> {
     let w64 = simd::available64();
-    match std::any::type_name::<T>() {
-        "u32" => Some((32, 0)),
-        "i32" => Some((32, 1)),
-        "f32" => Some((32, 2)),
-        "u64" if w64 => Some((64, 0)),
-        "i64" if w64 => Some((64, 1)),
-        "f64" if w64 && SIMD_F64 => Some((64, 2)),
-        _ => None,
+    use std::any::TypeId;
+    let t = TypeId::of::<T>();
+    if t == TypeId::of::<u32>() {
+        Some((32, 0))
+    } else if t == TypeId::of::<i32>() {
+        Some((32, 1))
+    } else if t == TypeId::of::<f32>() {
+        Some((32, 2))
+    } else if w64 && t == TypeId::of::<u64>() {
+        Some((64, 0))
+    } else if w64 && t == TypeId::of::<i64>() {
+        Some((64, 1))
+    } else if w64 && SIMD_F64 && t == TypeId::of::<f64>() {
+        Some((64, 2))
+    } else {
+        None
     }
 }
 
@@ -53,7 +61,7 @@ pub(crate) const SIMD_MIN_ARRAY_SIZE: usize = 1 << 16;
 /// Whether unpredictable merges of `n` keys of type `T` are merged by
 /// vector blocks instead of sorted by radix: 32-bit keys at
 /// every size, 64-bit keys from `SIMD_MIN_ARRAY_SIZE`.
-pub(crate) fn simd_rule_applies<T>(n: usize) -> bool {
+pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
     let min64 = SIMD_MIN_ARRAY_SIZE;
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
@@ -61,7 +69,7 @@ pub(crate) fn simd_rule_applies<T>(n: usize) -> bool {
 /// Balanced merge of `a` and `b` into `dst`, two-ended: branchy when the
 /// interleaving is predictable, else the SIMD block merge where it applies,
 /// else branch-free.
-fn merge_balanced<T: Copy + PartialOrd>(a: &[T], b: &[T], dst: &mut [T]) {
+fn merge_balanced<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     // Predictable interleavings: the branchy two-ended merge (the branch
     // predictor runs ahead); irregular ones: SIMD blocks, else branch-free.
     let predictable = predictable::predictable_pair(a, b);
@@ -71,7 +79,7 @@ fn merge_balanced<T: Copy + PartialOrd>(a: &[T], b: &[T], dst: &mut [T]) {
     }
     if simd_applies::<T>() && a.len() >= 4 && b.len() >= 4 {
         // SAFETY: `T` is one of the key types of `simd_flip` (checked by
-        // name), of the width given there: the same layout as u32 / u64.
+        // `TypeId`), of the width given there: the same layout as u32 / u64.
         unsafe {
             macro_rules! go {
                 ($u:ty, $f:ident, $m:literal) => {
@@ -104,7 +112,10 @@ use two_way::merge_in_place;
 /// neighbours per round. From 3 segments, in the cache, the rounds alternate
 /// between the array and a buffer (ping-pong: no copy back after each
 /// merge); else each merge is done in place.
-pub(crate) fn merge_runs<T: Copy + PartialOrd>(arr: &mut [T], separators: &mut Vec<usize>) {
+pub(crate) fn merge_runs<T: Copy + PartialOrd + 'static>(
+    arr: &mut [T],
+    separators: &mut Vec<usize>,
+) {
     if separators.len() <= 2 {
         return;
     }
@@ -156,7 +167,10 @@ pub(crate) fn merge_runs<T: Copy + PartialOrd>(arr: &mut [T], separators: &mut V
 /// Unpredictable merges of u32 runs by SIMD blocks (instead of the radix
 /// sort): ping-pong rounds at every size (the block merges stream through
 /// memory).
-pub(crate) fn merge_runs_simd<T: Copy + PartialOrd>(arr: &mut [T], separators: &mut Vec<usize>) {
+pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
+    arr: &mut [T],
+    separators: &mut Vec<usize>,
+) {
     if separators.len() <= 2 {
         return;
     }
@@ -166,7 +180,7 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd>(arr: &mut [T], separators: &
     // streams in registers and the block choice became a branch.
     match simd_flip::<T>() {
         Some((32, 2)) => {
-            // SAFETY: `T` is f32 (checked by name in `simd_flip`): 32 bits.
+            // SAFETY: `T` is f32 (checked by `TypeId` in `simd_flip`): 32 bits.
             let keys =
                 unsafe { std::slice::from_raw_parts_mut(arr.as_mut_ptr() as *mut u32, arr.len()) };
             keys.iter_mut().for_each(|k| *k ^= (((*k as i32) >> 31) as u32) | (1 << 31));
@@ -175,7 +189,7 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd>(arr: &mut [T], separators: &
             return;
         },
         Some((64, 2)) => {
-            // SAFETY: `T` is f64 (checked by name in `simd_flip`): 64 bits.
+            // SAFETY: `T` is f64 (checked by `TypeId` in `simd_flip`): 64 bits.
             let keys =
                 unsafe { std::slice::from_raw_parts_mut(arr.as_mut_ptr() as *mut u64, arr.len()) };
             keys.iter_mut().for_each(|k| *k ^= (((*k as i64) >> 63) as u64) | (1 << 63));
@@ -189,7 +203,7 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd>(arr: &mut [T], separators: &
 }
 
 /// Ping-pong rounds (see `merge_runs`).
-fn pingpong<T: Copy + PartialOrd>(arr: &mut [T], separators: &mut Vec<usize>) {
+fn pingpong<T: Copy + PartialOrd + 'static>(arr: &mut [T], separators: &mut Vec<usize>) {
     let n = arr.len();
     let mut buf: Vec<T> = vec![arr[0]; n];
     let mut in_buf = false;
@@ -224,7 +238,7 @@ fn pingpong<T: Copy + PartialOrd>(arr: &mut [T], separators: &mut Vec<usize>) {
 /// place: blocks already in order copied whole; balanced runs by the
 /// two-ended branch-free merge; skewed runs by stretches, element by
 /// element up to `GALLOP_MIN`, then galloping and one block copy.
-fn merge_out<T: Copy + PartialOrd>(a: &[T], b: &[T], dst: &mut [T]) {
+fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     if a.is_empty() || b.is_empty() || a[a.len() - 1] <= b[0] {
         dst[..a.len()].copy_from_slice(a);
         dst[a.len()..].copy_from_slice(b);

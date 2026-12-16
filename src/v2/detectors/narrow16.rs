@@ -366,7 +366,17 @@ macro_rules! narrow16_detectors {
             let mut at = 0;
             for d in (split..span).chain(0..split) {
                 let m = c[d] as usize;
-                crate::v2::engines::lsd::short16::put(a, at, m, ord(lo.wrapping_add(d as u16) ^ R));
+                // SAFETY: `at + m` is a prefix sum of the counts of `a`'s
+                // keys (every key lies in `lo..=hi`, checked above): at most
+                // `a.len()`.
+                unsafe {
+                    crate::v2::engines::lsd::short16::put(
+                        a,
+                        at,
+                        m,
+                        ord(lo.wrapping_add(d as u16) ^ R),
+                    )
+                };
                 at += m;
             }
             trace!("cheap_range");

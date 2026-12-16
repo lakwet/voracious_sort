@@ -57,6 +57,9 @@ pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// check; `arr` holds its records), or the process aborts with a message.
 /// Never undefined behaviour.
 pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+    if zero_sized::<T>() {
+        return;
+    }
     K::sort_records(arr, &|x: &T| key(x).encode(), false);
 }
 
@@ -71,8 +74,16 @@ pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F
 ///
 /// **Key function**: as [`famished_sort_by_key`].
 pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+    if zero_sized::<T>() {
+        return;
+    }
     K::sort_records(arr, &|x: &T| key(x).encode(), true);
 }
+
+/// Records of size 0 are all the same value: already sorted (the merges'
+/// pointer differences divide by the size and cannot take them).
+#[inline(always)]
+fn zero_sized<T>() -> bool { std::mem::size_of::<T>() == 0 }
 
 std::thread_local! {
     /// Set while this thread runs the unstable sort.
@@ -167,6 +178,11 @@ pub(crate) fn scan<T, E: Fn(&T) -> u128, const TURNS: bool>(
     turn_at: &mut [usize],
     start: (usize, bool),
 ) -> Scan {
+    // The unchecked stores below need `DROPS_MAX + 1` slots (one check per
+    // scan).
+    if TURNS {
+        assert!(drops.len() > DROPS_MAX && turn_at.len() > DROPS_MAX);
+    }
     let n = arr.len();
     let first = enc(&arr[0]);
     let (mut lo, mut lo2, mut hi2) = (first, first, first);
@@ -305,7 +321,9 @@ impl Sample {
         let n = arr.len() as u64;
         while keys.len() <= i {
             let j = keys.len() as u64;
-            let pos = (((j.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n) >> 32) as usize;
+            // In u128: the product overflows u64 from 2^32 records.
+            let pos = (((j.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u128 * n as u128) >> 32)
+                as usize;
             keys.push(enc(&arr[pos]));
         }
         keys[i]
@@ -320,12 +338,19 @@ impl Sample {
     }
 }
 
+/// Position `i * n / k` (`i <= k`) computed without overflow (the product
+/// overflows a 32-bit usize from 68 million records at `i = 63`).
+#[inline]
+pub(crate) fn spread(i: usize, k: usize, n: usize) -> usize {
+    (i as u128 * n as u128 / k as u128) as usize
+}
+
 /// 32 pairs of neighbours spread over the array all in order: long runs
 /// likely (random keys pass with odds 2^-32).
 pub(crate) fn locally_sorted<T, E: Fn(&T) -> u128>(arr: &[T], enc: &E) -> bool {
     let n = arr.len();
     (0..32).all(|i| {
-        let j = (2 * i + 1) * (n - 1) / 64;
+        let j = spread(2 * i + 1, 64, n - 1);
         enc(&arr[j]) <= enc(&arr[j + 1])
     })
 }
@@ -399,7 +424,8 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
         return true;
     }
     let (s, sdesc) = run_at_end(arr, enc, p);
-    if 4 * (p + n - s) < 3 * n {
+    // In u128: `3 * n` overflows a 32-bit usize from 1.4 billion records.
+    if 4 * ((p + n - s) as u128) < 3 * (n as u128) {
         return false;
     }
     // A short run at one end joins the middle (merging it apart would move

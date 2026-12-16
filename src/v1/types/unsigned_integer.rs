@@ -167,7 +167,6 @@ impl Radixable<u16> for u16 {
     }
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt_sort(&self, arr: &mut [Self], thread_n: usize) {
-        peeka_sort(arr, 8, 1_150_000, thread_n);
         if arr.len() < 10_000_000 {
             self.voracious_sort(arr);
         } else {

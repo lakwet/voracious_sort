@@ -9,6 +9,10 @@
 #[allow(dead_code)]
 mod generators;
 
+// Tests only, never the benchmarks.
+#[path = "../../src/adversarial/mod.rs"] mod adversarial;
+
+mod adversarial_cases;
 mod api;
 mod floats;
 mod keys;

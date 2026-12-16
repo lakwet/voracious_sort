@@ -55,7 +55,55 @@ sortable!(
     i128,
     isize
 );
-sortable!(crate::v2::pipelines::ravenous::ravenous_sort, f32, f64);
+macro_rules! sortable_float {
+    ($($t:ty),*) => {$(
+        impl Sortable for $t {
+            #[inline]
+            fn sort_impl(arr: &mut [$t]) { crate::v2::pipelines::ravenous::ravenous_sort(arr) }
+
+            #[cfg(feature = "voracious_multithread")]
+            fn mt_sort_impl(arr: &mut [$t], thread_n: usize) {
+                crate::v1::RadixSort::voracious_mt_sort(arr, thread_n);
+                order_signed_zeros(arr);
+            }
+        }
+    )*};
+}
+sortable_float!(f32, f64);
+
+/// The 1.x multithread sort compares floats by `partial_cmp`, where -0.0 and
+/// +0.0 are equal: they come out mixed in one block. The order of floats
+/// the documentation promises (`total_cmp`, the same as the other sorts):
+/// every -0.0 before every +0.0, written back in that block. Everything
+/// else is in that order already (NaN set aside by sign).
+#[cfg(feature = "voracious_multithread")]
+fn order_signed_zeros<F: TotalOrder>(arr: &mut [F]) {
+    let (neg, pos) = (-F::default(), F::default());
+    let start = arr.partition_point(|x| x.total_lt(neg));
+    let end = start + arr[start..].partition_point(|x| !pos.total_lt(*x));
+    let zeros = &mut arr[start..end];
+    let negatives = zeros.iter().filter(|x| x.is_negative_zero()).count();
+    zeros[..negatives].fill(neg);
+    zeros[negatives..].fill(pos);
+}
+
+/// `total_cmp` and the sign of zero, for `order_signed_zeros`.
+#[cfg(feature = "voracious_multithread")]
+trait TotalOrder: Copy + Default + std::ops::Neg<Output = Self> {
+    fn total_lt(&self, other: Self) -> bool;
+    fn is_negative_zero(&self) -> bool;
+}
+
+macro_rules! total_order {
+    ($($t:ty),*) => {$(
+        #[cfg(feature = "voracious_multithread")]
+        impl TotalOrder for $t {
+            fn total_lt(&self, other: $t) -> bool { self.total_cmp(&other).is_lt() }
+            fn is_negative_zero(&self) -> bool { *self == 0.0 && self.is_sign_negative() }
+        }
+    )*};
+}
+total_order!(f32, f64);
 
 /// Radix sorts of a slice.
 ///
@@ -85,8 +133,10 @@ pub trait RadixSort<T> {
     where
         T: Sortable;
 
-    /// Sorts the slice on `thread_n` threads (the 1.x multithread sort,
-    /// peeka sort, not reworked yet in 2.0).
+    /// Sorts the slice on `thread_n` threads (`0`: rayon's default;
+    /// the 1.x multithread sort, peeka sort, not reworked yet in 2.0). Below
+    /// a size that depends on the type, and for `bool`, it sorts on one
+    /// thread; some steps run on rayon's global pool, whatever `thread_n`.
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt_sort(&mut self, thread_n: usize)
     where
@@ -163,3 +213,5 @@ impl<T> RadixSort<T> for [T] {
         famished_sort_unstable_by_key(self, key)
     }
 }
+
+#[cfg(all(test, feature = "voracious_multithread"))] mod tests;

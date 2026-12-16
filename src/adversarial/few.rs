@@ -1,0 +1,66 @@
+//! Against the few-values detectors (`special/few.rs`, the float `few64`,
+//! the 128-bit `few`, the records' `few_keys` / `few_keys_wide`): a sample
+//! that shows few values, then more past the limit; values whose hashes
+//! collide in the counting table.
+
+use super::{mask, Rng};
+
+/// The multiplier of the few-values tables' hash (`v * G >> (64 - bits)`).
+pub const HASH_G: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// One value for half the keys, 255 rare values for the rest, and a 257th
+/// value at `n - 2`: the sample shows few values, the count reaches its
+/// limit of 256 at the end. Attacks the late give-up of the count (a full
+/// pass for nothing; nothing must be written).
+pub fn skewed_few(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 512 || width < 16 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut values = std::collections::BTreeSet::new();
+    while values.len() < 257 {
+        values.insert(r.below(m) & m);
+    }
+    let values: Vec<u128> = values.into_iter().collect();
+    let mut a: Vec<u128> = (0..n)
+        .map(|_| if r.next() & 1 == 0 { values[0] } else { values[1 + r.next() as usize % 255] })
+        .collect();
+    a[n - 2] = values[256];
+    vec![("skewed few", a)]
+}
+
+/// `d` distinct values of `width` bits (32 or 64) whose hash in a table of
+/// `2^bits` slots is the same slot: every lookup of the counting table
+/// probes past all the others. 64 bits: `t * G^-1` for `t` sharing its top
+/// `bits` bits; 32 bits: random values filtered by their hash.
+pub fn hash_collide(d: usize, width: u32, bits: u32, seed: u64) -> Vec<u128> {
+    assert!(width == 32 || width == 64, "hash_collide: 32 or 64 bits");
+    let mut r = Rng(seed | 1);
+    let slot = r.next() >> (64 - bits);
+    if width == 64 {
+        // The inverse of G modulo 2^64 (Newton: each step doubles the bits).
+        let mut inv: u64 = HASH_G;
+        for _ in 0..6 {
+            inv = inv.wrapping_mul(2u64.wrapping_sub(HASH_G.wrapping_mul(inv)));
+        }
+        return (0..d as u64)
+            .map(|i| ((slot << (64 - bits)) | i).wrapping_mul(inv) as u128)
+            .collect();
+    }
+    let mut out = std::collections::BTreeSet::new();
+    while out.len() < d {
+        let v = r.next() as u32 as u64;
+        if v.wrapping_mul(HASH_G) >> (64 - bits) == slot {
+            out.insert(v as u128);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// `n` keys drawn from `values` at random (equal neighbours rare: the wide
+/// records table skips the lookup of a repeated key).
+pub fn draw(values: &[u128], n: usize, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    (0..n).map(|_| values[r.next() as usize % values.len()]).collect()
+}

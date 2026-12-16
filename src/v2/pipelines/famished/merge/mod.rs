@@ -3,6 +3,7 @@
 mod gap;
 mod kernels;
 mod kway;
+#[cfg(test)] mod tests;
 mod two;
 
 pub(crate) use gap::*;

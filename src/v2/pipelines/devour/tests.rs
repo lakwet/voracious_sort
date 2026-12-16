@@ -225,6 +225,7 @@ fn profile32_switches() {
         assert_eq!(b, Some((936, 1063)), "bounds without underflow");
     }
     assert_eq!(cu32::short_bounds(62, 0, 0, false, 62), Some((0, 63)), "no key below the first");
+    assert_eq!(cu32::short_bounds(62, 0, 0, false, 63), Some((0, 63)), "largest key on the bound");
     // First key 5, one key u32::MAX: its distance wraps and it counts as
     // below (distance 5, low bound clamped at 0); the largest key drops the
     // bounds (2.1.9 and 2.1.10 kept (0, 132) and lost the key).
@@ -429,7 +430,12 @@ fn short_bounds_outlier_far_above() {
             e.sort_unstable_by(|a, b| a.total_cmp(b));
             let mut got = f.clone();
             crate::ravenous_sort(&mut got);
-            assert!(got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()), "f32 n={}", n);
+            assert!(
+                got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()),
+                "f32 n={} outlier at {}",
+                n,
+                at
+            );
         }
     }
 }
@@ -452,6 +458,188 @@ fn all_equal_xor_every_block_size() {
             b[at] = 8;
             assert!(!cu32::all_equal_xor(&b), "n={} one key different at {}", n, at);
             b[at] = 7;
+        }
+    }
+}
+
+/// Keys `lo..lo + width` in two shapes: random, and runs of 4 equal
+/// neighbours (the char chain's `repeats_near` sends them to the 4 lanes).
+fn counted_keys(n: usize, lo: u32, width: usize, r: &mut Rng) -> Vec<(&'static str, Vec<u32>)> {
+    let random = (0..n).map(|_| lo + (r.next() % width as u64) as u32).collect();
+    let mut runs = Vec::with_capacity(n);
+    while runs.len() < n {
+        let v = lo + (r.next() % width as u64) as u32;
+        runs.extend(std::iter::repeat_n(v, 4.min(n - runs.len())));
+    }
+    vec![("random", random), ("runs", runs)]
+}
+
+/// The counting sorts on the stack meeting their contract (every key in
+/// `lo..lo + width`, `width` at most 256): widths at the edges of the
+/// comparison count (4), the lanes (5) and the tables (255, 256), bounds at
+/// 0 and at the top of the domain; the keys sorted, none lost. The 32-bit
+/// chain's `count_stack`, the char chain's `count_stack` and its 4 lanes
+/// (`count_stack4`) called directly.
+#[test]
+fn count_stack_sorts_within_its_width() {
+    use crate::v2::pipelines::devour::chain32::cu32;
+    use crate::v2::pipelines::devour::char::cchar;
+    let mut r = Rng(83);
+    for width in [1usize, 2, 4, 5, 17, 255, 256] {
+        for lo in [0u32, 1000, u32::MAX - 255] {
+            for n in [1usize, 2, 3, 4, 5, 31, 100, 600] {
+                for (shape, keys) in counted_keys(n, lo, width, &mut r) {
+                    let mut want = keys.clone();
+                    want.sort_unstable();
+                    let what = format!("{} width={} lo={} n={}", shape, width, lo, n);
+                    let mut got = keys.clone();
+                    // SAFETY (the three calls): every key in lo..lo + width,
+                    // width <= 256.
+                    unsafe { cu32::count_stack(&mut got, lo, width) };
+                    assert!(got == want, "u32 count_stack {}", what);
+                    let mut got = keys.clone();
+                    unsafe { cchar::count_stack(&mut got, lo, width) };
+                    assert!(got == want, "char count_stack {}", what);
+                    let mut got = keys.clone();
+                    unsafe { cchar::count_stack4(&mut got, lo, width) };
+                    assert!(got == want, "count_stack4 {}", what);
+                }
+            }
+        }
+    }
+}
+
+/// The x86 short radix sort of 32-bit keys called directly (it runs on
+/// every target): one pass (span up to 8 bits) or two (up to 12), keys at
+/// both bounds, up to its limit; past `SHORT_MAX` keys it panics (beyond
+/// 2047 its two digits would index past their tables of 128).
+#[test]
+fn short_radix_sorts_up_to_its_limit() {
+    use crate::v2::pipelines::devour::chain32::cu32;
+    let mut r = Rng(89);
+    for n in [1usize, 2, 17, 100, 255, 256, 257, cu32::SHORT_MAX - 1, cu32::SHORT_MAX] {
+        for span in [1u32, 200, 1 << 12, 1 << 20, u32::MAX] {
+            for lo in [0u32, u32::MAX - span] {
+                let hi = lo + span;
+                let mut keys: Vec<u32> =
+                    (0..n).map(|_| lo + (r.next() % (span as u64 + 1)) as u32).collect();
+                keys[0] = lo;
+                keys[n - 1] = hi;
+                let mut want = keys.clone();
+                want.sort_unstable();
+                cu32::short_radix(&mut keys, lo, hi);
+                assert!(keys == want, "n={} span={} lo={}", n, span, lo);
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "short_radix")]
+fn short_radix_checks_its_length() {
+    use crate::v2::pipelines::devour::chain32::cu32;
+    let mut keys: Vec<u32> = (0..cu32::SHORT_MAX as u32 + 1).rev().collect();
+    cu32::short_radix(&mut keys, 0, cu32::SHORT_MAX as u32);
+}
+
+/// The half buffer LSD of code points meeting its contract (keys below
+/// 2^21): every first digit (8 to 13 bits: sizes around 2^14, 2^16 and
+/// `HALF_BIG_DIGIT`, with a small and a large L2), keys at 0 and 2^21 - 1,
+/// all equal; the keys sorted, none lost.
+#[test]
+fn half_buffer_lsd_sorts_code_points() {
+    use crate::v2::engines::char::half_buffer_lsd;
+    let mut r = Rng(97);
+    for l2 in [256 << 10, 4 << 20] {
+        let _cache = ForcedCache::new(l2);
+        for n in [0usize, 1, 2, 3, 100, 4095, 16_384, 65_535, 65_536, 786_431, 786_432] {
+            let random: Vec<u32> = (0..n).map(|_| (r.next() % (1 << 21)) as u32).collect();
+            let mut edges = random.clone();
+            if n > 1 {
+                edges[0] = (1 << 21) - 1;
+                edges[n - 1] = 0;
+            }
+            let equal = vec![0x1F600u32; n];
+            for (shape, keys) in [("random", random), ("edges", edges), ("equal", equal)] {
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let mut got = keys;
+                // SAFETY: every key is below 2^21.
+                unsafe { half_buffer_lsd(&mut got) };
+                assert!(got == want, "{} n={} l2={}", shape, n, l2);
+            }
+        }
+    }
+}
+
+/// Integer keys whose hashes all fall in one slot of the few-values table
+/// (`special/few.rs`, 256 values, 9 and 11 bits): sorted; the time printed
+/// next to as many values that do not collide.
+#[test]
+fn few_values_hash_collisions() {
+    use crate::adversarial::{draw, hash_collide};
+    let n = 1 << 20;
+    for (width, bits) in [(64u32, 9u32), (64, 11), (32, 9), (32, 11)] {
+        let collide = hash_collide(256, width, bits, 5);
+        let mut r = crate::adversarial::Rng(13);
+        let plain: Vec<u128> =
+            (0..256).map(|_| (r.next() as u128) & crate::adversarial::mask(width)).collect();
+        for (what, values) in [("colliding", collide), ("plain", plain)] {
+            let keys = draw(&values, n, 9);
+            if width == 64 {
+                let mut a: Vec<u64> = keys.iter().map(|&x| x as u64).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                let t = std::time::Instant::now();
+                super::u64::sort(&mut a);
+                eprintln!("few u64 {} bits={}: {:?}", what, bits, t.elapsed());
+                assert!(a == e, "u64 {} bits={}", what, bits);
+            } else {
+                let mut a: Vec<u32> = keys.iter().map(|&x| x as u32).collect();
+                let mut e = a.clone();
+                e.sort_unstable();
+                let t = std::time::Instant::now();
+                super::u32::sort(&mut a);
+                eprintln!("few u32 {} bits={}: {:?}", what, bits, t.elapsed());
+                assert!(a == e, "u32 {} bits={}", what, bits);
+            }
+        }
+    }
+}
+
+/// Every adversarial shape through the integer chains with a small L2
+/// forced (the paths of the small caches: Haswell-like 256 KiB), up to
+/// 2^18 keys.
+#[test]
+fn adversarial_cases_small_l2() {
+    let _cache = ForcedCache::new(256 << 10);
+    for n in crate::adversarial::sizes(1 << 18) {
+        for width in [16u32, 32, 64] {
+            for (shape, raw) in crate::adversarial::cases(n, width, n as u64) {
+                match width {
+                    16 => {
+                        let mut a: Vec<u16> = raw.iter().map(|&x| x as u16).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::u16::sort(&mut a);
+                        assert!(a == e, "u16 {} n={}", shape, n);
+                    },
+                    32 => {
+                        let mut a: Vec<i32> = raw.iter().map(|&x| x as u32 as i32).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::i32::sort(&mut a);
+                        assert!(a == e, "i32 {} n={}", shape, n);
+                    },
+                    _ => {
+                        let mut a: Vec<u64> = raw.iter().map(|&x| x as u64).collect();
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        super::u64::sort(&mut a);
+                        assert!(a == e, "u64 {} n={}", shape, n);
+                    },
+                }
+            }
         }
     }
 }

@@ -9,7 +9,12 @@ name: CI
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
 # the scalar paths), and on s390x, interpreted (a big-endian target: byte
-# order mistakes). The fuzzy tests are run by hand (`make test-fuzzy`).
+# order mistakes), and on Linux x86-64 at its baseline (no AVX2: what a CPU
+# without it runs; Miri detects only the features enabled at compile time,
+# so `--cfg voracious_scalar` there only documents it). The `scalar` job
+# runs the tests natively with the x86 SIMD never detected
+# (`--cfg voracious_scalar`). The fuzzy tests are run by hand
+# (`make test-fuzzy`).
 
 on:
   push:
@@ -46,6 +51,22 @@ jobs:
       - name: Build without the multithread sort
         run: cargo +stable build --release
 
+  # The x86 SIMD never detected (`--cfg voracious_scalar`, src/v2/cpu.rs):
+  # the scalar paths, those of x86-64 without AVX2 and of every target with
+  # no SIMD networks, which no runner takes otherwise (all have AVX2). The
+  # short arrays' bounds bug of 2.1.9 and 2.1.10 wrote out of its tables
+  # there only.
+  scalar:
+    name: Tests (Linux x86-64, scalar paths)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: --cfg voracious_scalar
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Correctness tests
+        run: cargo +stable test --release --features "voracious_multithread"
+
   msrv:
     name: Minimum Rust version (1.88)
     runs-on: ubuntu-latest
@@ -63,6 +84,7 @@ jobs:
         include:
           - { name: macOS ARM NEON, os: macos-latest, rustflags: "", target: "" }
           - { name: Linux x86-64 AVX2, os: ubuntu-latest, rustflags: "-C target-feature=+avx2", target: "" }
+          - { name: Linux x86-64 scalar, os: ubuntu-latest, rustflags: "--cfg voracious_scalar", target: "" }
           - { name: s390x big-endian, os: ubuntu-latest, rustflags: "", target: "--target s390x-unknown-linux-gnu" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300

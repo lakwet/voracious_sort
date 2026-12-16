@@ -151,7 +151,7 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
         width = new_width;
         lanes = new_lanes;
     }
-    let cut = (split.saturating_sub(base) as usize).min(width);
+    let cut = window_offset(split.max(base), base).min(width);
     let mut start = 0;
     for d in (cut..width).chain(0..cut) {
         let c = counts[d];

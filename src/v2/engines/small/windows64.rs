@@ -16,23 +16,40 @@ pub(crate) const EXACT_MAX: u32 = 16;
 pub(crate) const EXACT_KEYS: usize = 1024;
 
 /// Sorts `keys` by `key ^ flip` (`flip`: 0 for u64, `1 << 63` for i64),
-/// whose `varying` bits (not 0) number at most `EXACT_MAX`.
-pub(crate) fn sort_exact(keys: &mut [u64], flip: u64, varying: u64) {
+/// whose `varying` bits lie in at most two windows of 8 bits; `false` (the
+/// keys untouched) otherwise, or beyond `EXACT_KEYS` keys. Up to `EXACT_MAX`
+/// varying bits can still need three windows (4 bits at 0, 20 and 40).
+pub(crate) fn sort_exact(keys: &mut [u64], flip: u64, varying: u64) -> bool {
     let n = keys.len();
-    debug_assert!(varying != 0 && varying.count_ones() <= EXACT_MAX && n <= EXACT_KEYS);
-    // The windows, from the top of the varying bits.
+    let Some((shifts, passes)) = windows(varying) else { return false };
+    if n > EXACT_KEYS {
+        return false;
+    }
+    let mut buf = [MaybeUninit::<u64>::uninit(); EXACT_KEYS];
+    sort_windows(keys, &mut buf[..n], &shifts[..passes], flip);
+    true
+}
+
+/// The windows of 8 bits covering `varying`, from its top: their shifts and
+/// their number (1 or 2), or `None` when it takes none or more than two.
+pub(crate) fn windows(varying: u64) -> Option<([u32; 2], usize)> {
     let mut shifts = [0u32; 2];
     let mut passes = 0;
     let mut left = varying;
     while left != 0 {
+        if passes == 2 {
+            return None;
+        }
         let top = 63 - left.leading_zeros();
         let shift = (top + 1).saturating_sub(8);
         shifts[passes] = shift;
         passes += 1;
         left &= !(0xFF << shift);
     }
-    let mut buf = [MaybeUninit::<u64>::uninit(); EXACT_KEYS];
-    sort_windows(keys, &mut buf[..n], &shifts[..passes], flip);
+    if passes == 0 {
+        return None;
+    }
+    Some((shifts, passes))
 }
 
 /// The byte of `k ^ flip` at `shift`.

@@ -146,7 +146,24 @@ pub(crate) fn heavy_sorted_inline<
         3 => compact::<T, E, 3>(arr, values, eq),
         _ => compact::<T, E, 4>(arr, values, eq),
     };
-    sort(&mut arr[..rest]);
+    // Back into the chain only when the heavy values held a quarter of the
+    // keys or more (the depth stays logarithmic); values heavy in the sample
+    // only (planted at the sampled positions, level after level) recursed
+    // once per level: 30 000 u32 overflowed a 1 MiB stack, in quadratic
+    // time. The rest is then sorted without the chain.
+    if 4 * (n - rest) >= n {
+        sort(&mut arr[..rest]);
+    } else {
+        arr[..rest].sort_unstable_by(|&x, &y| {
+            if lt(x, y) {
+                std::cmp::Ordering::Less
+            } else if lt(y, x) {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        });
+    }
     // Heavy values in ascending order (the sample was sorted), inserted from
     // the largest: the keys above it move to the end, then its run.
     let (mut end, mut dst) = (rest, n);

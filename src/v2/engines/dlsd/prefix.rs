@@ -84,6 +84,10 @@ macro_rules! dlsd_prefix {
 
         /// Prefix length from the sorted sample of `key - min`.
         fn prefix_from_sample(sample: &mut [$uint], n: usize, top: u32) -> u32 {
+            // The flag describes this prefix only: a path that did not
+            // consume the last one (the gapped sort) must not leave it set
+            // for the next sort on the thread.
+            super::FORCED_TOP.with(|f| f.set(false));
             let s = sample.len();
             // Bits shared from the top of the range, plus one: bits that separate.
             let mut stack = [0u32; STACK_SAMPLE];

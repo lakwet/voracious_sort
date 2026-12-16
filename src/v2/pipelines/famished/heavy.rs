@@ -31,7 +31,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     // a repeat among them all but certain, distinct keys almost never.
     let mut few = [0u128; 16];
     for (i, k) in few.iter_mut().enumerate() {
-        *k = enc(&arr[(i * 2 + 1) * n / 32]);
+        *k = enc(&arr[super::spread(i * 2 + 1, 32, n)]);
     }
     let mut repeat = false;
     for i in 0..16 {
@@ -72,7 +72,8 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
         counts[class(enc(x))] += 1;
     }
     let others = counts[h];
-    if (n - others) * 10 < n * 3 {
+    // In u128: `10 * n` overflows a 32-bit usize from 429 million records.
+    if ((n - others) as u128) * 10 < (n as u128) * 3 {
         return false;
     }
     if h == 1 {

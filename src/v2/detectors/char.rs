@@ -118,7 +118,9 @@ macro_rules! char_detectors {
                 return false;
             }
             if hi - lo < 256 {
-                count_stack(bits, lo, (hi - lo) as usize + 1);
+                // SAFETY: the exact bounds of the keys (read above), 256
+                // apart at most.
+                unsafe { count_stack(bits, lo, (hi - lo) as usize + 1) };
             } else {
                 exact_count(bits, lo, (hi - lo) as usize + 1, codec, codec);
             }
@@ -190,6 +192,10 @@ macro_rules! char_detectors {
                 // The low bound clamped to 0: code points are never negative,
                 // and text holds the newline (10) near it (dropping the bounds
                 // there sent text to the DLSD: Digits CSV 500 2x slower).
+                // Sound only because code points are below 2^21: a distance
+                // never wraps past 2^31, so no key above the first one reads
+                // as below it (the 32-bit integers need the largest key's
+                // check of `chain32::short_bounds`; never copy this one there).
                 match (Some(e0.saturating_sub(below)), e0.checked_add((1u32 << tp) - 1)) {
                     (Some(l), Some(h)) => Some((l, h)),
                     _ => None,

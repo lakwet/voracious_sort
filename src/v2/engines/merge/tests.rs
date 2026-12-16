@@ -141,3 +141,44 @@ fn gap_merges() {
         }
     }
 }
+
+/// The vector merge's key types, by `TypeId`: the six key types only, a
+/// type of the same layout (a newtype of u32) or another width never.
+#[test]
+fn simd_flip_by_type() {
+    #[derive(Clone, Copy)]
+    #[allow(dead_code)]
+    struct U32(u32);
+    assert_eq!(simd_flip::<u32>(), Some((32, 0)));
+    assert_eq!(simd_flip::<i32>(), Some((32, 1)));
+    assert_eq!(simd_flip::<f32>(), Some((32, 2)));
+    let w64 = simd::available64();
+    assert_eq!(simd_flip::<u64>(), if w64 { Some((64, 0)) } else { None });
+    assert_eq!(simd_flip::<i64>(), if w64 { Some((64, 1)) } else { None });
+    assert_eq!(simd_flip::<f64>(), if w64 && SIMD_F64 { Some((64, 2)) } else { None });
+    assert_eq!(simd_flip::<U32>(), None);
+    assert_eq!(simd_flip::<u16>(), None);
+    assert_eq!(simd_flip::<u128>(), None);
+    assert_eq!(simd_flip::<(u32, u32)>(), None);
+}
+
+/// The vector merge of two runs of 600 keys (four streams from 1024 keys),
+/// small enough for Miri: every stream writes through one pointer to the
+/// destination (a reborrow between them was UB under Stacked Borrows).
+#[test]
+fn miri_merge_four_streams() {
+    let mut r = Rng(103);
+    for (l, rr) in [(600usize, 600usize), (520, 700), (1000, 30)] {
+        let mut left: Vec<u32> = (0..l).map(|_| r.next() as u32).collect();
+        let mut right: Vec<u32> = (0..rr).map(|_| r.next() as u32).collect();
+        left.sort_unstable();
+        right.sort_unstable();
+        let mut a = left.clone();
+        a.extend(&right);
+        let mut want = a.clone();
+        want.sort_unstable();
+        let mut separators = vec![0, l, l + rr];
+        merge_runs_simd(&mut a, &mut separators);
+        assert!(a == want, "{} + {}", l, rr);
+    }
+}

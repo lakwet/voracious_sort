@@ -87,7 +87,7 @@ fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
         "reversed" if s.strictly_descending => do { arr.reverse() };
         "few" => try few_keys(arr, enc, sample);
         // Few turns: long runs likely.
-        "verge" if beyond_cache && n >= SMALL_VERGE_MIN && 8 * s.turns <= n
+        "verge" if beyond_cache && n >= SMALL_VERGE_MIN && s.turns <= n / 8
             => try verge(arr, enc, &again);
         "lsd" if beyond_cache && s.hi <= u64::MAX as u128 => do { lsd(arr, enc, &hist) };
         // Beyond the cache the permutation applied in place; in it, the

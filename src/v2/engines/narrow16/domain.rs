@@ -368,14 +368,16 @@ macro_rules! narrow16_domain {
         fn stream_write(keys: &mut [u16], counts: &[u32]) -> bool {
             #[cfg(all(target_arch = "x86_64", not(miri)))]
             {
-                if !std::arch::is_x86_feature_detected!("avx2") {
+                if !x86_detected!("avx2") {
                     return false;
                 }
                 // SAFETY: AVX2 checked above.
                 unsafe { stream_write_avx2(keys, counts) };
                 return true;
             }
-            #[cfg(all(target_arch = "aarch64", not(miri)))]
+            // Little-endian only: `stnp` stores the registers' lanes in
+            // memory order, reversed on big-endian aarch64.
+            #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
             {
                 // SAFETY: NEON is part of aarch64.
                 unsafe { stream_write_neon(keys, counts) };
@@ -408,10 +410,12 @@ macro_rules! narrow16_domain {
         unsafe fn stream_write_avx2(keys: &mut [u16], counts: &[u32]) {
             use std::arch::x86_64::*;
             let n = keys.len();
-            let base = keys.as_mut_ptr();
-            let head = ((32 - (base as usize & 31)) & 31) / 2;
+            let head = ((32 - (keys.as_ptr() as usize & 31)) & 31) / 2;
             let head = head.min(n);
             let (d, rem) = stream_head(keys, counts, head);
+            // Taken after `stream_head`: its `&mut keys` would invalidate an
+            // earlier pointer (Stacked Borrows).
+            let base = keys.as_mut_ptr();
             let lanes = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
             // SAFETY: `head <= n`; every 32-byte store below holds 16 keys of
             // `keys` (the counts sum to n), aligned by the head.
@@ -458,14 +462,16 @@ macro_rules! narrow16_domain {
             keys[n - f..].copy_from_slice(&last[..f]);
         }
 
-        #[cfg(all(target_arch = "aarch64", not(miri)))]
+        #[cfg(all(target_arch = "aarch64", target_endian = "little", not(miri)))]
         unsafe fn stream_write_neon(keys: &mut [u16], counts: &[u32]) {
             use std::arch::aarch64::*;
             let n = keys.len();
-            let base = keys.as_mut_ptr();
-            let head = ((32 - (base as usize & 31)) & 31) / 2;
+            let head = ((32 - (keys.as_ptr() as usize & 31)) & 31) / 2;
             let head = head.min(n);
             let (d, rem) = stream_head(keys, counts, head);
+            // Taken after `stream_head`: its `&mut keys` would invalidate an
+            // earlier pointer (Stacked Borrows).
+            let base = keys.as_mut_ptr();
             let (l0, l1): ([u16; 8], [u16; 8]) =
                 ([0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11, 12, 13, 14, 15]);
             // SAFETY: as in `stream_write_avx2`: 16 keys of `keys` per store.

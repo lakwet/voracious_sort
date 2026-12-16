@@ -320,7 +320,8 @@ macro_rules! narrow16_counts {
                 return false;
             }
             let c = cs.sum();
-            crate::v2::engines::lsd::short16::put_byte::<F, S>(a, &c);
+            // SAFETY: `c` counts the keys of `a`: they add up to `a.len()`.
+            unsafe { crate::v2::engines::lsd::short16::put_byte::<F, S>(a, &c) };
             true
         }
     };
