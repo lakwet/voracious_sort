@@ -1167,3 +1167,73 @@ fn nearly_sorted_on_isolated_keys_and_on_jitter() {
     let desc: Vec<u32> = (0..n as u32).rev().collect();
     assert!(!answer(&desc, Some(DROPS_MAX + 1)), "descending keys");
 }
+
+/// `ends` takes the array when its two sorted ends hold three quarters of
+/// it, and leaves it (untouched) one record below.
+#[test]
+fn ends_takes_three_quarters_in_sorted_ends() {
+    let n = 1000usize;
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let sort = |x: &mut [(u32, u32)]| x.sort_by_key(|r| r.0);
+    for (front, back, taken) in [(375usize, 375usize, true), (375, 374, false), (374, 375, false)] {
+        let middle = n - front - back;
+        // The middle starts below the front run and ends above the back one.
+        let keys = (0..front as u32)
+            .map(|i| 1000 + i)
+            .chain((0..middle as u32).map(|i| if i % 2 == 0 { i } else { 9000 - i }))
+            .enumerate()
+            .map(|(at, k)| if at == front + middle - 1 { 9999 } else { k })
+            .chain((0..back as u32).map(|i| 2000 + i));
+        let a: Vec<(u32, u32)> = keys.enumerate().map(|(i, k)| (k, i as u32)).collect();
+        assert_eq!(a.len(), n);
+        let mut got = a.clone();
+        let done = ends(&mut got, &enc, &mut (0, false), &sort);
+        assert_eq!(done, taken, "front {} back {}", front, back);
+        if done {
+            let mut expected = a.clone();
+            expected.sort_by_key(|r| r.0);
+            assert!(got == expected, "front {} back {}: not sorted", front, back);
+        } else {
+            assert!(got == a, "front {} back {}: touched", front, back);
+        }
+    }
+}
+
+/// `heavy_keys` counts before it moves anything: a key on every sampled
+/// position is taken when it holds 30 % of the records, and refused (the
+/// records untouched) one record below.
+#[test]
+fn heavy_keys_counts_three_tenths() {
+    use crate::v2::detectors::records::{heavy::heavy_keys, spread, Sample};
+    use crate::v2::detectors::special::spread_at;
+    let n = 10_000usize;
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let sort = |x: &mut [(u32, u32)]| x.sort_by_key(|r| r.0);
+    for (copies, taken) in [(3000usize, true), (2999, false)] {
+        // Distinct keys, descending; the key 7 on the sampled positions, then
+        // on the first other positions up to `copies`.
+        let mut a: Vec<(u32, u32)> = (0..n as u32).map(|i| (100_000 - i, i)).collect();
+        let sampled = (0..512).map(|i| spread_at(i, n)).chain((0..32).map(|i| spread(i, 32, n)));
+        for at in sampled {
+            a[at].0 = 7;
+        }
+        let mut have = a.iter().filter(|r| r.0 == 7).count();
+        for r in a.iter_mut() {
+            if have < copies && r.0 != 7 {
+                r.0 = 7;
+                have += 1;
+            }
+        }
+        assert_eq!(a.iter().filter(|r| r.0 == 7).count(), copies);
+        let mut got = a.clone();
+        let done = heavy_keys(&mut got, &enc, &Sample::new(), &sort);
+        assert_eq!(done, taken, "{} copies", copies);
+        if done {
+            let mut expected = a.clone();
+            expected.sort_by_key(|r| r.0);
+            assert!(got == expected, "{} copies: not a stable sort", copies);
+        } else {
+            assert!(got == a, "{} copies: touched", copies);
+        }
+    }
+}

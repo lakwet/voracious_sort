@@ -109,7 +109,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         return Some(Unsorted { ascending_prefix: prefix, probes: None });
     }
     let checked = if simd && n >= 262_144 {
-        crate::v2::detectors::inspect::presorted::presorted_by::<32, 3, Key>(arr)
+        crate::v2::detectors::inspect::presorted::presorted_by::<32, true, Key>(arr)
     } else {
         presorted(arr)
     };

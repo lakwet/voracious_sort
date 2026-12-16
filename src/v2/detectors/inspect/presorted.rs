@@ -81,12 +81,11 @@ pub(crate) fn presorted<T: Copy + PartialOrd>(arr: &mut [T]) -> Result<(), Unsor
 }
 
 /// `presorted` whose ordered scans compare `B` pairs per block; with
-/// `FUSED` 1 (`reverse_checked`) or 2 (`reverse_checked_split`), a
-/// descending-ended array is reversed and checked in the same pass instead of
-/// scanned and reversed in two passes. Same
-/// results as `presorted` (state of the array, prefix, probes).
+/// `FUSED`, a descending-ended array is reversed and checked in the same
+/// pass (`simd_or_split`) instead of scanned and reversed in two passes.
+/// Same results as `presorted` (state of the array, prefix, probes).
 #[inline]
-pub(crate) fn presorted_by<const B: usize, const FUSED: u8, T: Copy + PartialOrd + 'static>(
+pub(crate) fn presorted_by<const B: usize, const FUSED: bool, T: Copy + PartialOrd + 'static>(
     arr: &mut [T],
 ) -> Result<(), Unsorted> {
     use crate::v2::detectors::verge::scan::{explore_forward_asc_by, explore_forward_desc_by};
@@ -107,8 +106,8 @@ pub(crate) fn presorted_by<const B: usize, const FUSED: u8, T: Copy + PartialOrd
         return scan_asc(arr, 0, None);
     }
     if n < PROBE_MIN {
-        if FUSED != 0 {
-            return match fused::<B, FUSED, T>(arr) {
+        if FUSED {
+            return match simd_or_split::<B, T>(arr) {
                 Ok(()) => Ok(()),
                 Err(i) => {
                     // Undo the exchanged ends: the array as it was.
@@ -130,8 +129,8 @@ pub(crate) fn presorted_by<const B: usize, const FUSED: u8, T: Copy + PartialOrd
         return Err(Unsorted { ascending_prefix: 0, probes: Some(probes) });
     }
     let reversed = Probes { ascending: probes.descending, descending: probes.ascending };
-    if FUSED != 0 {
-        return match fused::<B, FUSED, T>(arr) {
+    if FUSED {
+        return match simd_or_split::<B, T>(arr) {
             Ok(()) => Ok(()),
             Err(i) => {
                 // Finish the reversal; the first i + 1 keys are known ascending.
@@ -144,20 +143,6 @@ pub(crate) fn presorted_by<const B: usize, const FUSED: u8, T: Copy + PartialOrd
     scan_asc(arr, 0, Some(reversed))
 }
 
-/// The fused reverse-check of mode `F` (1, 2, or 3: SIMD for 64-bit keys).
-#[inline(always)]
-fn fused<const B: usize, const F: u8, T: Copy + PartialOrd + 'static>(
-    arr: &mut [T],
-) -> Result<(), usize> {
-    if F == 3 {
-        simd_or_split::<B, T>(arr)
-    } else if F == 2 {
-        reverse_checked_split::<B, T>(arr)
-    } else {
-        reverse_checked::<B, T>(arr)
-    }
-}
-
 /// ARM: from this many bytes the SIMD reverse-check (2 keys of 64 bits per
 /// NEON register) beats the scan then the reversal (Surface cold Desc 300k-
 /// 10M 0.60-0.81, 100k 0.78-0.98; in cache 1.1-1.35x slower). Measured
@@ -166,7 +151,7 @@ fn fused<const B: usize, const F: u8, T: Copy + PartialOrd + 'static>(
 const FUSED_ARM_BYTES: usize = 512 << 10;
 
 /// Whether a descending-ended array of `n` 64-bit keys is reversed and
-/// checked in one pass (`presorted_by` mode 3). x86 with AVX2: always (cold
+/// checked in one pass (`presorted_by`, fused). x86 with AVX2: always (cold
 /// Desc 500-10M: Ryzen 0.52-0.72, Haswell 0.60-0.87); without AVX2 (the
 /// scalar split form): beyond half the largest cache; ARM: beyond
 /// `FUSED_ARM_BYTES`.
@@ -235,7 +220,7 @@ pub(crate) fn reversed_if_desc16(arr: &mut [u16], flip: u16) -> Option<bool> {
     }
 }
 
-/// Mode 3 of `fused`: the reverse-check in explicit SIMD for 64- and 32-bit keys
+/// The fused reverse-check: in explicit SIMD for 64- and 32-bit keys
 /// (NEON on aarch64, AVX2 when detected on x86), else `reverse_checked_split`.
 /// Same results.
 #[inline(always)]
@@ -727,10 +712,15 @@ mod simd_rev {
     }
 }
 
-/// `reverse_checked` on the two halves of `arr` (`split_at_mut`, so the
-/// compiler knows they never overlap) with blocks of `B` keys as fixed-size
+/// Reverses `arr` if it is non-increasing, checking in the same pass: blocks
+/// of `B` keys at both ends checked (with the pair beyond each block), then
+/// exchanged reversed; the middle (under 2 B keys) checked, then reversed.
+/// `Err(i)`: not non-increasing; the first and last `i` keys were exchanged
+/// (reversed), `arr[i..n - i]` is untouched, and the original last `i + 1`
+/// keys are non-increasing. On the two halves of `arr` (`split_at_mut`, so
+/// the compiler knows they never overlap) with the blocks as fixed-size
 /// arrays: no bound check, no temporary copy, the exchange written as
-/// `[T]::reverse` writes it (vectorised). Same results as `reverse_checked`.
+/// `[T]::reverse` writes it (vectorised).
 #[inline]
 fn reverse_checked_split<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) -> Result<(), usize> {
     use std::convert::TryInto;
@@ -765,48 +755,6 @@ fn reverse_checked_split<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) ->
         i += B;
     }
     let j = n - i;
-    for k in i..j.saturating_sub(1) {
-        if arr[k] < arr[k + 1] {
-            return Err(i);
-        }
-    }
-    arr[i..j].reverse();
-    Ok(())
-}
-
-/// Reverses `arr` if it is non-increasing, checking in the same pass: blocks
-/// of `B` keys at both ends checked (with the pair beyond each block), then
-/// exchanged reversed; the middle (under 2 B keys) checked, then reversed.
-/// `Err(i)`: not non-increasing; the first and last `i` keys were exchanged
-/// (reversed), `arr[i..n - i]` is untouched, and the original last `i + 1`
-/// keys are non-increasing.
-#[inline]
-fn reverse_checked<const B: usize, T: Copy + PartialOrd>(arr: &mut [T]) -> Result<(), usize> {
-    use std::convert::TryInto;
-    let n = arr.len();
-    let (mut i, mut j) = (0, n);
-    while j - i > 2 * B {
-        let fx: &[T; B] = arr[i..i + B].try_into().unwrap();
-        let fy: &[T; B] = arr[i + 1..i + B + 1].try_into().unwrap();
-        let bx: &[T; B] = arr[j - B - 1..j - 1].try_into().unwrap();
-        let by: &[T; B] = arr[j - B..j].try_into().unwrap();
-        let mut good = true;
-        for k in 0..B {
-            good &= fx[k] >= fy[k];
-            good &= bx[k] >= by[k];
-        }
-        if !good {
-            return Err(i);
-        }
-        let front: [T; B] = *fx;
-        let back: [T; B] = *by;
-        for k in 0..B {
-            arr[i + k] = back[B - 1 - k];
-            arr[j - B + k] = front[B - 1 - k];
-        }
-        i += B;
-        j -= B;
-    }
     for k in i..j.saturating_sub(1) {
         if arr[k] < arr[k + 1] {
             return Err(i);
