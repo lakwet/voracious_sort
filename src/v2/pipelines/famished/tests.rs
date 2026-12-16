@@ -1106,3 +1106,22 @@ fn short_end_does_not_wrap_on_32_bits() {
     assert!(!super::short_end(8, 64));
     assert!(super::short_end(0, 1));
 }
+
+/// `dominant_votes`: a key on two thirds of the first 16 sampled keys and
+/// of the whole sample is found; on the first 16 only, or on the rest
+/// only, it is not (the rule of `few_keys` then decides on its table).
+#[test]
+fn dominant_votes_on_both_samples() {
+    use crate::v2::detectors::records::few::dominant_votes;
+    let two_thirds = |i: usize| if i % 3 == 2 { 100 + i as u128 } else { 7 };
+    assert!(dominant_votes(256, two_thirds));
+    assert!(dominant_votes(16, two_thirds));
+    assert!(dominant_votes(64, |_| 7));
+    let head_only = |i: usize| if i < 16 { 7 } else { 100 + i as u128 };
+    assert!(!dominant_votes(256, head_only));
+    let tail_only = |i: usize| if i < 16 { 100 + i as u128 } else { 7 };
+    assert!(!dominant_votes(256, tail_only));
+    assert!(!dominant_votes(256, |i| i as u128));
+    // Just under two thirds of the first 16 (10 of 16).
+    assert!(!dominant_votes(256, |i| if i % 16 < 10 { 7 } else { 100 + i as u128 }));
+}

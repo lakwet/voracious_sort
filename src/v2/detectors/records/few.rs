@@ -63,10 +63,14 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     // The sample rule of the family (its own small table: the count
     // below starts from an empty one).
     use crate::v2::detectors::special::{few_sample, few_sample_len};
+    let s = few_sample_len(n);
+    if dominant_aside && dominant_votes(s, |i| sample.at(arr, enc, i)) {
+        return false;
+    }
     let Some((_, top)) = few_sample(n, |i| sample.at(arr, enc, i), hash) else {
         return false;
     };
-    if dominant_aside && DOMINANT.1 * top >= DOMINANT.0 * few_sample_len(n).min(255) {
+    if dominant_aside && DOMINANT.1 * top >= DOMINANT.0 * s.min(255) {
         return false;
     }
     let mut distinct = 0;
@@ -116,6 +120,34 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         std::ptr::copy_nonoverlapping(dst, arr.as_mut_ptr(), n);
     }
     true
+}
+
+/// Keys of the sample read by the first vote of `dominant_votes`: a
+/// quarter of the 64 keys every sample reads first, enough for two thirds
+/// to be 11 keys.
+const VOTE: usize = 16;
+
+/// A dominant key found without the sample's table: the majority of the
+/// first `VOTE` sampled keys (Boyer-Moore) holds `DOMINANT` of them, then of
+/// the `s` sampled keys. A shortcut of the rule of `few_keys` (which
+/// decides on the whole sample when this one says no): on a dominant key
+/// the table's hashing was 3 to 8 % of the sort at 4096 to 10 000 records
+/// (Ryzen 9 3950X), for an answer the comparisons give.
+pub(crate) fn dominant_votes(s: usize, mut key: impl FnMut(usize) -> u128) -> bool {
+    let (mut candidate, mut votes) = (key(0), 0usize);
+    for i in 0..VOTE.min(s) {
+        let k = key(i);
+        if votes == 0 {
+            candidate = k;
+        }
+        votes = if k == candidate { votes + 1 } else { votes - 1 };
+    }
+    let copies = |upto: usize, key: &mut dyn FnMut(usize) -> u128| {
+        (0..upto).filter(|&i| key(i) == candidate).count()
+    };
+    let first = VOTE.min(s);
+    DOMINANT.1 * copies(first, &mut key) >= DOMINANT.0 * first
+        && DOMINANT.1 * copies(s, &mut key) >= DOMINANT.0 * s
 }
 
 /// The slot of key `e` in a table with at least one free slot; a key not in
