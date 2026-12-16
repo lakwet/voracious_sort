@@ -997,7 +997,7 @@ fn small_records_few_keys_first() {
     }
 }
 
-/// `few_keys` with `dominant_aside`: one key for 3 records of 4 (and 30
+/// `few_keys` with `dominant_aside`: one key for 3 records of 4 (and 4
 /// others) is declined, untouched, and counted without the flag; one key
 /// for half of them is counted either way. The stable sort of small
 /// records sorts both (the heavy step after the declined count).
@@ -1007,7 +1007,7 @@ fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
         for (share, aside) in [(75u64, true), (50, false)] {
             let mut r = Rng(n as u64 + share);
             let keys: Vec<u64> = (0..n)
-                .map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 30 })
+                .map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 4 })
                 .collect();
             let a = records::<4>(&keys);
             let mut got = a.clone();

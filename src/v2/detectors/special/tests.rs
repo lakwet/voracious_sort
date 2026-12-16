@@ -484,11 +484,11 @@ fn few_hopeless_foresees_the_values_not_seen() {
     // No value seen once: only the values seen count.
     assert!(!few_hopeless(FEW_MAX, 0, 0, n, s));
     assert!(few_hopeless(FEW_MAX + 1, 0, 0, n, s));
-    // Up to 3 singletons and no pair: Chao1 (3 values at most).
+    // Up to 3 singletons: Chao1 (3 values at most), whatever the length.
     assert!(!few_hopeless(FEW_MAX - 3, 3, 0, n, s));
     assert!(!few_hopeless(10, 3, 0, 1 << 30, s));
-    // 4 singletons and no pair: met at the sample's rate along the array,
-    // 4 x (n - 256) / 256 more values.
+    // 4 singletons beside 6 repeated values: a tail, met at the sample's
+    // rate along the array, 4 x (n - 256) / 256 more values.
     assert!(!few_hopeless(10, 4, 0, 256 + 61 * 256, s));
     assert!(few_hopeless(10, 4, 0, 256 + 62 * 256, s));
     assert!(few_hopeless(10, 4, 0, usize::MAX, s));
@@ -497,11 +497,17 @@ fn few_hopeless_foresees_the_values_not_seen() {
     assert!(few_hopeless(14, 13, 0, 4096, 128));
     // The same shape at 2000 keys (62 read, 6 once): 7 + 187 values.
     assert!(!few_hopeless(7, 6, 0, 2000, 62));
-    // A value seen twice: Chao1, whatever the length. 100 values in equal
-    // shares (about 92 seen, 20 once, 25 twice): 92 + 20 x 19 / 52 = 99.
+    // 4 heavy values and distinct keys, 1000 keys (31 read: 16 values, 12
+    // once), one heavy value seen twice by chance: still a tail.
+    assert!(few_hopeless(16, 12, 1, 1000, 31));
+    // 8 repeated values: a tail; 9: Chao1 (4 x 3 / 2 more values).
+    assert!(few_hopeless(12, 4, 0, 1 << 20, s));
+    assert!(!few_hopeless(13, 4, 0, 1 << 20, s));
+    // More repeated values: Chao1, whatever the length. 100 values in
+    // equal shares (about 92 seen, 20 once, 25 twice): 92 + 20 x 19 / 52.
     assert!(!few_hopeless(92, 20, 25, 1 << 30, s));
-    assert!(!few_hopeless(30, 22, 1, 1 << 30, s));
-    assert!(few_hopeless(30, 31, 1, n, s));
+    assert!(!few_hopeless(40, 22, 1, 1 << 30, s));
+    assert!(few_hopeless(40, 31, 1, n, s));
 }
 
 /// `few_sample` called directly: the distinct values of the sample when a
@@ -587,8 +593,8 @@ fn few_refuses_values_foreseen_by_the_singletons() {
     }
 }
 
-/// `adversarial::singletons_alone` (20 values, 4 of them seen once by the
-/// sample and none twice): the count is taken while the 4 singletons
+/// `adversarial::singletons_alone` (12 values, 8 repeated and 4 seen once
+/// by the sample): the count is taken while the 4 singletons
 /// foresee few values (4096 keys: 124 more), refused for nothing from
 /// 30 000 keys (the array untouched): the price of the rule's first case.
 #[test]

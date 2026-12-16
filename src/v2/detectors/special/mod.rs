@@ -100,32 +100,41 @@ pub(crate) fn old_values_rule() -> bool {
     false
 }
 
-/// Values seen once in the sample, none seen twice, from which the rare
-/// values are taken as never repeating (`few_hopeless`). A geometric tail
-/// (each value half as frequent as the one before: about log2(n) values,
-/// a count that succeeds) shows 4 singletons and no pair in 2 to 3 % of
-/// its samples (simulated, 256 keys read of 30 000 to 1M); 1 % of distinct
-/// keys among 100 000 (1000 values: a count that fails) shows them in a
-/// quarter of its samples, 2 % in four fifths, 10 % always.
+/// Values seen once in the sample from which they are read as a tail of
+/// their own (`few_hopeless`). A geometric tail (each value half as
+/// frequent as the one before: about log2(n) values, a count that
+/// succeeds) shows 4 singletons beside at most `REPEATED_MAX` repeated
+/// values in 2 to 4 % of its samples (simulated, 256 keys read of 30 000
+/// to 1M); 3 or fewer in the others.
 const SINGLETONS_ALONE: usize = 4;
+
+/// Repeated values of the sample (seen twice or more) up to which they are
+/// read as heavy hitters over a tail of rare values. More of them: a set
+/// whose values each repeat a little (integers in 0..100, a Zipf law), the
+/// singletons being members of the same set. The value of the 32-bit
+/// chains' rule since 2.1.3 (measured there on Heavy 4, 4 repeated values,
+/// against Int 0..100, dozens).
+const REPEATED_MAX: usize = 8;
 
 /// More than `FEW_MAX` distinct values foreseen in an array of `n` keys
 /// from `s` sampled keys holding `distinct` values, `once` of them seen
 /// once and `twice` seen twice. Two cases:
-/// - no value seen twice and `SINGLETONS_ALONE` or more seen once: nothing
-///   says the rare values repeat, so they are met all along the array at
-///   the sample's rate, `once (n - s) / s` more values (one value for 9
-///   keys of 10 and the others distinct: a failed count read two thirds of
-///   4096 keys, 1.6 times the sort's time on a Snapdragon X);
+/// - at most `REPEATED_MAX` repeated values and `SINGLETONS_ALONE` or more
+///   seen once: heavy hitters over a tail; the tail's values are met all
+///   along the array at the sample's rate, `once (n - s) / s` more values
+///   (one value for 9 keys of 10 and the others distinct: a failed count
+///   read two thirds of 4096 keys, 1.6 times the sort's time on a
+///   Snapdragon X);
 /// - else Chao1's lower bound of the values not seen, `once (once - 1) /
-///   (2 (twice + 1))`: the values seen twice show that the rare ones
-///   repeat (a Zipf law over 200 values, a geometric tail), and the bound
-///   does not grow with the array (the first case alone, used by the
-///   32-bit chains before, refused arrays of a few dozen values from
-///   30 000 keys).
+///   (2 (twice + 1))`: the values seen twice temper the ones seen once (a
+///   Zipf law over 200 values, a geometric tail), and the bound does not
+///   grow with the array (the first case without its floor of
+///   `SINGLETONS_ALONE`, the 32-bit chains' rule before, refused geometric
+///   tails of a few dozen values from 30 000 keys).
 #[inline(always)]
 pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize, n: usize, s: usize) -> bool {
-    let not_seen = if twice == 0 && once >= SINGLETONS_ALONE {
+    let tail = once >= SINGLETONS_ALONE && distinct - once <= REPEATED_MAX;
+    let not_seen = if tail {
         (once as u128 * (n - s) as u128 / s as u128).min(usize::MAX as u128) as usize
     } else {
         once * once.saturating_sub(1) / (2 * (twice + 1))
@@ -156,33 +165,32 @@ pub(crate) fn few_sample<K: Copy + PartialEq>(
     let first = key(0);
     let mut keys = [first; FEW_TABLE];
     let mut seen = [0u8; FEW_TABLE];
-    let (mut distinct, mut once, mut twice, mut top) = (0usize, 0usize, 0usize, 0u8);
+    let (mut distinct, mut top) = (0usize, 0u8);
+    // Values seen once and twice, kept as the sample goes without a branch
+    // on each key's count (few-valued keys go through every count: the
+    // branches mispredicted, 2 to 3 ns per sampled key on a Snapdragon X;
+    // counting them on the table at the end cost 120 ns per call).
+    let (mut once, mut twice) = (0isize, 0isize);
     for i in 0..s {
         let v = if i == 0 { first } else { key(i) };
         let mut h = hash(v);
         while seen[h] != 0 && keys[h] != v {
             h = (h + 1) & (FEW_TABLE - 1);
         }
-        // Values seen once and twice, kept as the sample goes (no scan).
-        match seen[h] {
-            0 => {
-                keys[h] = v;
-                distinct += 1;
-                once += 1;
-                if distinct > s / 2 || (distinct == SAMPLE && i == SAMPLE - 1) {
-                    return None;
-                }
-            },
-            1 => {
-                once -= 1;
-                twice += 1;
-            },
-            2 => twice -= 1,
-            _ => {},
+        let copies = seen[h];
+        if copies == 0 {
+            keys[h] = v;
+            distinct += 1;
+            if distinct > s / 2 || (distinct == SAMPLE && i == SAMPLE - 1) {
+                return None;
+            }
         }
-        seen[h] = seen[h].saturating_add(1);
+        once += (copies == 0) as isize - (copies == 1) as isize;
+        twice += (copies == 1) as isize - (copies == 2) as isize;
+        seen[h] = copies.saturating_add(1);
         top = top.max(seen[h]);
     }
+    let (once, twice) = (once as usize, twice as usize);
     if !old_values_rule() && few_hopeless(distinct, once, twice, n, s) {
         return None;
     }

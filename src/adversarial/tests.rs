@@ -309,14 +309,14 @@ fn distinct_sample_plants_the_sample() {
     assert!(distinct_sample(8192, 4, 5).is_empty());
 }
 
-/// `singletons_alone`: 20 values, 4 of them once each in the whole array,
+/// `singletons_alone`: 12 values, 4 of them once each in the whole array,
 /// at positions of the spread sample.
 #[test]
 fn singletons_alone_plants_four_values() {
     for (n, width) in [(4096usize, 8u32), (30_000, 32), (100_000, 64)] {
         let a = &singletons_alone(n, width, 9)[0].1;
         assert_eq!(a.len(), n);
-        assert_eq!(distinct(a).len(), 20);
+        assert_eq!(distinct(a).len(), 12);
         let once: Vec<u128> =
             distinct(a).into_iter().filter(|&v| a.iter().filter(|&&x| x == v).count() == 1).collect();
         assert_eq!(once.len(), 4, "n {} width {}", n, width);

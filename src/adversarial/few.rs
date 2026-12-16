@@ -95,12 +95,13 @@ pub fn distinct_sample(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Ve
     vec![("few, sample distinct", all), ("few, sample one repeat", one_repeat)]
 }
 
-/// 16 values drawn at random and 4 more, each planted once among the
+/// 8 values drawn at random and 4 more, each planted once among the
 /// positions of the detectors' spread sample (and nowhere else): the sample
-/// shows 4 values seen once and none seen twice, which the few-values rule
-/// reads as rare values met all along the array (`special::few_hopeless`),
-/// on an array of 20 values a count would sort. From 30 000 keys the count
-/// is refused for nothing: the array must come out sorted by another path.
+/// shows 8 repeated values and 4 seen once, which the few-values rule
+/// reads as heavy hitters over a tail met all along the array
+/// (`special::few_hopeless`), on an array of 12 values a count would sort.
+/// From 30 000 keys the count is refused for nothing: the array must come
+/// out sorted by another path.
 pub fn singletons_alone(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
     if n < 4096 || width < 8 {
         return Vec::new();
@@ -108,13 +109,13 @@ pub fn singletons_alone(n: usize, width: u32, seed: u64) -> Vec<(&'static str, V
     let mut r = Rng(seed | 1);
     let m = mask(width);
     let mut values = std::collections::BTreeSet::new();
-    while values.len() < 20 {
+    while values.len() < 12 {
         values.insert(r.below(m) & m);
     }
     let values: Vec<u128> = values.into_iter().collect();
-    let mut a: Vec<u128> = (0..n).map(|_| values[r.next() as usize % 16]).collect();
+    let mut a: Vec<u128> = (0..n).map(|_| values[r.next() as usize % 8]).collect();
     for (j, &i) in [5usize, 17, 29, 41].iter().enumerate() {
-        a[super::spread_position(i, n)] = values[16 + j];
+        a[super::spread_position(i, n)] = values[8 + j];
     }
     vec![("few, 4 singletons", a)]
 }
