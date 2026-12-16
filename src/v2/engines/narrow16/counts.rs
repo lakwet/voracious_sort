@@ -90,10 +90,11 @@ macro_rules! narrow16_counts {
         /// 16-bit counters, then written in the order of the original values, each
         /// bucket by one 32-key store when it fits (overwritten by the next buckets:
         /// no branch on the count, empty buckets included), else `fill`. Nothing
-        /// written when the range is wider.
+        /// written when the range is wider. At most `C::MAX` keys (one value may
+        /// hold them all).
         fn tiny_range<const ROT: u16, C: Count16>(arr: &mut [u16]) -> bool {
             let n = arr.len();
-            debug_assert!(n <= u32::MAX as usize);
+            debug_assert!(n <= C::MAX);
             let (lo, hi) = arr
                 .iter()
                 .fold((u16::MAX, 0u16), |(l, h), &v| (l.min(v ^ ROT ^ F), h.max(v ^ ROT ^ F)));
@@ -145,6 +146,16 @@ macro_rules! narrow16_counts {
                 |v| ((v ^ ROT ^ F).wrapping_sub(lo) & 255) as usize,
             );
             true
+        }
+
+        /// Tests only: `tiny_range` with 16-bit (`WIDE` false) or 32-bit counters.
+        #[cfg(test)]
+        pub(crate) fn tiny_range_test<const WIDE: bool>(arr: &mut [u16]) -> bool {
+            if WIDE {
+                tiny_range::<0, u32>(arr)
+            } else {
+                tiny_range::<0, u16>(arr)
+            }
         }
 
         /// Keys equal outside their high byte (checked on every key while counting

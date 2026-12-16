@@ -1125,3 +1125,45 @@ fn dominant_votes_on_both_samples() {
     // Just under two thirds of the first 16 (10 of 16).
     assert!(!dominant_votes(256, |i| if i % 16 < 10 { 7 } else { 100 + i as u128 }));
 }
+
+/// `nearly_sorted` of the records. Few breaks: true when at least half are
+/// one key out of place (first, middle and last positions), false on two
+/// long runs; no break: true. Past `DROPS_MAX` breaks: the keys 64 apart,
+/// in order on jittered keys, not on random or descending ones.
+#[test]
+fn nearly_sorted_on_isolated_keys_and_on_jitter() {
+    use crate::v2::detectors::records::nearly_sorted;
+    use crate::v2::pipelines::famished::{Scan, DROPS_MAX};
+    let enc = |x: &u32| *x as u128;
+    let answer = |a: &[u32], forced: Option<usize>| {
+        let drops: Vec<usize> = (1..a.len()).filter(|&j| a[j] < a[j - 1]).collect();
+        let s = Scan {
+            lo: 0,
+            hi: 0,
+            ascending: drops.is_empty(),
+            strictly_descending: false,
+            turns: 0,
+            drops: forced.unwrap_or(drops.len()),
+        };
+        nearly_sorted(a, &enc, &s, &drops)
+    };
+    let n = 10_000usize;
+    let sorted: Vec<u32> = (0..n as u32).map(|i| 100 + 10 * i).collect();
+    assert!(answer(&sorted, None), "no break");
+    for at in [1usize, n / 2, n - 1] {
+        let mut a = sorted.clone();
+        // One key out of place, its neighbours in order around it.
+        a[at] = a[at - 1] - 5;
+        assert!(answer(&a, None), "isolated key at {}", at);
+    }
+    let runs: Vec<u32> = (0..n as u32).map(|i| i % (n as u32 / 2)).collect();
+    assert!(!answer(&runs, None), "two long runs");
+    // Past the limit of breaks: the sample of keys 64 apart.
+    let jitter: Vec<u32> = (0..n as u32).map(|i| 10 * (i ^ 1)).collect();
+    assert!(answer(&jitter, Some(DROPS_MAX + 1)), "local disorder");
+    let mut r = Rng(9);
+    let random: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+    assert!(!answer(&random, Some(DROPS_MAX + 1)), "random keys");
+    let desc: Vec<u32> = (0..n as u32).rev().collect();
+    assert!(!answer(&desc, Some(DROPS_MAX + 1)), "descending keys");
+}

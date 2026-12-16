@@ -840,3 +840,83 @@ fn detect_and_light_called_directly() {
         assert!(got == expected, "char n={}", n);
     }
 }
+
+/// `tiny_range` at the limit of its counters: 65 535 keys on 16-bit counters
+/// (random keys within 256 values, and one value holding them all), 65 536
+/// on 32-bit ones; a wider range is refused, nothing written.
+#[test]
+fn tiny_range_at_the_limit_of_its_counters() {
+    use crate::v2::pipelines::devour::narrow16::{ni16, nu16};
+    let mut r = Rng(11);
+    for (n, wide) in [(65_535usize, false), (65_536, true), (767, false), (768, false)] {
+        for equal in [false, true] {
+            let keys: Vec<u16> =
+                (0..n).map(|_| if equal { 1000 } else { 1000 + (r.next() % 256) as u16 }).collect();
+            let mut expected = keys.clone();
+            expected.sort_unstable();
+            for signed in [false, true] {
+                let mut got = keys.clone();
+                let done = match (signed, wide) {
+                    (false, false) => nu16::tiny_range_test::<false>(&mut got),
+                    (false, true) => nu16::tiny_range_test::<true>(&mut got),
+                    (true, false) => ni16::tiny_range_test::<false>(&mut got),
+                    (true, true) => ni16::tiny_range_test::<true>(&mut got),
+                };
+                assert!(done && got == expected, "n={} equal={} signed={}", n, equal, signed);
+            }
+        }
+    }
+    let mut far: Vec<u16> = (0..1000).map(|i| 1000 + (i % 257) as u16).collect();
+    let before = far.clone();
+    assert!(!nu16::tiny_range_test::<false>(&mut far) && far == before);
+}
+
+/// Past the limit of 16-bit counters, `tiny_range` refuses in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic]
+fn tiny_range_past_its_counters() {
+    let mut keys = vec![7u16; 65_536];
+    crate::v2::pipelines::devour::narrow16::nu16::tiny_range_test::<false>(&mut keys);
+}
+
+/// The dev steps of the 32-bit chain (`ab_step`): each leaves the keys as
+/// they were or sorted (a test that fires may sort), the two engines sort,
+/// an unknown step does nothing.
+#[cfg(feature = "ab")]
+#[test]
+fn ab_step_keeps_or_sorts_the_keys() {
+    use crate::v2::pipelines::devour::chain32::cu32::ab_step;
+    let mut r = Rng(5);
+    let random = |r: &mut Rng, n: usize| (0..n).map(|_| r.next() as u32).collect::<Vec<u32>>();
+    let few = |r: &mut Rng, n: usize| (0..n).map(|_| (r.next() % 3) as u32).collect::<Vec<u32>>();
+    let short = ["eqxor", "presorted", "order", "scan", "probe8", "pairs", "spread", "nothing"];
+    let long = [
+        "eqxor", "presorted", "order", "pairs", "spread", "few4", "range", "few", "fewalways",
+        "dominant16", "dense", "trend", "narrow16", "sstat", "lightall", "nothing",
+    ];
+    for (n, steps) in [(500usize, &short[..]), (5000, &long[..])] {
+        for keys in [random(&mut r, n), few(&mut r, n), (0..n as u32).collect()] {
+            let mut expected = keys.clone();
+            expected.sort_unstable();
+            for &step in steps {
+                let mut got = keys.clone();
+                ab_step(step, &mut got);
+                assert!(got == keys || got == expected, "step {} n={}", step, n);
+                assert!(step != "nothing" || got == keys);
+            }
+        }
+    }
+    let keys = random(&mut r, 200);
+    let mut expected = keys.clone();
+    expected.sort_unstable();
+    let mut engines = vec!["short32"];
+    if crate::v2::engines::simd32::available() {
+        engines.push("direct");
+    }
+    for step in engines {
+        let mut got = keys.clone();
+        ab_step(step, &mut got);
+        assert!(got == expected, "engine {}", step);
+    }
+}
