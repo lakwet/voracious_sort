@@ -123,7 +123,7 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         "unstable_dups" if small_unstable
             && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
-        "few" => try few_keys(arr, enc, &sample);
+        "few" => try few_keys(arr, enc, &sample, false);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
         // In the cache: long runs only (concatenated sorted pieces), found
         // by a second read.

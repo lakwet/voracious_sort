@@ -144,19 +144,19 @@ pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize, n: usize,
 ///   misses: 393 ns to 139 on 8192 random keys, Snapdragon X),
 /// - or, at the end, more than `FEW_MAX` values are foreseen
 ///   (`few_hopeless`).
-/// Else the distinct values of the sample. Reads `(n / 32)` keys, 16 to
-/// 256.
+/// Else the distinct values of the sample and the copies of its most
+/// frequent one (at most 255). Reads `few_sample_len(n)` keys.
 #[inline(always)]
 pub(crate) fn few_sample<K: Copy + PartialEq>(
     n: usize,
     mut key: impl FnMut(usize) -> K,
     hash: impl Fn(K) -> usize,
-) -> Option<usize> {
-    let s = (n / 32).clamp(16, 256);
+) -> Option<(usize, usize)> {
+    let s = few_sample_len(n);
     let first = key(0);
     let mut keys = [first; FEW_TABLE];
     let mut seen = [0u8; FEW_TABLE];
-    let (mut distinct, mut once, mut twice) = (0usize, 0usize, 0usize);
+    let (mut distinct, mut once, mut twice, mut top) = (0usize, 0usize, 0usize, 0u8);
     for i in 0..s {
         let v = if i == 0 { first } else { key(i) };
         let mut h = hash(v);
@@ -181,12 +181,17 @@ pub(crate) fn few_sample<K: Copy + PartialEq>(
             _ => {},
         }
         seen[h] = seen[h].saturating_add(1);
+        top = top.max(seen[h]);
     }
     if !old_values_rule() && few_hopeless(distinct, once, twice, n, s) {
         return None;
     }
-    Some(distinct)
+    Some((distinct, top as usize))
 }
+
+/// Keys read by `few_sample` in an array of `n` keys: `n / 32`, 16 to 256.
+#[inline(always)]
+pub(crate) fn few_sample_len(n: usize) -> usize { (n / 32).clamp(16, 256) }
 
 /// Position `i` of the spread sample in an array of `n` keys (`spread`).
 #[inline(always)]

@@ -6,7 +6,7 @@
 //! (`small_path`: one read with the byte histograms, the LSD on the records).
 
 use crate::v2::detectors::records::few::few_keys;
-use crate::v2::detectors::records::heavy::heavy_keys;
+use crate::v2::detectors::records::heavy::{heavy_keys, HEAVY_MIN};
 use crate::v2::detectors::records::{locally_sorted, sample_distinct, Sample};
 use crate::v2::pipelines::famished::small::lsd::lsd;
 use crate::v2::pipelines::famished::small::verge::verge;
@@ -59,8 +59,10 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         // faster than heavy, the scan, then the count). After "many
         // repeats": from `UNSTABLE_STD_MIN` records the unstable standard
         // sort beats the count (2.7 times, same machine).
+        // One key for two thirds of the sample: left to the heavy step
+        // (from its minimum size).
         "few_first" if !crate::v2::detectors::special::old_values_rule()
-            => try few_keys(arr, enc, &sample);
+            => try few_keys(arr, enc, &sample, n >= HEAVY_MIN);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
         "verge_runs" if n >= VERGE_MIN && locally_sorted(arr, enc)
             => try verge_if(arr, enc, true, &again);
@@ -95,7 +97,7 @@ fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample, try
     chain! {
         "presorted" if s.ascending => do {};
         "reversed" if s.strictly_descending => do { arr.reverse() };
-        "few" if try_few => try few_keys(arr, enc, sample);
+        "few" if try_few => try few_keys(arr, enc, sample, false);
         // Few turns: long runs likely.
         "verge" if beyond_cache && n >= SMALL_VERGE_MIN && s.turns <= n / 8
             => try verge(arr, enc, &again);

@@ -9,6 +9,8 @@ use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 const HEAVY_MAX: usize = 8;
 /// Keys in the spread sample.
 const SAMPLE: usize = 256;
+/// Shortest array the heavy step takes.
+pub(crate) const HEAVY_MIN: usize = 4096;
 
 /// Heavy keys: a spread sample of 256 keys names the keys holding at least
 /// a tenth of it (at most 8); when they hold at least 40 % of the sample,
@@ -24,7 +26,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     sort: &dyn Fn(&mut [T]),
 ) -> bool {
     let n = arr.len();
-    if n < 4096 {
+    if n < HEAVY_MIN {
         return false;
     }
     // Pre-test: 16 keys spread over the array; keys holding 40 % of it make

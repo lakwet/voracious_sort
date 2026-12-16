@@ -143,7 +143,7 @@ fn tries<const N: usize>() {
             }
         };
         let mut got = a.clone();
-        let done = few::few_keys(&mut got, &enc, &Sample::new());
+        let done = few::few_keys(&mut got, &enc, &Sample::new(), false);
         check("few_keys", done, &got);
         assert!(done || shape != "few" || n < 128, "{}: few keys missed", what("few_keys"));
         let mut got = a.clone();
@@ -571,7 +571,7 @@ fn lo_bits<R: Record>(v: &[R]) -> (u128, u32) {
 fn engines<R: Record>() -> [Engine<R>; 18] {
     [
         ("few_keys", |v, k| {
-            few::few_keys(v, &|r: &R| k(r) as u128, &Sample::new());
+            few::few_keys(v, &|r: &R| k(r) as u128, &Sample::new(), false);
         }),
         ("few_keys_wide", |v, k| {
             few::few_keys_wide(v, &|r: &R| k(r) as u128);
@@ -889,7 +889,7 @@ fn few_keys_give_up_on_colliding_hashes() {
             let a = records::<4>(&keys);
             let mut got = a.clone();
             let done = if d == 64 {
-                few::few_keys(&mut got, &enc, &Sample::new())
+                few::few_keys(&mut got, &enc, &Sample::new(), false)
             } else {
                 few::few_keys_wide(&mut got, &enc)
             };
@@ -957,7 +957,7 @@ fn few_keys_refuses_keys_foreseen_by_the_singletons() {
             (0..n).map(|_| if r.next() % 5 == 0 { r.next() | 1 } else { 0 }).collect();
         let a = records::<4>(&keys);
         let mut got = a.clone();
-        assert!(!few::few_keys(&mut got, &enc, &Sample::new()), "n={}", n);
+        assert!(!few::few_keys(&mut got, &enc, &Sample::new(), false), "n={}", n);
         kept(&format!("n={}", n), &a, &got);
         let small: Vec<(u32, u32)> =
             keys.iter().enumerate().map(|(i, &k)| (k as u32, i as u32)).collect();
@@ -993,6 +993,41 @@ fn small_records_few_keys_first() {
             crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
             got.sort();
             assert!(got == expected, "n={} d={}: unstable", n, d);
+        }
+    }
+}
+
+/// `few_keys` with `dominant_aside`: one key for 3 records of 4 (and 30
+/// others) is declined, untouched, and counted without the flag; one key
+/// for half of them is counted either way. The stable sort of small
+/// records sorts both (the heavy step after the declined count).
+#[test]
+fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
+    for n in [4096usize, 100_000] {
+        for (share, aside) in [(75u64, true), (50, false)] {
+            let mut r = Rng(n as u64 + share);
+            let keys: Vec<u64> = (0..n)
+                .map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 30 })
+                .collect();
+            let a = records::<4>(&keys);
+            let mut got = a.clone();
+            let done = few::few_keys(&mut got, &enc, &Sample::new(), true);
+            assert_eq!(done, !aside, "n={} share={}", n, share);
+            if done {
+                stable(&format!("n={} share={}", n, share), &a, &got);
+            } else {
+                kept(&format!("n={} share={}", n, share), &a, &got);
+            }
+            let mut got = a.clone();
+            assert!(few::few_keys(&mut got, &enc, &Sample::new(), false));
+            stable(&format!("n={} share={} counted", n, share), &a, &got);
+            let small: Vec<(u32, u32)> =
+                keys.iter().enumerate().map(|(i, &k)| (k as u32, i as u32)).collect();
+            let mut expected = small.clone();
+            expected.sort();
+            let mut got = small.clone();
+            crate::famished_sort_by_key(&mut got, |x| x.0);
+            assert!(got == expected, "n={} share={}: small records", n, share);
         }
     }
 }

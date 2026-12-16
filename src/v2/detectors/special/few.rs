@@ -19,7 +19,7 @@ macro_rules! int_few {
             };
             // Its first keys are the shared spread sample (same positions).
             let key = |i: usize| if i < SAMPLE { sample[i] } else { values[spread_at(i, n)] };
-            let Some(distinct) = few_sample(n, key, hash) else {
+            let Some((distinct, _)) = few_sample(n, key, hash) else {
                 return false;
             };
             // Many values in the sample: a table 4 times larger, so that
@@ -34,6 +34,9 @@ macro_rules! int_few {
         }
 
         /// The counting pass of `few` in a table of `TABLE` slots.
+        // Its own function, never inlined: the hot loop of the count keeps
+        // its code whoever calls it.
+        #[inline(never)]
         pub(crate) fn few_count<const TABLE: usize>(values: &mut [$t]) -> bool {
             let n = values.len();
             let bits = TABLE.trailing_zeros();

@@ -11,11 +11,18 @@ use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 /// (`special::few_sample`); else one pass counts the keys in a hash table (giving up
 /// beyond `FEW_MAX`, nothing moved), the distinct keys are sorted, and one
 /// pass moves every element to its key's next slot in a buffer (stable),
-/// copied back.
+/// copied back. `dominant_aside`: also declined when one key holds two
+/// thirds of the sample or more, left to the heavy step of the caller (in
+/// place: one pass sets the key aside and the rest, a third of the records
+/// at most, is sorted; the count moves every record to a buffer and back.
+/// Records of 8 bytes, one key for a share of the records and 4 to 200
+/// others, 4096 to 1M records, Snapdragon X: the count first up to 60 %,
+/// the heavy step first from 70 %, 1.1 to 2.3 times faster).
 pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     arr: &mut [T],
     enc: &E,
     sample: &super::Sample,
+    dominant_aside: bool,
 ) -> bool {
     let n = arr.len();
     if n < 128 {
@@ -50,7 +57,11 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     };
     // The sample rule of the family (its own small table: the count
     // below starts from an empty one).
-    if crate::v2::detectors::special::few_sample(n, |i| sample.at(arr, enc, i), hash).is_none() {
+    use crate::v2::detectors::special::{few_sample, few_sample_len};
+    let Some((_, top)) = few_sample(n, |i| sample.at(arr, enc, i), hash) else {
+        return false;
+    };
+    if dominant_aside && 3 * top >= 2 * few_sample_len(n).min(255) {
         return false;
     }
     let mut distinct = 0;

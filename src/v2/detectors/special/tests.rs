@@ -523,7 +523,7 @@ fn few_sample_rules() {
             },
             hash,
         );
-        (got, read)
+        (got.map(|(distinct, _)| distinct), read)
     };
     // Few values: every key of the sample read, its distinct values returned.
     for (n, s) in [(129usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
@@ -549,6 +549,13 @@ fn few_sample_rules() {
     // The same shape with every rare value seen three times: accepted.
     let repeated = |i: usize| if i % 10 == 0 { 1000 + (i / 30) as u64 } else { 0 };
     assert!(run(8192, &repeated).0.is_some());
+    // The copies of the most frequent value (at most 255), and the keys read.
+    assert_eq!(few_sample(8192, |_| 7u64, hash), Some((1, 255)));
+    assert_eq!(few_sample(1024, |i| (i % 5) as u64, hash), Some((5, 7)));
+    assert_eq!(few_sample(8192, |i| if i % 4 == 0 { (i % 28) as u64 } else { 99 }, hash), Some((8, 192)));
+    for (n, s) in [(100usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
+        assert_eq!(few_sample_len(n), s);
+    }
     // `spread_at`: the positions of `spread`.
     let a: Vec<u32> = (0..10_007).collect();
     let sample = spread(&a);
