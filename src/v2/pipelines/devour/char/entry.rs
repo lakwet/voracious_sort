@@ -217,7 +217,7 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // From `DENSE_MIN` keys a dense range with outliers (Int late
     // out: 2.3x slower without it at 5000 keys), on the sorted
     // sample as `detect`.
-    if n >= DENSE_MIN {
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {

@@ -71,6 +71,23 @@ pub(crate) fn spread<T: Copy>(arr: &[T]) -> [T; SAMPLE] {
     sample
 }
 
+/// Dev only (feature `ab`, `AB_SAMPLE_OLD`): the sample tests as before
+/// (the sample of `few` read past its first `SAMPLE` distinct keys, the
+/// 64-key dominant test of `detect`): the old side of their A/B. The
+/// library: never.
+#[inline(always)]
+pub(crate) fn old_sample_tests() -> bool {
+    #[cfg(feature = "ab")]
+    return crate::v2::pipelines::devour::ab_sample_old();
+    #[cfg(not(feature = "ab"))]
+    false
+}
+
+/// One of 256 counters for a key's bits (the counters of `heavy_possible`):
+/// the top byte of the golden-ratio product.
+#[inline(always)]
+pub(crate) fn slot8(bits: u64) -> u8 { (bits.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8 }
+
 /// The integer detectors of one key type (`range`, `dense`, `few`), in
 /// module `$m`. `$encode` / `$decode`: the key map of `$t` as `$uint`;
 /// `$roller_min`: the rollercoaster size (the offset sort stays below).

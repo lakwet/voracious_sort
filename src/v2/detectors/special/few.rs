@@ -3,7 +3,8 @@
 macro_rules! int_few {
     ($t:ty, $uint:ty, $encode:expr, $decode:expr) => {
         /// Few distinct values (at most `FEW_MAX`): a spread sample gives up
-        /// as soon as half of it is distinct; else one pass counts every
+        /// as soon as half of it is distinct, or when its first `SAMPLE`
+        /// keys are; else one pass counts every
         /// value in an open-addressing hash table (4 lanes of counters),
         /// giving up beyond `FEW_MAX` values with nothing written; the
         /// distinct values are sorted and the array rewritten (same scheme
@@ -40,14 +41,12 @@ macro_rules! int_few {
                     if distinct > s / 2 {
                         return false;
                     }
-                    // Trial (`AB_FEW_STOP`, as `few_sampled`): the shared
-                    // sample all distinct.
-                    #[cfg(feature = "ab")]
-                    if distinct == SAMPLE
-                        && i as usize == SAMPLE - 1
-                        && crate::v2::pipelines::devour::AB_FEW_STOP
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                    {
+                    // The shared sample all distinct: many values (at
+                    // most `FEW_MAX` values in equal shares give `SAMPLE`
+                    // distinct draws with odds below 0.04 %); the keys
+                    // read after it waited for a second wave of cache
+                    // misses.
+                    if distinct == SAMPLE && i as usize == SAMPLE - 1 && !old_sample_tests() {
                         return false;
                     }
                 }

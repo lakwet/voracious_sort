@@ -42,7 +42,7 @@ macro_rules! chain32 {
                 presorted, probe_pairs, repair_nearly_sorted_with, Unsorted,
             };
             use crate::v2::detectors::special::heavy::{
-                dominant, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
+                dominant, heavy_sorted_inline, HEAVY_MIN,
             };
             use crate::v2::detectors::special::plateaus::plateaus;
             use crate::v2::detectors::special::{spread, DENSE_MIN};

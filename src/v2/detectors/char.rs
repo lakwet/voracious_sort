@@ -92,7 +92,15 @@ macro_rules! char_detectors {
             arr: &mut [Key],
             sample: [Key; crate::v2::detectors::special::SAMPLE],
         ) -> bool {
-            heavy_from_spread(arr, sample, 0, &|r: &mut [Key]| sort(r), |x, y| x == y, |x, y| x < y)
+            heavy_from_spread(
+                arr,
+                sample,
+                0,
+                &|r: &mut [Key]| sort(r),
+                |x, y| x == y,
+                |x, y| x < y,
+                |x| crate::v2::detectors::special::slot8(x as u64),
+            )
         }
 
         // The quick count of narrow keys, the equal neighbours.
@@ -258,6 +266,7 @@ macro_rules! char_detectors {
                 // One dominant value among spread ones, short array: the std
                 // partition settles the keys equal to its pivot in one pass.
                 "dominant" if arr.len() < DENSE_MIN
+                    && crate::v2::detectors::special::old_sample_tests()
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
@@ -270,9 +279,7 @@ macro_rules! char_detectors {
                 };
             }
             // Heavy keys and dense ranges: the sample in order.
-            if arr.len() < HEAVY_MIN
-                || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y))
-            {
+            if !sorted_sample_pays(arr.len(), &sample) {
                 return false;
             }
             sample.sort_unstable();

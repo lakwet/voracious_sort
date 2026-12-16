@@ -289,6 +289,26 @@ fn skewed_few_has_257_values() {
     assert_eq!(a.iter().filter(|&&x| x == a[10_000 - 2]).count(), 1);
 }
 
+/// `distinct_sample`: few values, the 64 sample positions all distinct in
+/// the first array, one value repeated among them in the second; nothing
+/// below 4096 keys or 8 bits.
+#[test]
+fn distinct_sample_plants_the_sample() {
+    for (n, width) in [(4096usize, 8u32), (8192, 32), (100_000, 64)] {
+        let cases = distinct_sample(n, width, 5);
+        assert_eq!(cases.len(), 2);
+        for (k, (_, a)) in cases.iter().enumerate() {
+            assert_eq!(a.len(), n);
+            assert!(distinct(a).len() <= DISTINCT_SAMPLE_VALUES);
+            assert!(a.iter().all(|&x| x <= mask(width)));
+            let sample: Vec<u128> = (0..64).map(|i| a[spread_position(i, n)]).collect();
+            assert_eq!(distinct(&sample).len(), 64 - k, "n {} width {} case {}", n, width, k);
+        }
+    }
+    assert!(distinct_sample(4095, 32, 5).is_empty());
+    assert!(distinct_sample(8192, 4, 5).is_empty());
+}
+
 /// Every value in the same slot of the table, all distinct, in the width.
 #[test]
 fn hash_collide_hits_one_slot() {

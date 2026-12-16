@@ -643,3 +643,101 @@ fn adversarial_cases_small_l2() {
         }
     }
 }
+
+/// `sorted_sample_pays` of each chain: never below `HEAVY_MIN` keys; below
+/// `DENSE_MIN` the answer of `may_be_heavy`; from `DENSE_MIN` yes on a
+/// sample `dense` would take (48 keys in a narrow window), yes on a sample
+/// holding a value 8 times, no on distinct spread keys.
+#[test]
+fn sorted_sample_pays_when_a_step_can_fire() {
+    use crate::v2::detectors::special::heavy::{may_be_heavy, HEAVY_MIN};
+    use crate::v2::detectors::special::{DENSE_MIN, SAMPLE};
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    macro_rules! chain {
+        ($m:ident, $t:ty) => {{
+            let spread_keys: [$t; SAMPLE] =
+                std::array::from_fn(|i| ((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 34) as $t);
+            let mut dense = spread_keys;
+            for (i, slot) in dense.iter_mut().enumerate().take(3 * SAMPLE / 4) {
+                *slot = 1000 + i as $t;
+            }
+            let mut heavy = spread_keys;
+            for k in 0..SAMPLE / 8 {
+                heavy[k * 8 + 3] = 77;
+            }
+            let what = stringify!($m);
+            for sample in [&spread_keys, &dense, &heavy] {
+                assert!(!$m::sorted_sample_pays(HEAVY_MIN - 1, sample), "{}: below the minimum", what);
+                for n in [HEAVY_MIN, DENSE_MIN - 1] {
+                    assert_eq!(
+                        $m::sorted_sample_pays(n, sample),
+                        may_be_heavy(sample, |x, y| x == y),
+                        "{} n={}",
+                        what,
+                        n
+                    );
+                }
+            }
+            for n in [DENSE_MIN, 8192, 1 << 20] {
+                assert!(!$m::sorted_sample_pays(n, &spread_keys), "{} n={}: spread keys", what, n);
+                assert!($m::sorted_sample_pays(n, &dense), "{} n={}: dense sample", what, n);
+                assert!($m::sorted_sample_pays(n, &heavy), "{} n={}: heavy sample", what, n);
+            }
+        }};
+    }
+    chain!(cu32, u32);
+    chain!(ci32, i32);
+    chain!(cu64, u64);
+    chain!(ci64, i64);
+}
+
+/// The scan of `short32` (no count of the descents) against its facts
+/// computed key by key, and `short32` called directly on the arrays the
+/// order steps return on before it (sorted, reversed, constant, reversed
+/// with equal keys): it still sorts them.
+#[test]
+fn short_scan_facts_and_short32_on_ordered_arrays() {
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    let mut r = Rng(77);
+    for n in [2usize, 97, 300, 600] {
+        for span in [50u64, 1 << 20, 1 << 32] {
+            let bits: Vec<u32> = (0..n).map(|_| (r.next() % span) as u32).collect();
+            let (up, down, e0, any_below, max) = cu32::short_scan(&bits);
+            assert_eq!(e0, bits[0]);
+            assert_eq!(max, *bits.iter().max().unwrap());
+            let wrapped = |b: u32| b.wrapping_sub(e0);
+            let below = |b: u32| wrapped(b) >> 31 == 1;
+            assert_eq!(any_below, bits.iter().any(|&b| below(b)), "n={} span={}", n, span);
+            let ors = |keep: bool| {
+                bits[1..].iter().filter(|&&b| below(b) != keep).fold(0u32, |a, &b| {
+                    a | if keep { wrapped(b) } else { !wrapped(b) }
+                })
+            };
+            assert_eq!(up, ors(true), "n={} span={}", n, span);
+            assert_eq!(down, ors(false), "n={} span={}", n, span);
+            let (_, _, e0, _, max) = ci32::short_scan(&bits);
+            assert_eq!(e0, bits[0] ^ 0x8000_0000);
+            assert_eq!(max, bits.iter().map(|&b| b ^ 0x8000_0000).max().unwrap());
+        }
+    }
+    for n in [97usize, 128, 129, 300, 512, 600] {
+        let asc: Vec<u32> = (0..n as u32).map(|i| i * 3).collect();
+        let desc: Vec<u32> = asc.iter().rev().copied().collect();
+        let steps: Vec<u32> = (0..n as u32).map(|i| (n as u32 - i) / 7).collect();
+        let wide: Vec<u32> = (0..n as u32).rev().map(|i| i << 20).collect();
+        for (name, a) in [("asc", asc), ("desc", desc), ("constant", vec![9; n]), ("steps", steps), ("wide desc", wide)] {
+            let mut e = a.clone();
+            e.sort_unstable();
+            let mut got = a.clone();
+            cu32::short32(&mut got);
+            assert!(got == e, "u32 {} n={}", name, n);
+            let i: Vec<i32> = a.iter().map(|&x| x as i32 - 1000).collect();
+            let mut e = i.clone();
+            e.sort_unstable();
+            let mut got = i.clone();
+            ci32::short32(&mut got);
+            assert!(got == e, "i32 {} n={}", name, n);
+        }
+    }
+}

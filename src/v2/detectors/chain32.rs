@@ -130,12 +130,31 @@ macro_rules! chain32_detectors {
         }
 
         /// The one pass of `short32` on raw bits: the ORs of the distances
-        /// to the first key above and below it, the descents, the first
-        /// key (encoded), whether a key lies below it, the largest key
-        /// (encoded). A key 2^31 or more above the first one wraps and
-        /// counts as below: the largest key shows it (`short_bounds`).
+        /// to the first key above and below it, the first key (encoded),
+        /// whether a key lies below it, the largest key (encoded). A key
+        /// 2^31 or more above the first one wraps and counts as below: the
+        /// largest key shows it (`short_bounds`). No count of the descents:
+        /// the order steps before `short32` have already returned on sorted
+        /// and reversed arrays (`presorted`; a strictly descending array
+        /// starts higher than it ends, so the descending scan took it).
         #[inline(always)]
-        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
+        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, u32, bool, u32) {
+            let e0 = codec(bits[0]);
+            let (up, down, any, max) =
+                bits[1..].iter().fold((0u32, 0u32, 0u32, e0), |(u, dn, a_, m), &b| {
+                    let eb = codec(b);
+                    let x = eb.wrapping_sub(e0);
+                    let below = ((x as i32) >> 31) as u32;
+                    (u | (x & !below), dn | (!x & below), a_ | below, m.max(eb))
+                });
+            (up, down, e0, any != 0, max)
+        }
+
+        /// Dev only (feature `ab`, `AB_SAMPLE_OLD`): the scan with its count
+        /// of the descents, as before (the old side of the A/B).
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        pub(crate) fn short_scan_desc(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
             let e0 = codec(bits[0]);
             let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
                 (0u32, 0u32, 0u32, 0u32, e0),
@@ -245,6 +264,7 @@ macro_rules! chain32_detectors {
                 // One dominant value among spread ones, short array: the std
                 // partition settles the keys equal to its pivot in one pass.
                 "dominant" if arr.len() < DENSE_MIN
+                    && crate::v2::detectors::special::old_sample_tests()
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
@@ -257,30 +277,8 @@ macro_rules! chain32_detectors {
                 };
             }
             // Heavy keys and dense ranges: the sample in order.
-            if arr.len() < HEAVY_MIN
-                || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y))
-            {
+            if !sorted_sample_pays(arr.len(), &sample) {
                 return false;
-            }
-            // Trial (`AB_DENSE_PRE`): no value seen often enough for the
-            // heavy step and no window for `dense`: the sample is not
-            // sorted.
-            #[cfg(feature = "ab")]
-            {
-                let pre = crate::v2::pipelines::devour::AB_DENSE_PRE
-                    .load(std::sync::atomic::Ordering::Relaxed);
-                if pre != 0 && arr.len() >= DENSE_MIN {
-                    let slot = |v: Key| (bits_of_one(v).wrapping_mul(0x9E37_79B9) >> 24) as u8;
-                    let dense_may = match pre {
-                        1 => detectors::dense_possible(arr.len(), &sample),
-                        _ => detectors::dense_possible_quartiles(arr.len(), &sample),
-                    };
-                    if !dense_may
-                        && !crate::v2::detectors::special::heavy::heavy_possible(&sample, slot)
-                    {
-                        return false;
-                    }
-                }
             }
             sample.sort_unstable();
             chain! {

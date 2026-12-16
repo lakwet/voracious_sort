@@ -101,14 +101,6 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
             let sample = spread(arr);
             black_box(few_sampled(arr, &sample));
         },
-        // `fewalways` with the trial `AB_FEW_STOP` on.
-        "fewstop" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            crate::v2::pipelines::devour::AB_FEW_STOP.store(true, Relaxed);
-            let sample = spread(arr);
-            black_box(few_sampled(arr, &sample));
-            crate::v2::pipelines::devour::AB_FEW_STOP.store(false, Relaxed);
-        },
         "dominant16" => {
             let sample = spread(arr);
             black_box(dominant16(&sample[..16]));
@@ -119,46 +111,6 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
             let mut sorted = spread(arr);
             sorted.sort_unstable();
             black_box(detectors::dense(arr, &sorted));
-        },
-        // The light chain's three samples as it reads them today (32
-        // pairs, 16 keys, 64 keys), against one shared sample giving the
-        // same facts (`shared`: 64 keys, each with its right neighbour).
-        "separate" => {
-            black_box(probe_pairs(arr).ascending);
-            black_box(narrow16(arr));
-            black_box(spread(arr));
-        },
-        "shared" => {
-            let n = arr.len() as u64;
-            let mut sample = [arr[0]; crate::v2::detectors::special::SAMPLE];
-            let (mut ascending, mut descending) = (0usize, 0usize);
-            for (i, slot) in sample.iter_mut().enumerate() {
-                let p = ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * (n - 1)) >> 32)
-                    as usize;
-                let (a, b) = (arr[p], arr[p + 1]);
-                *slot = a;
-                ascending += (a < b) as usize;
-                descending += (a > b) as usize;
-            }
-            let (lo, hi) = sample[..16]
-                .iter()
-                .fold((sample[0], sample[0]), |(l, h), &v| (l.min(v), h.max(v)));
-            black_box((sample, ascending, descending, lo, hi));
-        },
-        // The trials of `AB_DENSE_PRE` alone (after the sample): the
-        // pairs test, the quartiles test, the heavy test.
-        "densepairs" => {
-            let sample = spread(arr);
-            black_box(detectors::dense_possible(arr.len(), &sample));
-        },
-        "densequart" => {
-            let sample = spread(arr);
-            black_box(detectors::dense_possible_quartiles(arr.len(), &sample));
-        },
-        "heavypre" => {
-            let sample = spread(arr);
-            let slot = |v: Key| (bits_of_one(v).wrapping_mul(0x9E37_79B9) >> 24) as u8;
-            black_box(crate::v2::detectors::special::heavy::heavy_possible(&sample, slot));
         },
         // The engine's trend gate (`sort_chunk`, from 4096 keys): two
         // samples of 64 pairs.
@@ -387,8 +339,8 @@ fn light(arr: &mut [Key], known: Unsorted) {
     }
     // From `DENSE_MIN` keys a dense range with outliers (Int late
     // out: 2.3x slower without it at 5000 keys), on the sorted
-    // sample as `detect`.
-    if n >= DENSE_MIN && dense_may_fire(n, &sample) {
+    // sample as `detect`, sorted only when `dense` can take it.
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {
@@ -400,22 +352,6 @@ fn light(arr: &mut [Key], known: Unsorted) {
         return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
-}
-
-/// Whether `dense` can accept this unsorted sample (the trial
-/// `AB_DENSE_PRE`; the library: always asked).
-#[inline(always)]
-fn dense_may_fire(
-    _n: usize,
-    _sample: &[Key; crate::v2::detectors::special::SAMPLE],
-) -> bool {
-    #[cfg(feature = "ab")]
-    match crate::v2::pipelines::devour::AB_DENSE_PRE.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => return detectors::dense_possible(_n, _sample),
-        2 => return detectors::dense_possible_quartiles(_n, _sample),
-        _ => {},
-    }
-    true
 }
 
 /// Whether the light chain tries `few`: below 512 keys when the

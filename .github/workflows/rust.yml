@@ -14,7 +14,7 @@ name: CI
 # so `--cfg voracious_scalar` there only documents it). The `scalar` job
 # runs the tests natively with the x86 SIMD never detected
 # (`--cfg voracious_scalar`). The fuzzy tests are run by hand
-# (`make test-fuzzy`).
+# (`make test-fuzzy`), and for 2 minutes by the `i686` job.
 
 on:
   push:
@@ -104,6 +104,11 @@ jobs:
         run: |
           cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy
           cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --doc
+      # The random arrays against the standard sort (ignored by `cargo test`).
+      - name: Fuzzy, 2 min
+        env:
+          FUZZ_SECONDS: 120
+        run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy -- --ignored
 
   msrv:
     name: Minimum Rust version (1.88)

@@ -248,6 +248,14 @@ macro_rules! float_detect {
                     if distinct > s / 2 {
                         return false;
                     }
+                    // The first `SAMPLE` keys all distinct: many values
+                    // (as the integer `few`).
+                    if distinct == SAMPLE
+                        && i as usize == SAMPLE - 1
+                        && !crate::v2::detectors::special::old_sample_tests()
+                    {
+                        return false;
+                    }
                 }
             }
             // Counting pass (table restarted: exact counts of every key).

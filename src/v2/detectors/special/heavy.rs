@@ -52,7 +52,9 @@ pub(crate) const HEAVY_MIN: usize = 2048;
 /// `total_cmp`, so that -0.0 and +0.0 stay apart). From `min` keys (wider
 /// keys: each comparison and move costs more, the extraction pays off on
 /// shorter arrays). `sample`: the spread sample (`special::spread`), read
-/// by the caller (shared with the other detectors).
+/// by the caller (shared with the other detectors). `slot`: a counter for
+/// each key, the same for keys equal by `eq` (`heavy_possible`: the sample
+/// is sorted only when a value can be heavy).
 pub(crate) fn heavy_from_spread<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T) -> bool + Copy>(
     arr: &mut [T],
     mut sample: [T; SAMPLE],
@@ -60,11 +62,17 @@ pub(crate) fn heavy_from_spread<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T)
     sort: &dyn Fn(&mut [T]),
     eq: E,
     lt: L,
+    slot: impl Fn(T) -> u8,
 ) -> bool {
     if arr.len() < min {
         return false;
     }
-    if arr.len() < DENSE_MIN && !may_be_heavy(&sample, eq) {
+    let may = if arr.len() < DENSE_MIN {
+        may_be_heavy(&sample, eq)
+    } else {
+        heavy_possible(&sample, slot)
+    };
+    if !may {
         return false;
     }
     sample.sort_unstable_by(|a, b| {
@@ -122,14 +130,16 @@ pub(crate) fn may_be_heavy<T: Copy, E: Fn(T, T) -> bool + Copy>(
     })
 }
 
-/// Trial (feature `ab`, `AB_DENSE_PRE`): whether the heavy step can still
-/// take a value of this sample, read before sorting it. The step needs a
-/// value seen `SAMPLE / 8` times; equal keys share a counter (`slot`: any
-/// function of the key's value), so no counter reaching `SAMPLE / 8`
-/// refutes it, and the sample need not be sorted for this step.
-#[cfg(any(feature = "ab", test))]
-#[allow(dead_code)]
+/// Whether the heavy step can still take a value of this sample, read
+/// before sorting it (an exact refusal). The step needs a value seen
+/// `SAMPLE / 8` times; equal keys share a counter (`slot`: any function of
+/// the key's value), so no counter reaching `SAMPLE / 8` refutes it, and
+/// the sample need not be sorted for this step.
 pub(crate) fn heavy_possible<T: Copy>(sample: &[T; SAMPLE], slot: impl Fn(T) -> u8) -> bool {
+    #[cfg(feature = "ab")]
+    if crate::v2::pipelines::devour::ab_sample_old() {
+        return true;
+    }
     let mut counts = [0u8; 256];
     let mut most = 0;
     for &v in sample {

@@ -5,7 +5,9 @@
 use std::mem::MaybeUninit;
 
 use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
-use crate::v2::detectors::special::heavy::{dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN};
+use crate::v2::detectors::special::heavy::{
+    dominant, heavy_possible, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+};
 use crate::v2::detectors::special::plateaus::plateaus;
 use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};
 use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
@@ -91,6 +93,14 @@ fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
     }
     // Heavy keys and dense ranges: the sample in order.
     if arr.len() < HEAVY_MIN || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y)) {
+        return false;
+    }
+    // From `DENSE_MIN` keys the two exact refusals (as the wider chains):
+    // the sample sorted only when a step that needs it in order can fire.
+    if arr.len() >= DENSE_MIN
+        && !detectors::dense_possible(arr.len(), &sample)
+        && !heavy_possible(&sample, |x| x as u8)
+    {
         return false;
     }
     sample.sort_unstable();

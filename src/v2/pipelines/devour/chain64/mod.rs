@@ -34,7 +34,7 @@ macro_rules! chain64 {
             };
             use crate::v2::detectors::shape::clustered;
             use crate::v2::detectors::special::heavy::{
-                dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
+                dominant, heavy_sorted_by, HEAVY_MIN,
             };
             use crate::v2::detectors::special::plateaus::plateaus;
             use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};

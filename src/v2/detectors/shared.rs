@@ -55,7 +55,7 @@ macro_rules! detectors_32_char {
         /// foreseeing more than `FEW_MAX` distinct values (their share of
         /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
         /// pass cost ~1.1 ns per key); then the library's counting pass.
-        fn few_sampled(
+        pub(crate) fn few_sampled(
             values: &mut [Key],
             sample: &[Key; crate::v2::detectors::special::SAMPLE],
         ) -> bool {
@@ -94,16 +94,17 @@ macro_rules! detectors_32_char {
                         if distinct > s / 2 {
                             return false;
                         }
-                        // Trial (`AB_FEW_STOP`): the shared sample all
-                        // distinct. At most `FEW_MAX` values in equal
-                        // shares (the case with the fewest repeats) give
-                        // 64 distinct draws with odds below
-                        // exp(-64 x 63 / 512) = 0.04 %.
-                        #[cfg(feature = "ab")]
+                        // The shared sample all distinct: many values.
+                        // At most `FEW_MAX` values in equal shares (the
+                        // case with the fewest repeats) give `SAMPLE`
+                        // distinct draws with odds below
+                        // exp(-64 x 63 / 512) = 0.04 %; the keys read
+                        // after the sample waited for a second wave of
+                        // cache misses (Snapdragon X, 8192 random keys:
+                        // 393 ns to 139).
                         if distinct == SAMPLE
                             && i as usize == SAMPLE - 1
-                            && crate::v2::pipelines::devour::AB_FEW_STOP
-                                .load(std::sync::atomic::Ordering::Relaxed)
+                            && !crate::v2::detectors::special::old_sample_tests()
                         {
                             return false;
                         }
@@ -246,6 +247,24 @@ macro_rules! detectors_32_char {
 /// value and the distinct values on 16 sample keys, at most 4 values.
 macro_rules! detectors_32_64 {
     () => {
+        /// Whether `detect` sorts its sample: the heavy step or `dense` can
+        /// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8
+        /// picks (`may_be_heavy`); from `DENSE_MIN` the two exact refusals
+        /// (`dense_possible`, `heavy_possible`: 4 and 60 ns against 385 for
+        /// the sort, which random keys paid for nothing).
+        #[inline(always)]
+        pub(crate) fn sorted_sample_pays(
+            n: usize,
+            sample: &[Key; crate::v2::detectors::special::SAMPLE],
+        ) -> bool {
+            use crate::v2::detectors::special::heavy::{heavy_possible, may_be_heavy, HEAVY_MIN};
+            use crate::v2::detectors::special::{slot8, DENSE_MIN};
+            if n < DENSE_MIN {
+                return n >= HEAVY_MIN && may_be_heavy(sample, |x, y| x == y);
+            }
+            detectors::dense_possible(n, sample) || heavy_possible(sample, |x| slot8(x as u64))
+        }
+
         /// One dominant value with a long tail of distinct values (Sparse)
         /// on 16 sample keys: the majority vote, its count at least 8 and
         /// no other value 3 times or more (FakeZipf repeats a second value:

@@ -303,10 +303,10 @@ fn windowed_sample(inside: usize, w: u32, paired: bool) -> [u32; SAMPLE] {
     s
 }
 
-/// The trial's tests asked before sorting the sample never refuse a
+/// The test asked before sorting the sample never refuses a
 /// sample `dense` would accept: at the limit (3 / 4 of the keys in the
 /// window, the outsiders spoiling as many pairs as they can), on every
-/// test case, for several sizes; and they refuse spread keys.
+/// test case, for several sizes; and it refuses spread keys.
 #[test]
 fn dense_possible_never_refuses_a_dense_sample() {
     use crate::v2::pipelines::devour::u32::detectors as d;
@@ -316,12 +316,10 @@ fn dense_possible_never_refuses_a_dense_sample() {
         let limit = windowed_sample(3 * SAMPLE / 4, w, false);
         assert_eq!(best_window(&limit, w as u128), 3 * SAMPLE / 4);
         assert!(d::dense_possible(n, &limit), "pairs: limit refused, n={}", n);
-        assert!(d::dense_possible_quartiles(n, &limit), "quartiles: limit refused, n={}", n);
-        // One key fewer inside: `dense` refuses, and so do both tests.
+        // One key fewer inside: `dense` refuses, and so does the test.
         let under = windowed_sample(3 * SAMPLE / 4 - 1, w, false);
         assert!(4 * best_window(&under, w as u128) < 3 * SAMPLE);
         assert!(!d::dense_possible(n, &under), "pairs: 47 inside accepted, n={}", n);
-        assert!(!d::dense_possible_quartiles(n, &under), "quartiles: 47 inside accepted");
         // Outsiders packed in pairs: more close pairs than needed.
         assert!(d::dense_possible(n, &windowed_sample(3 * SAMPLE / 4, w, true)));
         // Spread keys: refused.
@@ -330,7 +328,6 @@ fn dense_possible_never_refuses_a_dense_sample() {
             *slot = (i as u32).wrapping_mul(0x9E37_79B9);
         }
         assert!(!d::dense_possible(n, &spread_keys));
-        assert!(!d::dense_possible_quartiles(n, &spread_keys));
     }
     let mut dense_samples = 0;
     for_each_case::<u32>(|shape, a| {
@@ -343,14 +340,13 @@ fn dense_possible_never_refuses_a_dense_sample() {
             if 4 * best_window(&sample, w) >= 3 * SAMPLE {
                 dense_samples += 1;
                 assert!(d::dense_possible(n, &sample), "pairs: {} n={}", shape, n);
-                assert!(d::dense_possible_quartiles(n, &sample), "quartiles: {} n={}", shape, n);
             }
         }
     });
     assert!(dense_samples > 0, "no test case has a dense sample");
 }
 
-/// The trial's heavy test never refuses a sample holding a value
+/// The heavy test never refuses a sample holding a value
 /// `SAMPLE / 8` times (wherever its copies lie), and refuses a sample
 /// whose values are all seen less often (slots without collision).
 #[test]
@@ -381,4 +377,101 @@ fn heavy_possible_never_refuses_a_heavy_sample() {
             assert!(heavy_possible(&sample, slot), "{} n={}", shape, a.len());
         }
     });
+}
+
+/// The stop of `few` on a sample all distinct (`adversarial::distinct_sample`):
+/// the integer `few`, the 32-bit `few_sampled` and the float `few64` refuse
+/// the array whose 64 sample keys are distinct and leave it untouched; with
+/// one value repeated among them they count it (100 values) and sort it.
+#[test]
+fn few_stops_on_a_distinct_sample() {
+    use crate::adversarial::distinct_sample;
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    // From 8192 keys: the sample of `few` reads 256 keys there and accepts
+    // up to 128 values (below, 100 values pass its limit of half the sample).
+    for n in [8192usize, 30_000, 100_000] {
+        let cases = distinct_sample(n, 32, n as u64);
+        for (k, (name, raw)) in cases.iter().enumerate() {
+            let fires = k == 1;
+            let what = format!("{} n={}", name, n);
+            macro_rules! int {
+                ($t:ty, $few:expr) => {{
+                    let a: Vec<$t> = raw.iter().map(|&x| x as $t).collect();
+                    let mut got = a.clone();
+                    assert_eq!($few(&mut got, &spread(&a)), fires, "{} {}", stringify!($t), what);
+                    if fires {
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        assert!(got == e, "{} {}: not sorted", stringify!($t), what);
+                    } else {
+                        assert!(got == a, "{} {}: refused but changed", stringify!($t), what);
+                    }
+                }};
+            }
+            int!(u32, crate::v2::pipelines::devour::u32::detectors::few);
+            int!(i32, crate::v2::pipelines::devour::i32::detectors::few);
+            int!(u64, crate::v2::pipelines::devour::u64::detectors::few);
+            int!(i64, crate::v2::pipelines::devour::i64::detectors::few);
+            int!(u32, cu32::few_sampled);
+            int!(i32, ci32::few_sampled);
+            let a: Vec<f64> = raw.iter().map(|&x| x as f64 - 1e6).collect();
+            for sample in [Some(spread(&a)), None] {
+                let mut got = a.clone();
+                assert_eq!(floats::few64(&mut got, sample.as_ref()), fires, "f64 {}", what);
+                if fires {
+                    assert!(got.windows(2).all(|w| w[0] <= w[1]), "f64 {}: not sorted", what);
+                } else {
+                    assert!(got == a, "f64 {}: refused but changed", what);
+                }
+            }
+        }
+    }
+}
+
+/// `heavy_from_spread` from `DENSE_MIN` keys sorts its sample only when a
+/// counter reaches `SAMPLE / 8`: an array with one value for half of its
+/// keys is taken and sorted; distinct keys are refused, untouched (also
+/// with one counter per key: no value can be heavy); below `DENSE_MIN` the
+/// 8 picks decide as before.
+#[test]
+fn heavy_from_spread_refuses_without_sorting_the_sample() {
+    use super::heavy::heavy_from_spread;
+    let eq = |x: u64, y: u64| x == y;
+    let lt = |x: u64, y: u64| x < y;
+    let sort = |r: &mut [u64]| r.sort_unstable();
+    let mut r = Rng(71);
+    for n in [DENSE_MIN - 1, DENSE_MIN, 8192, 50_000] {
+        let heavy: Vec<u64> =
+            (0..n).map(|_| if r.next() % 2 == 0 { 42 } else { r.next() }).collect();
+        let mut got = heavy.clone();
+        assert!(
+            heavy_from_spread(&mut got, spread(&heavy), 0, &sort, eq, lt, |x| slot8(x)),
+            "n={}: heavy value missed",
+            n
+        );
+        let mut e = heavy.clone();
+        e.sort_unstable();
+        assert!(got == e, "n={}: not sorted", n);
+        let distinct: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        for exact in [false, true] {
+            let mut got = distinct.clone();
+            let slot = |x: u64| if exact { (x % 251) as u8 } else { slot8(x) };
+            assert!(!heavy_from_spread(&mut got, spread(&distinct), 0, &sort, eq, lt, slot));
+            assert!(got == distinct, "n={}: refused but changed", n);
+        }
+    }
+}
+
+/// `slot8`: equal bits share a counter, and 64 random keys spread over the
+/// 256 counters (no counter holds an eighth of them).
+#[test]
+fn slot8_spreads_keys() {
+    assert_eq!(slot8(12345), slot8(12345));
+    let mut r = Rng(9);
+    let mut counts = [0usize; 256];
+    for _ in 0..SAMPLE {
+        counts[slot8(r.next()) as usize] += 1;
+    }
+    assert!(counts.iter().all(|&c| c < SAMPLE / 8));
+    assert!(counts.iter().filter(|&&c| c > 0).count() > SAMPLE / 2);
 }

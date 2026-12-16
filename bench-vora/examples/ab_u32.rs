@@ -507,8 +507,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
         },
-        // The trials of the detectors' rationalisation (u32, i32).
-        d if d.starts_with("v2h") => T::engine(name, w),
+        // The library with its sample tests as before the exact refusals
+        // and the stop of `few` (the old side of their A/B, every type).
+        "v2old" => {
+            voracious_radix_sort::ab_set_sample_old(true);
+            T::v2(w);
+            voracious_radix_sort::ab_set_sample_old(false);
+        },
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
         // columns measured the library; `raw_e_lsd` was the rollercoaster).

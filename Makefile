@@ -49,6 +49,7 @@ test-i686: ## correctness tests on 32-bit x86 with overflow checks (Linux: gcc-m
 	@$(I686) --test correctness -- --test-threads=2
 	@$(I686) --test fuzzy
 	@$(I686) --doc
+	@$(I686) --test fuzzy -- --ignored
 
 test-fuzzy: ## random arrays against the standard sort for FUZZ_SECONDS (60); FUZZ_SEED=<seed> replays a case
 	@cargo test --release $(FEATURES) --test fuzzy -- --ignored --nocapture

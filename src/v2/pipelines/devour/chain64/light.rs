@@ -64,7 +64,7 @@ fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
         trace!("light_few");
         return;
     }
-    if n >= DENSE_MIN {
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {
