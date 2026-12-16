@@ -90,10 +90,6 @@ macro_rules! int_dense {
         /// same question asked of the two quartiles, by two selections,
         /// cost as much as the sort).
         pub(crate) fn dense_possible(n: usize, sample: &[$t; SAMPLE]) -> bool {
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::ab_sample_old() {
-                return true;
-            }
             let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u128;
             let (pairs, _) = sample.as_chunks::<2>();
             let close = pairs.iter().filter(|p| (p[0].abs_diff(p[1]) as u128) < w).count();

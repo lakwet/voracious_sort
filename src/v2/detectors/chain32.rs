@@ -150,25 +150,6 @@ macro_rules! chain32_detectors {
             (up, down, e0, any != 0, max)
         }
 
-        /// Dev only (feature `ab`, `AB_SAMPLE_OLD`): the scan with its count
-        /// of the descents, as before (the old side of the A/B).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        pub(crate) fn short_scan_desc(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
-            let e0 = codec(bits[0]);
-            let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
-                (0u32, 0u32, 0u32, 0u32, e0),
-                |(u, dn, d, a_, m), (&a, &b)| {
-                    let (ea, eb) = (codec(a), codec(b));
-                    let x = eb.wrapping_sub(e0);
-                    let below = ((x as i32) >> 31) as u32;
-                    let up = u | (x & !below);
-                    (up, dn | (!x & below), d + (ea > eb) as u32, a_ | below, m.max(eb))
-                },
-            );
-            (up, down, desc as usize, e0, any != 0, max)
-        }
-
         /// Bounds of the encoded keys from the scan of `short32` (powers of
         /// two around the first key); `None` beyond 30 bits either side, and
         /// when the largest key `max` lies above the high bound (a key 2^31

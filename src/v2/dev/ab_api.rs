@@ -990,13 +990,6 @@ pub fn ab_i64_engine(name: &str, keys: &mut [i64]) {
     }
 }
 
-/// Dev only: the sample tests of the chains as before the exact refusals
-/// and the stop of `few` (the old side of their A/B, every key type).
-#[doc(hidden)]
-pub fn ab_set_sample_old(old: bool) {
-    v2::pipelines::devour::AB_SAMPLE_OLD.store(old, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only: the few-values detectors with their sample rules as before
 /// the family's rule (the old side of its A/B, every key type).
 #[doc(hidden)]

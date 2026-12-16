@@ -50,18 +50,6 @@ pub(crate) static AB_PREFIX_VAR: std::sync::atomic::AtomicBool =
 pub(crate) static AB_FEW4_FAST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Dev only (feature `ab`): the sample tests as before the exact refusals
-/// and the stop of `few` (`dense_possible` and `heavy_possible` answer yes,
-/// the sample of `few` is read whole): the old side of their A/B.
-pub(crate) static AB_SAMPLE_OLD: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Whether `AB_SAMPLE_OLD` is set.
-#[inline(always)]
-pub(crate) fn ab_sample_old() -> bool {
-    AB_SAMPLE_OLD.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Dev only (feature `ab`): chain32's `count_stack` writes blocks of 4 keys.
 pub(crate) static AB_COUNT4: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

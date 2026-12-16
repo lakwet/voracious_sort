@@ -71,18 +71,6 @@ pub(crate) fn spread<T: Copy>(arr: &[T]) -> [T; SAMPLE] {
     sample
 }
 
-/// Dev only (feature `ab`, `AB_SAMPLE_OLD`): the sample tests as before
-/// (the sample of `few` read past its first `SAMPLE` distinct keys, the
-/// 64-key dominant test of `detect`): the old side of their A/B. The
-/// library: never.
-#[inline(always)]
-pub(crate) fn old_sample_tests() -> bool {
-    #[cfg(feature = "ab")]
-    return crate::v2::pipelines::devour::ab_sample_old();
-    #[cfg(not(feature = "ab"))]
-    false
-}
-
 /// Dev only (feature `ab`, and the tests): the few-values detectors with
 /// their sample rules as before `few_sample` (no estimate of the values
 /// not seen; the 32-bit chains' own rule; the small records' `few` after

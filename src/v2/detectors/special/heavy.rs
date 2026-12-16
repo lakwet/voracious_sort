@@ -136,10 +136,6 @@ pub(crate) fn may_be_heavy<T: Copy, E: Fn(T, T) -> bool + Copy>(
 /// the key's value), so no counter reaching `SAMPLE / 8` refutes it, and
 /// the sample need not be sorted for this step.
 pub(crate) fn heavy_possible<T: Copy>(sample: &[T; SAMPLE], slot: impl Fn(T) -> u8) -> bool {
-    #[cfg(feature = "ab")]
-    if crate::v2::pipelines::devour::ab_sample_old() {
-        return true;
-    }
     let mut counts = [0u8; 256];
     let mut most = 0;
     for &v in sample {

@@ -105,10 +105,7 @@ macro_rules! detectors_32_char {
                         // after the sample waited for a second wave of
                         // cache misses (Snapdragon X, 8192 random keys:
                         // 393 ns to 139).
-                        if distinct == SAMPLE
-                            && i as usize == SAMPLE - 1
-                            && !crate::v2::detectors::special::old_sample_tests()
-                        {
+                        if distinct == SAMPLE && i as usize == SAMPLE - 1 {
                             return false;
                         }
                     },

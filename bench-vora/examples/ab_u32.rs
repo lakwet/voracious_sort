@@ -467,6 +467,16 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
+    // `vold_<sort>` / `vnew_<sort>`: <sort> with the few-values rules as
+    // before / as now (same dispatch on both sides).
+    for (prefix, old) in [("vold_", true), ("vnew_", false)] {
+        if let Some(sort) = name.strip_prefix(prefix) {
+            voracious_radix_sort::ab_set_values_old(old);
+            run(sort, w);
+            voracious_radix_sort::ab_set_values_old(false);
+            return;
+        }
+    }
     // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
     if let Some(rest) = name.strip_prefix("mid") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -506,13 +516,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
-        },
-        // The library with its sample tests as before the exact refusals
-        // and the stop of `few` (the old side of their A/B, every type).
-        "v2old" => {
-            voracious_radix_sort::ab_set_sample_old(true);
-            T::v2(w);
-            voracious_radix_sort::ab_set_sample_old(false);
         },
         // The library with the few-values sample rules as before the
         // family's rule (the old side of its A/B, every type).
@@ -707,7 +710,7 @@ cols,{},size,gen,{}",
                                 // Cold too: the first array checked (outside the timer).
                                 // (`step_` names time one test of the chain
                                 // alone: they do not sort.)
-                                if rep == 0 && i == 0 && !sorts[v].starts_with("step_") {
+                                if rep == 0 && i == 0 && !sorts[v].contains("step_") {
                                     let mut r = a.clone();
                                     T::reference(&mut r);
                                     assert!(same_bits(w, &r), "{} {} {}", sorts[v], n, title);
