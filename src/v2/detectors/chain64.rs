@@ -252,6 +252,8 @@ macro_rules! chain64_detectors {
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 "few" => try detectors::few(arr, &sample);
+                "range_whole" if crate::v2::detectors::special::range_whole_trial()
+                    => try detectors::range_whole(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

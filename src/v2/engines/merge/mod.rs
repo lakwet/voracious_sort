@@ -62,7 +62,8 @@ pub(crate) const SIMD_MIN_ARRAY_SIZE: usize = 1 << 16;
 /// vector blocks instead of sorted by radix: 32-bit keys at
 /// every size, 64-bit keys from `SIMD_MIN_ARRAY_SIZE`.
 pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
-    let min64 = SIMD_MIN_ARRAY_SIZE;
+    // Trial 16: from the size whose radix buffer comes as fresh pages.
+    let min64 = if trial_mode() & 16 != 0 { FRESH_BUFFER / 8 } else { SIMD_MIN_ARRAY_SIZE };
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
 
@@ -199,6 +200,14 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
         },
         _ => {},
     }
+    let m = trial_mode();
+    if m & 2 != 0 || (m & 8 != 0 && std::mem::size_of::<T>() == 8) {
+        kway::hybrid(arr, separators, &mut Vec::new());
+        let n = arr.len();
+        separators.clear();
+        separators.extend([0, n]);
+        return;
+    }
     pingpong(arr, separators);
 }
 
@@ -298,4 +307,24 @@ fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     dst[k..].copy_from_slice(&b[j..]);
 }
 
+/// Trial: a buffer from this many bytes comes from the system as fresh
+/// pages (glibc's mmap threshold, the large blocks of the Windows heap), a
+/// page fault per 4 KiB written.
+pub(crate) const FRESH_BUFFER: usize = 128 << 10;
+
+/// Dev only (feature `ab`): the merges' trial mode (`ab_flags::MODE`; 0 in
+/// the library).
+#[inline(always)]
+pub(crate) fn trial_mode() -> u32 {
+    #[cfg(feature = "ab")]
+    {
+        ab_flags::MODE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(not(feature = "ab"))]
+    {
+        0
+    }
+}
+
+#[cfg(feature = "ab")] pub(crate) mod ab_flags;
 #[cfg(test)] mod tests;

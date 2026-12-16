@@ -467,6 +467,24 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
+    // `finN_<sort>`: <sort> with the DLSD's finish trial mode N.
+    if let Some(rest) = name.strip_prefix("fin") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_finish(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_finish(0);
+            return;
+        }
+    }
+    // `mrgN_<sort>`: <sort> with the merges' trial mode N.
+    if let Some(rest) = name.strip_prefix("mrg") {
+        if let Some((v, sort)) = rest.split_once('_') {
+            voracious_radix_sort::ab_set_merge(v.parse().unwrap());
+            run(sort, w);
+            voracious_radix_sort::ab_set_merge(0);
+            return;
+        }
+    }
     // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
     if let Some(rest) = name.strip_prefix("mid") {
         if let Some((v, sort)) = rest.split_once('_') {

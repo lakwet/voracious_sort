@@ -17,6 +17,35 @@ macro_rules! int_range {
             range_by(values, sample, None)
         }
 
+        /// Trial (after `few` in the chain): 64-bit keys spanning at most
+        /// n integers, from the size whose radix buffer comes as fresh
+        /// pages (`FRESH_BUFFER`): counted, a counter per key at most
+        /// (half the radix buffer's bytes). The sample's span first, then
+        /// the exact bounds.
+        #[allow(dead_code)]
+        pub(crate) fn range_whole(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
+            let n = values.len();
+            if <$uint>::BITS < 64
+                || n > u32::MAX as usize
+                || std::mem::size_of_val(values) < crate::v2::engines::merge::FRESH_BUFFER
+            {
+                return false;
+            }
+            let wide = (budget(Budget::WideCount) / 8).min(n) as u128;
+            let (lo, hi) =
+                sample.iter().fold((values[0], values[0]), |(l, h), &v| (l.min(v), h.max(v)));
+            if ((hi as i128 - lo as i128) as u128) >= wide {
+                return false;
+            }
+            let (lo, hi) = values.iter().fold((lo, hi), |(l, h), &v| (l.min(v), h.max(v)));
+            let span = (hi as i128 - lo as i128) as u128 + 1;
+            if span > wide {
+                return false;
+            }
+            exact_count(bits_of(values), $encode(lo as $uint), span as usize, $encode, $decode);
+            true
+        }
+
         /// The sample's bounds read once for `range_by` and the chain's
         /// other sample tests: min and max (with the first key, as
         /// `range`), the same with the keys rotated by half the domain, and
@@ -141,7 +170,7 @@ macro_rules! int_range {
                 // and one write against the radix passes.
                 if <$uint>::BITS >= 32 && n <= u32::MAX as usize {
                     let wide =
-                        ((budget(Budget::WideCount) / 8).min(n / WIDE_KEYS_PER_COUNTER)) as u128;
+                        ((budget(Budget::WideCount) / 8).min(n / wide_keys_per_counter(<$uint>::BITS, n))) as u128;
                     if ((hi as i128 - lo as i128) as u128) < wide {
                         let (lo, hi) =
                             values.iter().fold((lo, hi), |(l, h), &v| (l.min(v), h.max(v)));

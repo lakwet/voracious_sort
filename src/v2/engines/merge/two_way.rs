@@ -82,7 +82,10 @@ pub(super) fn merge_in_place<T: Copy + PartialOrd + 'static>(
         // copy back) instead of the one-chain merge below. In the cache the
         // two-ended merge into the scratch stays faster; in the rounds of
         // many runs (sawtooth) the gap merge loses.
-        if only && !in_cache && 4 * (left.min(right) as u64) >= len as u64 {
+        let m = super::trial_mode();
+        let fresh = std::mem::size_of_val(&arr[start..end]) >= super::FRESH_BUFFER;
+        let gap = !in_cache || m & 1 != 0 || (m & 4 != 0 && fresh);
+        if only && gap && 4 * (left.min(right) as u64) >= len as u64 {
             super::gap::merge_two_gap(&mut arr[start..end], middle - start, copy);
             return;
         }
