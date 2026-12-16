@@ -42,7 +42,131 @@ macro_rules! dlsd_sort_small {
 
         /// The mode of this sort.
         #[inline(always)]
-        fn mode() -> u32 { library_mode() }
+        fn mode() -> u32 { library_mode() | gap_trial() }
+
+        /// Dev only (trial 128 of `AB_FINISH`): mode 64, the two bytes placed
+        /// on the varying bits, across a constant run (0 in the library).
+        #[inline(always)]
+        fn gap_trial() -> u32 { if super::finish_trial() & 128 != 0 { 64 } else { 0 } }
+
+        /// The shortest constant run worth skipping between the two bytes:
+        /// half a byte digit (the DLSD's gapped digits, trial 4).
+        const GAP_MIN: u32 = 4;
+
+        /// The two bytes of the varying bits of the encoded keys, read on
+        /// every key (`var`: the OR of each key XOR the first): the high byte
+        /// ends at the top varying bit, the low byte at the next varying bit
+        /// below it. `Some((lo, hi))`, their shifts, when a constant run of
+        /// `GAP_MIN` bits or more separates them; bits outside the two bytes
+        /// and the run below `lo` excepted, every bit from `lo` up is then
+        /// constant: sorting on the two bytes sorts on the bits from `lo`.
+        /// `range_bits`: the bits of max - min. Only when the raw keys vary on
+        /// fewer bits: a range across a power of two (i64 around zero,
+        /// encoded across 2^63) varies on every bit below it in the raw keys,
+        /// where `key - min` keeps only the span's bits.
+        $(#[target_feature(enable = $tf)])?
+        fn gapped_bytes(var: $uint, range_bits: u32) -> Option<(u32, u32)> {
+            if var.count_ones() >= range_bits {
+                return None;
+            }
+            let top = <$uint>::BITS - var.leading_zeros();
+            if top <= 16 {
+                return None;
+            }
+            let hi = top - 8;
+            let below = var & ((1 as $uint) << hi).wrapping_sub(1);
+            if below == 0 {
+                return None;
+            }
+            let g = <$uint>::BITS - below.leading_zeros();
+            (hi - g >= GAP_MIN).then(|| (g.saturating_sub(8), hi))
+        }
+
+        /// Dev only: the varying bits of the encoded keys (the OR of each
+        /// XOR the first), every key read.
+        $(#[target_feature(enable = $tf)])?
+        fn varying_bits(keys: &[$uint]) -> $uint {
+            let first = w::encode_key(keys[0]);
+            keys.iter().fold(0 as $uint, |v, &k| v | (w::encode_key(k) ^ first))
+        }
+
+        /// Dev only: the keys sorted on the bytes at `lo` and `hi` of the
+        /// encoded keys (`gapped_bytes`), then finished when `lo > 0`.
+        $(#[target_feature(enable = $tf)])?
+        fn two_bytes_gapped<C: SmallCounter>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            lo: u32,
+            hi: u32,
+        ) {
+            let n = keys.len();
+            let mut h = [[C::ZERO; 256]; 2];
+            {
+                // Two lanes, summed (as `count_two`).
+                let mut g = [[C::ZERO; 256]; 2];
+                let [a0, a1] = &mut h;
+                let [b0, b1] = &mut g;
+                let mut pairs = keys.chunks_exact(2);
+                for p in &mut pairs {
+                    let (x, y) = (w::encode_key(p[0]), w::encode_key(p[1]));
+                    a0[(x >> lo) as u8 as usize].inc();
+                    a1[(x >> hi) as u8 as usize].inc();
+                    b0[(y >> lo) as u8 as usize].inc();
+                    b1[(y >> hi) as u8 as usize].inc();
+                }
+                for &v in pairs.remainder() {
+                    let k = w::encode_key(v);
+                    a0[(k >> lo) as u8 as usize].inc();
+                    a1[(k >> hi) as u8 as usize].inc();
+                }
+                for i in 0..256 {
+                    a0[i] = a0[i].add(b0[i]);
+                    a1[i] = a1[i].add(b1[i]);
+                }
+            }
+            let first = w::encode_key(keys[0]);
+            let p0 = h[0][(first >> lo) as u8 as usize].get() != n;
+            let p1 = h[1][(first >> hi) as u8 as usize].get() != n;
+            let [h0, h1] = &mut h;
+            exclusive_sums(h0);
+            exclusive_sums(h1);
+            let exact = lo == 0;
+            let buf = scratch.slots(n);
+            // SAFETY: as `sort_on_bytes` (one pass per array, heads the
+            // exclusive sums of its digit over the same keys).
+            unsafe {
+                let bslice = || std::slice::from_raw_parts(buf, n);
+                match (p0, p1, exact) {
+                    (true, true, true) => {
+                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
+                        pass::<false, true, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                    },
+                    (true, true, false) => {
+                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
+                        pass::<false, false, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                    },
+                    (true, false, e) | (false, true, e) => {
+                        let (heads, shift) = if p0 { (h0, lo) } else { (h1, hi) };
+                        if e {
+                            pass::<true, true, false, C>(keys, buf, heads, 0, shift);
+                        } else {
+                            pass::<true, false, false, C>(keys, buf, heads, 0, shift);
+                        }
+                        keys.copy_from_slice(bslice());
+                    },
+                    (false, false, _) => keys.iter_mut().for_each(|k| *k = w::encode_key(*k)),
+                }
+            }
+            if exact && (p0 || p1) {
+                return;
+            }
+            #[allow(unused_unsafe)]
+            unsafe {
+                if !finish_by_insertion(keys) {
+                    finish_groups_by(keys, scratch, |k: $uint| k >> lo);
+                }
+            }
+        }
 
         /// Dev only (`dlsd_unless_dups`): the duplicate gate after the span
         /// count.
@@ -178,6 +302,11 @@ macro_rules! dlsd_sort_small {
             if early && prefix_out != 0 && sample_digits(sample, n) >= prefix_out {
                 return false;
             }
+            // The sample's varying bits show a constant run first; only then
+            // are all keys read for it (a sample that saw a run the keys do
+            // not have costs that read, nothing else: the plain path follows).
+            let sample_var = sample.iter().fold(0 as $uint, |v, &k| v | (k ^ sample[0]));
+            let hint = mode & 64 != 0 && gapped_bytes(sample_var, <$uint>::BITS + 1).is_some();
             let (min, max) = min_max::<true>(keys);
             let range = max - min;
             if range == 0 {
@@ -227,6 +356,17 @@ macro_rules! dlsd_sort_small {
                 return true;
             }
             let gapped = (GAPPED_MIN..=GAPPED_MAX).contains(&n);
+            if hint && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
+                if let Some((lo, hi)) = gapped_bytes(varying_bits(keys), top) {
+                    trace!("two_bytes_gapped");
+                    if mode & 4 != 0 {
+                        two_bytes_gapped::<u16>(keys, scratch, lo, hi);
+                    } else {
+                        two_bytes_gapped::<u32>(keys, scratch, lo, hi);
+                    }
+                    return true;
+                }
+            }
             if mode & 1 != 0 && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
                 let ptop = layout.base + 2 * layout.width;
                 let base = ptop.saturating_sub(16);

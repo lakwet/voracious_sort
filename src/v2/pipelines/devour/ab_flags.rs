@@ -40,7 +40,10 @@ pub fn ab_prof_dump() -> String {
 /// library). 1: the insertion finish gives up when over a quarter of the
 /// keys seen were out of order (2: an eighth), the groups then sorted by
 /// sorting networks up to 32 keys; 4: gapped digits from a constant run of
-/// 4 bits (not 8).
+/// 4 bits (not 8); 8 / 16 / 32: the wide count (see `wide_keys_per_counter`);
+/// 64: `range_whole` after `few` (64-bit chain); 128: the small 64-bit
+/// engine's two bytes placed on the varying bits across a constant run
+/// (`gapped_bytes`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
