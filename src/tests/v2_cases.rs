@@ -160,7 +160,7 @@ fn test_v2_ravenous_sort_aliased_buckets() {
     for &n in [100_003usize, 1_000_003].iter() {
         let teeth: Vec<f32> = (0..n).map(|i| (i % (n / 4)) as f32).collect();
         let saw = helper_random_array_asc_sawtooth_f32(n);
-        let ints: Vec<f64> = (0..n).map(|i| ((i * 7919) % (n / 3)) as f64).collect();
+        let ints: Vec<f64> = (0..n).map(|i| ((i as u64 * 7919) % (n as u64 / 3)) as f64).collect();
         for v in [teeth, saw].iter() {
             let mut a = v.clone();
             let mut e = v.clone();
@@ -435,7 +435,7 @@ fn test_v2_devour_sort_narrow_types() {
                 assert!(arr == expected, "{} {} size {}", ty, name, size);
             }
             let mut arr: Vec<T> =
-                (0..size).map(|i| extremes[(i * 7919) % extremes.len()]).collect();
+                (0..size).map(|i| extremes[spread_index(i, extremes.len())]).collect();
             let mut expected = arr.clone();
             expected.sort_unstable();
             devour_sort(&mut arr);
@@ -784,4 +784,16 @@ fn test_v2_devour_sort_short_spans() {
     }
     check!(u32);
     check!(i32);
+}
+
+/// `(i * 7919) % len`, in u64: the product overflows a 32-bit `usize` from
+/// 542 000 keys (found by the i686 run; same values on 64-bit targets).
+fn spread_index(i: usize, len: usize) -> usize { ((i as u64 * 7919) % len as u64) as usize }
+
+#[test]
+fn spread_index_without_overflow() {
+    assert_eq!(spread_index(10, 7), (10 * 7919) % 7);
+    // Past the overflow of a 32-bit product.
+    assert_eq!(spread_index(u32::MAX as usize, 6), ((u32::MAX as u64 * 7919) % 6) as usize);
+    assert_eq!(spread_index(1_000_002, 6), ((1_000_002u64 * 7919) % 6) as usize);
 }
