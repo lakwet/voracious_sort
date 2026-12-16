@@ -33,9 +33,7 @@ macro_rules! chain64 {
                 presorted, presorted_by, probe_pairs, repair_nearly_sorted, Unsorted,
             };
             use crate::v2::detectors::shape::clustered;
-            use crate::v2::detectors::special::heavy::{
-                dominant, heavy_sorted_by, HEAVY_MIN,
-            };
+            use crate::v2::detectors::special::heavy::{dominant, heavy_sorted_by, HEAVY_MIN};
             use crate::v2::detectors::special::plateaus::plateaus;
             use crate::v2::detectors::special::{spread, DENSE_MIN, SAMPLE};
             use crate::v2::detectors::verge::verge_sort_preprocessing_fast;

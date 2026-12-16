@@ -1006,9 +1006,8 @@ fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
     for n in [4096usize, 100_000] {
         for (share, aside) in [(75u64, true), (50, false)] {
             let mut r = Rng(n as u64 + share);
-            let keys: Vec<u64> = (0..n)
-                .map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 4 })
-                .collect();
+            let keys: Vec<u64> =
+                (0..n).map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 4 }).collect();
             let a = records::<4>(&keys);
             let mut got = a.clone();
             let done = few::few_keys(&mut got, &enc, &Sample::new(), true);

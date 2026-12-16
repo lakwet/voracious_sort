@@ -380,13 +380,12 @@ fn heavy_possible_never_refuses_a_heavy_sample() {
 }
 
 /// The stop of `few` on a sample all distinct (`adversarial::distinct_sample`):
-/// the integer `few`, the 32-bit `few_sampled` and the float `few64` refuse
+/// the integer `few` and the float `few64` refuse
 /// the array whose 64 sample keys are distinct and leave it untouched; with
 /// one value repeated among them they count it (100 values) and sort it.
 #[test]
 fn few_stops_on_a_distinct_sample() {
     use crate::adversarial::distinct_sample;
-    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
     // From 8192 keys: the sample of `few` reads 256 keys there and accepts
     // up to 128 values (below, 100 values pass its limit of half the sample).
     for n in [8192usize, 30_000, 100_000] {
@@ -412,8 +411,6 @@ fn few_stops_on_a_distinct_sample() {
             int!(i32, crate::v2::pipelines::devour::i32::detectors::few);
             int!(u64, crate::v2::pipelines::devour::u64::detectors::few);
             int!(i64, crate::v2::pipelines::devour::i64::detectors::few);
-            int!(u32, cu32::few_sampled);
-            int!(i32, ci32::few_sampled);
             let a: Vec<f64> = raw.iter().map(|&x| x as f64 - 1e6).collect();
             for sample in [Some(spread(&a)), None] {
                 let mut got = a.clone();
@@ -558,7 +555,10 @@ fn few_sample_rules() {
     // The copies of the most frequent value (at most 255), and the keys read.
     assert_eq!(few_sample(8192, |_| 7u64, hash), Some((1, 255)));
     assert_eq!(few_sample(1024, |i| (i % 5) as u64, hash), Some((5, 7)));
-    assert_eq!(few_sample(8192, |i| if i % 4 == 0 { (i % 28) as u64 } else { 99 }, hash), Some((8, 192)));
+    assert_eq!(
+        few_sample(8192, |i| if i % 4 == 0 { (i % 28) as u64 } else { 99 }, hash),
+        Some((8, 192))
+    );
     for (n, s) in [(100usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
         assert_eq!(few_sample_len(n), s);
     }

@@ -656,8 +656,9 @@ fn sorted_sample_pays_when_a_step_can_fire() {
     use crate::v2::pipelines::devour::chain64::{ci64, cu64};
     macro_rules! chain {
         ($m:ident, $t:ty) => {{
-            let spread_keys: [$t; SAMPLE] =
-                std::array::from_fn(|i| ((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 34) as $t);
+            let spread_keys: [$t; SAMPLE] = std::array::from_fn(|i| {
+                ((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 34) as $t
+            });
             let mut dense = spread_keys;
             for (i, slot) in dense.iter_mut().enumerate().take(3 * SAMPLE / 4) {
                 *slot = 1000 + i as $t;
@@ -668,7 +669,11 @@ fn sorted_sample_pays_when_a_step_can_fire() {
             }
             let what = stringify!($m);
             for sample in [&spread_keys, &dense, &heavy] {
-                assert!(!$m::sorted_sample_pays(HEAVY_MIN - 1, sample), "{}: below the minimum", what);
+                assert!(
+                    !$m::sorted_sample_pays(HEAVY_MIN - 1, sample),
+                    "{}: below the minimum",
+                    what
+                );
                 for n in [HEAVY_MIN, DENSE_MIN - 1] {
                     assert_eq!(
                         $m::sorted_sample_pays(n, sample),
@@ -710,9 +715,10 @@ fn short_scan_facts_and_short32_on_ordered_arrays() {
             let below = |b: u32| wrapped(b) >> 31 == 1;
             assert_eq!(any_below, bits.iter().any(|&b| below(b)), "n={} span={}", n, span);
             let ors = |keep: bool| {
-                bits[1..].iter().filter(|&&b| below(b) != keep).fold(0u32, |a, &b| {
-                    a | if keep { wrapped(b) } else { !wrapped(b) }
-                })
+                bits[1..]
+                    .iter()
+                    .filter(|&&b| below(b) != keep)
+                    .fold(0u32, |a, &b| a | if keep { wrapped(b) } else { !wrapped(b) })
             };
             assert_eq!(up, ors(true), "n={} span={}", n, span);
             assert_eq!(down, ors(false), "n={} span={}", n, span);
@@ -726,7 +732,13 @@ fn short_scan_facts_and_short32_on_ordered_arrays() {
         let desc: Vec<u32> = asc.iter().rev().copied().collect();
         let steps: Vec<u32> = (0..n as u32).map(|i| (n as u32 - i) / 7).collect();
         let wide: Vec<u32> = (0..n as u32).rev().map(|i| i << 20).collect();
-        for (name, a) in [("asc", asc), ("desc", desc), ("constant", vec![9; n]), ("steps", steps), ("wide desc", wide)] {
+        for (name, a) in [
+            ("asc", asc),
+            ("desc", desc),
+            ("constant", vec![9; n]),
+            ("steps", steps),
+            ("wide desc", wide),
+        ] {
             let mut e = a.clone();
             e.sort_unstable();
             let mut got = a.clone();

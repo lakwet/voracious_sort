@@ -50,85 +50,10 @@ macro_rules! detectors_32_char {
             rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
         }
 
-        /// Dev only (`AB_VALUES_OLD`, the old side of the A/B): the 32-bit
-        /// chains' own sample rule before `few_sample`.
-        /// `few` that also gives up on a heavy-hitter
-        /// sample: at most 8 values repeated and the values seen once
-        /// foreseeing more than `FEW_MAX` distinct values (their share of
-        /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
-        /// pass cost ~1.1 ns per key); then the library's counting pass.
-        #[cfg(any(feature = "ab", test))]
-        pub(crate) fn few_sampled(
-            values: &mut [Key],
-            sample: &[Key; crate::v2::detectors::special::SAMPLE],
-        ) -> bool {
-            use crate::v2::detectors::special::{
-                FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE,
-            };
-            let n = values.len();
-            if n < FEW_MIN || n > u32::MAX as usize {
-                return false;
-            }
-            let hash = |v: Key| {
-                ((bits_of_one(v) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    >> (64 - FEW_TABLE_BITS)) as usize
-            };
-            let s = (n / 32).clamp(16, 256);
-            let mut keys = [0 as Key; FEW_TABLE];
-            let mut seen = [0u8; FEW_TABLE];
-            let (mut distinct, mut once) = (0, 0usize);
-            for i in 0..s as u64 {
-                let v = if (i as usize) < SAMPLE {
-                    sample[i as usize]
-                } else {
-                    values[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32)
-                        as usize]
-                };
-                let mut h = hash(v);
-                while seen[h] != 0 && keys[h] != v {
-                    h = (h + 1) & (FEW_TABLE - 1);
-                }
-                // Values seen once, kept as the sample goes (no scan).
-                match seen[h] {
-                    0 => {
-                        keys[h] = v;
-                        distinct += 1;
-                        once += 1;
-                        if distinct > s / 2 {
-                            return false;
-                        }
-                        // The shared sample all distinct: many values.
-                        // At most `FEW_MAX` values in equal shares (the
-                        // case with the fewest repeats) give `SAMPLE`
-                        // distinct draws with odds below
-                        // exp(-64 x 63 / 512) = 0.04 %; the keys read
-                        // after the sample waited for a second wave of
-                        // cache misses (Snapdragon X, 8192 random keys:
-                        // 393 ns to 139).
-                        if distinct == SAMPLE && i as usize == SAMPLE - 1 {
-                            return false;
-                        }
-                    },
-                    1 => once -= 1,
-                    _ => {},
-                }
-                seen[h] = seen[h].saturating_add(1);
-            }
-            // A heavy-hitter shape: few values repeated (at most 8), the
-            // rest seen once (Int 0..100 repeats dozens of values a little:
-            // its singletons do not foresee a tail).
-            if once * n > FEW_MAX * s && distinct - once <= 8 {
-                return false;
-            }
-            if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-                detectors::few_count::<{ crate::v2::detectors::special::FEW_TABLE_BIG }>(values)
-            } else {
-                detectors::few_count::<FEW_TABLE>(values)
-            }
-        }
-
-        /// The key's bits as an unsigned value (the hash of `few_sampled`).
-        #[cfg(any(feature = "ab", test))]
+        /// Dev only (feature `ab`): the key's bits as an unsigned value
+        /// (`few4_k32`).
+        #[cfg(feature = "ab")]
+        #[allow(dead_code)]
         #[inline(always)]
         fn bits_of_one(v: Key) -> u32 { v as u32 }
 
@@ -248,20 +173,6 @@ macro_rules! detectors_32_char {
 /// value and the distinct values on 16 sample keys, at most 4 values.
 macro_rules! detectors_32_64 {
     () => {
-        /// `few` of the chain (the old side of the A/B under `AB_VALUES_OLD`:
-        /// the 32-bit chains' `few_sampled` below 24 576 keys).
-        #[inline(always)]
-        fn few_values(
-            arr: &mut [Key],
-            sample: &[Key; crate::v2::detectors::special::SAMPLE],
-        ) -> bool {
-            #[cfg(any(feature = "ab", test))]
-            if crate::v2::detectors::special::old_values_rule() {
-                return few_old(arr, sample);
-            }
-            detectors::few(arr, sample)
-        }
-
         /// Whether `detect` sorts its sample: the heavy step or `dense` can
         /// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8
         /// picks (`may_be_heavy`); from `DENSE_MIN` the two exact refusals

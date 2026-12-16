@@ -57,7 +57,7 @@ fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
         arr.sort_unstable();
         return;
     }
-    if (distinct16(&sample) <= 6 || n >= 512) && few_values(arr, &sample) {
+    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }

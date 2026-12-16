@@ -210,7 +210,7 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // Below 512 keys `few` only when the first 16 sample keys hold
     // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
     // values at 300 keys, 1.5x slower than the DLSD).
-    if (distinct16(&sample) <= 6 || n >= 512) && few_values(arr, &sample) {
+    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }

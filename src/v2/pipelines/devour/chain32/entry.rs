@@ -93,13 +93,13 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
         },
         "few" => {
             let sample = spread(arr);
-            black_box(distinct16(&sample) <= 6 && few_values(arr, &sample));
+            black_box(distinct16(&sample) <= 6 && detectors::few(arr, &sample));
         },
-        // `few_sampled` as the light chain calls it from 512 keys
-        // (no distinct16 gate).
+        // `few` as the light chain calls it from 512 keys (no distinct16
+        // gate).
         "fewalways" => {
             let sample = spread(arr);
-            black_box(few_values(arr, &sample));
+            black_box(detectors::few(arr, &sample));
         },
         "dominant16" => {
             let sample = spread(arr);
@@ -165,7 +165,7 @@ pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
             black_box(few4(arr, &sample));
             black_box(detectors::range(arr, &sample));
             black_box(dominant16(&sample[..16]));
-            black_box(few_values(arr, &sample));
+            black_box(detectors::few(arr, &sample));
         },
         _ => {},
     }
@@ -333,7 +333,7 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // Below 512 keys `few` only when the first 16 sample keys hold
     // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
     // values at 300 keys, 1.5x slower than the DLSD).
-    if few_gate(n, distinct16(&sample)) && few_values(arr, &sample) {
+    if few_gate(n, distinct16(&sample)) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }

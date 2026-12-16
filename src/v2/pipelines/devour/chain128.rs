@@ -60,7 +60,10 @@ pub(crate) fn sort(arr: &mut [Key]) {
                     &|r: &mut [Key]| sort(r),
                     |x, y| x == y,
                     |x, y| x < y,
-                    |x| crate::v2::detectors::special::slot8((x as u128 ^ (x as u128 >> 64)) as u64),
+                    |x| {
+                        let bits = x as u128;
+                        crate::v2::detectors::special::slot8((bits ^ (bits >> 64)) as u64)
+                    },
                 );
             }
             false

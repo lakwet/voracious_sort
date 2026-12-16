@@ -61,14 +61,11 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         // sort beats the count (2.7 times, same machine).
         // One key for two thirds of the sample: left to the heavy step
         // (from its minimum size).
-        "few_first" if !crate::v2::detectors::special::old_values_rule()
-            => try few_keys(arr, enc, &sample, n >= HEAVY_MIN);
+        "few_first" => try few_keys(arr, enc, &sample, n >= HEAVY_MIN);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
         "verge_runs" if n >= VERGE_MIN && locally_sorted(arr, enc)
             => try verge_if(arr, enc, true, &again);
-        "small_path" => do {
-            small_path(arr, enc, &sample, crate::v2::detectors::special::old_values_rule())
-        };
+        "small_path" => do { small_path(arr, enc, &sample, false) };
     }
 }
 

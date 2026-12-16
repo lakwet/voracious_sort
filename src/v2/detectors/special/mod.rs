@@ -71,23 +71,6 @@ pub(crate) fn spread<T: Copy>(arr: &[T]) -> [T; SAMPLE] {
     sample
 }
 
-/// Dev only (feature `ab`, and the tests): the few-values detectors with
-/// their sample rules as before `few_sample` (no estimate of the values
-/// not seen; the 32-bit chains' own rule; the small records' `few` after
-/// their heavy step): the old side of the A/B.
-#[cfg(any(feature = "ab", test))]
-pub(crate) static AB_VALUES_OLD: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Whether `AB_VALUES_OLD` is set. The library: never.
-#[inline(always)]
-pub(crate) fn old_values_rule() -> bool {
-    #[cfg(any(feature = "ab", test))]
-    return AB_VALUES_OLD.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(any(feature = "ab", test)))]
-    false
-}
-
 /// Values seen once in the sample from which they are read as a tail of
 /// their own (`few_hopeless`). A geometric tail (each value half as
 /// frequent as the one before: about log2(n) values, a count that
@@ -179,7 +162,7 @@ pub(crate) fn few_sample<K: Copy + PartialEq>(
         top = top.max(seen[h]);
     }
     let (once, twice) = (once as usize, twice as usize);
-    if !old_values_rule() && few_hopeless(distinct, once, twice, n, s) {
+    if few_hopeless(distinct, once, twice, n, s) {
         return None;
     }
     Some((distinct, top as usize))

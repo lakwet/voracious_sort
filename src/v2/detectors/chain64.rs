@@ -87,13 +87,6 @@ macro_rules! chain64_detectors {
                     && n - explore_backward_desc(arr, l, 0) >= h)
         }
 
-        /// Dev only (`AB_VALUES_OLD`): `few` (the 64-bit chain had no rule of
-        /// its own; the flag turns the estimate off inside `few_sample`).
-        #[cfg(any(feature = "ab", test))]
-        fn few_old(arr: &mut [Key], sample: &[Key; SAMPLE]) -> bool {
-            detectors::few(arr, sample)
-        }
-
         // The global trend, the full pass of narrow keys.
         /// 17 keys at even positions mostly going one way (12 of their 16
         /// pairs): a sorted array with some disorder (Middle, Front,
@@ -258,7 +251,7 @@ macro_rules! chain64_detectors {
                 "dominant" if arr.len() < DENSE_MIN
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
-                "few" => try few_values(arr, &sample);
+                "few" => try detectors::few(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

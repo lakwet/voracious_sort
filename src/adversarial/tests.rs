@@ -317,8 +317,10 @@ fn singletons_alone_plants_four_values() {
         let a = &singletons_alone(n, width, 9)[0].1;
         assert_eq!(a.len(), n);
         assert_eq!(distinct(a).len(), 12);
-        let once: Vec<u128> =
-            distinct(a).into_iter().filter(|&v| a.iter().filter(|&&x| x == v).count() == 1).collect();
+        let once: Vec<u128> = distinct(a)
+            .into_iter()
+            .filter(|&v| a.iter().filter(|&&x| x == v).count() == 1)
+            .collect();
         assert_eq!(once.len(), 4, "n {} width {}", n, width);
         let sample: Vec<u128> = (0..64).map(|i| a[spread_position(i, n)]).collect();
         assert!(once.iter().all(|v| sample.contains(v)));

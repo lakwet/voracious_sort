@@ -467,16 +467,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             return;
         }
     }
-    // `vold_<sort>` / `vnew_<sort>`: <sort> with the few-values rules as
-    // before / as now (same dispatch on both sides).
-    for (prefix, old) in [("vold_", true), ("vnew_", false)] {
-        if let Some(sort) = name.strip_prefix(prefix) {
-            voracious_radix_sort::ab_set_values_old(old);
-            run(sort, w);
-            voracious_radix_sort::ab_set_values_old(false);
-            return;
-        }
-    }
     // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
     if let Some(rest) = name.strip_prefix("mid") {
         if let Some((v, sort)) = rest.split_once('_') {
@@ -516,13 +506,6 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         },
         d if d.starts_with("lsdnt") => {
             T::engine(name, w)
-        },
-        // The library with the few-values sample rules as before the
-        // family's rule (the old side of its A/B, every type).
-        "v2vold" => {
-            voracious_radix_sort::ab_set_values_old(true);
-            T::v2(w);
-            voracious_radix_sort::ab_set_values_old(false);
         },
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
