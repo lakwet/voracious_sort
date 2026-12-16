@@ -223,7 +223,9 @@ fn dense_plant_fills_the_sample() {
 #[test]
 fn heavy_per_level_holds_a_quarter_at_every_level() {
     for (k, window) in [(16usize, 64usize), (9, 16)] {
-        let mut a = heavy_per_level(600, 100_000, k, window, 32, 21);
+        // Up to 2^20 keys: the product of the placement overflowed a 32-bit
+        // usize there (found by the i686 run of the end-to-end tests).
+        let mut a = heavy_per_level(600, 1 << 20, k, window, 32, 21);
         let mut levels = 0;
         while a.len() > 600 {
             let n = a.len();

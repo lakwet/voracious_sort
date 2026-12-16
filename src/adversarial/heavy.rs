@@ -108,7 +108,8 @@ pub fn heavy_per_level(
         let mut placed = chosen.iter().filter(|&&x| x).count();
         let mut i = 0;
         while placed < c {
-            let at = (i * n / c + r.next() as usize % 2) % n;
+            // In u64: `i * n` overflows a 32-bit usize.
+            let at = ((i as u64 * n as u64 / c as u64) as usize + r.next() as usize % 2) % n;
             if !chosen[at] {
                 chosen[at] = true;
                 placed += 1;
