@@ -312,6 +312,7 @@ macro_rules! key64 {
                 let mut g = $gens;
                 g.extend($extra);
                 g.extend($wide);
+                g.extend(adversarial64::gens::<$t>());
                 g
             }
             fn lsd(w: &mut [$t]) { $engine("lsd", w) }
@@ -329,6 +330,82 @@ macro_rules! key64 {
             fn enc(_: $t) -> u32 { 0 }
         }
     };
+}
+
+/// Dev only: the inputs built against the small 64-bit engine's gapped
+/// bytes (trial 128 of the finish switch), measured next to the target
+/// cells (never in the official benches).
+mod adversarial64 {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+    static SEED: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+    fn rng() -> impl FnMut() -> u64 {
+        let mut s = SEED.fetch_add(0x2545_F491_4F6C_DD1D, Relaxed) | 1;
+        move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s
+        }
+    }
+
+    /// Snowflake ids (a constant run at bits 17-21), but one key in 500
+    /// (at least one) with random bits in the run: the sample sees the run,
+    /// the keys do not have it (the full read is paid for nothing).
+    pub fn gap_filled(n: usize) -> Vec<u64> {
+        let mut r = rng();
+        let base = 1_700_000_000_000u64;
+        let mut v: Vec<u64> = (0..n)
+            .map(|i| ((base + i as u64 / 4) << 22) | ((r() & 31) << 12) | (r() & 4095))
+            .collect();
+        for _ in 0..(n / 500).max(1) {
+            let at = (r() % n as u64) as usize;
+            v[at] |= (r() % 31 + 1) << 17;
+        }
+        v
+    }
+
+    /// A range across 2^40 with a constant run at bits 17-21: the raw keys
+    /// vary on every bit from 22 to 40, `key - min` on 29 (the guard).
+    pub fn straddle_gap(n: usize) -> Vec<u64> {
+        let mut r = rng();
+        let base = (1u64 << 40) - (1 << 28);
+        (0..n).map(|_| base + (((r() & 127) << 22) | (r() & 0x1_FFFF))).collect()
+    }
+
+    /// The same with a constant run of 8 bits (14-21): the library's
+    /// gapped digits (`GAP_BITS`) take it, without a guard on the range.
+    pub fn straddle_gap8(n: usize) -> Vec<u64> {
+        let mut r = rng();
+        let base = (1u64 << 40) - (1 << 28);
+        (0..n).map(|_| base + (((r() & 127) << 22) | (r() & 0x3FFF))).collect()
+    }
+
+    pub trait From64: Sized {
+        fn from64(v: Vec<u64>) -> Vec<Self>;
+    }
+    impl From64 for u64 {
+        fn from64(v: Vec<u64>) -> Vec<u64> { v }
+    }
+    /// i64: around zero (the encoded keys across 2^63).
+    impl From64 for i64 {
+        fn from64(v: Vec<u64>) -> Vec<i64> {
+            v.into_iter().map(|x| (x as i64).wrapping_sub(1 << 40)).collect()
+        }
+    }
+
+    fn gap_filled_t<T: From64>(n: usize) -> Vec<T> { T::from64(gap_filled(n)) }
+    fn straddle_gap_t<T: From64>(n: usize) -> Vec<T> { T::from64(straddle_gap(n)) }
+    fn straddle_gap8_t<T: From64>(n: usize) -> Vec<T> { T::from64(straddle_gap8(n)) }
+
+    pub fn gens<T: From64 + 'static>() -> super::Gens<T> {
+        vec![
+            (&gap_filled_t::<T>, "-- Adv gap filled :"),
+            (&straddle_gap_t::<T>, "-- Adv straddle gap :"),
+            (&straddle_gap8_t::<T>, "-- Adv straddle gap8 :"),
+        ]
+    }
 }
 
 key64!(

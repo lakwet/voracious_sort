@@ -287,17 +287,36 @@ macro_rules! dlsd_stack_parts {
             for i in 0..16 {
                 v16 |= enc::<RAW>(keys[i * (n - 1) / 15]) ^ first;
             }
-            if !has_gap(v16) {
+            // Trial 256 (dev only): only when the raw keys vary on fewer bits
+            // than `key - min` holds (the layout's top): a range across a power
+            // of two varies on every raw bit below it (an 8-bit run under a
+            // range across 2^40: i64 2.1-2.6x slower, behind the standard sort).
+            let guard = super::finish_trial() & 256 != 0;
+            let range_bits = layout.base + layout.digits as u32 * layout.width;
+            if !has_gap(v16) || (guard && v16.count_ones() >= range_bits) {
                 return false;
             }
             let var = keys.iter().fold(0 as $uint, |v, &k| v | (enc::<RAW>(k) ^ first));
-            if !has_gap(var) {
+            if !has_gap(var) || (guard && var.count_ones() >= range_bits) {
                 return false;
             }
             let Some((shifts, d, covered)) = gapped_digits(var, layout) else {
                 return false;
             };
             trace!("dlsd_gapped");
+            #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
+            trace!(Box::leak(
+                format!(
+                    "gap_w{}_d{}_lay{}_sh{:?}_var{}_cov{}",
+                    layout.width,
+                    d,
+                    layout.digits,
+                    &shifts[..d],
+                    var.count_ones(),
+                    (var & covered).count_ones()
+                )
+                .into_boxed_str()
+            ));
             let width = layout.width;
             let mask = (1 as $uint).wrapping_shl(width).wrapping_sub(1);
             let r = 1usize << width;
