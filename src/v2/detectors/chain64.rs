@@ -87,28 +87,11 @@ macro_rules! chain64_detectors {
                     && n - explore_backward_desc(arr, l, 0) >= h)
         }
 
-        /// Dev only (feature `ab`): more than `FEW_MAX` values for sure
-        /// (Chao1, a lower bound of the number of values from the
-        /// spread sample's d values, f1 seen once, f2 twice:
-        /// `d + f1 (f1 - 1) / 2 (f2 + 1)`). Heavy 4 (40 % random keys) passes `few`'s
-        /// half-distinct test, then fails its count after ~640 keys and
-        /// a 12 KiB table; a sample's singletons alone (Good-Turing)
-        /// also rejected EightDup 2048, whose values repeat a few times.
-        fn few_hopeless(sample: &[Key; SAMPLE], _n: usize) -> bool {
-            const SLOTS: usize = 2 * SAMPLE;
-            let mut keys = [0 as Key; SLOTS];
-            let mut counts = [0u8; SLOTS];
-            for &v in sample {
-                let mut h = ((v as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
-                while counts[h] != 0 && keys[h] != v {
-                    h = (h + 1) & (SLOTS - 1);
-                }
-                keys[h] = v;
-                counts[h] += 1;
-            }
-            let seen = |k: u8| counts.iter().filter(|&&c| c == k).count();
-            let (d, f1, f2) = (SLOTS - seen(0), seen(1), seen(2));
-            d + f1 * f1.saturating_sub(1) / (2 * (f2 + 1)) > crate::v2::detectors::special::FEW_MAX
+        /// Dev only (`AB_VALUES_OLD`): `few` (the 64-bit chain had no rule of
+        /// its own; the flag turns the estimate off inside `few_sample`).
+        #[cfg(any(feature = "ab", test))]
+        fn few_old(arr: &mut [Key], sample: &[Key; SAMPLE]) -> bool {
+            detectors::few(arr, sample)
         }
 
         // The global trend, the full pass of narrow keys.
@@ -276,7 +259,7 @@ macro_rules! chain64_detectors {
                     && crate::v2::detectors::special::old_sample_tests()
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
-                "few" => try detectors::few(arr, &sample);
+                "few" => try few_values(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

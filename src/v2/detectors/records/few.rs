@@ -7,8 +7,8 @@ use crate::v2::pipelines::famished::safety::inconsistent_key;
 #[allow(unused_imports)]
 use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
-/// Few distinct keys: a spread sample gives up as soon as half of it is
-/// distinct; else one pass counts the keys in a hash table (giving up
+/// Few distinct keys: the sample rule of the few-values family first
+/// (`special::few_sample`); else one pass counts the keys in a hash table (giving up
 /// beyond `FEW_MAX`, nothing moved), the distinct keys are sorted, and one
 /// pass moves every element to its key's next slot in a buffer (stable),
 /// copied back.
@@ -48,20 +48,12 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         }
         Some((h, new))
     };
-    let s = (n / 32).clamp(16, 256);
-    let mut distinct = 0;
-    for i in 0..s {
-        let e = sample.at(arr, enc, i);
-        let Some((_, new)) = find(e, &mut keys, &mut used) else {
-            return false;
-        };
-        if new {
-            distinct += 1;
-            if distinct > s / 2 {
-                return false;
-            }
-        }
+    // The sample rule of the family (its own small table: the count
+    // below starts from an empty one).
+    if crate::v2::detectors::special::few_sample(n, |i| sample.at(arr, enc, i), hash).is_none() {
+        return false;
     }
+    let mut distinct = 0;
     let mut counts = [0usize; FEW_TABLE];
     for x in arr.iter() {
         let Some((h, new)) = find(enc(x), &mut keys, &mut used) else {
@@ -75,9 +67,7 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         }
         counts[h] += 1;
     }
-    // Slots in key order, then the start of each slot's run. Every slot in
-    // the table, counted or not (a sampled key the count did not meet
-    // again): the end check below then covers every slot a lookup finds.
+    // Slots in key order, then the start of each slot's run.
     let mut order: Vec<usize> = (0..FEW_TABLE).filter(|&h| used[h]).collect();
     order.sort_unstable_by_key(|&h| keys[h]);
     let mut heads = [0usize; FEW_TABLE];

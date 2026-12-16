@@ -208,8 +208,8 @@ macro_rules! float_detect {
                     .all(|block| block.iter().fold(0, |d, v| d | (v.to_bits() ^ first)) == 0)
         }
 
-        /// Few distinct values (at most `FEW_MAX`): a spread sample rejects
-        /// arrays mostly distinct; one pass counts every value in a small
+        /// Few distinct values (at most `FEW_MAX`): the sample rule of the
+        /// family (`few_sample`); one pass counts every value in a small
         /// open-addressing hash table (4 lanes of counters), giving up beyond
         /// `FEW_MAX` values; the array is rewritten from the sorted values.
         /// `spread`: the shared spread sample when already read (its keys
@@ -222,41 +222,13 @@ macro_rules! float_detect {
             let hash = |b: $uint| {
                 (((b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> (64 - FEW_TABLE_BITS)) as usize
             };
-            // Sample: distinct values among s spread keys (golden ratio
-            // positions), counted in the table; stop as soon as half of
-            // them are distinct.
-            let s = (n / 32).clamp(16, 256);
-            let mut keys = [0 as $uint; FEW_TABLE];
-            let mut used = [false; FEW_TABLE];
-            let mut distinct = 0;
-            for i in 0..s as u64 {
-                let b = match spread {
-                    Some(sp) if (i as usize) < SAMPLE => sp[i as usize].to_bits(),
-                    _ => {
-                        let pos = ((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32;
-                        values[pos as usize].to_bits()
-                    },
-                };
-                let mut h = hash(b);
-                while used[h] && keys[h] != b {
-                    h = (h + 1) & (FEW_TABLE - 1);
-                }
-                if !used[h] {
-                    used[h] = true;
-                    keys[h] = b;
-                    distinct += 1;
-                    if distinct > s / 2 {
-                        return false;
-                    }
-                    // The first `SAMPLE` keys all distinct: many values
-                    // (as the integer `few`).
-                    if distinct == SAMPLE
-                        && i as usize == SAMPLE - 1
-                        && !crate::v2::detectors::special::old_sample_tests()
-                    {
-                        return false;
-                    }
-                }
+            // The sample rule of the family (`few_sample`).
+            let sampled = |i: usize| match spread {
+                Some(sp) if i < SAMPLE => sp[i].to_bits(),
+                _ => values[crate::v2::detectors::special::spread_at(i, n)].to_bits(),
+            };
+            if crate::v2::detectors::special::few_sample(n, sampled, hash).is_none() {
+                return false;
             }
             // Counting pass (table restarted: exact counts of every key).
             let mut keys = [0 as $uint; FEW_TABLE];

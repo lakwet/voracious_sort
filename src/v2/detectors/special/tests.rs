@@ -475,3 +475,99 @@ fn slot8_spreads_keys() {
     assert!(counts.iter().all(|&c| c < SAMPLE / 8));
     assert!(counts.iter().filter(|&&c| c > 0).count() > SAMPLE / 2);
 }
+
+/// `few_hopeless` (Chao1): the values seen, plus what the singletons
+/// foresee, against `FEW_MAX`.
+#[test]
+fn few_hopeless_foresees_the_values_not_seen() {
+    // No value seen once: only the values seen count.
+    assert!(!few_hopeless(FEW_MAX, 0, 0));
+    assert!(few_hopeless(FEW_MAX + 1, 0, 0));
+    // One singleton foresees nothing.
+    assert!(!few_hopeless(FEW_MAX, 1, 0));
+    // 90 % of one value, the rest distinct, 256 keys read: 26 values, 25
+    // seen once, none twice: 26 + 25 x 24 / 2.
+    assert!(few_hopeless(26, 25, 0));
+    // 100 values in equal shares, 256 keys read (about 92 seen, 20 once, 25
+    // twice): 92 + 20 x 19 / 52 = 99.
+    assert!(!few_hopeless(92, 20, 25));
+    // The values seen twice temper the singletons: 22 x 21 / 2 = 231 alone.
+    assert!(few_hopeless(30, 22, 0));
+    assert!(!few_hopeless(30, 22, 1));
+}
+
+/// `few_sample` called directly: the distinct values of the sample when a
+/// count can be hoped, `None` as soon as half of the sample is distinct,
+/// at key 64 when the first 64 are distinct (no key read after), and at
+/// the end when the singletons foresee too many values; the keys read:
+/// `n / 32`, 16 to 256.
+#[test]
+fn few_sample_rules() {
+    let hash = |v: u64| (v.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS)) as usize;
+    let run = |n: usize, key: &dyn Fn(usize) -> u64| {
+        let mut read = 0;
+        let got = few_sample(
+            n,
+            |i| {
+                assert_eq!(i, read, "keys asked in order, once each");
+                read += 1;
+                key(i)
+            },
+            hash,
+        );
+        (got, read)
+    };
+    // Few values: every key of the sample read, its distinct values returned.
+    for (n, s) in [(129usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
+        assert_eq!(run(n, &|i| (i % 5) as u64), (Some(5), s), "n={}", n);
+    }
+    // One value: the same key at every position.
+    assert_eq!(run(8192, &|_| 7), (Some(1), 256));
+    // All distinct: given up when more than half of a short sample is
+    // distinct, at key 64 of a longer one.
+    assert_eq!(run(512, &|i| i as u64), (None, 9));
+    assert_eq!(run(8192, &|i| i as u64), (None, 64));
+    // 63 distinct among the first 64, then the same values again: read on,
+    // accepted.
+    let late = |i: usize| (i % 63) as u64;
+    assert_eq!(run(8192, &late), (Some(63), 256));
+    // More than half distinct later on: given up at the 129th value.
+    let many = |i: usize| if i < 64 { (i / 2) as u64 } else { i as u64 };
+    assert_eq!(run(8192, &many), (None, 64 + 97));
+    // A heavy-hitter shape: one value for 9 keys of 10, the others distinct
+    // (26 values, 25 seen once): the estimate refuses at the end.
+    let sparse = |i: usize| if i % 10 == 0 { 1000 + i as u64 } else { 0 };
+    assert_eq!(run(8192, &sparse), (None, 256));
+    // The same shape with every rare value seen three times: accepted.
+    let repeated = |i: usize| if i % 10 == 0 { 1000 + (i / 30) as u64 } else { 0 };
+    assert!(run(8192, &repeated).0.is_some());
+    // `spread_at`: the positions of `spread`.
+    let a: Vec<u32> = (0..10_007).collect();
+    let sample = spread(&a);
+    for (i, &v) in sample.iter().enumerate() {
+        assert_eq!(spread_at(i, a.len()), v as usize);
+    }
+}
+
+/// The few-values counts on a heavy-hitter shape (one value for 4 keys of
+/// 5, the others distinct): the integer `few` and the float `few64` refuse
+/// on the sample, nothing written.
+#[test]
+fn few_refuses_values_foreseen_by_the_singletons() {
+    for n in [8192usize, 100_000] {
+        let mut r = Rng(n as u64);
+        let a: Vec<u64> =
+            (0..n).map(|_| if r.next() % 5 == 0 { r.next() | 1 } else { 0 }).collect();
+        let mut got = a.clone();
+        assert!(!crate::v2::pipelines::devour::u64::detectors::few(&mut got, &spread(&a)));
+        assert!(got == a, "n={}: refused but changed", n);
+        let u: Vec<u32> = a.iter().map(|&x| x as u32).collect();
+        let mut got = u.clone();
+        assert!(!crate::v2::pipelines::devour::u32::detectors::few(&mut got, &spread(&u)));
+        assert!(got == u);
+        let f: Vec<f64> = a.iter().map(|&x| (x >> 12) as f64).collect();
+        let mut got = f.clone();
+        assert!(!floats::few64(&mut got, None));
+        assert!(got == f);
+    }
+}

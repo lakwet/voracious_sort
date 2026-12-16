@@ -50,11 +50,14 @@ macro_rules! detectors_32_char {
             rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
         }
 
+        /// Dev only (`AB_VALUES_OLD`, the old side of the A/B): the 32-bit
+        /// chains' own sample rule before `few_sample`.
         /// `few` that also gives up on a heavy-hitter
         /// sample: at most 8 values repeated and the values seen once
         /// foreseeing more than `FEW_MAX` distinct values (their share of
         /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
         /// pass cost ~1.1 ns per key); then the library's counting pass.
+        #[cfg(any(feature = "ab", test))]
         pub(crate) fn few_sampled(
             values: &mut [Key],
             sample: &[Key; crate::v2::detectors::special::SAMPLE],
@@ -127,7 +130,8 @@ macro_rules! detectors_32_char {
             }
         }
 
-        /// The key's bits as an unsigned value (the hash of `few`).
+        /// The key's bits as an unsigned value (the hash of `few_sampled`).
+        #[cfg(any(feature = "ab", test))]
         #[inline(always)]
         fn bits_of_one(v: Key) -> u32 { v as u32 }
 
@@ -247,6 +251,20 @@ macro_rules! detectors_32_char {
 /// value and the distinct values on 16 sample keys, at most 4 values.
 macro_rules! detectors_32_64 {
     () => {
+        /// `few` of the chain (the old side of the A/B under `AB_VALUES_OLD`:
+        /// the 32-bit chains' `few_sampled` below 24 576 keys).
+        #[inline(always)]
+        fn few_values(
+            arr: &mut [Key],
+            sample: &[Key; crate::v2::detectors::special::SAMPLE],
+        ) -> bool {
+            #[cfg(any(feature = "ab", test))]
+            if crate::v2::detectors::special::old_values_rule() {
+                return few_old(arr, sample);
+            }
+            detectors::few(arr, sample)
+        }
+
         /// Whether `detect` sorts its sample: the heavy step or `dense` can
         /// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8
         /// picks (`may_be_heavy`); from `DENSE_MIN` the two exact refusals

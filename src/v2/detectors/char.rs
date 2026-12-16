@@ -255,6 +255,19 @@ macro_rules! char_detectors {
         }
 
         // The detectors of the larger arrays, the range first.
+        /// Dev only (`AB_VALUES_OLD`): `few` as before the family's sample
+        /// rule: `few_sampled` below 24 576 keys (above, FakeZipf's rare
+        /// values looked like a tail to its rule: 1.15x slower at 30k,
+        /// 1.45x at 50k-100k).
+        #[cfg(any(feature = "ab", test))]
+        fn few_old(arr: &mut [Key], sample: &[Key; crate::v2::detectors::special::SAMPLE]) -> bool {
+            if arr.len() < 24_576 {
+                few_sampled(arr, sample)
+            } else {
+                detectors::few(arr, sample)
+            }
+        }
+
         /// The detectors, on one spread sample (sorted once, only when the detectors
         /// that need it in order are reached).
         fn detect(arr: &mut [Key]) -> bool {
@@ -269,14 +282,7 @@ macro_rules! char_detectors {
                     && crate::v2::detectors::special::old_sample_tests()
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
-                // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
-                // look like a tail: 1.15x slower at 30k on the Ryzen and
-                // the Surface, 1.45x at 50k-100k).
-                "few" => try if arr.len() < 24_576 {
-                    few_sampled(arr, &sample)
-                } else {
-                    detectors::few(arr, &sample)
-                };
+                "few" => try few_values(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

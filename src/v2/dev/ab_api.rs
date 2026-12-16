@@ -997,6 +997,13 @@ pub fn ab_set_sample_old(old: bool) {
     v2::pipelines::devour::AB_SAMPLE_OLD.store(old, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Dev only: the few-values detectors with their sample rules as before
+/// the family's rule (the old side of its A/B, every key type).
+#[doc(hidden)]
+pub fn ab_set_values_old(old: bool) {
+    v2::detectors::special::AB_VALUES_OLD.store(old, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Dev only (feature `ab`): L2 and largest cache forced to `bytes` (0: the
 /// detected sizes).
 #[doc(hidden)]

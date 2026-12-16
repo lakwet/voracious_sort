@@ -944,3 +944,55 @@ fn honest_key_calls_bounded() {
     }
     println!("key calls per record, worst: {:.1} ({})", worst.0, worst.1);
 }
+
+/// `few_keys` on a heavy-hitter shape (one key for 4 records of 5, the
+/// others distinct): refused on the sample (the family's rule,
+/// `special::few_sample`), the records untouched; the stable and unstable
+/// sorts of small records still sort it (the heavy step after the count).
+#[test]
+fn few_keys_refuses_keys_foreseen_by_the_singletons() {
+    for n in [8192usize, 100_000] {
+        let mut r = Rng(n as u64 + 1);
+        let keys: Vec<u64> =
+            (0..n).map(|_| if r.next() % 5 == 0 { r.next() | 1 } else { 0 }).collect();
+        let a = records::<4>(&keys);
+        let mut got = a.clone();
+        assert!(!few::few_keys(&mut got, &enc, &Sample::new()), "n={}", n);
+        kept(&format!("n={}", n), &a, &got);
+        let small: Vec<(u32, u32)> =
+            keys.iter().enumerate().map(|(i, &k)| (k as u32, i as u32)).collect();
+        let mut expected = small.clone();
+        expected.sort();
+        let mut got = small.clone();
+        crate::famished_sort_by_key(&mut got, |x| x.0);
+        assert!(got == expected, "n={}: stable sort of small records", n);
+        let mut got = small.clone();
+        crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+        got.sort();
+        assert!(got == expected, "n={}: unstable sort of small records", n);
+    }
+}
+
+/// Small records with few keys (the count tried before the heavy step):
+/// sorted and stable at each size around the steps' limits, with 2, 16 and
+/// 200 keys.
+#[test]
+fn small_records_few_keys_first() {
+    for n in [127usize, 128, 129, 1000, 4095, 4096, 10_000, 65_535, 65_536, 100_000] {
+        for d in [2u64, 16, 200] {
+            let mut r = Rng(n as u64 * 31 + d);
+            let values: Vec<u32> = (0..d).map(|_| r.next() as u32).collect();
+            let a: Vec<(u32, u32)> =
+                (0..n).map(|i| (values[(r.next() % d) as usize], i as u32)).collect();
+            let mut expected = a.clone();
+            expected.sort();
+            let mut got = a.clone();
+            crate::famished_sort_by_key(&mut got, |x| x.0);
+            assert!(got == expected, "n={} d={}: stable", n, d);
+            let mut got = a.clone();
+            crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+            got.sort();
+            assert!(got == expected, "n={} d={}: unstable", n, d);
+        }
+    }
+}

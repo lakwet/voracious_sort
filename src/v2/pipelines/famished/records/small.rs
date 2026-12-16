@@ -2,7 +2,7 @@
 //! (the keys arrive encoded as u128 by `SortKey`, in the same order).
 //!
 //! Records of at most 8 bytes: runs at both ends, many repeats (unstable),
-//! heavy keys, Verge on locally sorted keys, then their own path
+//! few keys, heavy keys, Verge on locally sorted keys, then their own path
 //! (`small_path`: one read with the byte histograms, the LSD on the records).
 
 use crate::v2::detectors::records::few::few_keys;
@@ -54,16 +54,26 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
             && n >= UNSTABLE_STD_MIN
             && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
+        // Few keys counted before the heavy step, as the larger records do
+        // (stable sort, 16 keys or a Zipf law, Ryzen 9 3950X: 1.4 to 2 times
+        // faster than heavy, the scan, then the count). After "many
+        // repeats": from `UNSTABLE_STD_MIN` records the unstable standard
+        // sort beats the count (2.7 times, same machine).
+        "few_first" if !crate::v2::detectors::special::old_values_rule()
+            => try few_keys(arr, enc, &sample);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
         "verge_runs" if n >= VERGE_MIN && locally_sorted(arr, enc)
             => try verge_if(arr, enc, true, &again);
-        "small_path" => do { small_path(arr, enc, &sample) };
+        "small_path" => do {
+            small_path(arr, enc, &sample, crate::v2::detectors::special::old_values_rule())
+        };
     }
 }
 
 /// The small records' own path, after one read of the keys. `sample`: the
-/// key sample of the chain (same array, nothing moved since).
-fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
+/// key sample of the chain (same array, nothing moved since). `try_few`:
+/// the few-keys count not yet tried on this array (the gaps of Verge).
+fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample, try_few: bool) {
     let n = arr.len();
     if n < 2 {
         return;
@@ -81,11 +91,11 @@ fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
     };
     let key_bits = u128::BITS - (s.hi - s.lo).leading_zeros();
     // Verge's gaps: this path again (fresh sample: the array moved).
-    let again = |a: &mut [T]| small_path(a, enc, &Sample::new());
+    let again = |a: &mut [T]| small_path(a, enc, &Sample::new(), true);
     chain! {
         "presorted" if s.ascending => do {};
         "reversed" if s.strictly_descending => do { arr.reverse() };
-        "few" => try few_keys(arr, enc, sample);
+        "few" if try_few => try few_keys(arr, enc, sample);
         // Few turns: long runs likely.
         "verge" if beyond_cache && n >= SMALL_VERGE_MIN && s.turns <= n / 8
             => try verge(arr, enc, &again);

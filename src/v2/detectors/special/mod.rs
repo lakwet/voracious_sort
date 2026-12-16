@@ -83,6 +83,96 @@ pub(crate) fn old_sample_tests() -> bool {
     false
 }
 
+/// Dev only (feature `ab`, and the tests): the few-values detectors with
+/// their sample rules as before `few_sample` (no estimate of the values
+/// not seen; the 32-bit chains' own rule; the small records' `few` after
+/// their heavy step): the old side of the A/B.
+#[cfg(any(feature = "ab", test))]
+pub(crate) static AB_VALUES_OLD: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `AB_VALUES_OLD` is set. The library: never.
+#[inline(always)]
+pub(crate) fn old_values_rule() -> bool {
+    #[cfg(any(feature = "ab", test))]
+    return AB_VALUES_OLD.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(any(feature = "ab", test)))]
+    false
+}
+
+/// More than `FEW_MAX` distinct values foreseen from a sample holding
+/// `distinct` values, `once` of them seen once and `twice` seen twice:
+/// Chao1's lower bound of the number of values, `distinct + once (once - 1)
+/// / (2 (twice + 1))` (the values seen once foresee the ones not seen; the
+/// ones seen twice temper them). It does not depend on the array's length:
+/// a rule on the singletons' share of the keys refused arrays of a few
+/// hundred values from 30 000 keys.
+#[inline(always)]
+pub(crate) fn few_hopeless(distinct: usize, once: usize, twice: usize) -> bool {
+    distinct + once * once.saturating_sub(1) / (2 * (twice + 1)) > FEW_MAX
+}
+
+/// The sample rule of the few-values detectors, one for every key type
+/// (integers, floats, records): `key(i)` is key `i` of the spread sample
+/// (`spread`'s positions, read as asked), `hash` its slot below
+/// `FEW_TABLE`. `None`: a count is not worth trying, as soon as
+/// - half of the sample is distinct,
+/// - or its first `SAMPLE` keys are all distinct (at most `FEW_MAX` values
+///   in equal shares give that with odds below exp(-64 x 63 / 512) =
+///   0.04 %; the keys read after them wait for a second wave of cache
+///   misses: 393 ns to 139 on 8192 random keys, Snapdragon X),
+/// - or, at the end, more than `FEW_MAX` values are foreseen
+///   (`few_hopeless`).
+/// Else the distinct values of the sample. Reads `(n / 32)` keys, 16 to
+/// 256.
+#[inline(always)]
+pub(crate) fn few_sample<K: Copy + PartialEq>(
+    n: usize,
+    mut key: impl FnMut(usize) -> K,
+    hash: impl Fn(K) -> usize,
+) -> Option<usize> {
+    let s = (n / 32).clamp(16, 256);
+    let first = key(0);
+    let mut keys = [first; FEW_TABLE];
+    let mut seen = [0u8; FEW_TABLE];
+    let (mut distinct, mut once, mut twice) = (0usize, 0usize, 0usize);
+    for i in 0..s {
+        let v = if i == 0 { first } else { key(i) };
+        let mut h = hash(v);
+        while seen[h] != 0 && keys[h] != v {
+            h = (h + 1) & (FEW_TABLE - 1);
+        }
+        // Values seen once and twice, kept as the sample goes (no scan).
+        match seen[h] {
+            0 => {
+                keys[h] = v;
+                distinct += 1;
+                once += 1;
+                if distinct > s / 2 || (distinct == SAMPLE && i == SAMPLE - 1) {
+                    return None;
+                }
+            },
+            1 => {
+                once -= 1;
+                twice += 1;
+            },
+            2 => twice -= 1,
+            _ => {},
+        }
+        seen[h] = seen[h].saturating_add(1);
+    }
+    if !old_values_rule() && few_hopeless(distinct, once, twice) {
+        return None;
+    }
+    Some(distinct)
+}
+
+/// Position `i` of the spread sample in an array of `n` keys (`spread`).
+#[inline(always)]
+pub(crate) fn spread_at(i: usize, n: usize) -> usize {
+    ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize
+}
+
 /// One of 256 counters for a key's bits (the counters of `heavy_possible`):
 /// the top byte of the golden-ratio product.
 #[inline(always)]

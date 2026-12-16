@@ -514,6 +514,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
             T::v2(w);
             voracious_radix_sort::ab_set_sample_old(false);
         },
+        // The library with the few-values sample rules as before the
+        // family's rule (the old side of its A/B, every type).
+        "v2vold" => {
+            voracious_radix_sort::ab_set_values_old(true);
+            T::v2(w);
+            voracious_radix_sort::ab_set_values_old(false);
+        },
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
         // columns measured the library; `raw_e_lsd` was the rollercoaster).
