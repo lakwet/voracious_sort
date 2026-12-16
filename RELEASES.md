@@ -120,7 +120,7 @@ change.
     benchmarks check each result against the standard sort (whole records
     too); the deep checks run mutation testing at each release.
 - The benchmark results of 2.1.9 stay the reference: the next series comes
-  with 2.1.12.
+  with a later release.
 
 # Version **2.1.10** (December 14<sup>th</sup> 2026)
 
