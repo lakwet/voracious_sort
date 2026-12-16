@@ -920,3 +920,32 @@ fn ab_step_keeps_or_sorts_the_keys() {
         assert!(got == expected, "engine {}", step);
     }
 }
+
+/// The mark of narrowed keys: set while a `Narrowing` lives, the mark found
+/// at its start put back at its end (a nested one leaves the outer one's),
+/// after a panic too.
+#[test]
+fn narrowing_puts_back_the_mark_it_found() {
+    use crate::v2::pipelines::devour::narrow64::{narrowed, Narrowing};
+    assert!(!narrowed());
+    {
+        let _outer = Narrowing::start();
+        assert!(narrowed());
+        {
+            let _inner = Narrowing::start();
+            assert!(narrowed());
+        }
+        assert!(narrowed(), "the nested mark cleared the outer one");
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = Narrowing::start();
+            panic!("unwinding through a mark");
+        });
+        assert!(unwound.is_err() && narrowed());
+    }
+    assert!(!narrowed());
+    let unwound = std::panic::catch_unwind(|| {
+        let _mark = Narrowing::start();
+        panic!("unwinding through a mark");
+    });
+    assert!(unwound.is_err() && !narrowed());
+}
