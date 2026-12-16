@@ -106,8 +106,18 @@ jobs:
           # (cache sizes, CPU vendor and features, the gates between two
           # correct paths): both sides sort, only the speed differs, so no
           # test can catch them; and the width test of `window_offset`, whose
-          # saturating branch is compiled on 32-bit targets only.
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/mod.rs|replace < with \S+ in window_offset'
+          # saturating branch is compiled on 32-bit targets only. Added after
+          # the 2.1.11 run: the cores' speeds read from the system
+          # (`cache/os.rs`) and the SIMD detections (`available`, `avx2`:
+          # the runners have the instructions, the scalar side is the
+          # scalar job's); the SIMD reverse-checks answering `None` (their
+          # caller then takes the split form, same results); shortcuts whose
+          # removal leaves the general path (the one-byte cases of the short
+          # 16-bit LSD, the float arms of the SIMD run merges, the MSD's
+          # buckets of one key, the rank sort's limit); the positions of the
+          # records' heavy pre-test (any 16 records do); the block counts of
+          # the v1 multithread sorts; the Kani harnesses.
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd.rs.* in pass$|replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
@@ -595,7 +605,9 @@ jobs:
   kani:
     name: Kani proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The reduced-buffer LSD's proof alone takes about 48 minutes on a
+    # runner (the whole job 56 to 58: at 60 it was cancelled once).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: model-checking/kani-github-action@v1

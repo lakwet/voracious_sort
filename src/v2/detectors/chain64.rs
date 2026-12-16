@@ -203,12 +203,12 @@ macro_rules! chain64_detectors {
             let fused = crate::v2::detectors::inspect::presorted::fused_desc_64(arr.len());
             if cfg!(target_arch = "aarch64") {
                 if fused {
-                    presorted_by::<16, 3, Key>(arr)
+                    presorted_by::<16, true, Key>(arr)
                 } else {
-                    presorted_by::<16, 0, Key>(arr)
+                    presorted_by::<16, false, Key>(arr)
                 }
             } else if fused {
-                presorted_by::<32, 3, Key>(arr)
+                presorted_by::<32, true, Key>(arr)
             } else {
                 presorted(arr)
             }

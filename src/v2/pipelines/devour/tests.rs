@@ -892,8 +892,22 @@ fn ab_step_keeps_or_sorts_the_keys() {
     let few = |r: &mut Rng, n: usize| (0..n).map(|_| (r.next() % 3) as u32).collect::<Vec<u32>>();
     let short = ["eqxor", "presorted", "order", "scan", "probe8", "pairs", "spread", "nothing"];
     let long = [
-        "eqxor", "presorted", "order", "pairs", "spread", "few4", "range", "few", "fewalways",
-        "dominant16", "dense", "trend", "narrow16", "sstat", "lightall", "nothing",
+        "eqxor",
+        "presorted",
+        "order",
+        "pairs",
+        "spread",
+        "few4",
+        "range",
+        "few",
+        "fewalways",
+        "dominant16",
+        "dense",
+        "trend",
+        "narrow16",
+        "sstat",
+        "lightall",
+        "nothing",
     ];
     for (n, steps) in [(500usize, &short[..]), (5000, &long[..])] {
         for keys in [random(&mut r, n), few(&mut r, n), (0..n as u32).collect()] {
