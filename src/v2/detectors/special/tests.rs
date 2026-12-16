@@ -579,3 +579,26 @@ fn few_refuses_values_foreseen_by_the_singletons() {
         assert!(got == f);
     }
 }
+
+/// `adversarial::singletons_alone` (20 values, 4 of them seen once by the
+/// sample and none twice): the count is taken while the 4 singletons
+/// foresee few values (4096 keys: 124 more), refused for nothing from
+/// 30 000 keys (the array untouched): the price of the rule's first case.
+#[test]
+fn few_on_four_singletons() {
+    use crate::adversarial::singletons_alone;
+    for (n, counted) in [(4096usize, true), (30_000, false), (100_000, false)] {
+        let raw = &singletons_alone(n, 32, 21)[0].1;
+        let a: Vec<u32> = raw.iter().map(|&x| x as u32).collect();
+        let mut got = a.clone();
+        let done = crate::v2::pipelines::devour::u32::detectors::few(&mut got, &spread(&a));
+        assert_eq!(done, counted, "n={}", n);
+        if done {
+            let mut e = a.clone();
+            e.sort_unstable();
+            assert!(got == e, "n={}: not sorted", n);
+        } else {
+            assert!(got == a, "n={}: refused but changed", n);
+        }
+    }
+}
