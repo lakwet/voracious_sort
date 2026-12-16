@@ -100,7 +100,7 @@ fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracio
 default); the same types as `voracious_sort`. Below a size that depends on
 the type, and for `bool`, it sorts on one thread; some steps run on rayon's
 global pool, whatever `thread_n`. Feature [`voracious_multithread`](05-features.md#voracious_multithread).
-In 2.1.11 it is still the multithread sort of 1.x (peeka sort): the work of
+In 2.1.12 it is still the multithread sort of 1.x (peeka sort): the work of
 2.x is not in it yet, its rework is planned.
 
 ```rust
