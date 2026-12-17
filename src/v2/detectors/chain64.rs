@@ -239,22 +239,21 @@ macro_rules! chain64_detectors {
         }
 
         pub(crate) fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
-            #[cfg(target_arch = "x86_64")]
-            let c = {
-                let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
-                count_equal_sse2::<KN>(bits_of(arr), &r)
-            };
-            #[cfg(not(target_arch = "x86_64"))]
-            let c = {
-                let mut c = [0usize; KN];
-                for &x in arr.iter() {
-                    for j in 0..KN {
-                        c[j] += (x == reps[j]) as usize;
-                    }
-                }
-                c
-            };
             let n = arr.len();
+            // Counted by blocks: the blocks holding keys of other values
+            // recorded, the only ones read again to set those keys aside.
+            let mut c = [0usize; KN];
+            let mut missed: Vec<usize> = Vec::new();
+            for (b, block) in arr.chunks(FEW_BLOCK).enumerate() {
+                let cb = count_block::<KN>(block, reps);
+                let hit: usize = cb.iter().sum();
+                for j in 0..KN {
+                    c[j] += cb[j];
+                }
+                if hit < block.len() {
+                    missed.push(b);
+                }
+            }
             let found = c.iter().sum::<usize>();
             if found == n {
                 let mut at = 0;
@@ -272,7 +271,11 @@ macro_rules! chain64_detectors {
             if (n - found) * FEW_MISSES_PER > n {
                 return false;
             }
-            let mut misses = few4_misses::<KN>(arr, reps);
+            let mut misses: Vec<Key> = Vec::with_capacity(n - found);
+            for &b in &missed {
+                let block = &arr[b * FEW_BLOCK..((b + 1) * FEW_BLOCK).min(n)];
+                misses.extend(block.iter().filter(|x| !reps[..KN].contains(x)));
+            }
             misses.sort_unstable();
             let (mut at, mut m) = (0, 0);
             for j in 0..KN {
@@ -293,27 +296,33 @@ macro_rules! chain64_detectors {
         /// small part of the pass: 64 keys per miss).
         const FEW_MISSES_PER: usize = 64;
 
-        /// The keys of `arr` none of `reps[..KN]`, in order: by blocks of
-        /// 64, a block whose keys all take a value skipped after its count.
-        fn few4_misses<const KN: usize>(arr: &[Key], reps: &[Key; 4]) -> Vec<Key> {
-            let mut out = Vec::new();
-            for block in arr.chunks(64) {
-                #[cfg(target_arch = "x86_64")]
-                let hit = {
-                    let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
-                    // SAFETY: `Key` is a 64-bit integer: its bits read as u64.
-                    let bits = unsafe {
-                        std::slice::from_raw_parts(block.as_ptr() as *const u64, block.len())
-                    };
-                    count_equal_sse2::<KN>(bits, &r).iter().sum::<usize>()
+        /// Keys per block of `few4_k`'s count: the blocks holding other
+        /// values are read again (a few KiB each), the per-block sums cost
+        /// little against 1024 keys.
+        const FEW_BLOCK: usize = 1024;
+
+        /// The keys of `block` equal to each of `reps[..KN]` (x86: SSE2).
+        #[inline(always)]
+        fn count_block<const KN: usize>(block: &[Key], reps: &[Key; 4]) -> [usize; KN] {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
+                // SAFETY: `Key` is a 64-bit integer: its bits read as u64.
+                let bits = unsafe {
+                    std::slice::from_raw_parts(block.as_ptr() as *const u64, block.len())
                 };
-                #[cfg(not(target_arch = "x86_64"))]
-                let hit = block.iter().filter(|x| reps[..KN].contains(x)).count();
-                if hit < block.len() {
-                    out.extend(block.iter().filter(|x| !reps[..KN].contains(x)));
-                }
+                count_equal_sse2::<KN>(bits, &r)
             }
-            out
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                let mut c = [0usize; KN];
+                for &x in block {
+                    for j in 0..KN {
+                        c[j] += (x == reps[j]) as usize;
+                    }
+                }
+                c
+            }
         }
 
         /// x86: the keys equal to each of `reps[..KN]`, two keys per SSE2
@@ -321,6 +330,7 @@ macro_rules! chain64_detectors {
         /// SSE4.1 has no 64-bit compare, and the plain loop stayed scalar, 8
         /// instructions a key; i5-4690K: Binary's count 0.6 of its time).
         #[cfg(target_arch = "x86_64")]
+        #[inline]
         pub(crate) fn count_equal_sse2<const KN: usize>(
             bits: &[u64],
             reps: &[u64; 4],
