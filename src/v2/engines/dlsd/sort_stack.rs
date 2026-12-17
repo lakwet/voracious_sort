@@ -201,7 +201,7 @@ macro_rules! dlsd_stack_parts {
                 && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
                 // SAFETY: see `passes_and_finish`.
-                && unsafe { sort_gapped::<RAW>(keys, scratch, layout) }
+                && unsafe { sort_gapped::<RAW>(keys, scratch, layout, min) }
             {
                 return;
             }
@@ -280,6 +280,7 @@ macro_rules! dlsd_stack_parts {
             keys: &mut [$uint],
             scratch: &mut Scratch,
             layout: &Layout,
+            min: $uint,
         ) -> bool {
             let n = keys.len();
             #[cfg(feature = "ab")]
@@ -302,6 +303,13 @@ macro_rules! dlsd_stack_parts {
             if !has_gap(var) || (guard && var.count_ones() >= range_bits) {
                 return false;
             }
+            // Trial 1024 (dev only): the keys minus the part of `min` above
+            // the highest constant run (`above_run`).
+            let (var, m) = if super::finish_trial() & 1024 != 0 {
+                above_run(var, min, range_bits)
+            } else {
+                (var, 0 as $uint)
+            };
             let Some((shifts, d, covered)) = gapped_digits(var, layout, n) else {
                 return false;
             };
@@ -324,32 +332,65 @@ macro_rules! dlsd_stack_parts {
             let r = 1usize << width;
             let exact = var & !covered == 0;
             let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
+            let full = move |t: usize, k: $uint| ((k.wrapping_sub(m) >> shifts[t]) & mask) as usize;
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(0, t0);
             #[cfg(feature = "ab")]
             let t1 = std::time::Instant::now();
-            let tables = count_by::<RAW>(keys, |k: $uint| k, dig, r, d, &mut stack, &mut heap);
+            let tables =
+                count_by::<RAW>(keys, move |k: $uint| k.wrapping_sub(m), dig, r, d, &mut stack, &mut heap);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(1, t1);
             #[cfg(feature = "ab")]
             let t2 = std::time::Instant::now();
             let pass = move |t: usize| {
                 let sh = shifts[t];
-                move |k: $uint| ((k >> sh) & mask) as usize
+                move |k: $uint| ((k.wrapping_sub(m) >> sh) & mask) as usize
             };
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, dig, pass, r, d, exact);
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, exact);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(2, t2);
             #[cfg(feature = "ab")]
             let t3 = std::time::Instant::now();
             if !exact && !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| k & covered);
+                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(m) & covered);
             }
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(3, t3);
             true
+        }
+
+        /// Dev only (trial 1024): the varying bits of `key - m`, `m` the part
+        /// of `min` above the highest constant run of `gap_bits()` in `var`
+        /// (bits from `g` up): below `g` the keys are unchanged (the run
+        /// stays constant, no borrow crosses it), above it they span the
+        /// range only (a range across a power of two no longer varies on
+        /// every raw bit). `(var, 0)` without such a run.
+        fn above_run(var: $uint, min: $uint, range_bits: u32) -> ($uint, $uint) {
+            let bits = <$uint>::BITS;
+            let mask = |b: u32| if b >= bits { <$uint>::MAX } else { ((1 as $uint) << b) - 1 };
+            let top = bits - var.leading_zeros();
+            let (mut run, mut g) = (0, 0);
+            for b in (0..top).rev() {
+                if (var >> b) & 1 == 0 {
+                    run += 1;
+                    if run >= super::gap_bits() {
+                        g = b + run;
+                        break;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if g == 0 {
+                return (var, 0 as $uint);
+            }
+            // The run may go on below: `g` stays its upper end.
+            let m = min & !mask(g);
+            let t = (range_bits.max(g) + 1).min(bits);
+            ((var & mask(g)) | (mask(t) & !mask(g)), m)
         }
 
         /// The shifts of the gapped digits (least significant first), their
