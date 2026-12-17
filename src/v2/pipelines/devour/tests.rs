@@ -1043,3 +1043,44 @@ fn global_trend_rule() {
     eleven[at(12)] = 500;
     assert!(global_trend(&eleven), "12 pairs up");
 }
+
+/// `few4_k` (64-bit chain): the keys of 4 values counted; keys of other
+/// values set aside when at most one in 64 (below, between and above the
+/// values, one as the last key), sorted with the runs; more, refused with
+/// nothing written; u64 and i64 around zero.
+#[test]
+fn few4_k_sets_aside_the_missed_keys() {
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    let mut r = Rng(59);
+    let n = 6400;
+    let reps: [u64; 4] = [10, 20, 30, 40];
+    for misses in [0usize, 1, 3, n / 64] {
+        let mut a: Vec<u64> = (0..n).map(|_| reps[(r.next() % 4) as usize]).collect();
+        let others = [5u64, 25, 99, u64::MAX];
+        for k in 0..misses {
+            let at = if k == 0 { n - 1 } else { (r.next() % n as u64) as usize };
+            a[at] = others[k % 4];
+        }
+        let mut got = a.clone();
+        assert!(cu64::few4_k::<4>(&mut got, &reps), "misses={}", misses);
+        let mut want = a.clone();
+        want.sort_unstable();
+        assert!(got == want, "misses={}", misses);
+    }
+    // One in 63: refused, untouched.
+    let mut a: Vec<u64> = (0..n).map(|_| reps[(r.next() % 4) as usize]).collect();
+    for k in 0..n / 63 + 1 {
+        a[k * 63] = 1000 + k as u64;
+    }
+    let mut got = a.clone();
+    assert!(!cu64::few4_k::<4>(&mut got, &reps) && got == a);
+    // i64 around zero, two values, a miss below both.
+    let sreps: [i64; 4] = [-5, 7, 7, 7];
+    let mut s: Vec<i64> = (0..1000).map(|i| if i % 3 == 0 { -5 } else { 7 }).collect();
+    s[999] = i64::MIN;
+    let mut got = s.clone();
+    assert!(ci64::few4_k::<2>(&mut got, &sreps));
+    let mut want = s.clone();
+    want.sort_unstable();
+    assert!(got == want);
+}

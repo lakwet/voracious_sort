@@ -238,7 +238,7 @@ macro_rules! chain64_detectors {
             seen[..k].iter().all(|&c| c >= 2)
         }
 
-        fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
+        pub(crate) fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
             #[cfg(target_arch = "x86_64")]
             let c = {
                 let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
@@ -254,15 +254,66 @@ macro_rules! chain64_detectors {
                 }
                 c
             };
-            if c.iter().sum::<usize>() != arr.len() {
+            let n = arr.len();
+            let found = c.iter().sum::<usize>();
+            if found == n {
+                let mut at = 0;
+                for j in 0..KN {
+                    arr[at..at + c[j]].fill(reps[j]);
+                    at += c[j];
+                }
+                return true;
+            }
+            // Keys of other values (the sample missed them): set aside when
+            // at most one in `FEW_MISSES_PER`, sorted, and merged with the
+            // runs (the count's pass kept: a fifth value as the last key
+            // cost the count and the radix path after it, 1.5-1.7x on the
+            // Ryzen); more, refused with nothing written.
+            if (n - found) * FEW_MISSES_PER > n {
                 return false;
             }
-            let mut at = 0;
+            let mut misses = few4_misses::<KN>(arr, reps);
+            misses.sort_unstable();
+            let (mut at, mut m) = (0, 0);
             for j in 0..KN {
+                while m < misses.len() && misses[m] < reps[j] {
+                    arr[at] = misses[m];
+                    at += 1;
+                    m += 1;
+                }
                 arr[at..at + c[j]].fill(reps[j]);
                 at += c[j];
             }
+            arr[at..].copy_from_slice(&misses[m..]);
             true
+        }
+
+        /// At most one key in this many outside the counted values is set
+        /// aside by `few4_k` (a sort of the keys set aside and a merge stay a
+        /// small part of the pass: 64 keys per miss).
+        const FEW_MISSES_PER: usize = 64;
+
+        /// The keys of `arr` none of `reps[..KN]`, in order: by blocks of
+        /// 64, a block whose keys all take a value skipped after its count.
+        fn few4_misses<const KN: usize>(arr: &[Key], reps: &[Key; 4]) -> Vec<Key> {
+            let mut out = Vec::new();
+            for block in arr.chunks(64) {
+                #[cfg(target_arch = "x86_64")]
+                let hit = {
+                    let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
+                    // SAFETY: `Key` is a 64-bit integer: its bits read as u64.
+                    let bits = unsafe {
+                        std::slice::from_raw_parts(block.as_ptr() as *const u64, block.len())
+                    };
+                    count_equal_sse2::<KN>(bits, &r).iter().sum::<usize>()
+                };
+                #[cfg(not(target_arch = "x86_64"))]
+                let hit = block.iter().filter(|x| reps[..KN].contains(x)).count();
+                if hit < block.len() {
+                    out.extend(block.iter().filter(|x| !reps[..KN].contains(x)));
+                }
+            }
+            out
         }
 
         /// x86: the keys equal to each of `reps[..KN]`, two keys per SSE2
