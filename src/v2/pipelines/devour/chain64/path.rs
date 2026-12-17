@@ -58,6 +58,20 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
     }
 }
 
+/// `repair_nearly_sorted`, or (dev only, trial 134217728 of the finish
+/// switch) its copy that needs a clear direction among the probes.
+#[inline(always)]
+fn repair_clear_or_not(arr: &mut [Key], known: Unsorted) -> (bool, usize) {
+    #[cfg(feature = "ab")]
+    if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+        & 134217728
+        != 0
+    {
+        return crate::v2::detectors::inspect::presorted::repair_nearly_sorted_clear(arr, known);
+    }
+    repair_nearly_sorted(arr, known)
+}
+
 /// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
@@ -87,7 +101,7 @@ fn path(
     let (sorted, equal_pairs) = if random_runs {
         (false, known.probes.map_or(0, |p| p.equal()))
     } else {
-        repair_nearly_sorted(arr, known)
+        repair_clear_or_not(arr, known)
     };
     if random_runs {
         trace!("random_runs");
