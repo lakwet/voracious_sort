@@ -472,7 +472,17 @@ macro_rules! dlsd_stack_parts {
             let (mut shifts, mut d, mut covered) = place_digits(var, width, want)?;
             let mut best = width;
             let exact = var & !covered == 0;
-            let cap = log_n.saturating_sub(3).max(width).min(super::MAX_DIGIT_BITS);
+            // Dev only (trial 4194304 of the finish switch): a digit within
+            // n / 8 counters (log2(n) - 4 bits: a cache line of keys a bucket).
+            #[cfg(feature = "ab")]
+            let line = crate::v2::pipelines::devour::AB_FINISH
+                .load(std::sync::atomic::Ordering::Relaxed)
+                & 4194304
+                != 0;
+            #[cfg(not(feature = "ab"))]
+            let line = false;
+            let below = if line { 4 } else { 3 };
+            let cap = log_n.saturating_sub(below).max(width).min(super::MAX_DIGIT_BITS);
             for w in width + 1..=cap {
                 if let Some((s2, d2, c2)) = place_digits(var, w, want) {
                     let keeps =
