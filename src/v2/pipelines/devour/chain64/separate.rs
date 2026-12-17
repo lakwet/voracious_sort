@@ -164,10 +164,14 @@ fn sep_mode() -> u32 {
 /// And the arrays the small engine declines to `sort_unstable`
 /// (16384): one value on half its sample or more (524288: the
 /// standard sort's partition settles the keys equal to its pivot in
-/// one pass), or up to 1024 keys (2097152) a prefix of 6 digits or
-/// more (131072: about log2(n) <= 10 comparisons a key against 6
-/// radix passes and more; beyond, the engine stays faster: Ryzen
-/// Clusters / Bimodal 1500-3000 1.05-1.39 when declined). Ryzen,
-/// cold, two placements: Sparse 90 % 500-3000 0.50-0.58, FakeZipf
-/// 0.73-0.84, Exponential / Bimodal / Clusters 500-700 0.72-0.95.
-const LIBRARY_SEP: u32 = 2 | 2048 | 4096 | 16384 | 131072 | 524288 | 2097152;
+/// one pass), or a prefix of 6 digits or more (131072: the standard
+/// sort's log2(n) comparisons a key against 6 radix passes and
+/// more), on x86 up to 1024 keys only (2097152: log2(n) <= 10;
+/// beyond, the engine stays faster on the Ryzen 9 3950X: Clusters /
+/// Bimodal 1500-3000 1.05-1.39 when declined; the i5-4690K gains to
+/// 1500); ARM in the whole band (Surface, cold, 300-3000: Clusters
+/// 0.65-0.89, Exponential 0.54-0.79). Ryzen, cold, two placements:
+/// Sparse 90 % 500-3000 0.50-0.58, FakeZipf 0.73-0.84, Exponential /
+/// Bimodal / Clusters 500-700 0.72-0.95.
+const LIBRARY_SEP: u32 = 2 | 2048 | 4096 | 16384 | 131072 | 524288
+    | if cfg!(target_arch = "aarch64") { 0 } else { 2097152 };
