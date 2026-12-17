@@ -253,9 +253,24 @@ macro_rules! chain64_detectors {
 
         fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
             let mut c = [0usize; KN];
-            for &x in arr.iter() {
-                for j in 0..KN {
-                    c[j] += (x == reps[j]) as usize;
+            #[cfg(all(feature = "ab", target_arch = "x86_64"))]
+            let sse2 = crate::v2::pipelines::devour::AB_FINISH
+                .load(std::sync::atomic::Ordering::Relaxed)
+                & 268435456
+                != 0;
+            #[cfg(not(all(feature = "ab", target_arch = "x86_64")))]
+            let sse2 = false;
+            if sse2 {
+                #[cfg(target_arch = "x86_64")]
+                {
+                    let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
+                    c = count_equal_sse2::<KN>(bits_of(arr), &r);
+                }
+            } else {
+                for &x in arr.iter() {
+                    for j in 0..KN {
+                        c[j] += (x == reps[j]) as usize;
+                    }
                 }
             }
             if c.iter().sum::<usize>() != arr.len() {
@@ -267,6 +282,43 @@ macro_rules! chain64_detectors {
                 at += c[j];
             }
             true
+        }
+
+        /// Dev only (trial 268435456 of the finish switch, x86): the keys
+        /// equal to each of `reps[..KN]`, two keys per SSE2 register (a 64-bit
+        /// equality from two 32-bit ones; x86-64 without SSE4.1 has no 64-bit
+        /// compare, so the plain loop stays scalar: 8 instructions a key).
+        #[cfg(target_arch = "x86_64")]
+        #[allow(dead_code)]
+        fn count_equal_sse2<const KN: usize>(bits: &[u64], reps: &[u64; 4]) -> [usize; KN] {
+            use std::arch::x86_64::*;
+            let (pairs, rest) = bits.as_chunks::<2>();
+            let mut c = [0usize; KN];
+            // SAFETY: SSE2 is part of x86-64; the loads read 16 bytes of
+            // `pairs`, the stores write 16 bytes of `t`.
+            unsafe {
+                let r: [__m128i; KN] = std::array::from_fn(|j| _mm_set1_epi64x(reps[j] as i64));
+                let mut acc = [_mm_setzero_si128(); KN];
+                for p in pairs {
+                    let v = _mm_loadu_si128(p.as_ptr() as *const __m128i);
+                    for j in 0..KN {
+                        let e = _mm_cmpeq_epi32(v, r[j]);
+                        let e64 = _mm_and_si128(e, _mm_shuffle_epi32::<0xB1>(e));
+                        acc[j] = _mm_sub_epi64(acc[j], e64);
+                    }
+                }
+                for j in 0..KN {
+                    let mut t = [0u64; 2];
+                    _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, acc[j]);
+                    c[j] = (t[0] + t[1]) as usize;
+                }
+            }
+            for &x in rest {
+                for j in 0..KN {
+                    c[j] += (x == reps[j]) as usize;
+                }
+            }
+            c
         }
 
         /// The detectors, on one spread sample (sorted once, only when the
