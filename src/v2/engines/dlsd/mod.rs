@@ -135,7 +135,13 @@ const GROUP_INSERTION: usize = 16;
 /// The constant run that makes the digits gapped (trial 4: half a byte
 /// digit).
 #[inline(always)]
-fn gap_bits() -> u32 { if finish_trial() & 4 != 0 { 4 } else { GAP_BITS } }
+fn gap_bits() -> u32 {
+    if finish_trial() & 4 != 0 {
+        4
+    } else {
+        GAP_BITS
+    }
+}
 
 /// Dev only (feature `ab`): the finish trial's mode (0 in the library).
 #[inline(always)]
