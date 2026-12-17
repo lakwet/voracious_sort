@@ -313,6 +313,13 @@ macro_rules! dlsd_stack_parts {
             let Some((shifts, d, covered)) = gapped_digits(var, layout, n) else {
                 return false;
             };
+            // Trial 4096 (dev only): when the plain prefix is exact (its digits
+            // cover the range), never more passes than it, nor a finish in as
+            // many passes.
+            let more = d > layout.digits || (d == layout.digits && var & !covered != 0);
+            if super::finish_trial() & 4096 != 0 && layout.exact && more {
+                return false;
+            }
             trace!("dlsd_gapped");
             #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
             trace!(Box::leak(
@@ -402,12 +409,15 @@ macro_rules! dlsd_stack_parts {
             let width = layout.width;
             // Trial 512 (dev only): at least log2(n) + 3 varying bits sorted
             // (about one key per 8 buckets: blazing-radix's rule).
-            let dense = if super::finish_trial() & 512 != 0 {
-                usize::BITS - n.leading_zeros() + 3
+            let trial = super::finish_trial();
+            let dense = if trial & (512 | 2048) != 0 { usize::BITS - n.leading_zeros() + 3 } else { 0 };
+            // Trial 2048 (dev only): exactly log2(n) + 3 varying bits, fewer
+            // than the layout's prefix too (the finish sorts the rest).
+            let want = if trial & 2048 != 0 {
+                dense.min(var.count_ones())
             } else {
-                0
+                (layout.digits as u32 * width).max(dense).min(var.count_ones())
             };
-            let want = (layout.digits as u32 * width).max(dense).min(var.count_ones());
             let low = var.trailing_zeros();
             let mut shifts = [0u32; 4];
             let (mut d, mut covered) = (0, 0 as $uint);
