@@ -139,7 +139,8 @@ fn path(
     let skip_detect = n <= SEPARATE_MAX
         && crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
             & 2147483648
-            != 0;
+            != 0
+        && spread_span(bits_of(arr)) >= n as u64;
     #[cfg(not(feature = "ab"))]
     let skip_detect = false;
     chain! {
