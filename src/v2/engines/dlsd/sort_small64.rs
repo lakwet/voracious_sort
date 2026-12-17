@@ -47,7 +47,10 @@ macro_rules! dlsd_sort_small {
         /// Dev only (trial 128 of `AB_FINISH`): mode 64, the two bytes placed
         /// on the varying bits, across a constant run (0 in the library).
         #[inline(always)]
-        fn gap_trial() -> u32 { if super::finish_trial() & 128 != 0 { 64 } else { 0 } }
+        fn gap_trial() -> u32 {
+            let t = super::finish_trial();
+            (if t & 128 != 0 { 64 } else { 0 }) | (if t & 1048576 != 0 { 128 } else { 0 })
+        }
 
         /// The shortest constant run worth skipping between the two bytes:
         /// half a byte digit (the DLSD's gapped digits, trial 4).
@@ -283,7 +286,10 @@ macro_rules! dlsd_sort_small {
                 *slot = w::encode_key(keys[spread_position(i, n)]);
             }
             sort_sample(sample);
-            if mode & 16 != 0 && few_values(keys, sample) {
+            if mode & 16 != 0 && mode & 128 != 0 && few_learned(keys, sample) {
+                return true;
+            }
+            if mode & 16 != 0 && mode & 128 == 0 && few_values(keys, sample) {
                 return true;
             }
             // `dups` with `DUPS_LATE`: the gate after the span count (arrays
@@ -416,6 +422,108 @@ macro_rules! dlsd_sort_small {
                 3 => few_k::<3>(keys, &reps),
                 _ => few_k::<4>(keys, &reps),
             }
+        }
+
+        /// Dev only (trial 1048576 of `AB_FINISH`, mode 128): at most 4
+        /// values in the sorted sample, each seen twice (counted as
+        /// `few_values` does), or one of them seen once (the
+        /// values seen once estimate the share of the values the sample
+        /// missed: two or more, a tail of other values), counted in one pass
+        /// that learns the values the sample missed, up to 4, and gives up at
+        /// the first fifth value, nothing written.
+        $(#[target_feature(enable = $tf)])?
+        fn few_learned(keys: &mut [$uint], sample: &[$uint]) -> bool {
+            let mut reps = [sample[0]; 4];
+            let (mut k, mut run, mut once) = (1, 1, 0);
+            for &v in &sample[1..] {
+                if v != reps[k - 1] {
+                    once += (run == 1) as usize;
+                    if k == 4 || once > 1 {
+                        return false;
+                    }
+                    reps[k] = v;
+                    k += 1;
+                    run = 1;
+                } else {
+                    run += 1;
+                }
+            }
+            once += (run == 1) as usize;
+            // Every value seen twice: the library's count of those values.
+            match (once, k) {
+                (0, 1) => few_k::<1>(keys, &reps),
+                (0, 2) => few_k::<2>(keys, &reps),
+                (0, 3) => few_k::<3>(keys, &reps),
+                (0, _) => few_k::<4>(keys, &reps),
+                (1, _) => few_count_learning(keys, reps, k),
+                _ => false,
+            }
+        }
+
+        /// The keys of `block` equal to each of `reps[..K]` (encoded), by
+        /// comparisons alone (vectorised).
+        #[inline(always)]
+        fn count_known<const K: usize>(block: &[$uint], reps: &[$uint; 4]) -> [usize; 4] {
+            let mut cb = [0usize; 4];
+            for &x in block {
+                let e = w::encode_key(x);
+                for j in 0..K {
+                    cb[j] += (e == reps[j]) as usize;
+                }
+            }
+            cb
+        }
+
+        /// Counts the keys of at most 4 values, `reps[..k]` known first
+        /// (encoded), by blocks (64 keys, then 1024: blazing-radix's
+        /// validation blocks, its idea): a block whose keys all take a known
+        /// value is counted by comparisons alone; a block with another value
+        /// ends the count when the 4 slots are taken (`false`, nothing
+        /// written), else is counted again key by key, a new value taking a
+        /// free slot. Then the keys written as runs in order.
+        $(#[target_feature(enable = $tf)])?
+        fn few_count_learning(keys: &mut [$uint], mut reps: [$uint; 4], mut k: usize) -> bool {
+            let mut c = [0usize; 4];
+            let (head, tail) = keys.split_at(keys.len().min(64));
+            for block in std::iter::once(head).chain(tail.chunks(1024)) {
+                let cb = match k {
+                    1 => count_known::<1>(block, &reps),
+                    2 => count_known::<2>(block, &reps),
+                    3 => count_known::<3>(block, &reps),
+                    _ => count_known::<4>(block, &reps),
+                };
+                if cb[..k].iter().sum::<usize>() == block.len() {
+                    for j in 0..k {
+                        c[j] += cb[j];
+                    }
+                    continue;
+                }
+                if k == 4 {
+                    return false;
+                }
+                // Another value in the block: key by key.
+                for &x in block {
+                    let e = w::encode_key(x);
+                    match reps[..k].iter().position(|&r| r == e) {
+                        Some(j) => c[j] += 1,
+                        None if k == 4 => return false,
+                        None => {
+                            reps[k] = e;
+                            c[k] = 1;
+                            k += 1;
+                        },
+                    }
+                }
+            }
+            let mut order = [0usize, 1, 2, 3];
+            order[..k].sort_unstable_by_key(|&j| reps[j]);
+            let mut at = 0;
+            for &j in &order[..k] {
+                keys[at..at + c[j]].fill(w::decode_key(reps[j]));
+                at += c[j];
+            }
+            debug_assert_eq!(at, keys.len());
+            true
         }
 
         /// `few_values` for `K` values (`reps`, sorted, encoded).

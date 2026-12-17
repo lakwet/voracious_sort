@@ -315,6 +315,5 @@ mod w64 {
     float_detect!(f64, u64, i64, 52, 1023, range, grid, few, constant, detect);
 }
 
+#[cfg(test)] pub(crate) use w64::few_count as few_count64;
 pub(crate) use w64::{detect as detect64, few as few64};
-#[cfg(test)]
-pub(crate) use w64::few_count as few_count64;

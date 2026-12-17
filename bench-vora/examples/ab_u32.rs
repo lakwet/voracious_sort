@@ -382,6 +382,19 @@ mod adversarial64 {
         (0..n).map(|_| base + (((r() & 127) << 22) | (r() & 0x3FFF))).collect()
     }
 
+    /// 4 random values, but a fifth as the very last key: the sample sees
+    /// at most 4, the few values' count reads every key before giving up
+    /// (its whole pass paid for nothing).
+    pub fn few4_late(n: usize) -> Vec<u64> {
+        let mut r = rng();
+        let values = [r(), r(), r(), r()];
+        let mut v: Vec<u64> = (0..n).map(|_| values[(r() % 4) as usize]).collect();
+        if let Some(last) = v.last_mut() {
+            *last = r();
+        }
+        v
+    }
+
     pub trait From64: Sized {
         fn from64(v: Vec<u64>) -> Vec<Self>;
     }
@@ -398,12 +411,14 @@ mod adversarial64 {
     fn gap_filled_t<T: From64>(n: usize) -> Vec<T> { T::from64(gap_filled(n)) }
     fn straddle_gap_t<T: From64>(n: usize) -> Vec<T> { T::from64(straddle_gap(n)) }
     fn straddle_gap8_t<T: From64>(n: usize) -> Vec<T> { T::from64(straddle_gap8(n)) }
+    fn few4_late_t<T: From64>(n: usize) -> Vec<T> { T::from64(few4_late(n)) }
 
     pub fn gens<T: From64 + 'static>() -> super::Gens<T> {
         vec![
             (&gap_filled_t::<T>, "-- Adv gap filled :"),
             (&straddle_gap_t::<T>, "-- Adv straddle gap :"),
             (&straddle_gap8_t::<T>, "-- Adv straddle gap8 :"),
+            (&few4_late_t::<T>, "-- Adv few4 late :"),
         ]
     }
 }
