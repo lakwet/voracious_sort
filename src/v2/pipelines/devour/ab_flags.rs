@@ -55,7 +55,9 @@ pub fn ab_prof_dump() -> String {
 /// without reversing it first (`merge_asc_desc`); 1073741824: the 64-bit
 /// path's merge of its sorted head and tail without a vector of separators
 /// (`merge_two`); 2147483648: the 64-bit path skips its detectors for the
-/// separate sort's arrays (up to `SEPARATE_MAX` keys).
+/// separate sort's arrays (up to `SEPARATE_MAX` keys); 67108864: the other
+/// clustered 64-bit samples by a DLSD of log2(n) + 3 prefix bits instead of
+/// the whole-key LSD (`DENSE_PREFIX`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

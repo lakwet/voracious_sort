@@ -106,6 +106,14 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
+// Dev only (feature `ab`; trial 67108864 of the finish switch): the next
+// top-level DLSD takes a prefix of exactly log2(n) + 3 bits (the groups it
+// leaves sorted on their own ranges); cleared by that prefix.
+#[cfg(feature = "ab")]
+thread_local! {
+    pub(crate) static DENSE_PREFIX: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
 /// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a
 /// constant run of `GAP_BITS` bits or more take digits placed on the
 /// varying bits (`sort_gapped`). Cold, Fields 64 against the plain prefix:

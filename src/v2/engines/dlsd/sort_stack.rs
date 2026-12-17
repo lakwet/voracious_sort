@@ -1079,7 +1079,13 @@ macro_rules! dlsd_sort_stack {
                 return;
             }
             let top = <$uint>::BITS - range.leading_zeros();
-            let layout = Layout::new(prefix_bits::<RAW>(keys, min, top, pre), top, n);
+            #[allow(unused_mut)]
+            let mut prefix = prefix_bits::<RAW>(keys, min, top, pre);
+            #[cfg(feature = "ab")]
+            if super::DENSE_PREFIX.with(|f| f.replace(false)) {
+                prefix = (usize::BITS - n.leading_zeros() + 3).min(top);
+            }
+            let layout = Layout::new(prefix, top, n);
             if whole_key_to_lsd::<RAW>(&layout, top) {
                 trace!("dlsd_to_lsd");
                 w::lsd(keys);
