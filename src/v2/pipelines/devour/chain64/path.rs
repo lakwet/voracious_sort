@@ -112,6 +112,14 @@ fn path(
             } else if presorted(tail).is_err() {
                 sort(tail);
             }
+            #[cfg(feature = "ab")]
+            if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+                & 1073741824
+                != 0
+            {
+                merge::merge_two(arr, p);
+                return;
+            }
             merge_runs(arr, &mut vec![0, p, n]);
         };
     }
