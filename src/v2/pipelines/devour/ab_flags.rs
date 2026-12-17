@@ -60,7 +60,9 @@ pub fn ab_prof_dump() -> String {
 /// needing a finish where the plain prefix is exact; 1048576: the small
 /// 64-bit engine's few values from at most 4 in its sample, each seen once
 /// is enough, the count learning the values the sample missed
-/// (`few_learned`).
+/// (`few_learned`); 2097152: the small 64-bit engine's count of a short
+/// span with its tables on the stack, its runs written without a branch per
+/// count (`exact_count_stack`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

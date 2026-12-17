@@ -49,7 +49,9 @@ macro_rules! dlsd_sort_small {
         #[inline(always)]
         fn gap_trial() -> u32 {
             let t = super::finish_trial();
-            (if t & 128 != 0 { 64 } else { 0 }) | (if t & 1048576 != 0 { 128 } else { 0 })
+            (if t & 128 != 0 { 64 } else { 0 })
+                | (if t & 1048576 != 0 { 128 } else { 0 })
+                | (if t & 2097152 != 0 { 256 } else { 0 })
         }
 
         /// The shortest constant run worth skipping between the two bytes:
@@ -322,6 +324,24 @@ macro_rules! dlsd_sort_small {
             // max: counted (Surface cold: Int 0..n counted at 2000-3000 keys
             // 1.36-1.53x the DLSD, as the light chain measured).
             let span_max = if n <= 1024 { n } else { n / 2 };
+            // Dev only (mode 256, trial 2097152 of the finish switch): the
+            // count's tables on the stack, its runs written without a
+            // branch per count.
+            #[cfg(feature = "ab")]
+            if mode & 8 != 0
+                && mode & 256 != 0
+                && range < span_max as $uint
+                && crate::v2::engines::counting::exact_count_stack(
+                    keys,
+                    min,
+                    range as usize + 1,
+                    w::encode_key,
+                    w::decode_key,
+                )
+                .is_some()
+            {
+                return true;
+            }
             if mode & 8 != 0 && range < span_max as $uint {
                 crate::v2::engines::counting::exact_count(
                     keys,
