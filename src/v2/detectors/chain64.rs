@@ -290,8 +290,12 @@ macro_rules! chain64_detectors {
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 "few" => try detectors::few(arr, &sample);
-                "range_whole" if crate::v2::detectors::special::range_whole_trial()
-                    => try detectors::range_whole(arr, &sample);
+                // A span of at most n integers, from the size whose radix
+                // buffer comes as fresh pages: counted (cold, Surface:
+                // EightDup 30 000-1M 0.32-0.49, TwoDup 17 000-1M
+                // 0.48-0.64, Int 0..n 0.70-0.96; after `few`, which keeps
+                // the arrays of few values).
+                "range_whole" => try detectors::range_whole(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

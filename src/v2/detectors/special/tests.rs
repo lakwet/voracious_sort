@@ -783,3 +783,64 @@ fn spread_positions_beyond_4g_keys() {
         assert_eq!(spread_at(i, n), old);
     }
 }
+
+/// `range_whole` (64-bit chain, after `few`): keys spanning at most n
+/// integers counted from `FRESH_BUFFER` bytes of keys (u64 and i64 around
+/// zero), refused one key below that size, refused with nothing written
+/// when a key past the span widens it beyond n (exact bounds), when the
+/// counters exceed the largest cache's budget, and for 32-bit keys.
+#[test]
+fn range_whole_counts_spans_within_n_from_fresh_buffers() {
+    use crate::adversarial::Rng as ARng;
+    use crate::v2::pipelines::devour::{
+        i64::detectors as di, u32::detectors as d32, u64::detectors as d,
+    };
+    let min_n = crate::v2::cache::FRESH_BUFFER / 8;
+    let mut r = ARng(21);
+    let span_keys = |n: usize, span: u64, r: &mut ARng| -> Vec<u64> {
+        (0..n).map(|_| (1 << 40) + r.next() % span).collect()
+    };
+    // Counted at the size, the span n.
+    let a = span_keys(min_n, min_n as u64, &mut r);
+    let mut got = a.clone();
+    assert!(d::range_whole(&mut got, &spread(&a)));
+    assert!(sorted_by(&got, |x| x) && same_values(&got, &a));
+    // One key fewer: refused, untouched.
+    let a = span_keys(min_n - 1, min_n as u64 / 2, &mut r);
+    let mut got = a.clone();
+    assert!(!d::range_whole(&mut got, &spread(&a)));
+    assert!(got == a);
+    // i64 around zero.
+    let s: Vec<i64> =
+        (0..2 * min_n).map(|_| (r.next() % (2 * min_n as u64)) as i64 - min_n as i64).collect();
+    let mut got = s.clone();
+    assert!(di::range_whole(&mut got, &spread(&s)));
+    assert!(sorted_by(&got, |x| x) && same_values(&got, &s));
+    // A key the sample misses, n + 1 past the minimum: refused, untouched.
+    let n = 2 * min_n;
+    let mut a = span_keys(n, n as u64 / 2, &mut r);
+    let lo = *a.iter().min().unwrap();
+    let missed = (0..n).find(|&i| !(0..SAMPLE).any(|j| spread_at(j, n) == i)).unwrap();
+    a[missed] = lo + n as u64;
+    let mut got = a.clone();
+    assert!(!d::range_whole(&mut got, &spread(&a)));
+    assert!(got == a);
+    // A sample span already beyond n: refused, untouched.
+    let a: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    let mut got = a.clone();
+    assert!(!d::range_whole(&mut got, &spread(&a)));
+    assert!(got == a);
+    // Counters beyond the largest cache's budget: refused, untouched.
+    {
+        let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+        let a = span_keys(n, n as u64, &mut r);
+        let mut got = a.clone();
+        assert!(!d::range_whole(&mut got, &spread(&a)));
+        assert!(got == a);
+    }
+    // 32-bit keys: never.
+    let u: Vec<u32> = (0..4 * min_n).map(|_| (r.next() % 1000) as u32).collect();
+    let mut got = u.clone();
+    assert!(!d32::range_whole(&mut got, &spread(&u)));
+    assert!(got == u);
+}

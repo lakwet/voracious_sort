@@ -17,11 +17,15 @@ macro_rules! int_range {
             range_by(values, sample, None)
         }
 
-        /// Trial (after `few` in the chain): 64-bit keys spanning at most
-        /// n integers, from the size whose radix buffer comes as fresh
-        /// pages (`FRESH_BUFFER`): counted, a counter per key at most
-        /// (half the radix buffer's bytes). The sample's span first, then
-        /// the exact bounds.
+        /// 64-bit keys spanning at most n integers (and the counters within
+        /// the largest cache, `Budget::WideCount`), from the size whose radix
+        /// buffer comes as fresh pages (`FRESH_BUFFER`): counted, a counter
+        /// per key at most (half the radix buffer's bytes, zeroed in the
+        /// cache instead of faulting fresh pages). The sample's span first
+        /// (nothing read beyond it when too wide), then the exact bounds (one
+        /// pass, nothing written when a key the sample missed widens the
+        /// span past the limit). After `few` in the 64-bit chain.
+        // Generated for every integer chain, called by the 64-bit one only.
         #[allow(dead_code)]
         pub(crate) fn range_whole(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
             let n = values.len();

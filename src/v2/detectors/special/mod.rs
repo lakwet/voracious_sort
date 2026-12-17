@@ -30,20 +30,6 @@ pub(crate) const RANGE_KEYS_PER_COUNTER: usize = 2;
 /// keys per counter, below which the LSD is faster.
 pub(crate) const WIDE_KEYS_PER_COUNTER: usize = 4;
 
-/// Dev only (feature `ab`, the finish trial's bit 64): `range_whole` after
-/// `few` in the 64-bit chain.
-#[inline(always)]
-pub(crate) fn range_whole_trial() -> bool {
-    #[cfg(feature = "ab")]
-    {
-        crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed) & 64 != 0
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        false
-    }
-}
-
 /// `WIDE_KEYS_PER_COUNTER`, or (dev only, feature `ab`, the finish trial's
 /// bits 8 / 16) 1 / 2 keys per counter for 64-bit keys; bit 32: 1 from the
 /// size whose radix buffer comes as fresh pages.
