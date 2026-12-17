@@ -310,7 +310,7 @@ macro_rules! dlsd_stack_parts {
             } else {
                 (var, 0 as $uint)
             };
-            let Some((shifts, d, covered)) = gapped_digits(var, layout, n) else {
+            let Some((shifts, d, covered, width)) = gapped_digits(var, layout, n) else {
                 return false;
             };
             // Trial 4096 (dev only): when the plain prefix is exact (its digits
@@ -325,7 +325,7 @@ macro_rules! dlsd_stack_parts {
             trace!(Box::leak(
                 format!(
                     "gap_w{}_d{}_lay{}_sh{:?}_var{}_cov{}",
-                    layout.width,
+                    width,
                     d,
                     layout.digits,
                     &shifts[..d],
@@ -334,7 +334,6 @@ macro_rules! dlsd_stack_parts {
                 )
                 .into_boxed_str()
             ));
-            let width = layout.width;
             let mask = (1 as $uint).wrapping_shl(width).wrapping_sub(1);
             let r = 1usize << width;
             let exact = var & !covered == 0;
@@ -405,7 +404,11 @@ macro_rules! dlsd_stack_parts {
         /// each digit `layout.width` bits wide starting at the highest
         /// varying bit left, until the layout's prefix bits are covered.
         /// `None` beyond 4 digits.
-        fn gapped_digits(var: $uint, layout: &Layout, n: usize) -> Option<([u32; 4], usize, $uint)> {
+        fn gapped_digits(
+            var: $uint,
+            layout: &Layout,
+            n: usize,
+        ) -> Option<([u32; 4], usize, $uint, u32)> {
             let width = layout.width;
             // Trial 512 (dev only): at least log2(n) + 3 varying bits sorted
             // (about one key per 8 buckets: blazing-radix's rule).
@@ -418,6 +421,37 @@ macro_rules! dlsd_stack_parts {
             } else {
                 (layout.digits as u32 * width).max(dense).min(var.count_ones())
             };
+            let (mut shifts, mut d, mut covered) = place_digits(var, width, want)?;
+            let mut best = width;
+            // Trial 8192 (dev only): wider digits, up to `MAX_DIGIT_BITS`,
+            // when they save a pass (the narrowest that does).
+            // Trial 16384 (with 8192): at most about n / 4 counters per digit,
+            // no finish added where the narrower digits had none, and fewer
+            // passes than an exact plain prefix.
+            let strict = trial & 16384 != 0;
+            let log_n = usize::BITS - n.leading_zeros();
+            let cap = if strict { (log_n.saturating_sub(3)).max(width) } else { super::MAX_DIGIT_BITS };
+            if trial & 8192 != 0 {
+                for w in width + 1..=cap.min(super::MAX_DIGIT_BITS) {
+                    if let Some((s2, d2, c2)) = place_digits(var, w, want) {
+                        let exact = var & !covered == 0;
+                        let keeps = !strict
+                            || ((var & !c2 == 0 || !exact)
+                                && !(layout.exact && d2 >= layout.digits));
+                        if d2 < d && keeps {
+                            (shifts, d, covered, best) = (s2, d2, c2, w);
+                        }
+                    }
+                }
+            }
+            Some((shifts, d, covered, best))
+        }
+
+        /// The shifts of digits `width` bits wide (least significant first),
+        /// their count and the bits they cover: from the top varying bit
+        /// down, each digit's top on the highest varying bit left, until
+        /// `want` varying bits are covered. `None` beyond 4 digits.
+        fn place_digits(var: $uint, width: u32, want: u32) -> Option<([u32; 4], usize, $uint)> {
             let low = var.trailing_zeros();
             let mut shifts = [0u32; 4];
             let (mut d, mut covered) = (0, 0 as $uint);

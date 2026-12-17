@@ -49,7 +49,10 @@ pub fn ab_prof_dump() -> String {
 /// digits on `key - m`, `m` the part of `min` above the constant run (`above_run`);
 /// 2048: the gapped digits cover exactly log2(n) + 3 varying bits (`gapped_digits`);
 /// 4096: no gapped digits when the plain prefix is exact in fewer passes, or
-/// in as many while they need a finish.
+/// in as many while they need a finish; 8192: wider gapped digits (up to
+/// `MAX_DIGIT_BITS`) when they save a pass; 16384 (with 8192): widened
+/// only up to about n / 4 counters, without adding a finish, and below the
+/// passes of an exact plain prefix.
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
