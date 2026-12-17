@@ -24,7 +24,10 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         trace!("narrow_trend");
         return;
     }
-    if n >= roller_from() {
+    if n >= roller_from() && magnitude_trial() && magnitude_pays(bits) {
+        trace!("magnitude");
+        magnitude_sort(bits, buffer);
+    } else if n >= roller_from() {
         trace!("roller");
         rr::roller(bits);
     } else if n >= DENSE_MIN && mid_mode() & 4 != 0 {
@@ -36,6 +39,9 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         // clusters.
         if dlsd_unless(bits, buffer, |sample: &[u64]| clustered(sample)) {
             trace!("dlsd");
+        } else if magnitude_trial() && magnitude_pays(bits) {
+            trace!("magnitude");
+            magnitude_sort(bits, buffer);
         } else {
             trace!("lsd_clustered");
             ww::lsd(bits);
@@ -44,6 +50,80 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         trace!("dlsd");
         dlsd_small(bits, buffer);
     }
+}
+
+/// Dev only (feature `ab`; trial 67108864 of the finish switch): the
+/// clustered arrays sorted by magnitude first (0 in the library).
+#[inline(always)]
+fn magnitude_trial() -> bool {
+    #[cfg(feature = "ab")]
+    {
+        crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+            & 67108864
+            != 0
+    }
+    #[cfg(not(feature = "ab"))]
+    {
+        false
+    }
+}
+
+/// Dev only (trial 67108864): whether the magnitude classes split the
+/// keys as a digit of at least 3 bits would: on 64 spread keys (encoded,
+/// `key - min` of theirs), no bit length holds more than an eighth of them
+/// (tight clusters over the whole range put half of them in the top class,
+/// a half-normal a third).
+#[allow(dead_code)]
+fn magnitude_pays(bits: &[u64]) -> bool {
+    let n = bits.len();
+    let s: [u64; 64] = std::array::from_fn(|i| enc64(bits[i * n / 64]));
+    let min = s.iter().fold(u64::MAX, |m, &x| m.min(x));
+    let mut classes = [0u8; 65];
+    for &x in &s {
+        classes[(64 - (x - min).leading_zeros()) as usize] += 1;
+    }
+    classes.iter().all(|&c| (c as usize) * 8 <= s.len())
+}
+
+/// Dev only (trial 67108864): keys spread over many orders of magnitude
+/// (log-uniform, heavy tails) sorted by their magnitude first: one pass
+/// puts each key in the class of the bit length of `key - min` (65
+/// classes, the classes in order), then each class, spanning one power of
+/// two, by the DLSD (its range is one magnitude: its prefix no longer
+/// sized by the pairs of the widest class).
+#[allow(dead_code)]
+fn magnitude_sort(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
+    let n = bits.len();
+    let min = bits.iter().fold(u64::MAX, |m, &x| m.min(enc64(x)));
+    let class = |x: u64| (64 - (enc64(x) - min).leading_zeros()) as usize;
+    let mut counts = [[0usize; 65]; 4];
+    let (quads, tail) = bits.as_chunks::<4>();
+    for q in quads {
+        for l in 0..4 {
+            counts[l][class(q[l])] += 1;
+        }
+    }
+    for &x in tail {
+        counts[0][class(x)] += 1;
+    }
+    let mut starts = [0usize; 66];
+    for c in 0..65 {
+        starts[c + 1] = starts[c] + counts[0][c] + counts[1][c] + counts[2][c] + counts[3][c];
+    }
+    let mut out: Vec<u64> = vec![0; n];
+    let mut heads = starts;
+    for &x in bits.iter() {
+        let c = class(x);
+        out[heads[c]] = x;
+        heads[c] += 1;
+    }
+    for c in 0..65 {
+        let class_keys = &mut out[starts[c]..starts[c + 1]];
+        if class_keys.len() > 1 {
+            dd::dlsd_with(class_keys, buffer);
+        }
+    }
+    bits.copy_from_slice(&out);
 }
 
 /// The radix path (copy of `pipelines::path`); the first matching
