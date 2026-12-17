@@ -963,3 +963,45 @@ fn narrowing_puts_back_the_mark_it_found() {
     });
     assert!(unwound.is_err() && !narrowed());
 }
+
+/// `few_values_seen_twice` (64-bit chain; x86 counts by comparisons only
+/// then): up to 4 values each seen twice pass; a fifth value, or a value seen
+/// once, does not; a constant sample passes.
+#[test]
+fn few_values_seen_twice_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::few_values_seen_twice as twice;
+    let s = |v: &[u64]| v.to_vec();
+    assert!(twice(&s(&[7, 7, 7, 7])));
+    assert!(twice(&s(&[1, 2, 3, 4, 1, 2, 3, 4])));
+    assert!(!twice(&s(&[1, 2, 3, 4, 5, 1, 2, 3, 4, 5])), "five values");
+    assert!(!twice(&s(&[0, 0, 0, 0, 0, 9])), "a value seen once (a tail)");
+    assert!(!twice(&s(&[9, 0, 0, 0, 0, 0])), "seen once, first");
+    assert!(twice(&s(&[2, 1, 2, 1])));
+}
+
+/// `count_equal_sse2` (x86): the counts of each value against a plain
+/// count, at lengths around the pairs of a register, with keys equal to a
+/// value in one 32-bit half only (the other half differs: not counted).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn count_equal_sse2_matches_the_plain_count() {
+    use crate::v2::pipelines::devour::chain64::cu64::count_equal_sse2;
+    let mut r = Rng(29);
+    let reps: [u64; 4] = [5, 1 << 40, u64::MAX, (3 << 32) | 7];
+    for n in [0usize, 1, 2, 3, 4, 5, 63, 64, 65, 1000] {
+        let keys: Vec<u64> = (0..n)
+            .map(|_| match r.next() % 6 {
+                0..=3 => reps[(r.next() % 4) as usize],
+                4 => (r.next() << 32) | 7, // low half of reps[3], high half random
+                _ => r.next(),
+            })
+            .collect();
+        let plain = |k: usize| -> [usize; 4] {
+            std::array::from_fn(|j| if j < k { keys.iter().filter(|&&x| x == reps[j]).count() } else { 0 })
+        };
+        let c4 = count_equal_sse2::<4>(&keys, &reps);
+        assert_eq!(c4, plain(4), "n={}", n);
+        let c2 = count_equal_sse2::<2>(&keys, &reps);
+        assert_eq!(c2[..], plain(2)[..2], "n={}", n);
+    }
+}

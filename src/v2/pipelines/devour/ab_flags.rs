@@ -44,15 +44,7 @@ pub fn ab_prof_dump() -> String {
 /// from at most 4 in its sample, each seen once is enough, the count
 /// learning the values the sample missed (`few_learned`); 2097152: the small
 /// 64-bit engine's count of a short span with its tables on the stack, its
-/// runs written without a branch per count (`exact_count_stack`); 16777216 /
-/// 33554432: on x86 too, the 64-bit chain's values counted by comparisons
-/// when its sample shows at most 2 / 3 of them (`few_compare_x86`; both
-/// bits: 4);
-/// 134217728: the 64-bit path's repair of nearly sorted arrays only when the
-/// probes' unequal pairs show a clear direction (`repair_nearly_sorted_clear`);
-/// 268435456: x86, the 64-bit few values counted by SSE2 comparisons
-/// (`count_equal_sse2`); 536870912: the 64-bit path merges a descending tail
-/// without reversing it first (`merge_asc_desc`).
+/// runs written without a branch per count (`exact_count_stack`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

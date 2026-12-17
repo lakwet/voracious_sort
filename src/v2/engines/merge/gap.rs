@@ -214,14 +214,13 @@ unsafe fn gap_right<T: Copy + PartialOrd>(l: *mut T, mut ln: usize, r: *const T,
     }
 }
 
-/// Dev only (feature `ab`; trial 536870912 of the finish switch): the
-/// ascending run `arr[..m]` merged with the descending run `arr[m..]`, not
-/// reversed first: the descending run, at most as long as the other, copied
+/// The ascending run `arr[..m]` merged with the descending run `arr[m..]`,
+/// not reversed first: the descending run, at most as long as the other, copied
 /// reversed into a buffer that is never zeroed (the copy is its first
 /// write), then the right gap merge. One pass over the shorter run fewer
 /// than reversing it in place and copying it, and no zeroing of the buffer.
-/// Not stable between equal keys of the descending run (callers: keys only).
-#[cfg(feature = "ab")]
+/// Not stable between equal keys of the descending run (callers: keys only;
+/// the records' own version is `famished::merge::merge_asc_desc`).
 pub(crate) fn merge_asc_desc<T: Copy + PartialOrd>(arr: &mut [T], m: usize) {
     use std::mem::MaybeUninit;
     let n = arr.len();

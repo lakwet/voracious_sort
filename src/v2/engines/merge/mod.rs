@@ -4,7 +4,7 @@ mod bidir;
 mod classic;
 mod gallop;
 mod gap;
-#[cfg(feature = "ab")] pub(crate) use gap::merge_asc_desc;
+pub(crate) use gap::merge_asc_desc;
 mod kway;
 mod predictable;
 pub(crate) mod simd;

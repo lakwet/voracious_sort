@@ -214,72 +214,46 @@ macro_rules! chain64_detectors {
             }
         }
 
-        /// Dev only (feature `ab`; trials 16777216 / 33554432 of the
-        /// finish switch): on x86 too, the values counted by comparisons
-        /// when the sample shows at most 2 / 3 (both bits: 4) of them, each
-        /// seen twice (K comparisons a key against the range count's table;
-        /// 0 in the library).
+        /// Whether the sample shows at most 4 values, each seen twice (a
+        /// value seen once: a tail of other values, Sparse 90 %, whose count
+        /// would fail after a whole pass). x86 counts them by comparisons
+        /// only then (`few4`; the range count's table otherwise: i5-4690K,
+        /// cold, Binary 10 000-1M 0.55-0.73 and Few 4 0.70-0.84 of the time,
+        /// Sparse 90 % 0.92-0.96, nothing slower).
         #[inline(always)]
-        fn few_compare_x86(sample: &[Key]) -> bool {
-            #[cfg(feature = "ab")]
-            {
-                let t = crate::v2::pipelines::devour::AB_FINISH
-                    .load(std::sync::atomic::Ordering::Relaxed);
-                let k_max = if t & (33554432 | 16777216) == 33554432 | 16777216 {
-                    4
-                } else if t & 33554432 != 0 {
-                    3
-                } else if t & 16777216 != 0 {
-                    2
-                } else {
-                    return false;
-                };
-                let mut reps = [sample[0]; 4];
-                let mut seen = [1usize; 4];
-                let mut k = 1;
-                for &v in &sample[1..] {
-                    match reps[..k].iter().position(|&r| r == v) {
-                        Some(j) => seen[j] += 1,
-                        None if k == k_max => return false,
-                        None => {
-                            reps[k] = v;
-                            k += 1;
-                        },
-                    }
+        pub(crate) fn few_values_seen_twice(sample: &[Key]) -> bool {
+            let mut reps = [sample[0]; 4];
+            let mut seen = [1usize; 4];
+            let mut k = 1;
+            for &v in &sample[1..] {
+                match reps[..k].iter().position(|&r| r == v) {
+                    Some(j) => seen[j] += 1,
+                    None if k == 4 => return false,
+                    None => {
+                        reps[k] = v;
+                        k += 1;
+                    },
                 }
-                // A value seen once: a tail of other values (Sparse 90 %),
-                // the count would fail after a whole pass.
-                seen[..k].iter().all(|&c| c >= 2)
             }
-            #[cfg(not(feature = "ab"))]
-            {
-                let _ = sample;
-                false
-            }
+            seen[..k].iter().all(|&c| c >= 2)
         }
 
         fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
-            let mut c = [0usize; KN];
-            #[cfg(all(feature = "ab", target_arch = "x86_64"))]
-            let sse2 = crate::v2::pipelines::devour::AB_FINISH
-                .load(std::sync::atomic::Ordering::Relaxed)
-                & 268435456
-                != 0;
-            #[cfg(not(all(feature = "ab", target_arch = "x86_64")))]
-            let sse2 = false;
-            if sse2 {
-                #[cfg(target_arch = "x86_64")]
-                {
-                    let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
-                    c = count_equal_sse2::<KN>(bits_of(arr), &r);
-                }
-            } else {
+            #[cfg(target_arch = "x86_64")]
+            let c = {
+                let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
+                count_equal_sse2::<KN>(bits_of(arr), &r)
+            };
+            #[cfg(not(target_arch = "x86_64"))]
+            let c = {
+                let mut c = [0usize; KN];
                 for &x in arr.iter() {
                     for j in 0..KN {
                         c[j] += (x == reps[j]) as usize;
                     }
                 }
-            }
+                c
+            };
             if c.iter().sum::<usize>() != arr.len() {
                 return false;
             }
@@ -291,13 +265,15 @@ macro_rules! chain64_detectors {
             true
         }
 
-        /// Dev only (trial 268435456 of the finish switch, x86): the keys
-        /// equal to each of `reps[..KN]`, two keys per SSE2 register (a 64-bit
-        /// equality from two 32-bit ones; x86-64 without SSE4.1 has no 64-bit
-        /// compare, so the plain loop stays scalar: 8 instructions a key).
+        /// x86: the keys equal to each of `reps[..KN]`, two keys per SSE2
+        /// register (a 64-bit equality from two 32-bit ones: x86-64 without
+        /// SSE4.1 has no 64-bit compare, and the plain loop stayed scalar, 8
+        /// instructions a key; i5-4690K: Binary's count 0.6 of its time).
         #[cfg(target_arch = "x86_64")]
-        #[allow(dead_code)]
-        fn count_equal_sse2<const KN: usize>(bits: &[u64], reps: &[u64; 4]) -> [usize; KN] {
+        pub(crate) fn count_equal_sse2<const KN: usize>(
+            bits: &[u64],
+            reps: &[u64; 4],
+        ) -> [usize; KN] {
             use std::arch::x86_64::*;
             let (pairs, rest) = bits.as_chunks::<2>();
             let mut c = [0usize; KN];
@@ -335,10 +311,11 @@ macro_rules! chain64_detectors {
             let mut sample = spread(arr);
             chain! {
                 return true;
-                // ARM: at most 4 values counted by comparisons first
-                // (Surface cold 10k-1M: Binary 0.51-0.68, Few 4 0.56-0.71;
-                // the Ryzen's range count is faster: 1.22-1.43 there).
-                "few4" if cfg!(target_arch = "aarch64") || few_compare_x86(&sample)
+                // At most 4 values counted by comparisons first: ARM always
+                // (Surface cold 10k-1M: Binary 0.51-0.68, Few 4 0.56-0.71),
+                // x86 when each is seen twice, by SSE2 (the scalar count was
+                // slower than the range count's table: Ryzen 1.22-1.43).
+                "few4" if cfg!(target_arch = "aarch64") || few_values_seen_twice(&sample)
                     => try few4(arr, &sample);
                 "range" => try detectors::range(arr, &sample);
                 "plateaus" => try plateaus(arr, equal_pairs);

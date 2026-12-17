@@ -315,3 +315,34 @@ fn merges_at_the_quarter() {
         }
     }
 }
+
+/// `merge_asc_desc`: an ascending run and a descending one at most as long
+/// (half and half, a quarter, one key, none), repeated keys, i64 around
+/// zero: the keys sorted, the same multiset.
+#[test]
+fn merge_asc_desc_sorts_without_reversing_first() {
+    let mut r = Rng(37);
+    for &(n, short) in &[(10usize, 5usize), (1000, 500), (1000, 250), (999, 1), (100, 0), (4097, 2048)] {
+        for few in [false, true] {
+            let draw = |r: &mut Rng| if few { (r.next() % 7) as i64 - 3 } else { r.next() as i64 };
+            let mut left: Vec<i64> = (0..n - short).map(|_| draw(&mut r)).collect();
+            let mut right: Vec<i64> = (0..short).map(|_| draw(&mut r)).collect();
+            left.sort_unstable();
+            right.sort_unstable_by(|a, b| b.cmp(a));
+            let mut a = left.clone();
+            a.extend(&right);
+            let mut want = a.clone();
+            want.sort_unstable();
+            merge_asc_desc(&mut a, n - short);
+            assert!(a == want, "n={} short={} few={}", n, short, few);
+        }
+    }
+}
+
+/// `merge_asc_desc` refuses a descending run longer than the ascending one.
+#[test]
+#[should_panic(expected = "the descending run is the longer")]
+fn merge_asc_desc_needs_the_shorter_descending() {
+    let mut a = vec![1u64, 9, 8, 7];
+    merge_asc_desc(&mut a, 1);
+}

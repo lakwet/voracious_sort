@@ -800,15 +800,14 @@ pub(crate) fn repair_nearly_sorted<T: Copy + PartialOrd>(
     repair_nearly_sorted_with::<T, false>(arr, known)
 }
 
-/// `repair_nearly_sorted`; `LOCAL`: local noise repaired in place
-/// (`near_sorted::repair_ascending_from_with`).
-/// Dev only (feature `ab`; trial 134217728 of the finish switch, the
-/// 64-bit path): `repair_nearly_sorted`, the repair tried only when the
-/// probes' unequal pairs show a clear direction (the minority at most a
-/// third of the majority): many equal pairs leave few unequal ones, and
-/// random keys of few values (Binary) then pass the `AGAINST_MAX` count
-/// in either direction (a reversal and a failed repair for nothing).
-#[cfg(feature = "ab")]
+/// `repair_nearly_sorted`, the repair tried only when the probes' unequal
+/// pairs show a clear direction (the minority at most a third of the
+/// majority): many equal pairs leave few unequal ones, and random keys of
+/// few values (Binary) then pass the `AGAINST_MAX` count in either direction
+/// (a reversal and a failed repair for nothing: 6 % of Binary's time on the
+/// i5-4690K; with this rule Binary 10 000-1M 0.83-0.95 on the Surface,
+/// 0.86-0.94 on the i5-4690K). The 64-bit path's (the others keep
+/// `repair_nearly_sorted` until measured).
 pub(crate) fn repair_nearly_sorted_clear<T: Copy + PartialOrd>(
     arr: &mut [T],
     known: Unsorted,
@@ -825,6 +824,8 @@ pub(crate) fn repair_nearly_sorted_clear<T: Copy + PartialOrd>(
     repair_nearly_sorted_with::<T, false>(arr, Unsorted { probes: Some(probes), ..known })
 }
 
+/// `repair_nearly_sorted`; `LOCAL`: local noise repaired in place
+/// (`near_sorted::repair_ascending_from_with`).
 pub(crate) fn repair_nearly_sorted_with<T: Copy + PartialOrd, const LOCAL: bool>(
     arr: &mut [T],
     known: Unsorted,

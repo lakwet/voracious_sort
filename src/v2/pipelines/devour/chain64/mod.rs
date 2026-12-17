@@ -30,7 +30,7 @@ macro_rules! chain64 {
 
             use crate::v2::cache::{budget, Budget};
             use crate::v2::detectors::inspect::presorted::{
-                presorted, presorted_by, probe_pairs, repair_nearly_sorted, Unsorted,
+                presorted, presorted_by, probe_pairs, repair_nearly_sorted_clear, Unsorted,
             };
             use crate::v2::detectors::shape::clustered;
             use crate::v2::detectors::special::heavy::{dominant, heavy_sorted_by, HEAVY_MIN};

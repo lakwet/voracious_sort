@@ -58,20 +58,6 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
     }
 }
 
-/// `repair_nearly_sorted`, or (dev only, trial 134217728 of the finish
-/// switch) its copy that needs a clear direction among the probes.
-#[inline(always)]
-fn repair_clear_or_not(arr: &mut [Key], known: Unsorted) -> (bool, usize) {
-    #[cfg(feature = "ab")]
-    if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-        & 134217728
-        != 0
-    {
-        return crate::v2::detectors::inspect::presorted::repair_nearly_sorted_clear(arr, known);
-    }
-    repair_nearly_sorted(arr, known)
-}
-
 /// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins.
 fn path(
@@ -87,16 +73,12 @@ fn path(
         // alone goes through the path, then one merge. A short
         // tail: sorted (or reversed) as it is, else the engine.
         "tail_first" if tail_first(n, p) => do {
-            // Dev only (trial 536870912 of the finish switch): a descending
-            // tail of a quarter of the keys or more (a balanced merge; a few
-            // keys go in by block moves), where the merge takes the gap merge
-            // (from `FRESH_BUFFER` bytes, in the cache; beyond it the k-way
-            // merge), merged without its reversal (`merge::merge_asc_desc`).
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-                & 536870912
-                != 0
-                && 4 * (n - p) >= n
+            // A descending tail of a quarter of the keys or more (a balanced
+            // merge; a few keys go in by block moves), where the merge takes
+            // the gap merge (from `FRESH_BUFFER` bytes, in the cache; beyond
+            // it the k-way merge): merged without its reversal (Surface,
+            // cold, Pipe Organ 30 000-300 000 0.87-0.94).
+            if 4 * (n - p) >= n
                 && std::mem::size_of_val(arr) >= crate::v2::cache::FRESH_BUFFER
                 && std::mem::size_of_val(arr)
                     <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2
@@ -120,7 +102,7 @@ fn path(
     let (sorted, equal_pairs) = if random_runs {
         (false, known.probes.map_or(0, |p| p.equal()))
     } else {
-        repair_clear_or_not(arr, known)
+        repair_nearly_sorted_clear(arr, known)
     };
     if random_runs {
         trace!("random_runs");
