@@ -545,3 +545,27 @@ fn small_engine_declines() {
         assert!(got == clusters);
     }
 }
+
+/// `keys_as_they_are`: only with no run squeezed out and nothing subtracted;
+/// the gapped sort end to end on keys read as they are (two fields, a key
+/// with both fields 0) and on keys transformed (the same fields above a
+/// constant high bit: `min`'s part above the run subtracted).
+#[test]
+fn gapped_keys_as_they_are() {
+    use super::du64::keys_as_they_are;
+    assert!(keys_as_they_are(0, 0));
+    assert!(!keys_as_they_are(12, 0));
+    assert!(!keys_as_they_are(0, 1 << 50));
+    let mut r = Rng(73);
+    for n in [super::GAPPED_MIN, 30_000] {
+        let mut plain: Vec<u64> =
+            (0..n).map(|_| ((r.next() & 63) << 40) | (r.next() & 0x3FF)).collect();
+        plain[n / 2] = 0;
+        let shifted: Vec<u64> = plain.iter().map(|&k| k | (1 << 50) | (1 << 41)).collect();
+        for (what, keys) in [("plain", &plain), ("shifted", &shifted)] {
+            let mut a = keys.clone();
+            super::du64::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, keys), "{} n={}", what, n);
+        }
+    }
+}

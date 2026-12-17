@@ -338,19 +338,11 @@ macro_rules! dlsd_stack_parts {
             let gaps = Gaps { shifts, d, width, covered, exact };
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(0, t0);
-            // Dev only (trial 4194304 of the finish switch): the keys read as
-            // they are when nothing is squeezed nor subtracted (the transform
-            // costs a subtraction, two shifts, a mask and an OR per key in
-            // every pass).
-            #[cfg(feature = "ab")]
-            let plain = hi == 0
-                && m == 0
-                && crate::v2::pipelines::devour::AB_FINISH
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    & 4194304
-                    != 0;
-            #[cfg(not(feature = "ab"))]
-            let plain = false;
+            // The keys read as they are when nothing is squeezed nor
+            // subtracted: the transform costs five operations per key in
+            // every pass (Fields 64 20 000-100 000 0.87-0.89 on the Ryzen,
+            // 30 000-300 000 0.93-0.95 on the Surface without it).
+            let plain = keys_as_they_are(hi, m);
             if plain {
                 gapped_passes::<RAW, _>(keys, scratch, &gaps, |k: $uint| k);
             } else {
@@ -359,6 +351,12 @@ macro_rules! dlsd_stack_parts {
                 });
             }
             true
+        }
+
+        /// Whether `sort_gapped` reads the keys as they are: no run squeezed
+        /// out (`hi` 0) and nothing subtracted (`m` 0).
+        pub(crate) fn keys_as_they_are(hi: u32, m: $uint) -> bool {
+            hi == 0 && m == 0
         }
 
         /// The gapped digits of `sort_gapped`: their shifts (least significant
