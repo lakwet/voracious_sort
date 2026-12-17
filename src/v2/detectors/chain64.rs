@@ -353,8 +353,11 @@ macro_rules! chain64_detectors {
                 // buffer comes as fresh pages: counted (cold, Surface:
                 // EightDup 30 000-1M 0.32-0.49, TwoDup 17 000-1M
                 // 0.48-0.64, Int 0..n 0.70-0.96; after `few`, which keeps
-                // the arrays of few values).
-                "range_whole" => try detectors::range_whole(arr, &sample);
+                // the arrays of few values). Not an array with a global
+                // trend: the runs of the path sort a nearly sorted one
+                // faster than a count (Ryzen, i64 Asc 1 per mille 30 000-
+                // 300 000: 1.57-2.04 counted).
+                "range_whole" if !global_trend(arr) => try detectors::range_whole(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {
