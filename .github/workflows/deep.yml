@@ -115,9 +115,10 @@ jobs:
           # removal leaves the general path (the one-byte cases of the short
           # 16-bit LSD, the float arms of the SIMD run merges, the MSD's
           # buckets of one key, the rank sort's limit); the positions of the
-          # records' heavy pre-test (any 16 records do); the block counts of
+          # records' heavy pre-test (any 16 records do: only the operators of
+          # `i * 2 + 1`, by column; the thresholds of the step stay tested); the block counts of
           # the v1 multithread sorts; the Kani harnesses.
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd.rs.* in pass$|replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$'
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
