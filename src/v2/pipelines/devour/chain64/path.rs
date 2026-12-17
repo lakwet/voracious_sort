@@ -133,9 +133,18 @@ fn path(
     if random_runs {
         trace!("random_runs");
     }
+    // Dev only (trial 2147483648 of the finish switch): no detectors for
+    // the separate sort's arrays (up to `SEPARATE_MAX` keys).
+    #[cfg(feature = "ab")]
+    let skip_detect = n <= SEPARATE_MAX
+        && crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+            & 2147483648
+            != 0;
+    #[cfg(not(feature = "ab"))]
+    let skip_detect = false;
     chain! {
         "repaired" if sorted => do {};
-        _ => try detect(arr, equal_pairs);
+        _ if !skip_detect => try detect(arr, equal_pairs);
         "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
     }
     // Verge: the unsorted chunks are recorded, sorted after the

@@ -54,7 +54,8 @@ pub fn ab_prof_dump() -> String {
 /// (`count_equal_sse2`); 536870912: the 64-bit path merges a descending tail
 /// without reversing it first (`merge_asc_desc`); 1073741824: the 64-bit
 /// path's merge of its sorted head and tail without a vector of separators
-/// (`merge_two`).
+/// (`merge_two`); 2147483648: the 64-bit path skips its detectors for the
+/// separate sort's arrays (up to `SEPARATE_MAX` keys).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
