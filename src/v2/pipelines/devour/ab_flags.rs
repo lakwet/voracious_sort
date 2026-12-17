@@ -51,7 +51,8 @@ pub fn ab_prof_dump() -> String {
 /// 134217728: the 64-bit path's repair of nearly sorted arrays only when the
 /// probes' unequal pairs show a clear direction (`repair_nearly_sorted_clear`);
 /// 268435456: x86, the 64-bit few values counted by SSE2 comparisons
-/// (`count_equal_sse2`).
+/// (`count_equal_sse2`); 536870912: the 64-bit path merges a descending tail
+/// without reversing it first (`merge_asc_desc`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

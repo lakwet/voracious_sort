@@ -87,6 +87,25 @@ fn path(
         // alone goes through the path, then one merge. A short
         // tail: sorted (or reversed) as it is, else the engine.
         "tail_first" if tail_first(n, p) => do {
+            // Dev only (trial 536870912 of the finish switch): a descending
+            // tail of a quarter of the keys or more (a balanced merge; a few
+            // keys go in by block moves), where the merge takes the gap merge
+            // (from `FRESH_BUFFER` bytes, in the cache; beyond it the k-way
+            // merge), merged without its reversal (`merge::merge_asc_desc`).
+            #[cfg(feature = "ab")]
+            if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+                & 536870912
+                != 0
+                && 4 * (n - p) >= n
+                && std::mem::size_of_val(arr) >= crate::v2::cache::FRESH_BUFFER
+                && std::mem::size_of_val(arr)
+                    <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2
+                && crate::v2::detectors::verge::explore_forward_desc(&arr[p..], 0) == n - p
+            {
+                trace!("asc_desc_merge");
+                merge::merge_asc_desc(arr, p);
+                return;
+            }
             let tail = &mut arr[p..];
             if tail.len() >= TAIL_PATH_MIN {
                 path(tail, Unsorted::default(), detect, sort);

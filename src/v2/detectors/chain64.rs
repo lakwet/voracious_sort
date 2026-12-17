@@ -216,8 +216,9 @@ macro_rules! chain64_detectors {
 
         /// Dev only (feature `ab`; trials 16777216 / 33554432 of the
         /// finish switch): on x86 too, the values counted by comparisons
-        /// when the sample shows at most 2 / 3 of them (K comparisons a key
-        /// against the range count's table; 0 in the library).
+        /// when the sample shows at most 2 / 3 (both bits: 4) of them, each
+        /// seen twice (K comparisons a key against the range count's table;
+        /// 0 in the library).
         #[inline(always)]
         fn few_compare_x86(sample: &[Key]) -> bool {
             #[cfg(feature = "ab")]
@@ -234,17 +235,21 @@ macro_rules! chain64_detectors {
                     return false;
                 };
                 let mut reps = [sample[0]; 4];
+                let mut seen = [1usize; 4];
                 let mut k = 1;
                 for &v in &sample[1..] {
-                    if !reps[..k].contains(&v) {
-                        if k == k_max {
-                            return false;
-                        }
-                        reps[k] = v;
-                        k += 1;
+                    match reps[..k].iter().position(|&r| r == v) {
+                        Some(j) => seen[j] += 1,
+                        None if k == k_max => return false,
+                        None => {
+                            reps[k] = v;
+                            k += 1;
+                        },
                     }
                 }
-                true
+                // A value seen once: a tail of other values (Sparse 90 %),
+                // the count would fail after a whole pass.
+                seen[..k].iter().all(|&c| c >= 2)
             }
             #[cfg(not(feature = "ab"))]
             {
