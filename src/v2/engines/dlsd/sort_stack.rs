@@ -334,38 +334,83 @@ macro_rules! dlsd_stack_parts {
                 )
                 .into_boxed_str()
             ));
-            let mask = (1 as $uint).wrapping_shl(width).wrapping_sub(1);
-            let r = 1usize << width;
             let exact = var & !covered == 0;
+            let gaps = Gaps { shifts, d, width, covered, exact };
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(0, t0);
+            // Dev only (trial 4194304 of the finish switch): the keys read as
+            // they are when nothing is squeezed nor subtracted (the transform
+            // costs a subtraction, two shifts, a mask and an OR per key in
+            // every pass).
+            #[cfg(feature = "ab")]
+            let plain = hi == 0
+                && m == 0
+                && crate::v2::pipelines::devour::AB_FINISH
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    & 4194304
+                    != 0;
+            #[cfg(not(feature = "ab"))]
+            let plain = false;
+            if plain {
+                gapped_passes::<RAW, _>(keys, scratch, &gaps, |k: $uint| k);
+            } else {
+                gapped_passes::<RAW, _>(keys, scratch, &gaps, move |k: $uint| {
+                    sq(k.wrapping_sub(m))
+                });
+            }
+            true
+        }
+
+        /// The gapped digits of `sort_gapped`: their shifts (least significant
+        /// first), count, width, the bits they cover, and whether they cover
+        /// every varying bit (no finish).
+        struct Gaps {
+            shifts: [u32; 4],
+            d: usize,
+            width: u32,
+            covered: $uint,
+            exact: bool,
+        }
+
+        /// `sort_gapped`'s count, passes and finish on the keys seen through
+        /// `key` (the squeeze and the subtraction of `min`'s high part, or
+        /// the keys themselves).
+        $(#[target_feature(enable = $tf)])?
+        #[inline]
+        fn gapped_passes<const RAW: bool, K: Fn($uint) -> $uint + Copy>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            g: &Gaps,
+            key: K,
+        ) {
+            let (shifts, d, covered) = (g.shifts, g.d, g.covered);
+            let mask = (1 as $uint).wrapping_shl(g.width).wrapping_sub(1);
+            let r = 1usize << g.width;
             let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
-            let full = move |t: usize, k: $uint| ((sq(k.wrapping_sub(m)) >> shifts[t]) & mask) as usize;
+            let full = move |t: usize, k: $uint| ((key(k) >> shifts[t]) & mask) as usize;
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
             #[cfg(feature = "ab")]
-            crate::v2::pipelines::devour::ab_prof(0, t0);
-            #[cfg(feature = "ab")]
             let t1 = std::time::Instant::now();
-            let tables =
-                count_by::<RAW>(keys, move |k: $uint| sq(k.wrapping_sub(m)), dig, r, d, &mut stack, &mut heap);
+            let tables = count_by::<RAW>(keys, key, dig, r, d, &mut stack, &mut heap);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(1, t1);
             #[cfg(feature = "ab")]
             let t2 = std::time::Instant::now();
             let pass = move |t: usize| {
                 let sh = shifts[t];
-                move |k: $uint| ((sq(k.wrapping_sub(m)) >> sh) & mask) as usize
+                move |k: $uint| ((key(k) >> sh) & mask) as usize
             };
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, exact);
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, g.exact);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(2, t2);
             #[cfg(feature = "ab")]
             let t3 = std::time::Instant::now();
-            if !exact && !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| sq(k.wrapping_sub(m)) & covered);
+            if !g.exact && !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, |k: $uint| key(k) & covered);
             }
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(3, t3);
-            true
         }
 
         /// Whether squeezing the run `[lo, hi)` out of the varying bits `var`
@@ -472,17 +517,7 @@ macro_rules! dlsd_stack_parts {
             let (mut shifts, mut d, mut covered) = place_digits(var, width, want)?;
             let mut best = width;
             let exact = var & !covered == 0;
-            // Dev only (trial 4194304 of the finish switch): a digit within
-            // n / 8 counters (log2(n) - 4 bits: a cache line of keys a bucket).
-            #[cfg(feature = "ab")]
-            let line = crate::v2::pipelines::devour::AB_FINISH
-                .load(std::sync::atomic::Ordering::Relaxed)
-                & 4194304
-                != 0;
-            #[cfg(not(feature = "ab"))]
-            let line = false;
-            let below = if line { 4 } else { 3 };
-            let cap = log_n.saturating_sub(below).max(width).min(super::MAX_DIGIT_BITS);
+            let cap = log_n.saturating_sub(3).max(width).min(super::MAX_DIGIT_BITS);
             for w in width + 1..=cap {
                 if let Some((s2, d2, c2)) = place_digits(var, w, want) {
                     let keeps =
