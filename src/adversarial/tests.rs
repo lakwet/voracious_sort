@@ -421,3 +421,22 @@ fn char_block_outliers_past_the_32_bit_product() {
     assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), n / 16);
     assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
 }
+
+/// `magnitude_late`: the 64 keys at `i * n / 64` spread over many bit
+/// lengths, every other key with the bit length `width / 2`; within the
+/// width.
+#[test]
+fn magnitude_late_spreads_only_the_read_keys() {
+    for &width in &[16u32, 32, 64, 128] {
+        let n = 6400;
+        let a = magnitude_late(n, width, 5);
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&k| k <= mask(width)));
+        let bits = |k: u128| 128 - k.leading_zeros();
+        let read: std::collections::HashSet<u32> = (0..64).map(|i| bits(a[i * n / 64])).collect();
+        assert!(read.len() >= width as usize / 4, "width {}: {} bit lengths", width, read.len());
+        let others = (0..n).filter(|i| i % (n / 64) != 0).all(|i| bits(a[i]) == width / 2);
+        assert!(others, "width {}: the other keys outside their class", width);
+    }
+    assert_eq!(magnitude_late(10, 64, 1).len(), 10);
+}

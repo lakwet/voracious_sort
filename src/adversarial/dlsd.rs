@@ -28,3 +28,22 @@ pub fn dlsd_ladder(n: usize, width: u32, seed: u64) -> Vec<u128> {
     }
     a
 }
+
+/// Against the magnitude classes' gate (`engines::magnitude::pays`, 64
+/// spread keys at positions `i * n / 64`): those keys log-uniform over the
+/// bit lengths of `width` (they pass), every other key in one class of
+/// `width / 2` bits: the classes' pass is paid, then one class holds
+/// nearly the whole array.
+pub fn magnitude_late(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let mut a: Vec<u128> =
+        (0..n).map(|_| (1u128 << (width / 2 - 1)) | r.below(1u128 << (width / 2 - 1))).collect();
+    if n >= 64 {
+        for i in 0..64 {
+            let j = (r.next() % width as u64) as u32;
+            let low = 1u128 << j;
+            a[i * n / 64] = (low | r.below(low)) & mask(width);
+        }
+    }
+    a
+}

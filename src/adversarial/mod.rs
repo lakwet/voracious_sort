@@ -128,6 +128,9 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.extend(distinct_sample(n, width, seed ^ 12));
     out.extend(singletons_alone(n, width, seed ^ 13));
     out.extend(dominant_sample(n, width, seed ^ 14));
+    if width >= 16 {
+        out.push(("magnitude late", magnitude_late(n, width, seed ^ 15)));
+    }
     out
 }
 

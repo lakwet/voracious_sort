@@ -39,7 +39,7 @@ macro_rules! chain64 {
             use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
             use crate::v2::engines::merge::{self, merge_runs};
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::engines::{dlsd::$d as dd, lsd::$w as ww, roller::$r as rr};
+            use crate::v2::engines::{dlsd::$d as dd, lsd::$w as ww, magnitude, roller::$r as rr};
             use crate::v2::pipelines::devour::keys::*;
             use crate::v2::pipelines::devour::DevourSort;
             use crate::v2::pipelines::path::{
