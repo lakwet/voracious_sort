@@ -20,6 +20,14 @@
 //!   Few 4 / TwoDup / EightDup / Alt16 0.24-0.48;
 //! - 32: one histogram lane per byte (x86: half the counters to zero,
 //!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10);
+//! - 128: the few values of `16` from a sample that saw one of them once
+//!   (16 keys: one of 4 values missed or seen once a fifth of the time), the
+//!   count learning the values the sample missed (`few_count_learning`):
+//!   Few 4 500-3000 0.57-0.88 (Surface, Ryzen), its adversary (a fifth
+//!   value last) 1.04-1.05;
+//! - 256: the count of a short span (mode 8) with its tables on the stack
+//!   (`exact_count_stack`: the heap table was zeroed and freed every call):
+//!   counted shapes 0.92-0.97 on the Surface, level on the Ryzen;
 //! - 64: two byte digits placed on the varying bits across a constant run of
 //!   `GAP_MIN` bits or more (`gapped_bytes`, the small sizes' gapped digits:
 //!   Snowflake 500-1000 0.58-0.83 on the Surface, two lanes of counters).
@@ -31,29 +39,22 @@ macro_rules! dlsd_sort_small {
         dlsd_stack_parts!($uint, $alias_min, true $(; tf $tf)?);
 
         /// The choices of the library (see the file's head): x86 1, 2, 8,
-        /// 16, 32, 64, and 4 on older Intel cores; ARM 1, 2, 4, 8, 16, 64.
+        /// 16, 32, 64, 128, 256, and 4 on older Intel cores; ARM 1, 2, 4,
+        /// 8, 16, 64, 128, 256.
         #[inline(always)]
         fn library_mode() -> u32 {
             if cfg!(target_arch = "aarch64") {
-                95
+                479
             } else if crate::v2::cache::small_l2() {
-                127
+                511
             } else {
-                123
+                507
             }
         }
 
         /// The mode of this sort.
         #[inline(always)]
-        fn mode() -> u32 { library_mode() | gap_trial() }
-
-        /// Dev only (trials 1048576 / 2097152 of `AB_FINISH`): modes 128
-        /// (`few_learned`) and 256 (`exact_count_stack`); 0 in the library.
-        #[inline(always)]
-        fn gap_trial() -> u32 {
-            let t = super::finish_trial();
-            (if t & 1048576 != 0 { 128 } else { 0 }) | (if t & 2097152 != 0 { 256 } else { 0 })
-        }
+        fn mode() -> u32 { library_mode() }
 
         /// The shortest constant run worth skipping between the two bytes:
         /// half a byte digit (the DLSD's `GAP_BITS`).
@@ -289,10 +290,7 @@ macro_rules! dlsd_sort_small {
                 *slot = w::encode_key(keys[spread_position(i, n)]);
             }
             sort_sample(sample);
-            if mode & 16 != 0 && mode & 128 != 0 && few_learned(keys, sample) {
-                return true;
-            }
-            if mode & 16 != 0 && mode & 128 == 0 && few_values(keys, sample) {
+            if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
                 return true;
             }
             // `dups` with `DUPS_LATE`: the gate after the span count (arrays
@@ -325,10 +323,7 @@ macro_rules! dlsd_sort_small {
             // max: counted (Surface cold: Int 0..n counted at 2000-3000 keys
             // 1.36-1.53x the DLSD, as the light chain measured).
             let span_max = if n <= 1024 { n } else { n / 2 };
-            // Dev only (mode 256, trial 2097152 of the finish switch): the
-            // count's tables on the stack, its runs written without a
-            // branch per count.
-            #[cfg(feature = "ab")]
+            // Mode 256: the count's tables on the stack when they fit.
             if mode & 8 != 0
                 && mode & 256 != 0
                 && range < span_max as $uint
@@ -412,48 +407,16 @@ macro_rules! dlsd_sort_small {
             true
         }
 
-        /// Raw keys taking at most 4 values, all in the sorted sample
-        /// (encoded): counted and written as runs; `false` (nothing done)
-        /// when the sample shows more or a key is none of them.
-        $(#[target_feature(enable = $tf)])?
-        fn few_values(keys: &mut [$uint], sample: &[$uint]) -> bool {
-            let mut reps = [sample[0]; 4];
-            let mut k = 1;
-            // Every value seen at least twice (a value seen once: a tail of
-            // other values, FakeZipf / Sparse: the check would fail).
-            let mut run = 1;
-            for &v in &sample[1..] {
-                if v != reps[k - 1] {
-                    if k == 4 || run < 2 {
-                        return false;
-                    }
-                    reps[k] = v;
-                    k += 1;
-                    run = 1;
-                } else {
-                    run += 1;
-                }
-            }
-            if run < 2 {
-                return false;
-            }
-            match k {
-                1 => few_k::<1>(keys, &reps),
-                2 => few_k::<2>(keys, &reps),
-                3 => few_k::<3>(keys, &reps),
-                _ => few_k::<4>(keys, &reps),
-            }
-        }
-
-        /// Dev only (trial 1048576 of `AB_FINISH`, mode 128): at most 4
-        /// values in the sorted sample, each seen twice (counted as
-        /// `few_values` does), or one of them seen once (the
+        /// Raw keys taking at most 4 values in the sorted sample (encoded),
+        /// each seen twice: counted and written as runs, `false` (nothing
+        /// done) when a key is none of them. With `learn` (mode 128), one of
+        /// them may be seen once (the
         /// values seen once estimate the share of the values the sample
         /// missed: two or more, a tail of other values), counted in one pass
         /// that learns the values the sample missed, up to 4, and gives up at
         /// the first fifth value, nothing written.
         $(#[target_feature(enable = $tf)])?
-        fn few_learned(keys: &mut [$uint], sample: &[$uint]) -> bool {
+        pub(crate) fn few_learned(keys: &mut [$uint], sample: &[$uint], learn: bool) -> bool {
             let mut reps = [sample[0]; 4];
             let (mut k, mut run, mut once) = (1, 1, 0);
             for &v in &sample[1..] {
@@ -476,7 +439,7 @@ macro_rules! dlsd_sort_small {
                 (0, 2) => few_k::<2>(keys, &reps),
                 (0, 3) => few_k::<3>(keys, &reps),
                 (0, _) => few_k::<4>(keys, &reps),
-                (1, _) => few_count_learning(keys, reps, k),
+                (1, _) if learn => few_count_learning(keys, reps, k),
                 _ => false,
             }
         }
@@ -503,7 +466,11 @@ macro_rules! dlsd_sort_small {
         /// written), else is counted again key by key, a new value taking a
         /// free slot. Then the keys written as runs in order.
         $(#[target_feature(enable = $tf)])?
-        fn few_count_learning(keys: &mut [$uint], mut reps: [$uint; 4], mut k: usize) -> bool {
+        pub(crate) fn few_count_learning(
+            keys: &mut [$uint],
+            mut reps: [$uint; 4],
+            mut k: usize,
+        ) -> bool {
             let mut c = [0usize; 4];
             let (head, tail) = keys.split_at(keys.len().min(64));
             for block in std::iter::once(head).chain(tail.chunks(1024)) {
@@ -547,7 +514,7 @@ macro_rules! dlsd_sort_small {
             true
         }
 
-        /// `few_values` for `K` values (`reps`, sorted, encoded).
+        /// `few_learned` for `K` values (`reps`, sorted, encoded).
         $(#[target_feature(enable = $tf)])?
         fn few_k<const K: usize>(keys: &mut [$uint], reps: &[$uint; 4]) -> bool {
             let mut c = [0usize; K];

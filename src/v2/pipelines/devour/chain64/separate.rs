@@ -161,4 +161,13 @@ fn sep_mode() -> u32 {
 /// +1 / +2; Surface +2 / +3 (u64), +2 / +1 (i64); Core Ultra
 /// level (Asc / Desc 10pct st 0.27-0.43 of the time, the rivals
 /// still ahead). 1000 keys and more unchanged.
-const LIBRARY_SEP: u32 = 2 | 2048 | 4096;
+/// And the arrays the small engine declines to `sort_unstable`
+/// (16384): one value on half its sample or more (524288: the
+/// standard sort's partition settles the keys equal to its pivot in
+/// one pass), or up to 1024 keys (2097152) a prefix of 6 digits or
+/// more (131072: about log2(n) <= 10 comparisons a key against 6
+/// radix passes and more; beyond, the engine stays faster: Ryzen
+/// Clusters / Bimodal 1500-3000 1.05-1.39 when declined). Ryzen,
+/// cold, two placements: Sparse 90 % 500-3000 0.50-0.58, FakeZipf
+/// 0.73-0.84, Exponential / Bimodal / Clusters 500-700 0.72-0.95.
+const LIBRARY_SEP: u32 = 2 | 2048 | 4096 | 16384 | 131072 | 524288 | 2097152;

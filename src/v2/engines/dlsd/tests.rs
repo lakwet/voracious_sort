@@ -472,3 +472,76 @@ fn gapped_sorts_end_to_end() {
         }
     }
 }
+
+/// The small engine's few values (`few_learned`): at most 4 values in the
+/// sorted sample each seen twice, counted; one seen once only with `learn`
+/// (the count learns a value the sample missed: a fourth value absent from
+/// it is still counted); a fifth value in the keys refuses, untouched.
+#[test]
+fn few_learned_rules() {
+    use super::mu64::{few_count_learning, few_learned};
+    let mut r = Rng(43);
+    let vals = [3u64, 1 << 40, 7, u64::MAX];
+    let keys: Vec<u64> = (0..2000).map(|_| vals[(r.next() % 4) as usize]).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    // Every value twice in the sample.
+    let sample = [3u64, 3, 7, 7, 1 << 40, 1 << 40, u64::MAX, u64::MAX];
+    let mut got = keys.clone();
+    assert!(few_learned(&mut got, &sample, false));
+    assert!(got == want);
+    // One value seen once: only with `learn`.
+    let once = [3u64, 3, 7, 7, 1 << 40, u64::MAX, u64::MAX, u64::MAX];
+    let mut got = keys.clone();
+    assert!(!few_learned(&mut got, &once, false) && got == keys);
+    assert!(few_learned(&mut got, &once, true) && got == want);
+    // Two seen once: refused either way.
+    let twice_once = [3u64, 7, 7, 7, 1 << 40, u64::MAX, u64::MAX, u64::MAX];
+    let mut got = keys.clone();
+    assert!(!few_learned(&mut got, &twice_once, true) && got == keys);
+    // The count learns a value the sample missed (3 known, the fourth not).
+    let mut got = keys.clone();
+    assert!(few_count_learning(&mut got, [3, 7, 1 << 40, 0], 3) && got == want);
+    // A fifth value as the last key: refused, untouched.
+    let mut late = keys.clone();
+    *late.last_mut().unwrap() = 12345;
+    let mut got = late.clone();
+    assert!(!few_count_learning(&mut got, [3, 7, 1 << 40, u64::MAX], 4) && got == late);
+    let mut got = late.clone();
+    assert!(!few_count_learning(&mut got, [3, 7, 0, 0], 2) && got == late);
+}
+
+/// The small engine's declines (`dlsd_unless_dups`, the separate sort's
+/// flags): one value on half the sample, or a prefix of 6 digits or more,
+/// declined with nothing done; other keys sorted.
+#[test]
+fn small_engine_declines() {
+    use super::mu64::{dlsd_unless_dups, DECLINE_DOMINANT, DECLINE_PREFIX};
+    let mut r = Rng(47);
+    let flags = 6 * DECLINE_PREFIX + 2 * DECLINE_DOMINANT;
+    for n in [500usize, 1024, 3000] {
+        // Random 64-bit keys: two byte digits, sorted.
+        let unif: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let mut got = unif.clone();
+        assert!(dlsd_unless_dups(&mut got, flags));
+        let mut want = unif.clone();
+        want.sort_unstable();
+        assert!(got == want, "n={}", n);
+        // One value on 60 % of the keys: declined.
+        let dom: Vec<u64> = (0..n).map(|i| if i % 5 < 3 { 99 } else { r.next() }).collect();
+        let mut got = dom.clone();
+        assert!(!dlsd_unless_dups(&mut got, flags) && got == dom, "n={}", n);
+    }
+    // Clusters of 200 keys within 1024, centres far apart: a long prefix;
+    // declined untouched, or sorted, never anything else.
+    let centres: Vec<u64> = (0..5).map(|_| r.next() >> 1).collect();
+    let clusters: Vec<u64> = (0..1000).map(|i| centres[i % 5] + r.next() % 1024).collect();
+    let mut got = clusters.clone();
+    if dlsd_unless_dups(&mut got, 6 * DECLINE_PREFIX) {
+        let mut want = clusters.clone();
+        want.sort_unstable();
+        assert!(got == want);
+    } else {
+        assert!(got == clusters);
+    }
+}

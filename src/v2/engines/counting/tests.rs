@@ -158,3 +158,35 @@ fn window_count_split_outside_the_window() {
         }
     }
 }
+
+/// `exact_count_stack`: counted like `exact_count` while the tables fit the
+/// stack budget (4 lanes from 2 keys a counter, else 1), `None` with nothing
+/// written beyond; spans at the edges of the budget, keys below the base
+/// excluded by the caller (here none).
+#[test]
+fn exact_count_stack_matches_exact_count() {
+    let budget = crate::v2::engines::STACK_BUDGET / 4;
+    let mut r = Rng(41);
+    for &(n, width) in &[
+        (500usize, 1usize),
+        (500, 100),
+        (1000, 1000),
+        (3000, 1500),
+        (3000, budget / 4),
+        (3000, budget),
+        (100, budget),
+    ] {
+        let keys: Vec<u64> = (0..n).map(|_| 5000 + r.next() % width as u64).collect();
+        let mut got = keys.clone();
+        let done = exact_count_stack(&mut got, 5000u64, width, |k| k, |k| k);
+        assert!(done.is_some(), "n={} width={}", n, width);
+        let mut want = keys.clone();
+        want.sort_unstable();
+        assert!(got == want, "n={} width={}", n, width);
+    }
+    // Beyond the budget: refused, untouched.
+    let keys: Vec<u64> = (0..1000).map(|_| r.next() % (budget as u64 + 1)).collect();
+    let mut got = keys.clone();
+    assert!(exact_count_stack(&mut got, 0u64, budget + 1, |k| k, |k| k).is_none());
+    assert!(got == keys);
+}

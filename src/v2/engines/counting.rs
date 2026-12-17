@@ -454,13 +454,13 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     debug_assert_eq!(start, n);
 }
 
-/// Dev only (feature `ab`; trial 2097152 of the finish switch, the small
-/// 64-bit engine): `exact_count` with its tables on the stack (`STACK_BUDGET`
-/// bytes, `None` beyond: nothing done), only the counters used zeroed. (The
-/// runs by stores of 16 copies without a branch per count, blazing-radix's
-/// fills: TwoDup / EightDup 500-1000 keys 1.4-1.8x slower, most counters
-/// empty, each a store of 128 bytes.)
-#[cfg(feature = "ab")]
+/// `exact_count` with its tables on the stack (`STACK_BUDGET` bytes, `None`
+/// beyond: nothing done), only the counters used zeroed: the small 64-bit
+/// engine's count (a heap table zeroed and freed every call; Surface, cold,
+/// 500-3000 keys: counted shapes 0.92-0.97). (The runs by stores of 16
+/// copies without a branch per count, blazing-radix's fills, were tried:
+/// TwoDup / EightDup 500-1000 keys 1.4-1.8x slower, most counters empty,
+/// each a store of 128 bytes.)
 pub(crate) fn exact_count_stack<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
     keys: &mut [U],
     base: U,
