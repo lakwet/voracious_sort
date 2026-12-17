@@ -193,3 +193,48 @@ fn skewed_does_not_wrap_on_32_bits() {
     assert!(!skewed(1, 4));
     assert!(!skewed(1 << 30, (1 << 31) - 1));
 }
+
+/// A run of `len` keys of one parity (`odd`) spread from `2 + odd` to
+/// `2 * span + odd`, repeats kept, numbered from `first`: two such runs of
+/// different parity overlap end to end, so no merge trims them.
+fn spread_run(len: usize, span: u32, odd: bool, first: u32) -> Vec<Rec> {
+    (0..len)
+        .map(|i| {
+            let step = (i as u64 * (span as u64 - 1) / (len as u64 - 1).max(1)) as u32;
+            Rec { key: 2 + 2 * step + odd as u32, pos: first + i as u32 }
+        })
+        .collect()
+}
+
+/// The balanced / skewed switch of the merges (the shorter run at a quarter
+/// of the merge or just under), both runs untrimmed, the shorter on either
+/// side: `merge_out` and `two_way::merge_in_place` give the stable order on
+/// both sides of the switch.
+#[test]
+fn merges_at_the_quarter() {
+    for &k in [16usize, 64, 257].iter() {
+        for &(short, long) in [(k, 3 * k), (k - 1, 3 * k + 1)].iter() {
+            for &short_first in [true, false].iter() {
+                let (l, r) = if short_first { (short, long) } else { (long, short) };
+                // merge_out: `a` even keys, `b` odd keys.
+                let a = spread_run(l, 1000, false, 0);
+                let b = spread_run(r, 1000, true, l as u32);
+                let mut expected: Vec<Rec> = a.iter().chain(b.iter()).copied().collect();
+                expected.sort_by_key(|x| x.key);
+                let mut dst = vec![Rec { key: 0, pos: 0 }; l + r];
+                merge_out(&a, &b, &mut dst);
+                let same = dst.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "merge_out {} + {}: not the stable order", l, r);
+                // merge_in_place: the left run odd (from 3), the right even.
+                let mut arr = spread_run(l, 1000, true, 0);
+                arr.extend(spread_run(r, 1000, false, l as u32));
+                let mut expected = arr.clone();
+                expected.sort_by_key(|x| x.key);
+                let mut copy = Vec::new();
+                two_way::merge_in_place(&mut arr, &mut copy, 0, l, l + r, true);
+                let same = arr.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "merge_in_place {} + {}: not the stable order", l, r);
+            }
+        }
+    }
+}
