@@ -175,7 +175,7 @@ pub(crate) fn merge_two<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize)
     let in_cache = std::mem::size_of_val(arr)
         <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2;
     if !in_cache {
-        kway::hybrid(arr, &mut [0, m, n], &mut Vec::new());
+        kway::hybrid(arr, &[0, m, n], &mut Vec::new());
         return;
     }
     merge_in_place(arr, &mut Vec::new(), 0, m, n, true);
