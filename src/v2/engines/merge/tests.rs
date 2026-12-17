@@ -322,7 +322,9 @@ fn merges_at_the_quarter() {
 #[test]
 fn merge_asc_desc_sorts_without_reversing_first() {
     let mut r = Rng(37);
-    for &(n, short) in &[(10usize, 5usize), (1000, 500), (1000, 250), (999, 1), (100, 0), (4097, 2048)] {
+    for &(n, short) in
+        &[(10usize, 5usize), (1000, 500), (1000, 250), (999, 1), (100, 0), (4097, 2048)]
+    {
         for few in [false, true] {
             let draw = |r: &mut Rng| if few { (r.next() % 7) as i64 - 3 } else { r.next() as i64 };
             let mut left: Vec<i64> = (0..n - short).map(|_| draw(&mut r)).collect();

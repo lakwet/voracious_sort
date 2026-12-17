@@ -997,13 +997,20 @@ fn count_equal_sse2_matches_the_plain_count() {
             })
             .collect();
         let plain = |k: usize| -> [usize; 4] {
-            std::array::from_fn(|j| if j < k { keys.iter().filter(|&&x| x == reps[j]).count() } else { 0 })
+            std::array::from_fn(|j| {
+                if j < k {
+                    keys.iter().filter(|&&x| x == reps[j]).count()
+                } else {
+                    0
+                }
+            })
         };
         let c4 = count_equal_sse2::<4>(&keys, &reps);
         assert_eq!(c4, plain(4), "n={}", n);
         let c2 = count_equal_sse2::<2>(&keys, &reps);
         assert_eq!(c2[..], plain(2)[..2], "n={}", n);
     }
+}
 
 /// `global_trend` (64-bit chain; also the gate of `range_whole`): 17 keys at
 /// even positions, 12 of their 16 pairs one way: ascending or descending
