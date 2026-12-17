@@ -310,6 +310,27 @@ macro_rules! dlsd_stack_parts {
             } else {
                 (var, 0 as $uint)
             };
+            // Trial 32768 (dev only): the highest constant run squeezed out of
+            // the keys (`squeeze`), the digits then over contiguous varying
+            // bits; `lo == hi == 0`: nothing squeezed.
+            let trial = super::finish_trial();
+            let (mut lo, mut hi) = if trial & (32768 | 65536) != 0 { highest_run(var) } else { (0, 0) };
+            // Trial 65536 (dev only): squeezed only when that saves a pass
+            // without adding a finish (and stays below the passes of an exact
+            // plain prefix).
+            if trial & 65536 != 0 && hi > 0 {
+                let low = ((1 as $uint) << lo) - 1;
+                let squeezed = ((var >> hi) << lo) | (var & low);
+                // (passes, exact) of each placement.
+                let of = |v: $uint| gapped_digits(v, layout, n).map_or((usize::MAX, false), |g| (g.1, v & !g.2 == 0));
+                let ((d_s, e_s), (d_u, e_u)) = (of(squeezed), of(var));
+                if d_s >= d_u || (e_u && !e_s) || (layout.exact && d_s >= layout.digits) {
+                    (lo, hi) = (0, 0);
+                }
+            }
+            let low = (1 as $uint).wrapping_shl(lo).wrapping_sub(1);
+            let sq = move |x: $uint| ((x >> hi) << lo) | (x & low);
+            let var = sq(var);
             let Some((shifts, d, covered, width)) = gapped_digits(var, layout, n) else {
                 return false;
             };
@@ -338,7 +359,7 @@ macro_rules! dlsd_stack_parts {
             let r = 1usize << width;
             let exact = var & !covered == 0;
             let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
-            let full = move |t: usize, k: $uint| ((k.wrapping_sub(m) >> shifts[t]) & mask) as usize;
+            let full = move |t: usize, k: $uint| ((sq(k.wrapping_sub(m)) >> shifts[t]) & mask) as usize;
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
             #[cfg(feature = "ab")]
@@ -346,14 +367,14 @@ macro_rules! dlsd_stack_parts {
             #[cfg(feature = "ab")]
             let t1 = std::time::Instant::now();
             let tables =
-                count_by::<RAW>(keys, move |k: $uint| k.wrapping_sub(m), dig, r, d, &mut stack, &mut heap);
+                count_by::<RAW>(keys, move |k: $uint| sq(k.wrapping_sub(m)), dig, r, d, &mut stack, &mut heap);
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(1, t1);
             #[cfg(feature = "ab")]
             let t2 = std::time::Instant::now();
             let pass = move |t: usize| {
                 let sh = shifts[t];
-                move |k: $uint| ((k.wrapping_sub(m) >> sh) & mask) as usize
+                move |k: $uint| ((sq(k.wrapping_sub(m)) >> sh) & mask) as usize
             };
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, exact);
             #[cfg(feature = "ab")]
@@ -361,11 +382,32 @@ macro_rules! dlsd_stack_parts {
             #[cfg(feature = "ab")]
             let t3 = std::time::Instant::now();
             if !exact && !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(m) & covered);
+                finish_groups_by(keys, scratch, |k: $uint| sq(k.wrapping_sub(m)) & covered);
             }
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(3, t3);
             true
+        }
+
+        /// Dev only (trial 32768): the bits `[lo, hi)` of the highest run of
+        /// `gap_bits()` constant bits or more under the top varying bit of
+        /// `var` (the whole run); `(0, 0)` without one.
+        fn highest_run(var: $uint) -> (u32, u32) {
+            let top = <$uint>::BITS - var.leading_zeros();
+            let mut b = top;
+            while b > 0 {
+                b -= 1;
+                if (var >> b) & 1 == 0 {
+                    let hi = b + 1;
+                    while b > 0 && (var >> (b - 1)) & 1 == 0 {
+                        b -= 1;
+                    }
+                    if hi - b >= super::gap_bits() && b > 0 {
+                        return (b, hi);
+                    }
+                }
+            }
+            (0, 0)
         }
 
         /// Dev only (trial 1024): the varying bits of `key - m`, `m` the part
