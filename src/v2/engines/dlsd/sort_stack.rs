@@ -342,6 +342,9 @@ macro_rules! dlsd_stack_parts {
             // Trial 262144 (dev only): as many passes is more too.
             let strict = super::finish_trial() & 262144 != 0;
             let more = d > layout.digits || (d == layout.digits && (strict || var & !covered != 0));
+            // Trial 524288 (dev only): a finish where the plain prefix is exact
+            // is more too (a finish costs about a pass).
+            let more = more || (super::finish_trial() & 524288 != 0 && var & !covered != 0);
             if super::finish_trial() & 4096 != 0 && layout.exact && more {
                 return false;
             }

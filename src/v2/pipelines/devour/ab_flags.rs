@@ -56,7 +56,8 @@ pub fn ab_prof_dump() -> String {
 /// squeezed out of the keys before the gapped digits (`highest_run`);
 /// 65536: squeezed only when that saves a pass (below an exact plain prefix's);
 /// 131072: the gapped digits beyond `GAPPED_MAX` too; 262144 (with 4096): none
-/// in as many passes as an exact plain prefix.
+/// in as many passes as an exact plain prefix; 524288 (with 4096): none
+/// needing a finish where the plain prefix is exact.
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
