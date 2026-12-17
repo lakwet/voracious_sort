@@ -348,3 +348,37 @@ fn merge_asc_desc_needs_the_shorter_descending() {
     let mut a = vec![1u64, 9, 8, 7];
     merge_asc_desc(&mut a, 1);
 }
+
+/// `merge_two`: two sorted runs merged as `merge_runs` with the separators
+/// `[0, m, n]` does (stable), a run of one key on either side, an empty run,
+/// and beyond the cache (a forced small cache: the k-way merge).
+#[test]
+fn merge_two_as_merge_runs() {
+    let mut r = Rng(61);
+    for &(n, m) in
+        &[(500usize, 499usize), (500, 1), (1000, 500), (1000, 0), (1000, 1000), (6000, 4000)]
+    {
+        let mut left: Vec<Rec> =
+            (0..m).map(|i| Rec { key: (r.next() % 50) as u32, pos: i as u32 }).collect();
+        let mut right: Vec<Rec> =
+            (m..n).map(|i| Rec { key: (r.next() % 50) as u32, pos: i as u32 }).collect();
+        left.sort_by_key(|x| x.key);
+        right.sort_by_key(|x| x.key);
+        let mut a = left.clone();
+        a.extend(&right);
+        let mut want = a.clone();
+        merge_runs(&mut want, &mut vec![0, m, n]);
+        let mut got = a.clone();
+        merge_two(&mut got, m);
+        assert!(
+            got.iter().zip(&want).all(|(x, y)| x.key == y.key && x.pos == y.pos),
+            "n={} m={}",
+            n,
+            m
+        );
+        let _cache = crate::v2::testing::ForcedCache::new(16 << 10);
+        let mut got = a.clone();
+        merge_two(&mut got, m);
+        assert!(got.windows(2).all(|w| w[0].key <= w[1].key), "small cache n={} m={}", n, m);
+    }
+}

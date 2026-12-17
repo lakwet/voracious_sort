@@ -40,10 +40,7 @@ pub fn ab_prof_dump() -> String {
 /// library). 1: the insertion finish gives up when over a quarter of the
 /// keys seen were out of order (2: an eighth), the groups then sorted by
 /// sorting networks up to 32 keys; 8 / 16 / 32: the wide count (see
-/// `wide_keys_per_counter`); 1073741824: the 64-bit path's merge of its
-/// sorted head and tail without a vector of separators (`merge_two`);
-/// 2147483648: the 64-bit path skips its detectors for the separate sort's
-/// arrays (up to `SEPARATE_MAX` keys) whose 16 spread keys span n or more.
+/// `wide_keys_per_counter`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

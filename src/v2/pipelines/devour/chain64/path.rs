@@ -94,15 +94,9 @@ fn path(
             } else if presorted(tail).is_err() {
                 sort(tail);
             }
-            #[cfg(feature = "ab")]
-            if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-                & 1073741824
-                != 0
-            {
-                merge::merge_two(arr, p);
-                return;
-            }
-            merge_runs(arr, &mut vec![0, p, n]);
+            // No vector of separators (a heap allocation per call: Front /
+            // Middle 500-3000 0.82-0.95 without it, Surface).
+            merge::merge_two(arr, p);
         };
     }
     let simd_rule = merge::simd_rule_applies::<Key>(n);
@@ -115,19 +109,9 @@ fn path(
     if random_runs {
         trace!("random_runs");
     }
-    // Dev only (trial 2147483648 of the finish switch): no detectors for
-    // the separate sort's arrays (up to `SEPARATE_MAX` keys).
-    #[cfg(feature = "ab")]
-    let skip_detect = n <= SEPARATE_MAX
-        && crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-            & 2147483648
-            != 0
-        && spread_span(bits_of(arr)) >= n as u64;
-    #[cfg(not(feature = "ab"))]
-    let skip_detect = false;
     chain! {
         "repaired" if sorted => do {};
-        _ if !skip_detect => try detect(arr, equal_pairs);
+        _ if !detectors_skipped(arr) => try detect(arr, equal_pairs);
         "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
     }
     // Verge: the unsorted chunks are recorded, sorted after the
@@ -163,6 +147,16 @@ fn path(
             merge_runs(arr, &mut separators);
         };
     }
+}
+
+/// The separate sort's arrays (up to `SEPARATE_MAX` keys, ordered shapes)
+/// whose 16 spread keys span n or more skip the detectors: their sample
+/// and failed tests cost more than they save there (Ryzen, cold, two
+/// placements: Asc / Desc 10 % and 1 % 500-3000 0.74-0.97); a span below
+/// n stays the range count's (RootDup 1000-3000 1.12-2.01 slower without).
+pub(crate) fn detectors_skipped(arr: &mut [Key]) -> bool {
+    let n = arr.len();
+    n <= SEPARATE_MAX && spread_span(bits_of(arr)) >= n as u64
 }
 
 /// Tails from this length go through the whole path (repair,

@@ -70,7 +70,8 @@ macro_rules! chain64 {
             /// The separate small sort up to this size (ARM: the light chain
             /// better at 3000 keys on the Surface, 40 cells of 62 won
             /// against 36).
-            const SEPARATE_MAX: usize = if cfg!(target_arch = "aarch64") { 2048 } else { 3000 };
+            pub(crate) const SEPARATE_MAX: usize =
+                if cfg!(target_arch = "aarch64") { 2048 } else { 3000 };
 
             /// The separate small sort sends ordered shapes to the path from
             /// this size (below, 1.1-1.6x slower there on saw teeth, Killers

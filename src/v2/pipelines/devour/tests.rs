@@ -1084,3 +1084,23 @@ fn few4_k_sets_aside_the_missed_keys() {
     want.sort_unstable();
     assert!(got == want);
 }
+
+/// `detectors_skipped` (64-bit path): up to `SEPARATE_MAX` keys whose 16
+/// spread keys span n or more; a narrower span (a count's) or more keys keep
+/// the detectors.
+#[test]
+fn detectors_skipped_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::{detectors_skipped, SEPARATE_MAX};
+    let mut r = Rng(67);
+    let n = SEPARATE_MAX;
+    let mut wide: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    assert!(detectors_skipped(&mut wide));
+    let mut narrow: Vec<u64> = (0..n as u64).map(|i| i % 37).collect();
+    assert!(!detectors_skipped(&mut narrow));
+    let mut exact: Vec<u64> = (0..n as u64).map(|i| i * n as u64 / (n as u64 - 1)).collect();
+    exact[n - 1] = 0;
+    exact[0] = n as u64;
+    assert!(detectors_skipped(&mut exact), "a span of n");
+    let mut long: Vec<u64> = (0..n + 1).map(|_| r.next()).collect();
+    assert!(!detectors_skipped(&mut long));
+}
