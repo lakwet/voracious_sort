@@ -94,6 +94,14 @@ fn path(
             } else if presorted(tail).is_err() {
                 sort(tail);
             }
+            #[cfg(feature = "ab")]
+            if crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+                & 1073741824
+                != 0
+            {
+                merge::merge_two(arr, p);
+                return;
+            }
             merge_runs(arr, &mut vec![0, p, n]);
         };
     }
@@ -107,9 +115,19 @@ fn path(
     if random_runs {
         trace!("random_runs");
     }
+    // Dev only (trial 2147483648 of the finish switch): no detectors for
+    // the separate sort's arrays (up to `SEPARATE_MAX` keys).
+    #[cfg(feature = "ab")]
+    let skip_detect = n <= SEPARATE_MAX
+        && crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
+            & 2147483648
+            != 0
+        && spread_span(bits_of(arr)) >= n as u64;
+    #[cfg(not(feature = "ab"))]
+    let skip_detect = false;
     chain! {
         "repaired" if sorted => do {};
-        _ => try detect(arr, equal_pairs);
+        _ if !skip_detect => try detect(arr, equal_pairs);
         "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
     }
     // Verge: the unsorted chunks are recorded, sorted after the

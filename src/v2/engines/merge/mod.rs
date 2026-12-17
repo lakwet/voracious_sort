@@ -162,6 +162,25 @@ pub(crate) fn merge_runs<T: Copy + PartialOrd + 'static>(
     }
 }
 
+/// Dev only (feature `ab`; trial 1073741824 of the finish switch):
+/// `merge_runs` of the two runs `arr[..m]` and `arr[m..]` without a vector
+/// of separators (a heap allocation per call: a fifth of a 500-key sort with
+/// one key out of place); the k-way merge beyond the cache as there.
+#[cfg(feature = "ab")]
+pub(crate) fn merge_two<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize) {
+    let n = arr.len();
+    if m == 0 || m >= n {
+        return;
+    }
+    let in_cache = std::mem::size_of_val(arr)
+        <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2;
+    if !in_cache {
+        kway::hybrid(arr, &[0, m, n], &mut Vec::new());
+        return;
+    }
+    merge_in_place(arr, &mut Vec::new(), 0, m, n, true);
+}
+
 /// Unpredictable merges of runs by SIMD blocks (instead of the radix sort):
 /// 32-bit keys by ping-pong rounds at every size (the block merges stream
 /// through memory, buffer n); 64-bit keys by the k-way merge (buffer n / 2:
