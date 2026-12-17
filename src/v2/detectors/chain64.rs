@@ -92,7 +92,7 @@ macro_rules! chain64_detectors {
         /// pairs): a sorted array with some disorder (Middle, Front,
         /// Asc10pct: the path's work), not many short runs (saw teeth,
         /// Runs: the engine's, their points falling in different runs).
-        fn global_trend(arr: &[Key]) -> bool {
+        pub(crate) fn global_trend(arr: &[Key]) -> bool {
             let n = arr.len();
             let (mut up, mut down) = (0, 0);
             for i in 0..16 {

@@ -963,3 +963,35 @@ fn narrowing_puts_back_the_mark_it_found() {
     });
     assert!(unwound.is_err() && !narrowed());
 }
+
+/// `global_trend` (64-bit chain; also the gate of `range_whole`): 17 keys at
+/// even positions, 12 of their 16 pairs one way: ascending or descending
+/// arrays with a few keys moved pass; random keys, a saw of short teeth and
+/// 11 pairs one way do not.
+#[test]
+fn global_trend_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::global_trend;
+    let n = 1700;
+    let mut r = Rng(53);
+    let mut asc: Vec<u64> = (0..n as u64).collect();
+    for _ in 0..5 {
+        let (i, j) = ((r.next() % n as u64) as usize, (r.next() % n as u64) as usize);
+        asc.swap(i, j);
+    }
+    assert!(global_trend(&asc));
+    let desc: Vec<u64> = (0..n as u64).rev().collect();
+    assert!(global_trend(&desc));
+    let random: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    assert!(!global_trend(&random));
+    let saw: Vec<u64> = (0..n as u64).map(|i| i % 37).collect();
+    assert!(!global_trend(&saw));
+    // The 17 positions read: 11 pairs up, 5 down.
+    let mut eleven = vec![0u64; n];
+    let at = |i: usize| i * n / 17;
+    for i in 0..17 {
+        eleven[at(i)] = if i <= 11 { i as u64 * 10 } else { 100 - i as u64 };
+    }
+    assert!(!global_trend(&eleven));
+    eleven[at(12)] = 500;
+    assert!(global_trend(&eleven), "12 pairs up");
+}
