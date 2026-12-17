@@ -230,7 +230,22 @@ macro_rules! float_detect {
             if crate::v2::detectors::special::few_sample(n, sampled, hash).is_none() {
                 return false;
             }
-            // Counting pass (table restarted: exact counts of every key).
+            few_count(values)
+        }
+
+        /// The counting pass of `few`: exact counts of every key in a table
+        /// of `FEW_TABLE` slots, then the rewrite; nothing written when it
+        /// gives up (more than `FEW_MAX` values, colliding hashes).
+        // Its own function, never inlined: the hot loop of the count keeps
+        // its code whatever the sample before it becomes (2.1.12's sample
+        // rule moved it: Few 16 and FakeZipf 4 to 13 % slower on the Ryzen,
+        // same path).
+        #[inline(never)]
+        pub(crate) fn few_count(values: &mut [$float]) -> bool {
+            let n = values.len();
+            let hash = |b: $uint| {
+                (((b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> (64 - FEW_TABLE_BITS)) as usize
+            };
             let mut keys = [0 as $uint; FEW_TABLE];
             let mut used = [false; FEW_TABLE];
             let mut counts = [[0usize; FEW_TABLE]; 4];
@@ -300,4 +315,4 @@ mod w64 {
     float_detect!(f64, u64, i64, 52, 1023, range, grid, few, constant, detect);
 }
 
-pub(crate) use w64::{detect as detect64, few as few64};
+pub(crate) use w64::{detect as detect64, few as few64, few_count as few_count64};
