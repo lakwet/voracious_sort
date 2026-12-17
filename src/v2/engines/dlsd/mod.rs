@@ -136,19 +136,6 @@ const INSERTION_BUDGET: usize = 2;
 /// Groups of equal prefix up to this size are finished by insertion sort.
 const GROUP_INSERTION: usize = 16;
 
-/// Dev only (feature `ab`): the finish trial's mode (0 in the library).
-#[inline(always)]
-fn finish_trial() -> u32 {
-    #[cfg(feature = "ab")]
-    {
-        crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        0
-    }
-}
-
 /// Floats: the bucket starts are checked for cache aliasing from L2 x 4 / 3
 /// bytes of keys (below, keys and buffer mostly stay in L2, where staging
 /// costs more than it saves).

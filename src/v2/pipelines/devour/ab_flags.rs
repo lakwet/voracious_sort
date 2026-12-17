@@ -37,9 +37,7 @@ pub fn ab_prof_dump() -> String {
 }
 
 /// Dev only (feature `ab`): the DLSD's finish trial (`finN_<sort>`; 0: the
-/// library). 1: the insertion finish gives up when over a quarter of the
-/// keys seen were out of order (2: an eighth), the groups then sorted by
-/// sorting networks up to 32 keys; 8 / 16 / 32: the wide count (see
+/// library). 8 / 16 / 32: the wide count (see
 /// `wide_keys_per_counter`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

@@ -927,10 +927,6 @@ macro_rules! dlsd_stack_parts {
             let budget = INSERTION_BUDGET * n;
             let mut moves = 0;
             let mut i = 1;
-            // Trial: keys found out of order (each one a mispredicted branch).
-            let trial = super::finish_trial() & 3;
-            let shift = if trial & 2 != 0 { 3 } else { 2 };
-            let mut outs = 0usize;
             // Blocks are tested from this index on (a failed test lets the
             // scalar loop through the whole block first).
             let mut test_at = 1;
@@ -956,8 +952,7 @@ macro_rules! dlsd_stack_parts {
                     }
                     keys[j] = v;
                     moves += i - j;
-                    outs += 1;
-                    if moves > budget || (trial != 0 && outs >= 64 && outs > i >> shift) {
+                    if moves > budget {
                         return false;
                     }
                 }
@@ -995,9 +990,6 @@ macro_rules! dlsd_stack_parts {
         fn finish_group(g: &mut [$uint], scratch: &mut Scratch) {
             if g.len() == 1 {
                 g[0] = w::decode_key(g[0]);
-            } else if super::finish_trial() & 3 != 0 && g.len() <= crate::v2::engines::small::NETWORK_MAX {
-                crate::v2::engines::small::network_sort(g, |k| k, |k| k);
-                decode_all(g);
             } else if g.len() <= GROUP_INSERTION {
                 insertion(g);
                 decode_all(g);
