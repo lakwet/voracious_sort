@@ -198,7 +198,9 @@ macro_rules! dlsd_stack_parts {
             // Ryzen cold, Fields 64 600k-3M 1.04-1.10 with gapped leaves).
             if <$uint>::BITS == 64
                 && RAW
-                && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
+                && keys.len() >= GAPPED_MIN
+                // Trial 131072 (dev only): no upper bound.
+                && (keys.len() <= GAPPED_MAX || super::finish_trial() & 131072 != 0)
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
                 // SAFETY: see `passes_and_finish`.
                 && unsafe { sort_gapped::<RAW>(keys, scratch, layout, min) }
@@ -337,7 +339,9 @@ macro_rules! dlsd_stack_parts {
             // Trial 4096 (dev only): when the plain prefix is exact (its digits
             // cover the range), never more passes than it, nor a finish in as
             // many passes.
-            let more = d > layout.digits || (d == layout.digits && var & !covered != 0);
+            // Trial 262144 (dev only): as many passes is more too.
+            let strict = super::finish_trial() & 262144 != 0;
+            let more = d > layout.digits || (d == layout.digits && (strict || var & !covered != 0));
             if super::finish_trial() & 4096 != 0 && layout.exact && more {
                 return false;
             }
