@@ -238,8 +238,8 @@ fn few_counts_give_up_on_colliding_hashes() {
 /// `FEW_MAX` values, the special ones among them (both zeros, both
 /// infinities, a NaN of each sign, the smallest subnormals), sorted in
 /// the total order; `FEW_MAX + 1` values, and 256 values whose hashes
-/// fall in one slot, refused with nothing written; sizes around the
-/// 4 lanes' remainder.
+/// fall in one slot, refused with nothing written; sizes leaving each
+/// remainder of the 4 lanes (0 to 3).
 #[test]
 fn few_count64_counts_or_gives_up_untouched() {
     use crate::adversarial::{draw, hash_collide, Rng as ARng};
@@ -262,7 +262,9 @@ fn few_count64_counts_or_gives_up_untouched() {
         }
     }
     let collide = hash_collide(256, 64, FEW_TABLE_BITS, 5);
-    for n in [FEW_MAX * 4 - 1, FEW_MAX * 4, FEW_MAX * 4 + 3, 1 << 14] {
+    for n in
+        [FEW_MAX * 4 - 1, FEW_MAX * 4, FEW_MAX * 4 + 1, FEW_MAX * 4 + 2, FEW_MAX * 4 + 3, 1 << 14]
+    {
         for (what, pool, counted) in [
             ("FEW_MAX values", &values[..FEW_MAX], true),
             ("FEW_MAX + 1 values", &values[..], false),
