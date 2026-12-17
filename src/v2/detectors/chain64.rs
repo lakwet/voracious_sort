@@ -214,6 +214,43 @@ macro_rules! chain64_detectors {
             }
         }
 
+        /// Dev only (feature `ab`; trials 16777216 / 33554432 of the
+        /// finish switch): on x86 too, the values counted by comparisons
+        /// when the sample shows at most 2 / 3 of them (K comparisons a key
+        /// against the range count's table; 0 in the library).
+        #[inline(always)]
+        fn few_compare_x86(sample: &[Key]) -> bool {
+            #[cfg(feature = "ab")]
+            {
+                let t = crate::v2::pipelines::devour::AB_FINISH
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let k_max = if t & 33554432 != 0 {
+                    3
+                } else if t & 16777216 != 0 {
+                    2
+                } else {
+                    return false;
+                };
+                let mut reps = [sample[0]; 4];
+                let mut k = 1;
+                for &v in &sample[1..] {
+                    if !reps[..k].contains(&v) {
+                        if k == k_max {
+                            return false;
+                        }
+                        reps[k] = v;
+                        k += 1;
+                    }
+                }
+                true
+            }
+            #[cfg(not(feature = "ab"))]
+            {
+                let _ = sample;
+                false
+            }
+        }
+
         fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
             let mut c = [0usize; KN];
             for &x in arr.iter() {
@@ -242,7 +279,8 @@ macro_rules! chain64_detectors {
                 // ARM: at most 4 values counted by comparisons first
                 // (Surface cold 10k-1M: Binary 0.51-0.68, Few 4 0.56-0.71;
                 // the Ryzen's range count is faster: 1.22-1.43 there).
-                "few4" if cfg!(target_arch = "aarch64") => try few4(arr, &sample);
+                "few4" if cfg!(target_arch = "aarch64") || few_compare_x86(&sample)
+                    => try few4(arr, &sample);
                 "range" => try detectors::range(arr, &sample);
                 "plateaus" => try plateaus(arr, equal_pairs);
                 // One dominant value among spread ones, short array: the

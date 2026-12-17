@@ -62,7 +62,9 @@ pub fn ab_prof_dump() -> String {
 /// is enough, the count learning the values the sample missed
 /// (`few_learned`); 2097152: the small 64-bit engine's count of a short
 /// span with its tables on the stack, its runs written without a branch per
-/// count (`exact_count_stack`).
+/// count (`exact_count_stack`); 16777216 / 33554432: on x86 too, the
+/// 64-bit chain's values counted by comparisons when its sample shows at
+/// most 2 / 3 of them (`few_compare_x86`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
