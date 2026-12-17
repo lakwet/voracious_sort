@@ -48,13 +48,6 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
             // the other clustered samples by the whole-key LSD.
             trace!("magnitude");
             magnitude::sort(bits, enc64, |class: &mut [u64]| dd::dlsd_with(class, buffer));
-        } else if dense_prefix_trial() {
-            trace!("dense_prefix");
-            #[cfg(feature = "ab")]
-            crate::v2::engines::dlsd::DENSE_PREFIX.with(|f| f.set(true));
-            dd::dlsd_with(bits, buffer);
-            #[cfg(feature = "ab")]
-            crate::v2::engines::dlsd::DENSE_PREFIX.with(|f| f.set(false));
         } else {
             trace!("lsd_clustered");
             ww::lsd(bits);
@@ -77,23 +70,6 @@ fn repair_clear_or_not(arr: &mut [Key], known: Unsorted) -> (bool, usize) {
         return crate::v2::detectors::inspect::presorted::repair_nearly_sorted_clear(arr, known);
     }
     repair_nearly_sorted(arr, known)
-}
-
-/// Dev only (feature `ab`; trial 67108864 of the finish switch): the other
-/// clustered samples by a DLSD of log2(n) + 3 prefix bits, its groups
-/// recursed, instead of the whole-key LSD (0 in the library).
-#[inline(always)]
-fn dense_prefix_trial() -> bool {
-    #[cfg(feature = "ab")]
-    {
-        crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-            & 67108864
-            != 0
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        false
-    }
 }
 
 /// The radix path (copy of `pipelines::path`); the first matching
