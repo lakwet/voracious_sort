@@ -266,6 +266,10 @@ fn one_merge_around_fresh_pages() {
                 two_way::merge_in_place(&mut a, &mut copy, 0, m, n, true);
                 let same = a.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
                 assert!(same, "n={} m={} distinct={}: not the stable order", n, m, distinct);
+            }
+        }
+    }
+}
 
 /// A run of `len` keys of one parity (`odd`) spread from `2 + odd` to
 /// `2 * span + odd`, repeats kept, numbered from `first`: two such runs of
