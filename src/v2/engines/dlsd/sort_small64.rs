@@ -19,7 +19,10 @@
 //!   counted (one pass checks every key, else the DLSD goes on): Binary /
 //!   Few 4 / TwoDup / EightDup / Alt16 0.24-0.48;
 //! - 32: one histogram lane per byte (x86: half the counters to zero,
-//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10).
+//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10);
+//! - 64: two byte digits placed on the varying bits across a constant run of
+//!   `GAP_MIN` bits or more (`gapped_bytes`, the small sizes' gapped digits:
+//!   Snowflake 500-1000 0.58-0.83 on the Surface, two lanes of counters).
 
 macro_rules! dlsd_sort_small {
     ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
@@ -28,15 +31,15 @@ macro_rules! dlsd_sort_small {
         dlsd_stack_parts!($uint, $alias_min, true $(; tf $tf)?);
 
         /// The choices of the library (see the file's head): x86 1, 2, 8,
-        /// 16, 32, and 4 on older Intel cores; ARM 1, 2, 4, 8, 16.
+        /// 16, 32, 64, and 4 on older Intel cores; ARM 1, 2, 4, 8, 16, 64.
         #[inline(always)]
         fn library_mode() -> u32 {
             if cfg!(target_arch = "aarch64") {
-                31
+                95
             } else if crate::v2::cache::small_l2() {
-                63
+                127
             } else {
-                59
+                123
             }
         }
 
@@ -44,19 +47,17 @@ macro_rules! dlsd_sort_small {
         #[inline(always)]
         fn mode() -> u32 { library_mode() | gap_trial() }
 
-        /// Dev only (trial 128 of `AB_FINISH`): mode 64, the two bytes placed
-        /// on the varying bits, across a constant run (0 in the library).
+        /// Dev only (trials 1048576 / 2097152 of `AB_FINISH`): modes 128
+        /// (`few_learned`) and 256 (`exact_count_stack`); 0 in the library.
         #[inline(always)]
         fn gap_trial() -> u32 {
             let t = super::finish_trial();
-            (if t & 128 != 0 { 64 } else { 0 })
-                | (if t & 1048576 != 0 { 128 } else { 0 })
-                | (if t & 2097152 != 0 { 256 } else { 0 })
+            (if t & 1048576 != 0 { 128 } else { 0 }) | (if t & 2097152 != 0 { 256 } else { 0 })
         }
 
         /// The shortest constant run worth skipping between the two bytes:
-        /// half a byte digit (the DLSD's gapped digits, trial 4).
-        const GAP_MIN: u32 = 4;
+        /// half a byte digit (the DLSD's `GAP_BITS`).
+        const GAP_MIN: u32 = super::GAP_BITS;
 
         /// The two bytes of the varying bits of the encoded keys, read on
         /// every key (`var`: the OR of each key XOR the first): the high byte
@@ -381,7 +382,7 @@ macro_rules! dlsd_sort_small {
                 w::lsd(keys);
                 return true;
             }
-            let gapped = (GAPPED_MIN..=GAPPED_MAX).contains(&n);
+            let gapped = n >= GAPPED_MIN;
             if hint && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
                 if let Some((lo, hi)) = gapped_bytes(varying_bits(keys), top) {
                     trace!("two_bytes_gapped");

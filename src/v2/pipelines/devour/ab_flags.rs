@@ -39,34 +39,16 @@ pub fn ab_prof_dump() -> String {
 /// Dev only (feature `ab`): the DLSD's finish trial (`finN_<sort>`; 0: the
 /// library). 1: the insertion finish gives up when over a quarter of the
 /// keys seen were out of order (2: an eighth), the groups then sorted by
-/// sorting networks up to 32 keys; 4: gapped digits from a constant run of
-/// 4 bits (not 8); 8 / 16 / 32: the wide count (see `wide_keys_per_counter`);
-/// 128: the small 64-bit
-/// engine's two bytes placed on the varying bits across a constant run
-/// (`gapped_bytes`); 256: the DLSD's gapped digits only when the raw keys
-/// vary on fewer bits than the range (`sort_gapped`); 512: the gapped digits
-/// cover at least log2(n) + 3 varying bits (`gapped_digits`); 1024: the gapped
-/// digits on `key - m`, `m` the part of `min` above the constant run (`above_run`);
-/// 2048: the gapped digits cover exactly log2(n) + 3 varying bits (`gapped_digits`);
-/// 4096: no gapped digits when the plain prefix is exact in fewer passes, or
-/// in as many while they need a finish; 8192: wider gapped digits (up to
-/// `MAX_DIGIT_BITS`) when they save a pass; 16384 (with 8192): widened
-/// only up to about n / 4 counters, without adding a finish, and below the
-/// passes of an exact plain prefix; 32768: the highest constant run
-/// squeezed out of the keys before the gapped digits (`highest_run`);
-/// 65536: squeezed only when that saves a pass (below an exact plain prefix's);
-/// 131072: the gapped digits beyond `GAPPED_MAX` too; 262144 (with 4096): none
-/// in as many passes as an exact plain prefix; 524288 (with 4096): none
-/// needing a finish where the plain prefix is exact; 1048576: the small
-/// 64-bit engine's few values from at most 4 in its sample, each seen once
-/// is enough, the count learning the values the sample missed
-/// (`few_learned`); 2097152: the small 64-bit engine's count of a short
-/// span with its tables on the stack, its runs written without a branch per
-/// count (`exact_count_stack`); 16777216 / 33554432: on x86 too, the
-/// 64-bit chain's values counted by comparisons when its sample shows at
-/// most 2 / 3 of them (`few_compare_x86`); 134217728: the 64-bit path's
-/// repair of nearly sorted arrays only when the probes' unequal pairs show a
-/// clear direction (`repair_nearly_sorted_clear`).
+/// sorting networks up to 32 keys; 8 / 16 / 32: the wide count (see
+/// `wide_keys_per_counter`); 1048576: the small 64-bit engine's few values
+/// from at most 4 in its sample, each seen once is enough, the count
+/// learning the values the sample missed (`few_learned`); 2097152: the small
+/// 64-bit engine's count of a short span with its tables on the stack, its
+/// runs written without a branch per count (`exact_count_stack`); 16777216 /
+/// 33554432: on x86 too, the 64-bit chain's values counted by comparisons
+/// when its sample shows at most 2 / 3 of them (`few_compare_x86`);
+/// 134217728: the 64-bit path's repair of nearly sorted arrays only when the
+/// probes' unequal pairs show a clear direction (`repair_nearly_sorted_clear`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the

@@ -307,3 +307,168 @@ fn forced_top_flag_cleared_by_each_prefix() {
         assert!(!super::FORCED_TOP.with(|f| f.get()), "n={}: flag left set", n);
     }
 }
+
+/// `has_gap`: a run of `GAP_BITS` constant bits or more strictly inside the
+/// varying bits, not below the lowest or above the highest.
+#[test]
+fn has_gap_needs_a_run_inside() {
+    use super::du64::has_gap;
+    let g = super::GAP_BITS;
+    assert!(!has_gap(0));
+    assert!(!has_gap(u64::MAX));
+    assert!(!has_gap(0xFF00), "runs below and above only");
+    let with = |run: u32| (1u64 << (run + 8)) | 0xFF;
+    assert!(has_gap(with(g)), "a run of GAP_BITS");
+    assert!(!has_gap(with(g - 1)), "one bit short");
+    assert!(has_gap(with(20)));
+}
+
+/// `place_digits`: from the top varying bit down, each digit's top on the
+/// highest varying bit left (the runs skipped), until `want` varying bits
+/// are covered; shifts least significant first; `None` beyond 4 digits.
+#[test]
+fn place_digits_skips_the_runs() {
+    use super::du64::place_digits;
+    // Snowflake-like: bits 22-62 (41) and 0-16, a run at 17-21.
+    let var: u64 = (((1u64 << 41) - 1) << 22) | ((1 << 17) - 1);
+    let (shifts, d, covered) = place_digits(var, 8, 16).unwrap();
+    assert_eq!((d, &shifts[..d]), (2, &[47u32, 55][..]));
+    assert_eq!((covered & var).count_ones(), 16);
+    // Across the run: the next digit's top on bit 16.
+    let low_var: u64 = (0xFF << 22) | 0xFF;
+    let (shifts, d, covered) = place_digits(low_var, 8, 16).unwrap();
+    assert_eq!((d, &shifts[..d]), (2, &[0u32, 22][..]));
+    assert_eq!(covered & low_var, low_var);
+    // More than 4 digits needed: None.
+    assert!(place_digits(u64::MAX, 8, 64).is_none());
+    assert!(place_digits(0, 8, 8).is_none());
+}
+
+/// `gapped_digits`: log2(n) + 3 varying bits covered (fewer when fewer
+/// vary); widened only when that saves a pass, within log2(n) - 3 bits, not
+/// adding a finish, below an exact plain prefix's passes.
+#[test]
+fn gapped_digits_rules() {
+    use super::du64::{gapped_digits, Layout};
+    let n = 10_000; // log2(n) + 3 = 17, cap log2(n) - 3 = 11
+    let var: u64 = (((1u64 << 41) - 1) << 22) | ((1 << 17) - 1);
+    // A plain prefix of one byte digit: the gapped digits 8 bits wide.
+    let layout = Layout::new(8, 63, n);
+    assert_eq!(layout.width, 8);
+    let (_, d, covered, width) = gapped_digits(var, &layout, n).unwrap();
+    assert!((covered & var).count_ones() >= 17, "log2(n) + 3 bits covered");
+    assert!(width <= 11, "within log2(n) - 3 bits a digit");
+    // 2 digits of 8 cover 16 < 17: 3 at width 8, widened to 2 digits of 9.
+    assert_eq!((d, width), (2, 9));
+    // Few varying bits (two runs of 6 around a run of 4): all of them.
+    let few: u64 = (0x3F << 10) | 0x3F;
+    let (_, _, covered, _) = gapped_digits(few, &layout, n).unwrap();
+    assert_eq!(covered & few, few);
+    // An exact plain prefix of 2 digits: no widening to as many passes.
+    let exact = Layout::new(16, 16, n);
+    assert!(exact.exact);
+    if let Some((_, d, _, _)) = gapped_digits(var, &exact, n) {
+        assert!(d < exact.digits || d == 3, "widened to as many passes as the exact prefix");
+    }
+}
+
+/// `highest_run`: the highest run of `GAP_BITS` constant bits under the top
+/// varying bit, whole, not touching bit 0.
+#[test]
+fn highest_run_is_the_top_run() {
+    use super::du64::highest_run;
+    let g = super::GAP_BITS;
+    let var: u64 = (0xFF << 40) | (0xFF << 20) | 0xFF;
+    assert_eq!(highest_run(var), (28, 40));
+    assert_eq!(highest_run(u64::MAX), (0, 0));
+    assert_eq!(highest_run(0xFF << 8), (0, 0), "a run touching bit 0 only");
+    let short = (1u64 << (8 + g - 1)) | 0xFF;
+    assert_eq!(highest_run(short), (0, 0), "a run one bit short");
+}
+
+/// `above_run`: `m` is `min` above the highest run, the varying bits
+/// unchanged below it and spanning the range above; no run: `(var, 0)`.
+#[test]
+fn above_run_keeps_the_bits_below() {
+    use super::du64::above_run;
+    // i64 keys around zero, encoded across 2^63: every raw bit varies above
+    // the run 14-21; above it, the range's bits only.
+    let var: u64 = !((1u64 << 22) - (1 << 14));
+    let min: u64 = (1 << 63) - (1 << 40) + 5;
+    let (v, m) = above_run(var, min, 41);
+    assert_eq!(m, min & !((1u64 << 22) - 1));
+    assert_eq!(v & ((1 << 22) - 1), var & ((1 << 22) - 1), "below the run unchanged");
+    assert!(v >> 42 == 0, "above the run: the range only");
+    assert_eq!(above_run(u64::MAX, 7, 64), (u64::MAX, 0));
+}
+
+/// `squeeze_pays` and `gapped_loses`: the squeeze only when it saves a pass
+/// without adding a finish; the gapped digits refused against an exact plain
+/// prefix in as many passes or with a finish.
+#[test]
+fn squeeze_and_refusal_rules() {
+    use super::du64::{gapped_loses, highest_run, squeeze_pays, Layout};
+    let n = 5000;
+    let inexact = Layout::new(14, 40, n);
+    let exact = Layout::new(16, 16, n);
+    assert!(exact.exact && !inexact.exact);
+    assert!(gapped_loses(&exact, exact.digits, false));
+    assert!(gapped_loses(&exact, exact.digits - 1, true));
+    assert!(!gapped_loses(&exact, exact.digits - 1, false));
+    assert!(!gapped_loses(&inexact, 4, true));
+    // Fields-like: 6 bits, a run of 20, 10 bits: squeezed, 16 bits in two
+    // bytes; without, 2 digits of 8 cannot hold both fields exactly.
+    let var: u64 = (0x3F << 30) | 0x3FF;
+    let (lo, hi) = highest_run(var);
+    assert_eq!((lo, hi), (10, 30));
+    let layout = Layout::new(36, 36, n);
+    let pays = squeeze_pays(var, lo, hi, &layout, n);
+    let squeezed: u64 = (0x3F << 10) | 0x3FF;
+    let (_, d_s, c_s, _) = super::du64::gapped_digits(squeezed, &layout, n).unwrap();
+    let (_, d_u, c_u, _) = super::du64::gapped_digits(var, &layout, n).unwrap();
+    let (e_s, e_u) = (squeezed & !c_s == 0, var & !c_u == 0);
+    assert_eq!(pays, d_s < d_u && (e_s || !e_u) && !(layout.exact && d_s >= layout.digits));
+    // Two bytes apart by a run of 4: two digits either way, refused.
+    let tight: u64 = (0xFF << 12) | 0xFF;
+    let (lo, hi) = highest_run(tight);
+    assert_eq!((lo, hi), (8, 12));
+    assert!(!squeeze_pays(tight, lo, hi, &Layout::new(8, 20, n), n));
+    // A nibble and a nibble apart by 16: one digit squeezed, two without.
+    let apart: u64 = (0xF << 20) | 0xF;
+    let (lo, hi) = highest_run(apart);
+    assert!(squeeze_pays(apart, lo, hi, &Layout::new(8, 24, n), n));
+}
+
+/// The gapped digits end to end (u64 and i64, from `GAPPED_MIN` keys and
+/// beyond the old 131 072 bound): Snowflake ids, two fields, a range across
+/// a power of two with a run, the run filled by one key (the adversary).
+#[test]
+fn gapped_sorts_end_to_end() {
+    let mut r = Rng(71);
+    for n in [super::GAPPED_MIN, 20_000, 140_000] {
+        let snow: Vec<u64> = (0..n as u64)
+            .map(|i| {
+                ((1_700_000_000_000 + i / 4) << 22) | ((r.next() & 31) << 12) | (r.next() & 4095)
+            })
+            .collect();
+        let fields: Vec<u64> =
+            (0..n).map(|_| ((r.next() & 63) << 40) | (r.next() & 0x3FF)).collect();
+        let straddle: Vec<u64> = (0..n)
+            .map(|_| (1u64 << 40) - (1 << 28) + (((r.next() & 127) << 22) | (r.next() & 0x3FFF)))
+            .collect();
+        let mut filled = snow.clone();
+        filled[n / 3] |= 7 << 17;
+        for (what, keys) in
+            [("snow", &snow), ("fields", &fields), ("straddle", &straddle), ("filled", &filled)]
+        {
+            let mut a = keys.clone();
+            super::du64::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, keys), "u64 {} n={}", what, n);
+            // i64 around zero (encoded across 2^63).
+            let s: Vec<u64> = keys.iter().map(|&k| k.wrapping_sub(1 << 40)).collect();
+            let mut b = s.clone();
+            super::di64::dlsd(&mut b);
+            assert!(sorted_by(&b, |x| x as i64) && same_values(&b, &s), "i64 {} n={}", what, n);
+        }
+    }
+}

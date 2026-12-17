@@ -106,17 +106,21 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// From `GAPPED_MIN` to `GAPPED_MAX` keys, 64-bit integer keys whose varying
-/// bits hold a constant run of `GAP_BITS` bits or more take digits placed
-/// on the varying bits (`sort_gapped`). Cold, Fields 64 against the plain
-/// prefix: Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen
-/// 4096-100k 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k
-/// 0.69-0.96 (500-4096 1.08-1.29); beyond `GAPPED_MAX` the plain prefix
-/// (Surface 200k 1.05, 600k 1.27).
+/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a
+/// constant run of `GAP_BITS` bits or more take digits placed on the
+/// varying bits (`sort_gapped`). Cold, Fields 64 against the plain prefix:
+/// Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen 4096-100k
+/// 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k 0.69-0.96
+/// (500-4096 1.08-1.29). No upper bound since its digits are placed by the
+/// rules of `gapped_digits` (Snowflake 150 000-262 144 0.65-0.70 of the
+/// plain prefix on the Surface, which the fixed `GAPPED_MAX` of 131 072
+/// left to it).
 const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
-const GAPPED_MAX: usize = 1 << 17;
-/// Shortest constant run inside the varying bits that `sort_gapped` skips.
-const GAP_BITS: u32 = 8;
+/// Shortest constant run inside the varying bits that `sort_gapped` skips:
+/// half a byte digit (8 left the 5-bit run of Snowflake ids, ms << 22 |
+/// machine << 12 | counter, to the plain prefix: 2048-10k 0.44-0.70 with 4
+/// on the Surface).
+const GAP_BITS: u32 = 4;
 /// Sample for the prefix length: n / `SAMPLE_DIV` keys, at least
 /// `SAMPLE_MIN` (a sample proportional to n keeps seeing pairs of keys of
 /// the same tight cluster however many clusters there are).
@@ -131,17 +135,6 @@ const STACK_SAMPLE: usize = 256;
 const INSERTION_BUDGET: usize = 2;
 /// Groups of equal prefix up to this size are finished by insertion sort.
 const GROUP_INSERTION: usize = 16;
-
-/// The constant run that makes the digits gapped (trial 4: half a byte
-/// digit).
-#[inline(always)]
-fn gap_bits() -> u32 {
-    if finish_trial() & 4 != 0 {
-        4
-    } else {
-        GAP_BITS
-    }
-}
 
 /// Dev only (feature `ab`): the finish trial's mode (0 in the library).
 #[inline(always)]

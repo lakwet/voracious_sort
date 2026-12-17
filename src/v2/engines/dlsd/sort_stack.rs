@@ -199,8 +199,6 @@ macro_rules! dlsd_stack_parts {
             if <$uint>::BITS == 64
                 && RAW
                 && keys.len() >= GAPPED_MIN
-                // Trial 131072 (dev only): no upper bound.
-                && (keys.len() <= GAPPED_MAX || super::finish_trial() & 131072 != 0)
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
                 // SAFETY: see `passes_and_finish`.
                 && unsafe { sort_gapped::<RAW>(keys, scratch, layout, min) }
@@ -244,7 +242,7 @@ macro_rules! dlsd_stack_parts {
         /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
         /// bits or more between their lowest and highest bit.
         #[inline(always)]
-        fn has_gap(var: $uint) -> bool {
+        pub(crate) fn has_gap(var: $uint) -> bool {
             if var == 0 {
                 return false;
             }
@@ -254,7 +252,7 @@ macro_rules! dlsd_stack_parts {
             for b in 0..(top - low) {
                 if (inner >> b) & 1 == 0 {
                     run += 1;
-                    if run >= super::gap_bits() {
+                    if run >= GAP_BITS {
                         return true;
                     }
                 } else {
@@ -292,43 +290,26 @@ macro_rules! dlsd_stack_parts {
             for i in 0..16 {
                 v16 |= enc::<RAW>(keys[i * (n - 1) / 15]) ^ first;
             }
-            // Trial 256 (dev only): only when the raw keys vary on fewer bits
-            // than `key - min` holds (the layout's top): a range across a power
-            // of two varies on every raw bit below it (an 8-bit run under a
-            // range across 2^40: i64 2.1-2.6x slower, behind the standard sort).
-            let guard = super::finish_trial() & 256 != 0;
             let range_bits = layout.base + layout.digits as u32 * layout.width;
-            if !has_gap(v16) || (guard && v16.count_ones() >= range_bits) {
+            if !has_gap(v16) {
                 return false;
             }
             let var = keys.iter().fold(0 as $uint, |v, &k| v | (enc::<RAW>(k) ^ first));
-            if !has_gap(var) || (guard && var.count_ones() >= range_bits) {
+            if !has_gap(var) {
                 return false;
             }
-            // Trial 1024 (dev only): the keys minus the part of `min` above
-            // the highest constant run (`above_run`).
-            let (var, m) = if super::finish_trial() & 1024 != 0 {
-                above_run(var, min, range_bits)
-            } else {
-                (var, 0 as $uint)
-            };
-            // Trial 32768 (dev only): the highest constant run squeezed out of
-            // the keys (`squeeze`), the digits then over contiguous varying
-            // bits; `lo == hi == 0`: nothing squeezed.
-            let trial = super::finish_trial();
-            let (mut lo, mut hi) = if trial & (32768 | 65536) != 0 { highest_run(var) } else { (0, 0) };
-            // Trial 65536 (dev only): squeezed only when that saves a pass
-            // without adding a finish (and stays below the passes of an exact
-            // plain prefix).
-            if trial & 65536 != 0 && hi > 0 {
-                let low = ((1 as $uint) << lo) - 1;
-                let squeezed = ((var >> hi) << lo) | (var & low);
-                // (passes, exact) of each placement.
-                let of = |v: $uint| gapped_digits(v, layout, n).map_or((usize::MAX, false), |g| (g.1, v & !g.2 == 0));
-                let ((d_s, e_s), (d_u, e_u)) = (of(squeezed), of(var));
-                if d_s >= d_u || (e_u && !e_s) || (layout.exact && d_s >= layout.digits) {
-                    (lo, hi) = (0, 0);
-                }
+            // The keys minus the part of `min` above the highest constant run:
+            // a range across a power of two no longer varies on every raw bit
+            // above it (an i64 range around zero with an 8-bit run: 2.1-2.6x
+            // slower on raw keys, 0.31-0.57 with `above_run` on the Surface).
+            let (var, m) = above_run(var, min, range_bits);
+            // The highest run squeezed out of the keys when that saves a pass
+            // without adding a finish (`squeeze_pays`; Fields 64 3000-10 000
+            // 0.69-0.78; squeezed in as many passes, the squeeze is paid in
+            // every pass).
+            let (mut lo, mut hi) = highest_run(var);
+            if hi > 0 && !squeeze_pays(var, lo, hi, layout, n) {
+                (lo, hi) = (0, 0);
             }
             let low = (1 as $uint).wrapping_shl(lo).wrapping_sub(1);
             let sq = move |x: $uint| ((x >> hi) << lo) | (x & low);
@@ -336,16 +317,7 @@ macro_rules! dlsd_stack_parts {
             let Some((shifts, d, covered, width)) = gapped_digits(var, layout, n) else {
                 return false;
             };
-            // Trial 4096 (dev only): when the plain prefix is exact (its digits
-            // cover the range), never more passes than it, nor a finish in as
-            // many passes.
-            // Trial 262144 (dev only): as many passes is more too.
-            let strict = super::finish_trial() & 262144 != 0;
-            let more = d > layout.digits || (d == layout.digits && (strict || var & !covered != 0));
-            // Trial 524288 (dev only): a finish where the plain prefix is exact
-            // is more too (a finish costs about a pass).
-            let more = more || (super::finish_trial() & 524288 != 0 && var & !covered != 0);
-            if super::finish_trial() & 4096 != 0 && layout.exact && more {
+            if gapped_loses(layout, d, var & !covered != 0) {
                 return false;
             }
             trace!("dlsd_gapped");
@@ -396,10 +368,41 @@ macro_rules! dlsd_stack_parts {
             true
         }
 
-        /// Dev only (trial 32768): the bits `[lo, hi)` of the highest run of
-        /// `gap_bits()` constant bits or more under the top varying bit of
-        /// `var` (the whole run); `(0, 0)` without one.
-        fn highest_run(var: $uint) -> (u32, u32) {
+        /// Whether squeezing the run `[lo, hi)` out of the varying bits `var`
+        /// pays: fewer passes without adding a finish, and fewer than an exact
+        /// plain prefix (two shifts and a mask per key in every pass: squeezed
+        /// in as many passes, Snowflake 20 000-100 000 1.05-1.18 and the 5-bit
+        /// run 1.05-1.25 slower on the Surface).
+        pub(crate) fn squeeze_pays(
+            var: $uint,
+            lo: u32,
+            hi: u32,
+            layout: &Layout,
+            n: usize,
+        ) -> bool {
+            let low = ((1 as $uint) << lo) - 1;
+            let squeezed = ((var >> hi) << lo) | (var & low);
+            // (passes, exact) of each placement.
+            let of = |v: $uint| {
+                gapped_digits(v, layout, n).map_or((usize::MAX, false), |g| (g.1, v & !g.2 == 0))
+            };
+            let ((d_s, e_s), (d_u, e_u)) = (of(squeezed), of(var));
+            d_s < d_u && (e_s || !e_u) && !(layout.exact && d_s >= layout.digits)
+        }
+
+        /// Whether `d` gapped digits (`finish`: bits left to the finish) lose
+        /// to the plain prefix: when its digits cover the range (exact), in as
+        /// many passes or more, or with a finish (a finish costs about a pass;
+        /// EightDup 20 000 / 100 000 1.33-1.49 and the 5-bit run 100 000-200
+        /// 000 1.02-1.10 slower on the Surface before this rule).
+        pub(crate) fn gapped_loses(layout: &Layout, d: usize, finish: bool) -> bool {
+            layout.exact && (d >= layout.digits || finish)
+        }
+
+        /// The bits `[lo, hi)` of the highest run of `GAP_BITS` constant bits
+        /// or more under the top varying bit of `var` (the whole run, not
+        /// touching bit 0); `(0, 0)` without one.
+        pub(crate) fn highest_run(var: $uint) -> (u32, u32) {
             let top = <$uint>::BITS - var.leading_zeros();
             let mut b = top;
             while b > 0 {
@@ -409,7 +412,7 @@ macro_rules! dlsd_stack_parts {
                     while b > 0 && (var >> (b - 1)) & 1 == 0 {
                         b -= 1;
                     }
-                    if hi - b >= super::gap_bits() && b > 0 {
+                    if hi - b >= GAP_BITS && b > 0 {
                         return (b, hi);
                     }
                 }
@@ -417,13 +420,13 @@ macro_rules! dlsd_stack_parts {
             (0, 0)
         }
 
-        /// Dev only (trial 1024): the varying bits of `key - m`, `m` the part
-        /// of `min` above the highest constant run of `gap_bits()` in `var`
+        /// The varying bits of `key - m`, `m` the part of `min` above the
+        /// highest constant run of `GAP_BITS` in `var`
         /// (bits from `g` up): below `g` the keys are unchanged (the run
         /// stays constant, no borrow crosses it), above it they span the
         /// range only (a range across a power of two no longer varies on
         /// every raw bit). `(var, 0)` without such a run.
-        fn above_run(var: $uint, min: $uint, range_bits: u32) -> ($uint, $uint) {
+        pub(crate) fn above_run(var: $uint, min: $uint, range_bits: u32) -> ($uint, $uint) {
             let bits = <$uint>::BITS;
             let mask = |b: u32| if b >= bits { <$uint>::MAX } else { ((1 as $uint) << b) - 1 };
             let top = bits - var.leading_zeros();
@@ -431,7 +434,7 @@ macro_rules! dlsd_stack_parts {
             for b in (0..top).rev() {
                 if (var >> b) & 1 == 0 {
                     run += 1;
-                    if run >= super::gap_bits() {
+                    if run >= GAP_BITS {
                         g = b + run;
                         break;
                     }
@@ -449,47 +452,33 @@ macro_rules! dlsd_stack_parts {
         }
 
         /// The shifts of the gapped digits (least significant first), their
-        /// count and the bits they cover: from the top varying bit down,
-        /// each digit `layout.width` bits wide starting at the highest
-        /// varying bit left, until the layout's prefix bits are covered.
-        /// `None` beyond 4 digits.
-        fn gapped_digits(
+        /// count, the bits they cover and their width: from the top varying
+        /// bit down, each digit's top on the highest varying bit left, until
+        /// log2(n) + 3 varying bits are covered (about one key per 8 buckets:
+        /// blazing-radix's rule, its idea; the bits left go to the finish);
+        /// digits of `layout.width`, widened up to `MAX_DIGIT_BITS` when that
+        /// saves a pass, within about n / 4 counters a digit (log2(n) - 3
+        /// bits), without adding a finish where the narrower digits had none,
+        /// and below the passes of an exact plain prefix (4096 counters for
+        /// 3000 keys lost Fields 64 1.15-1.17). `None` beyond 4 digits.
+        pub(crate) fn gapped_digits(
             var: $uint,
             layout: &Layout,
             n: usize,
         ) -> Option<([u32; 4], usize, $uint, u32)> {
             let width = layout.width;
-            // Trial 512 (dev only): at least log2(n) + 3 varying bits sorted
-            // (about one key per 8 buckets: blazing-radix's rule).
-            let trial = super::finish_trial();
-            let dense = if trial & (512 | 2048) != 0 { usize::BITS - n.leading_zeros() + 3 } else { 0 };
-            // Trial 2048 (dev only): exactly log2(n) + 3 varying bits, fewer
-            // than the layout's prefix too (the finish sorts the rest).
-            let want = if trial & 2048 != 0 {
-                dense.min(var.count_ones())
-            } else {
-                (layout.digits as u32 * width).max(dense).min(var.count_ones())
-            };
+            let log_n = usize::BITS - n.leading_zeros();
+            let want = (log_n + 3).min(var.count_ones());
             let (mut shifts, mut d, mut covered) = place_digits(var, width, want)?;
             let mut best = width;
-            // Trial 8192 (dev only): wider digits, up to `MAX_DIGIT_BITS`,
-            // when they save a pass (the narrowest that does).
-            // Trial 16384 (with 8192): at most about n / 4 counters per digit,
-            // no finish added where the narrower digits had none, and fewer
-            // passes than an exact plain prefix.
-            let strict = trial & 16384 != 0;
-            let log_n = usize::BITS - n.leading_zeros();
-            let cap = if strict { (log_n.saturating_sub(3)).max(width) } else { super::MAX_DIGIT_BITS };
-            if trial & 8192 != 0 {
-                for w in width + 1..=cap.min(super::MAX_DIGIT_BITS) {
-                    if let Some((s2, d2, c2)) = place_digits(var, w, want) {
-                        let exact = var & !covered == 0;
-                        let keeps = !strict
-                            || ((var & !c2 == 0 || !exact)
-                                && !(layout.exact && d2 >= layout.digits));
-                        if d2 < d && keeps {
-                            (shifts, d, covered, best) = (s2, d2, c2, w);
-                        }
+            let exact = var & !covered == 0;
+            let cap = log_n.saturating_sub(3).max(width).min(super::MAX_DIGIT_BITS);
+            for w in width + 1..=cap {
+                if let Some((s2, d2, c2)) = place_digits(var, w, want) {
+                    let keeps =
+                        (var & !c2 == 0 || !exact) && !(layout.exact && d2 >= layout.digits);
+                    if d2 < d && keeps {
+                        (shifts, d, covered, best) = (s2, d2, c2, w);
                     }
                 }
             }
@@ -500,7 +489,11 @@ macro_rules! dlsd_stack_parts {
         /// their count and the bits they cover: from the top varying bit
         /// down, each digit's top on the highest varying bit left, until
         /// `want` varying bits are covered. `None` beyond 4 digits.
-        fn place_digits(var: $uint, width: u32, want: u32) -> Option<([u32; 4], usize, $uint)> {
+        pub(crate) fn place_digits(
+            var: $uint,
+            width: u32,
+            want: u32,
+        ) -> Option<([u32; 4], usize, $uint)> {
             let low = var.trailing_zeros();
             let mut shifts = [0u32; 4];
             let (mut d, mut covered) = (0, 0 as $uint);
