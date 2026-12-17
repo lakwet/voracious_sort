@@ -46,7 +46,8 @@ pub fn ab_prof_dump() -> String {
 /// 64-bit engine's count of a short span with its tables on the stack, its
 /// runs written without a branch per count (`exact_count_stack`); 16777216 /
 /// 33554432: on x86 too, the 64-bit chain's values counted by comparisons
-/// when its sample shows at most 2 / 3 of them (`few_compare_x86`);
+/// when its sample shows at most 2 / 3 of them (`few_compare_x86`; both
+/// bits: 4);
 /// 134217728: the 64-bit path's repair of nearly sorted arrays only when the
 /// probes' unequal pairs show a clear direction (`repair_nearly_sorted_clear`);
 /// 268435456: x86, the 64-bit few values counted by SSE2 comparisons

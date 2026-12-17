@@ -224,7 +224,9 @@ macro_rules! chain64_detectors {
             {
                 let t = crate::v2::pipelines::devour::AB_FINISH
                     .load(std::sync::atomic::Ordering::Relaxed);
-                let k_max = if t & 33554432 != 0 {
+                let k_max = if t & (33554432 | 16777216) == 33554432 | 16777216 {
+                    4
+                } else if t & 33554432 != 0 {
                     3
                 } else if t & 16777216 != 0 {
                     2
