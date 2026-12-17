@@ -234,6 +234,63 @@ fn few_counts_give_up_on_colliding_hashes() {
     }
 }
 
+/// The float count called directly (`few_count64`, no sample in front):
+/// `FEW_MAX` values, the special ones among them (both zeros, both
+/// infinities, a NaN of each sign, the smallest subnormals), sorted in
+/// the total order; `FEW_MAX + 1` values, and 256 values whose hashes
+/// fall in one slot, refused with nothing written; sizes around the
+/// 4 lanes' remainder.
+#[test]
+fn few_count64_counts_or_gives_up_untouched() {
+    use crate::adversarial::{draw, hash_collide, Rng as ARng};
+    let mut r = ARng(11);
+    let special = [
+        0.0f64,
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        -f64::NAN,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+    ];
+    let mut values: Vec<u128> = special.iter().map(|x| x.to_bits() as u128).collect();
+    while values.len() < FEW_MAX + 1 {
+        let v = r.next() as u128;
+        if !values.contains(&v) {
+            values.push(v);
+        }
+    }
+    let collide = hash_collide(256, 64, FEW_TABLE_BITS, 5);
+    for n in [FEW_MAX * 4 - 1, FEW_MAX * 4, FEW_MAX * 4 + 3, 1 << 14] {
+        for (what, pool, counted) in [
+            ("FEW_MAX values", &values[..FEW_MAX], true),
+            ("FEW_MAX + 1 values", &values[..], false),
+            ("colliding", &collide[..], false),
+        ] {
+            // Every value of the pool once, then random draws.
+            let mut bits: Vec<u128> = pool.to_vec();
+            bits.extend(draw(pool, n - pool.len(), 13));
+            let a: Vec<f64> = bits.iter().map(|&x| f64::from_bits(x as u64)).collect();
+            let mut got = a.clone();
+            let done = floats::few_count64(&mut got);
+            assert_eq!(done, counted, "{} n={}", what, n);
+            if done {
+                let k = |x: &f64| float_key_64(x.to_bits());
+                assert!(got.windows(2).all(|w| k(&w[0]) <= k(&w[1])), "{} n={}", what, n);
+                let mut want: Vec<u64> = a.iter().map(|x| x.to_bits()).collect();
+                let mut have: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+                want.sort_unstable();
+                have.sort_unstable();
+                assert!(want == have, "{} n={}: values changed", what, n);
+            } else {
+                let same = got.iter().zip(&a).all(|(x, y)| x.to_bits() == y.to_bits());
+                assert!(same, "{} n={}: gave up but changed", what, n);
+            }
+        }
+    }
+}
+
 /// The probe budget saturates instead of overflowing (2^30 keys and more
 /// on a 32-bit target: a panic in debug builds), and is exact below.
 #[test]
