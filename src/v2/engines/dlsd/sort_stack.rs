@@ -30,28 +30,6 @@ macro_rules! dlsd_stack_parts {
                 if n <= self.stack.len() {
                     return self.stack.as_mut_ptr() as *mut $uint;
                 }
-                // Dev only (trial 4 of the finish switch): the scratch starts
-                // half a page (and a line) into a page, so that keys and scratch
-                // both page aligned (large allocations) do not alias on 4 KiB.
-                #[cfg(feature = "ab")]
-                if crate::v2::pipelines::devour::AB_FINISH
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    & 4
-                    != 0
-                {
-                    let size = std::mem::size_of::<$uint>();
-                    let pad = 4096 / size;
-                    if self.heap.len() < n + pad {
-                        self.heap.reserve(n + pad - self.heap.len());
-                        // SAFETY: `MaybeUninit` needs no initialization.
-                        unsafe { self.heap.set_len(n + pad) };
-                    }
-                    let base = self.heap.as_mut_ptr() as usize;
-                    let want = (2048 + 64) % 4096;
-                    let skip = ((want + 4096 - base % 4096) % 4096) / size;
-                    // SAFETY: `skip < pad`: `n` slots remain after it.
-                    return unsafe { (self.heap.as_mut_ptr() as *mut $uint).add(skip) };
-                }
                 if self.heap.len() < n {
                     self.heap.reserve(n - self.heap.len());
                     // SAFETY: `MaybeUninit` needs no initialization.
