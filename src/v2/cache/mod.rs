@@ -239,6 +239,15 @@ pub fn page_bytes() -> usize { sizes().page }
 #[inline]
 pub(crate) fn line_bytes() -> usize { sizes().line }
 
+/// A buffer of this many bytes or more comes from the system as fresh pages
+/// in an isolated sort (no buffer kept between calls): a page fault per page
+/// written. 128 KiB is glibc's default mmap threshold, and the bound from
+/// which the benchmarks give fresh pages on every machine; on a Snapdragon X
+/// a copy into a new buffer costs 0.2-0.34 ns per 8-byte key below it and
+/// 1.5-2.0 from 17 000 keys (136 KiB). A step whose buffer reaches it pays
+/// those faults, one that needs less memory saves them.
+pub(crate) const FRESH_BUFFER: usize = 128 << 10;
+
 /// Pages from this size count as large (Apple Silicon: 16 KiB).
 const LARGE_PAGE_BYTES: usize = 16 << 10;
 

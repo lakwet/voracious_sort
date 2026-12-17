@@ -58,7 +58,7 @@ pub(crate) fn wide_keys_per_counter(bits: u32, n: usize) -> usize {
         if m & 16 != 0 {
             return 2;
         }
-        if m & 32 != 0 && n * 8 >= crate::v2::engines::merge::FRESH_BUFFER {
+        if m & 32 != 0 && n * 8 >= crate::v2::cache::FRESH_BUFFER {
             return 1;
         }
     }

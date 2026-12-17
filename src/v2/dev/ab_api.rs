@@ -1016,12 +1016,6 @@ pub fn ab_set_finish(m: u32) {
     v2::pipelines::devour::AB_FINISH.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Dev only (feature `ab`): the merges' trial mode (0: the library's).
-#[doc(hidden)]
-pub fn ab_set_merge(m: u32) {
-    v2::engines::merge::ab_flags::MODE.store(m, std::sync::atomic::Ordering::Relaxed);
-}
-
 /// Dev only (feature `ab`): the 64-bit separate small sort's trial mode.
 #[doc(hidden)]
 pub fn ab_set_sep(m: u32) {

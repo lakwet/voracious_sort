@@ -52,18 +52,14 @@ fn simd_flip<T: 'static>() -> Option<(u32, u8)> {
 /// once left it mixed. To measure on x86 before removing it.
 pub(crate) const SIMD_F64: bool = false;
 
-/// The smallest array of 64-bit keys whose unpredictable merges are merged
-/// by vector blocks: below, the radix sort in the cache wins. Measured
-/// experimentally on ARM only: to measure on x86 and the M2 with the f64 /
-/// 64-bit integers work (`SIMD_F64`).
-pub(crate) const SIMD_MIN_ARRAY_SIZE: usize = 1 << 16;
-
 /// Whether unpredictable merges of `n` keys of type `T` are merged by
-/// vector blocks instead of sorted by radix: 32-bit keys at
-/// every size, 64-bit keys from `SIMD_MIN_ARRAY_SIZE`.
+/// vector blocks instead of sorted by radix: 32-bit keys at every size,
+/// 64-bit keys from the size whose radix buffer comes as fresh pages
+/// (`FRESH_BUFFER`; below, the radix sort in the cache wins). Ryzen 9 3950X,
+/// cold, two loop alignments: Runs 8 17 000-50 000 keys 0.36-0.58 of the
+/// time (from 2^16 keys before).
 pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
-    // Trial 16: from the size whose radix buffer comes as fresh pages.
-    let min64 = if trial_mode() & 16 != 0 { FRESH_BUFFER / 8 } else { SIMD_MIN_ARRAY_SIZE };
+    let min64 = crate::v2::cache::FRESH_BUFFER / 8;
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
 
@@ -165,9 +161,11 @@ pub(crate) fn merge_runs<T: Copy + PartialOrd + 'static>(
     }
 }
 
-/// Unpredictable merges of u32 runs by SIMD blocks (instead of the radix
-/// sort): ping-pong rounds at every size (the block merges stream through
-/// memory).
+/// Unpredictable merges of runs by SIMD blocks (instead of the radix sort):
+/// 32-bit keys by ping-pong rounds at every size (the block merges stream
+/// through memory, buffer n); 64-bit keys by the k-way merge (buffer n / 2:
+/// they reach this from `FRESH_BUFFER` bytes, where every page of the
+/// buffer faults).
 pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
     arr: &mut [T],
     separators: &mut Vec<usize>,
@@ -200,8 +198,7 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
         },
         _ => {},
     }
-    let m = trial_mode();
-    if m & 2 != 0 || (m & 8 != 0 && std::mem::size_of::<T>() == 8) {
+    if std::mem::size_of::<T>() == 8 {
         kway::hybrid(arr, separators, &mut Vec::new());
         let n = arr.len();
         separators.clear();
@@ -307,24 +304,4 @@ fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     dst[k..].copy_from_slice(&b[j..]);
 }
 
-/// Trial: a buffer from this many bytes comes from the system as fresh
-/// pages (glibc's mmap threshold, the large blocks of the Windows heap), a
-/// page fault per 4 KiB written.
-pub(crate) const FRESH_BUFFER: usize = 128 << 10;
-
-/// Dev only (feature `ab`): the merges' trial mode (`ab_flags::MODE`; 0 in
-/// the library).
-#[inline(always)]
-pub(crate) fn trial_mode() -> u32 {
-    #[cfg(feature = "ab")]
-    {
-        ab_flags::MODE.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        0
-    }
-}
-
-#[cfg(feature = "ab")] pub(crate) mod ab_flags;
 #[cfg(test)] mod tests;

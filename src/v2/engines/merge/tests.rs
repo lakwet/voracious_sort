@@ -193,3 +193,80 @@ fn skewed_does_not_wrap_on_32_bits() {
     assert!(!skewed(1, 4));
     assert!(!skewed(1 << 30, (1 << 31) - 1));
 }
+
+/// The vector rule of 64-bit keys starts where the radix buffer comes as
+/// fresh pages (`FRESH_BUFFER / 8` keys); 32-bit keys take it at every size
+/// (where the vector merge exists).
+#[test]
+fn simd_rule_from_fresh_pages() {
+    let min = crate::v2::cache::FRESH_BUFFER / 8;
+    if simd_applies::<u64>() {
+        assert!(!simd_rule_applies::<u64>(min - 1) && simd_rule_applies::<u64>(min));
+        assert!(!simd_rule_applies::<i64>(min - 1) && simd_rule_applies::<i64>(min));
+    }
+    if simd_applies::<u32>() {
+        assert!(simd_rule_applies::<u32>(64) && simd_rule_applies::<i32>(min - 1));
+    }
+}
+
+/// The run merges of 64-bit keys (the k-way merge) at the sizes the rule
+/// sends them: sorted runs, few and many runs and distinct keys, around
+/// `FRESH_BUFFER / 8` keys; one round leaves the separators [0, n].
+#[test]
+fn simd_merges_of_64_bit_runs() {
+    let mut r = Rng(23);
+    let min = crate::v2::cache::FRESH_BUFFER / 8;
+    for &n in [min - 1, min, min + 1, 3 * min].iter() {
+        for &runs in [2usize, 8, 64].iter() {
+            for &distinct in [4u64, u64::MAX].iter() {
+                let mut a: Vec<u64> = (0..n).map(|_| r.next() % distinct).collect();
+                let mut separators = cuts(n, runs, &mut r);
+                for w in separators.windows(2) {
+                    a[w[0]..w[1]].sort_unstable();
+                }
+                let mut expected = a.clone();
+                expected.sort_unstable();
+                let signed: Vec<i64> = a.iter().map(|&x| x as i64).collect();
+                let mut s_sep = separators.clone();
+                merge_runs_simd(&mut a, &mut separators);
+                assert!(a == expected, "u64 n={} runs={} distinct={}", n, runs, distinct);
+                assert_eq!(separators, vec![0, n]);
+                // The same keys as i64: each run sorted in the signed order.
+                let mut s = signed;
+                for w in s_sep.windows(2) {
+                    s[w[0]..w[1]].sort_unstable();
+                }
+                let mut s_expected = s.clone();
+                s_expected.sort_unstable();
+                merge_runs_simd(&mut s, &mut s_sep);
+                assert!(s == s_expected, "i64 n={} runs={}", n, runs);
+            }
+        }
+    }
+}
+
+/// The one balanced merge of two runs around `FRESH_BUFFER` bytes, in the
+/// cache (where it leaves the two-ended merge for the gap merge): the
+/// stable order, every split from a quarter to the middle.
+#[test]
+fn one_merge_around_fresh_pages() {
+    let mut r = Rng(29);
+    let at = crate::v2::cache::FRESH_BUFFER / std::mem::size_of::<Rec>();
+    for &n in [at - 1, at, at + 1].iter() {
+        for &m in [n / 4, n / 3, n / 2].iter() {
+            for &distinct in [4u64, 1 << 32].iter() {
+                let mut a: Vec<Rec> = (0..n as u32)
+                    .map(|pos| Rec { key: (r.next() % distinct) as u32, pos })
+                    .collect();
+                a[..m].sort_by_key(|x| x.key);
+                a[m..].sort_by_key(|x| x.key);
+                let mut expected = a.clone();
+                expected.sort_by_key(|x| x.key);
+                let mut copy = Vec::new();
+                two_way::merge_in_place(&mut a, &mut copy, 0, m, n, true);
+                let same = a.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "n={} m={} distinct={}: not the stable order", n, m, distinct);
+            }
+        }
+    }
+}

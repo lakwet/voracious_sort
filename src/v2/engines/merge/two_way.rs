@@ -78,14 +78,15 @@ pub(super) fn merge_in_place<T: Copy + PartialOrd + 'static>(
         let in_cache = len * std::mem::size_of::<T>()
             <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2;
         // The only merge (two runs: a pipe organ), balanced, beyond the
-        // cache: the gap merge (shorter run in the buffer, four chains, no
-        // copy back) instead of the one-chain merge below. In the cache the
-        // two-ended merge into the scratch stays faster; in the rounds of
-        // many runs (sawtooth) the gap merge loses.
-        let m = super::trial_mode();
-        let fresh = std::mem::size_of_val(&arr[start..end]) >= super::FRESH_BUFFER;
-        let gap = !in_cache || m & 1 != 0 || (m & 4 != 0 && fresh);
-        if only && gap && 4 * (left.min(right) as u64) >= len as u64 {
+        // cache or from `FRESH_BUFFER` bytes: the gap merge (shorter run in
+        // the buffer, four chains, no copy back) instead of the two-ended
+        // merge into a scratch of the whole length, whose fresh pages fault
+        // (Ryzen 9 3950X, cold, two loop alignments: Pipe Organ 17 000-30 000
+        // 64-bit keys 0.27-0.33 of the time, 50 000 32-bit keys 0.42-0.52).
+        // Below, in the cache, the two-ended merge stays faster; in the rounds
+        // of many runs (sawtooth) the gap merge loses.
+        let fresh = std::mem::size_of_val(&arr[start..end]) >= crate::v2::cache::FRESH_BUFFER;
+        if only && (!in_cache || fresh) && 4 * (left.min(right) as u64) >= len as u64 {
             super::gap::merge_two_gap(&mut arr[start..end], middle - start, copy);
             return;
         }
