@@ -119,13 +119,13 @@ fn short_bounds_hold_every_key() {
     // A key's share of `up` (a distance below 2^31) and of `down` (the
     // complement of a distance of 2^31 or more) never has the top bit.
     kani::assume(more_up >> 31 == 0 && more_down >> 31 == 0);
-    let (up, down, _, e0, below, max) = cu32::short_scan(&pair);
+    let (up, down, e0, below, max) = cu32::short_scan(&pair);
     let (up, down, below, max) =
         (up | more_up, down | more_down, below | more_below, max.max(more_max));
     if let Some((lo, hi)) = cu32::short_bounds(up, down, e0, below, max) {
         assert!(lo <= pair[1] && pair[1] <= hi);
     }
-    let (up, down, _, e0, below, max) = ci32::short_scan(&pair);
+    let (up, down, e0, below, max) = ci32::short_scan(&pair);
     let (up, down, below, max) =
         (up | more_up, down | more_down, below | more_below, max.max(more_max));
     if let Some((lo, hi)) = ci32::short_bounds(up, down, e0, below, max) {

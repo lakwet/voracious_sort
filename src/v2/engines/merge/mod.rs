@@ -258,7 +258,7 @@ fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
         return;
     }
     // Balanced runs: the two-ended merge (as the in-place version).
-    if 4 * a.len().min(b.len()) >= a.len() + b.len() {
+    if 4 * (a.len().min(b.len()) as u64) >= a.len() as u64 + b.len() as u64 {
         merge_balanced(a, b, dst);
         return;
     }

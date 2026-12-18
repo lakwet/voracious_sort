@@ -140,11 +140,13 @@ fn window_count_far_key_u64() {
 
 /// The wrapped window count's split below the window's base (the split
 /// offset saturates at 0) and past its end (at the width): the keys sorted
-/// either way, every key kept.
+/// either way, every key kept. Also a split 2^32 + 50 above the base: an
+/// offset truncated to 32 bits would fall inside the window, at 50, and
+/// write the keys from 1050 first.
 #[test]
 fn window_count_split_outside_the_window() {
     let mut r = Rng(71);
-    for split in [0u64, 50, 1 << 40] {
+    for split in [0u64, 50, 1 << 40, 1000 + (1 << 32) + 50] {
         let a: Vec<u64> = (0..2000).map(|_| 1000 + r.next() % 100).collect();
         let mut got = a.clone();
         if window_count_split(&mut got, 1000u64, 1099u64, 1 << 16, id64, id64, split) {

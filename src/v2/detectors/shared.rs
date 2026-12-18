@@ -50,73 +50,6 @@ macro_rules! detectors_32_char {
             rest.iter().fold(0, |a, &v| a | (v ^ f)) == 0
         }
 
-        /// `few` that also gives up on a heavy-hitter
-        /// sample: at most 8 values repeated and the values seen once
-        /// foreseeing more than `FEW_MAX` distinct values (their share of
-        /// the sample, times n: Heavy 4 at 1k-5k, whose failed counting
-        /// pass cost ~1.1 ns per key); then the library's counting pass.
-        fn few_sampled(
-            values: &mut [Key],
-            sample: &[Key; crate::v2::detectors::special::SAMPLE],
-        ) -> bool {
-            use crate::v2::detectors::special::{
-                FEW_BIG_MIN, FEW_MAX, FEW_MIN, FEW_TABLE, FEW_TABLE_BITS, SAMPLE,
-            };
-            let n = values.len();
-            if n < FEW_MIN || n > u32::MAX as usize {
-                return false;
-            }
-            let hash = |v: Key| {
-                ((bits_of_one(v) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    >> (64 - FEW_TABLE_BITS)) as usize
-            };
-            let s = (n / 32).clamp(16, 256);
-            let mut keys = [0 as Key; FEW_TABLE];
-            let mut seen = [0u8; FEW_TABLE];
-            let (mut distinct, mut once) = (0, 0usize);
-            for i in 0..s as u64 {
-                let v = if (i as usize) < SAMPLE {
-                    sample[i as usize]
-                } else {
-                    values[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32)
-                        as usize]
-                };
-                let mut h = hash(v);
-                while seen[h] != 0 && keys[h] != v {
-                    h = (h + 1) & (FEW_TABLE - 1);
-                }
-                // Values seen once, kept as the sample goes (no scan).
-                match seen[h] {
-                    0 => {
-                        keys[h] = v;
-                        distinct += 1;
-                        once += 1;
-                        if distinct > s / 2 {
-                            return false;
-                        }
-                    },
-                    1 => once -= 1,
-                    _ => {},
-                }
-                seen[h] = seen[h].saturating_add(1);
-            }
-            // A heavy-hitter shape: few values repeated (at most 8), the
-            // rest seen once (Int 0..100 repeats dozens of values a little:
-            // its singletons do not foresee a tail).
-            if once * n > FEW_MAX * s && distinct - once <= 8 {
-                return false;
-            }
-            if distinct > FEW_TABLE / 8 && n >= FEW_BIG_MIN {
-                detectors::few_count::<{ crate::v2::detectors::special::FEW_TABLE_BIG }>(values)
-            } else {
-                detectors::few_count::<FEW_TABLE>(values)
-            }
-        }
-
-        /// The key's bits as an unsigned value (the hash of `few`).
-        #[inline(always)]
-        fn bits_of_one(v: Key) -> u32 { v as u32 }
-
         /// The 8 spread probes hold at most 4 values spanning at least n
         /// (Few 4, Sparse; not a narrow range like Binary, left to the
         /// range count): out at the 5th distinct value (random keys:
@@ -233,6 +166,22 @@ macro_rules! detectors_32_char {
 /// value and the distinct values on 16 sample keys, at most 4 values.
 macro_rules! detectors_32_64 {
     () => {
+        /// Whether `detect` sorts its sample (`sample_in_order_pays` with this
+        /// type's `dense_possible` and counter slots).
+        #[inline(always)]
+        pub(crate) fn sorted_sample_pays(
+            n: usize,
+            sample: &[Key; crate::v2::detectors::special::SAMPLE],
+        ) -> bool {
+            use crate::v2::detectors::special::slot8;
+            crate::v2::detectors::special::heavy::sample_in_order_pays(
+                n,
+                sample,
+                || detectors::dense_possible(n, sample),
+                |x| slot8(x as u64),
+            )
+        }
+
         /// One dominant value with a long tail of distinct values (Sparse)
         /// on 16 sample keys: the majority vote, its count at least 8 and
         /// no other value 3 times or more (FakeZipf repeats a second value:

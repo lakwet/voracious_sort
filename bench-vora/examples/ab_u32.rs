@@ -379,7 +379,7 @@ impl Key for f32 {
     fn turbo(w: &mut [f32]) { turbosort::sort(w) }
     fn rads(w: &mut [f32]) { radsort::sort(w) }
     fn std_enc(w: &mut [f32]) { f32_as_u32(w, |u| u.sort_unstable()) }
-    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, |u| glidesort::sort(u)) }
+    fn glide_enc(w: &mut [f32]) { f32_as_u32(w, glidesort::sort) }
     fn std_pcmp(w: &mut [f32]) { w.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap()) }
     fn engine(name: &str, w: &mut [f32]) { voracious_radix_sort::ab_f32_engine(name, w) }
     // The whole u32 chain on the encoded keys.
@@ -691,7 +691,9 @@ cols,{},size,gen,{}",
                                 ns += t.elapsed().as_nanos();
                                 std::hint::black_box(&w);
                                 // Cold too: the first array checked (outside the timer).
-                                if rep == 0 && i == 0 {
+                                // (`step_` names time one test of the chain
+                                // alone: they do not sort.)
+                                if rep == 0 && i == 0 && !sorts[v].contains("step_") {
                                     let mut r = a.clone();
                                     T::reference(&mut r);
                                     assert!(same_bits(w, &r), "{} {} {}", sorts[v], n, title);

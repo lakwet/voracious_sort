@@ -30,7 +30,7 @@ fn values(n: usize, every: usize) -> Vec<f64> {
                     1 => 0.0,
                     2 => f64::INFINITY,
                     3 => f64::NEG_INFINITY,
-                    _ => ((i * 7919) % 1001) as f64 - 500.5,
+                    _ => ((i as u64 * 7919) % 1001) as f64 - 500.5,
                 }
             }
         })

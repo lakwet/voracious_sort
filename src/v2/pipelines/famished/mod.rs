@@ -8,12 +8,10 @@
 //! entries and the pieces the chains share. Keys too wide for a u128 with
 //! their index fall back to `sort_by`.
 
-pub(crate) mod few;
-pub(crate) mod heavy;
 pub(crate) mod records;
 
 pub(crate) mod lsd;
-mod merge;
+pub(crate) mod merge;
 pub(crate) mod packed;
 mod permute;
 pub(crate) mod safety;
@@ -113,37 +111,6 @@ impl Drop for Unstable {
         let was = self.0;
         UNSTABLE.with(|u| u.set(was));
     }
-}
-
-/// Ascending order broken only locally (the stable passes repair it for
-/// little; the MSD would move every record): few breaks, most of them a
-/// single key out of place (the keys around it in order: random swaps in
-/// sorted data, not the long runs of a sawtooth), or keys in order at a
-/// distance of 64 on a sample (local disorder: timestamps with jitter).
-pub(crate) fn nearly_sorted<T, E: Fn(&T) -> u128>(
-    arr: &[T],
-    enc: &E,
-    s: &Scan,
-    drops: &[usize],
-) -> bool {
-    let n = arr.len();
-    if s.drops <= DROPS_MAX {
-        let k = |i: usize| enc(&arr[i]);
-        let isolated = drops[..s.drops]
-            .iter()
-            .filter(|&&j| {
-                (j + 1 < n && j >= 1 && k(j + 1) >= k(j - 1)) || (j >= 2 && k(j) >= k(j - 2))
-            })
-            .count();
-        return 2 * isolated >= s.drops;
-    }
-    // The distance between the two keys compared in each sample.
-    const W: usize = 64;
-    let samples = 256.min(n / W);
-    (0..samples).all(|i| {
-        let a = i * (n - W) / samples;
-        enc(&arr[a]) <= enc(&arr[a + W])
-    })
 }
 
 /// What one read of the keys learned.
@@ -285,76 +252,6 @@ pub(crate) fn scan<T, E: Fn(&T) -> u128, const TURNS: bool>(
     }
 }
 
-/// Distinct keys among 512 spread over the array: 500 or more when the
-/// array likely holds far more than 4096 distinct keys (about 481 expected
-/// for 4096 random keys, at most the number of keys when fewer).
-pub(crate) fn sample_distinct<T, E: Fn(&T) -> u128>(arr: &[T], enc: &E, sample: &Sample) -> usize {
-    if let Some(d) = sample.distinct.get() {
-        return d;
-    }
-    let mut keys = sample.first(arr, enc, 512);
-    keys.sort_unstable();
-    keys.dedup();
-    sample.distinct.set(Some(keys.len()));
-    keys.len()
-}
-
-/// Encoded keys at the positions frac(i x golden ratio) x n, read as the
-/// tries of the chain ask for them, once per array: `few_keys` reads the
-/// first up to 256 (stopping early), `heavy_keys` the first 256,
-/// `sample_distinct` 512. Valid while nothing moved: the tries give up
-/// before moving anything.
-pub(crate) struct Sample {
-    keys: std::cell::RefCell<Vec<u128>>,
-    distinct: std::cell::Cell<Option<usize>>,
-}
-
-impl Sample {
-    pub(crate) fn new() -> Self {
-        Sample { keys: std::cell::RefCell::new(Vec::new()), distinct: std::cell::Cell::new(None) }
-    }
-
-    /// Key `i` of the sample.
-    #[inline]
-    pub(crate) fn at<T, E: Fn(&T) -> u128>(&self, arr: &[T], enc: &E, i: usize) -> u128 {
-        let mut keys = self.keys.borrow_mut();
-        let n = arr.len() as u64;
-        while keys.len() <= i {
-            let j = keys.len() as u64;
-            // In u128: the product overflows u64 from 2^32 records.
-            let pos = (((j.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u128 * n as u128) >> 32)
-                as usize;
-            keys.push(enc(&arr[pos]));
-        }
-        keys[i]
-    }
-
-    /// A copy of the first `k` keys.
-    pub(crate) fn first<T, E: Fn(&T) -> u128>(&self, arr: &[T], enc: &E, k: usize) -> Vec<u128> {
-        if k > 0 {
-            self.at(arr, enc, k - 1);
-        }
-        self.keys.borrow()[..k].to_vec()
-    }
-}
-
-/// Position `i * n / k` (`i <= k`) computed without overflow (the product
-/// overflows a 32-bit usize from 68 million records at `i = 63`).
-#[inline]
-pub(crate) fn spread(i: usize, k: usize, n: usize) -> usize {
-    (i as u128 * n as u128 / k as u128) as usize
-}
-
-/// 32 pairs of neighbours spread over the array all in order: long runs
-/// likely (random keys pass with odds 2^-32).
-pub(crate) fn locally_sorted<T, E: Fn(&T) -> u128>(arr: &[T], enc: &E) -> bool {
-    let n = arr.len();
-    (0..32).all(|i| {
-        let j = spread(2 * i + 1, 64, n - 1);
-        enc(&arr[j]) <= enc(&arr[j + 1])
-    })
-}
-
 /// Length of the run at the start: ascending, or strictly descending
 /// (reversible stably); `true` when descending.
 fn run_at_start<T, E: Fn(&T) -> u128>(arr: &[T], enc: &E) -> (usize, bool) {
@@ -430,8 +327,8 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
     }
     // A short run at one end joins the middle (merging it apart would move
     // the whole array once more).
-    let (p, pdesc) = if 8 * p < n { (0, false) } else { (p, pdesc) };
-    let (s, sdesc) = if 8 * (n - s) < n { (n, false) } else { (s, sdesc) };
+    let (p, pdesc) = if short_end(p, n) { (0, false) } else { (p, pdesc) };
+    let (s, sdesc) = if short_end(n - s, n) { (n, false) } else { (s, sdesc) };
     // Pipe organ: no middle, ascending then descending.
     if s == p && !pdesc && sdesc {
         merge::merge_asc_desc(arr, p, enc);
@@ -456,6 +353,13 @@ pub(crate) fn ends<T, E: Fn(&T) -> u128>(
     }
     true
 }
+
+/// A run of `len` records at one end of `n` is short (under an eighth): it
+/// joins the middle. In u64: `8 * len` wraps a 32-bit usize from 2^29
+/// records (two sorted halves of 1.1 billion 1-byte records then looked
+/// short, and `ends` called itself on the whole array without end).
+#[inline(always)]
+pub(crate) fn short_end(len: usize, n: usize) -> bool { 8 * (len as u64) < n as u64 }
 
 /// The packed (key, index) sort through a buffer.
 pub(crate) fn packed_buffer<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, lo: u128, key_bits: u32) {

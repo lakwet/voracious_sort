@@ -77,5 +77,23 @@ macro_rules! int_dense {
             <$t as DevourSort>::devour_sort_impl(&mut values[b..]);
             true
         }
+
+        /// Whether `dense` can still accept this sample, read before
+        /// sorting it (an exact refusal: it says no only where `dense`
+        /// would). `dense` needs 3 / 4 of the sample inside a window
+        /// narrower than `w`: then at most `SAMPLE / 4` keys lie outside,
+        /// so at most `SAMPLE / 4` of the `SAMPLE / 2` pairs of neighbours
+        /// hold one of them, and the other `SAMPLE / 4` pairs or more have
+        /// both keys inside, less than `w` apart. Fewer close pairs:
+        /// `dense` would refuse, and the sample need not be sorted for it
+        /// (sorting it costs 385 ns on a Snapdragon X, this test 4; the
+        /// same question asked of the two quartiles, by two selections,
+        /// cost as much as the sort).
+        pub(crate) fn dense_possible(n: usize, sample: &[$t; SAMPLE]) -> bool {
+            let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u128;
+            let (pairs, _) = sample.as_chunks::<2>();
+            let close = pairs.iter().filter(|p| (p[0].abs_diff(p[1]) as u128) < w).count();
+            4 * close >= SAMPLE
+        }
     };
 }

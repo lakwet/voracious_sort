@@ -234,6 +234,65 @@ fn few_counts_give_up_on_colliding_hashes() {
     }
 }
 
+/// The float count called directly (`few_count64`, no sample in front):
+/// `FEW_MAX` values, the special ones among them (both zeros, both
+/// infinities, a NaN of each sign, the smallest subnormals), sorted in
+/// the total order; `FEW_MAX + 1` values, and 256 values whose hashes
+/// fall in one slot, refused with nothing written; sizes leaving each
+/// remainder of the 4 lanes (0 to 3).
+#[test]
+fn few_count64_counts_or_gives_up_untouched() {
+    use crate::adversarial::{draw, hash_collide, Rng as ARng};
+    let mut r = ARng(11);
+    let special = [
+        0.0f64,
+        -0.0,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        -f64::NAN,
+        f64::from_bits(1),
+        -f64::from_bits(1),
+    ];
+    let mut values: Vec<u128> = special.iter().map(|x| x.to_bits() as u128).collect();
+    while values.len() < FEW_MAX + 1 {
+        let v = r.next() as u128;
+        if !values.contains(&v) {
+            values.push(v);
+        }
+    }
+    let collide = hash_collide(256, 64, FEW_TABLE_BITS, 5);
+    for n in
+        [FEW_MAX * 4 - 1, FEW_MAX * 4, FEW_MAX * 4 + 1, FEW_MAX * 4 + 2, FEW_MAX * 4 + 3, 1 << 14]
+    {
+        for (what, pool, counted) in [
+            ("FEW_MAX values", &values[..FEW_MAX], true),
+            ("FEW_MAX + 1 values", &values[..], false),
+            ("colliding", &collide[..], false),
+        ] {
+            // Every value of the pool once, then random draws.
+            let mut bits: Vec<u128> = pool.to_vec();
+            bits.extend(draw(pool, n - pool.len(), 13));
+            let a: Vec<f64> = bits.iter().map(|&x| f64::from_bits(x as u64)).collect();
+            let mut got = a.clone();
+            let done = floats::few_count64(&mut got);
+            assert_eq!(done, counted, "{} n={}", what, n);
+            if done {
+                let k = |x: &f64| float_key_64(x.to_bits());
+                assert!(got.windows(2).all(|w| k(&w[0]) <= k(&w[1])), "{} n={}", what, n);
+                let mut want: Vec<u64> = a.iter().map(|x| x.to_bits()).collect();
+                let mut have: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+                want.sort_unstable();
+                have.sort_unstable();
+                assert!(want == have, "{} n={}: values changed", what, n);
+            } else {
+                let same = got.iter().zip(&a).all(|(x, y)| x.to_bits() == y.to_bits());
+                assert!(same, "{} n={}: gave up but changed", what, n);
+            }
+        }
+    }
+}
+
 /// The probe budget saturates instead of overflowing (2^30 keys and more
 /// on a 32-bit target: a panic in debug builds), and is exact below.
 #[test]
@@ -242,4 +301,487 @@ fn few_probe_budget_saturates() {
     assert_eq!(few_probe_budget(0, FEW_TABLE), FEW_TABLE);
     assert_eq!(few_probe_budget(usize::MAX / 2, FEW_TABLE), usize::MAX);
     assert_eq!(few_probe_budget(usize::MAX, 1), usize::MAX);
+}
+
+/// Values heavy in the sample only (16 copies at the spread positions):
+/// the rest goes back through the chain with the heavy step off (counted),
+/// sorted; the step is on again afterwards. 32 and 64-bit keys, char, at
+/// sizes where the chains reach the heavy step.
+#[test]
+fn heavy_rest_sorted_with_the_step_off() {
+    use crate::adversarial::{spread_position, Rng as ARng};
+    use heavy::{heavy_off, RESTS_OFF};
+    for n in [50_000usize, 100_000, 1_000_000] {
+        let mut r = ARng(n as u64);
+        let mut a: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+        for i in 0..16 {
+            a[spread_position(i * 4, n)] = 77;
+        }
+        let b: Vec<u64> = a.iter().map(|&x| (x as u64) << 20 | 5).collect();
+        let c: Vec<char> = a.iter().map(|&x| char::from_u32(x % 0xD000).unwrap()).collect();
+        RESTS_OFF.with(|x| x.set(0));
+        let mut got = a.clone();
+        crate::v2::pipelines::devour::u32::sort(&mut got);
+        let mut e = a.clone();
+        e.sort_unstable();
+        assert!(got == e, "u32 n={}", n);
+        let mut got = b.clone();
+        crate::v2::pipelines::devour::u64::sort(&mut got);
+        let mut e = b.clone();
+        e.sort_unstable();
+        assert!(got == e, "u64 n={}", n);
+        let mut got = c.clone();
+        crate::v2::pipelines::devour::char::sort(&mut got);
+        let mut e = c.clone();
+        e.sort_unstable();
+        assert!(got == e, "char n={}", n);
+        assert!(RESTS_OFF.with(|x| x.get()) >= 1, "n={}: no rest sorted with the step off", n);
+        assert!(!heavy_off(), "n={}: the step left off", n);
+    }
+}
+
+/// Most keys of a sorted sample inside a window narrower than `w` (the
+/// rule of `dense`, counted key by key).
+fn best_window(sample: &[u32; SAMPLE], w: u128) -> usize {
+    let mut s = *sample;
+    s.sort_unstable();
+    (0..SAMPLE).map(|i| s[i..].iter().filter(|&&x| ((x - s[i]) as u128) < w).count()).max().unwrap()
+}
+
+/// A sample with `inside` keys in a window narrower than `w` and the
+/// others far apart, each outsider in its own pair of neighbours
+/// (`paired` false) or the outsiders packed in pairs.
+fn windowed_sample(inside: usize, w: u32, paired: bool) -> [u32; SAMPLE] {
+    let mut s = [0u32; SAMPLE];
+    let out = SAMPLE - inside;
+    for (i, slot) in s.iter_mut().enumerate() {
+        let outsider = if paired { i < out } else { i % 2 == 0 && i / 2 < out };
+        *slot =
+            if outsider { (1 << 30) + (i as u32) * (4 * w) } else { 1000 + (i as u32 * 7919) % w };
+    }
+    s
+}
+
+/// The test asked before sorting the sample never refuses a
+/// sample `dense` would accept: at the limit (3 / 4 of the keys in the
+/// window, the outsiders spoiling as many pairs as they can), on every
+/// test case, for several sizes; and it refuses spread keys.
+#[test]
+fn dense_possible_never_refuses_a_dense_sample() {
+    use crate::v2::pipelines::devour::u32::detectors as d;
+    for n in [DENSE_MIN, 8192, 100_000, 1 << 20] {
+        let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u32;
+        // Exactly 3 / 4 inside, one outsider per pair: SAMPLE / 4 close pairs.
+        let limit = windowed_sample(3 * SAMPLE / 4, w, false);
+        assert_eq!(best_window(&limit, w as u128), 3 * SAMPLE / 4);
+        assert!(d::dense_possible(n, &limit), "pairs: limit refused, n={}", n);
+        // One key fewer inside: `dense` refuses, and so does the test.
+        let under = windowed_sample(3 * SAMPLE / 4 - 1, w, false);
+        assert!(4 * best_window(&under, w as u128) < 3 * SAMPLE);
+        assert!(!d::dense_possible(n, &under), "pairs: 47 inside accepted, n={}", n);
+        // Outsiders packed in pairs: more close pairs than needed.
+        assert!(d::dense_possible(n, &windowed_sample(3 * SAMPLE / 4, w, true)));
+        // Spread keys: refused.
+        let mut spread_keys = [0u32; SAMPLE];
+        for (i, slot) in spread_keys.iter_mut().enumerate() {
+            *slot = (i as u32).wrapping_mul(0x9E37_79B9);
+        }
+        assert!(!d::dense_possible(n, &spread_keys));
+    }
+    let mut dense_samples = 0;
+    for_each_case::<u32>(|shape, a| {
+        if a.is_empty() {
+            return;
+        }
+        let sample = spread(&a);
+        for n in [DENSE_MIN, 8192, 100_000, 1 << 20] {
+            let w = (RANGE_MAX.min(n / RANGE_KEYS_PER_COUNTER) / 2) as u128;
+            if 4 * best_window(&sample, w) >= 3 * SAMPLE {
+                dense_samples += 1;
+                assert!(d::dense_possible(n, &sample), "pairs: {} n={}", shape, n);
+            }
+        }
+    });
+    assert!(dense_samples > 0, "no test case has a dense sample");
+}
+
+/// The heavy test never refuses a sample holding a value
+/// `SAMPLE / 8` times (wherever its copies lie), and refuses a sample
+/// whose values are all seen less often (slots without collision).
+#[test]
+fn heavy_possible_never_refuses_a_heavy_sample() {
+    use super::heavy::heavy_possible;
+    let slot = |v: u32| (v.wrapping_mul(0x9E37_79B9) >> 24) as u8;
+    for step in [1, 3, 7, 8] {
+        let mut s: [u32; SAMPLE] = std::array::from_fn(|i| 1000 + i as u32);
+        for k in 0..SAMPLE / 8 {
+            s[(k * step) % SAMPLE] = 77;
+        }
+        assert!(heavy_possible(&s, slot), "8 copies refused, step {}", step);
+        assert!(heavy_possible(&s, |_| 0), "one slot for all");
+    }
+    // Every value 7 times at most (9 values x 7 + 1), one slot per value.
+    let s: [u32; SAMPLE] = std::array::from_fn(|i| (i / (SAMPLE / 8 - 1)) as u32);
+    assert!(!heavy_possible(&s, |v| v as u8));
+    // All distinct.
+    let s: [u32; SAMPLE] = std::array::from_fn(|i| i as u32);
+    assert!(!heavy_possible(&s, |v| v as u8));
+    for_each_case::<u32>(|shape, a| {
+        if a.is_empty() {
+            return;
+        }
+        let sample = spread(&a);
+        let most = sample.iter().map(|&v| sample.iter().filter(|&&x| x == v).count()).max();
+        if most.unwrap() >= SAMPLE / 8 {
+            assert!(heavy_possible(&sample, slot), "{} n={}", shape, a.len());
+        }
+    });
+}
+
+/// The stop of `few` on a sample all distinct (`adversarial::distinct_sample`):
+/// the integer `few` and the float `few64` refuse
+/// the array whose 64 sample keys are distinct and leave it untouched; with
+/// one value repeated among them they count it (100 values) and sort it.
+#[test]
+fn few_stops_on_a_distinct_sample() {
+    use crate::adversarial::distinct_sample;
+    // From 8192 keys: the sample of `few` reads 256 keys there and accepts
+    // up to 128 values (below, 100 values pass its limit of half the sample).
+    for n in [8192usize, 30_000, 100_000] {
+        let cases = distinct_sample(n, 32, n as u64);
+        for (k, (name, raw)) in cases.iter().enumerate() {
+            let fires = k == 1;
+            let what = format!("{} n={}", name, n);
+            macro_rules! int {
+                ($t:ty, $few:expr) => {{
+                    let a: Vec<$t> = raw.iter().map(|&x| x as $t).collect();
+                    let mut got = a.clone();
+                    assert_eq!($few(&mut got, &spread(&a)), fires, "{} {}", stringify!($t), what);
+                    if fires {
+                        let mut e = a.clone();
+                        e.sort_unstable();
+                        assert!(got == e, "{} {}: not sorted", stringify!($t), what);
+                    } else {
+                        assert!(got == a, "{} {}: refused but changed", stringify!($t), what);
+                    }
+                }};
+            }
+            int!(u32, crate::v2::pipelines::devour::u32::detectors::few);
+            int!(i32, crate::v2::pipelines::devour::i32::detectors::few);
+            int!(u64, crate::v2::pipelines::devour::u64::detectors::few);
+            int!(i64, crate::v2::pipelines::devour::i64::detectors::few);
+            let a: Vec<f64> = raw.iter().map(|&x| x as f64 - 1e6).collect();
+            for sample in [Some(spread(&a)), None] {
+                let mut got = a.clone();
+                assert_eq!(floats::few64(&mut got, sample.as_ref()), fires, "f64 {}", what);
+                if fires {
+                    assert!(got.windows(2).all(|w| w[0] <= w[1]), "f64 {}: not sorted", what);
+                } else {
+                    assert!(got == a, "f64 {}: refused but changed", what);
+                }
+            }
+        }
+    }
+}
+
+/// `heavy_from_spread` from `DENSE_MIN` keys sorts its sample only when a
+/// counter reaches `SAMPLE / 8`: an array with one value for half of its
+/// keys is taken and sorted; distinct keys are refused, untouched (also
+/// with one counter per key: no value can be heavy); below `DENSE_MIN` the
+/// 8 picks decide as before.
+#[test]
+fn heavy_from_spread_refuses_without_sorting_the_sample() {
+    use super::heavy::heavy_from_spread;
+    let eq = |x: u64, y: u64| x == y;
+    let lt = |x: u64, y: u64| x < y;
+    let sort = |r: &mut [u64]| r.sort_unstable();
+    let mut r = Rng(71);
+    for n in [DENSE_MIN - 1, DENSE_MIN, 8192, 50_000] {
+        let heavy: Vec<u64> =
+            (0..n).map(|_| if r.next().is_multiple_of(2) { 42 } else { r.next() }).collect();
+        let mut got = heavy.clone();
+        assert!(
+            heavy_from_spread(&mut got, spread(&heavy), 0, &sort, eq, lt, slot8),
+            "n={}: heavy value missed",
+            n
+        );
+        let mut e = heavy.clone();
+        e.sort_unstable();
+        assert!(got == e, "n={}: not sorted", n);
+        let distinct: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        for exact in [false, true] {
+            let mut got = distinct.clone();
+            let slot = |x: u64| if exact { (x % 251) as u8 } else { slot8(x) };
+            assert!(!heavy_from_spread(&mut got, spread(&distinct), 0, &sort, eq, lt, slot));
+            assert!(got == distinct, "n={}: refused but changed", n);
+        }
+    }
+}
+
+/// `slot8`: equal bits share a counter, and 64 random keys spread over the
+/// 256 counters (no counter holds an eighth of them).
+#[test]
+fn slot8_spreads_keys() {
+    assert_eq!(slot8(12345), slot8(12345));
+    let mut r = Rng(9);
+    let mut counts = [0usize; 256];
+    for _ in 0..SAMPLE {
+        counts[slot8(r.next()) as usize] += 1;
+    }
+    assert!(counts.iter().all(|&c| c < SAMPLE / 8));
+    assert!(counts.iter().filter(|&&c| c > 0).count() > SAMPLE / 2);
+}
+
+/// `few_hopeless`: the values seen plus the ones foreseen, against
+/// `FEW_MAX`; the two cases of the foresight.
+#[test]
+fn few_hopeless_foresees_the_values_not_seen() {
+    let (n, s) = (8192, 256);
+    // No value seen once: only the values seen count.
+    assert!(!few_hopeless(FEW_MAX, 0, 0, n, s));
+    assert!(few_hopeless(FEW_MAX + 1, 0, 0, n, s));
+    // Up to 3 singletons: Chao1 (3 values at most), whatever the length.
+    assert!(!few_hopeless(FEW_MAX - 3, 3, 0, n, s));
+    assert!(!few_hopeless(10, 3, 0, 1 << 30, s));
+    // 4 singletons beside 6 repeated values: a tail, met at the sample's
+    // rate along the array, 4 x (n - 256) / 256 more values.
+    assert!(!few_hopeless(10, 4, 0, 256 + 61 * 256, s));
+    assert!(few_hopeless(10, 4, 0, 256 + 62 * 256, s));
+    assert!(few_hopeless(10, 4, 0, usize::MAX, s));
+    // One value for 9 keys of 10, the rest distinct, 4096 keys (128 read:
+    // 14 values, 13 once): 13 x 31 more.
+    assert!(few_hopeless(14, 13, 0, 4096, 128));
+    // The same shape at 2000 keys (62 read, 6 once): 7 + 187 values.
+    assert!(!few_hopeless(7, 6, 0, 2000, 62));
+    // 4 heavy values and distinct keys, 1000 keys (31 read: 16 values, 12
+    // once), one heavy value seen twice by chance: still a tail.
+    assert!(few_hopeless(16, 12, 1, 1000, 31));
+    // 8 repeated values: a tail; 9: Chao1 (4 x 3 / 2 more values).
+    assert!(few_hopeless(12, 4, 0, 1 << 20, s));
+    assert!(!few_hopeless(13, 4, 0, 1 << 20, s));
+    // More repeated values: Chao1, whatever the length. 100 values in
+    // equal shares (about 92 seen, 20 once, 25 twice): 92 + 20 x 19 / 52.
+    assert!(!few_hopeless(92, 20, 25, 1 << 30, s));
+    assert!(!few_hopeless(40, 22, 1, 1 << 30, s));
+    assert!(few_hopeless(40, 31, 1, n, s));
+}
+
+/// `few_sample` called directly: the distinct values of the sample when a
+/// count can be hoped, `None` as soon as half of the sample is distinct,
+/// at key 64 when the first 64 are distinct (no key read after), and at
+/// the end when the singletons foresee too many values; the keys read:
+/// `n / 32`, 16 to 256.
+#[test]
+fn few_sample_rules() {
+    let hash = |v: u64| (v.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS)) as usize;
+    let run = |n: usize, key: &dyn Fn(usize) -> u64| {
+        let mut read = 0;
+        let got = few_sample(
+            n,
+            |i| {
+                assert_eq!(i, read, "keys asked in order, once each");
+                read += 1;
+                key(i)
+            },
+            hash,
+        );
+        (got.map(|(distinct, _)| distinct), read)
+    };
+    // Few values: every key of the sample read, its distinct values returned.
+    for (n, s) in [(129usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
+        assert_eq!(run(n, &|i| (i % 5) as u64), (Some(5), s), "n={}", n);
+    }
+    // One value: the same key at every position.
+    assert_eq!(run(8192, &|_| 7), (Some(1), 256));
+    // All distinct: given up when more than half of a short sample is
+    // distinct, at key 64 of a longer one.
+    assert_eq!(run(512, &|i| i as u64), (None, 9));
+    assert_eq!(run(8192, &|i| i as u64), (None, 64));
+    // 63 distinct among the first 64, then the same values again: read on,
+    // accepted.
+    let late = |i: usize| (i % 63) as u64;
+    assert_eq!(run(8192, &late), (Some(63), 256));
+    // More than half distinct later on: given up at the 129th value.
+    let many = |i: usize| if i < 64 { (i / 2) as u64 } else { i as u64 };
+    assert_eq!(run(8192, &many), (None, 64 + 97));
+    // A heavy-hitter shape: one value for 9 keys of 10, the others distinct
+    // (26 values, 25 seen once): the estimate refuses at the end.
+    let sparse = |i: usize| if i.is_multiple_of(10) { 1000 + i as u64 } else { 0 };
+    assert_eq!(run(8192, &sparse), (None, 256));
+    // The same shape with every rare value seen three times: accepted.
+    let repeated = |i: usize| if i.is_multiple_of(10) { 1000 + (i / 30) as u64 } else { 0 };
+    assert!(run(8192, &repeated).0.is_some());
+    // The copies of the most frequent value (at most 255), and the keys read.
+    assert_eq!(few_sample(8192, |_| 7u64, hash), Some((1, 255)));
+    assert_eq!(few_sample(1024, |i| (i % 5) as u64, hash), Some((5, 7)));
+    assert_eq!(
+        few_sample(8192, |i| if i % 4 == 0 { (i % 28) as u64 } else { 99 }, hash),
+        Some((8, 192))
+    );
+    for (n, s) in [(100usize, 16usize), (512, 16), (1024, 32), (8192, 256), (1 << 20, 256)] {
+        assert_eq!(few_sample_len(n), s);
+    }
+    // `spread_at`: the positions of `spread`.
+    let a: Vec<u32> = (0..10_007).collect();
+    let sample = spread(&a);
+    for (i, &v) in sample.iter().enumerate() {
+        assert_eq!(spread_at(i, a.len()), v as usize);
+    }
+}
+
+/// The few-values counts on a heavy-hitter shape (one value for 4 keys of
+/// 5, the others distinct): the integer `few` and the float `few64` refuse
+/// on the sample, nothing written.
+#[test]
+fn few_refuses_values_foreseen_by_the_singletons() {
+    for n in [8192usize, 100_000] {
+        let mut r = Rng(n as u64);
+        let a: Vec<u64> =
+            (0..n).map(|_| if r.next().is_multiple_of(5) { r.next() | 1 } else { 0 }).collect();
+        let mut got = a.clone();
+        assert!(!crate::v2::pipelines::devour::u64::detectors::few(&mut got, &spread(&a)));
+        assert!(got == a, "n={}: refused but changed", n);
+        let u: Vec<u32> = a.iter().map(|&x| x as u32).collect();
+        let mut got = u.clone();
+        assert!(!crate::v2::pipelines::devour::u32::detectors::few(&mut got, &spread(&u)));
+        assert!(got == u);
+        let f: Vec<f64> = a.iter().map(|&x| (x >> 12) as f64).collect();
+        let mut got = f.clone();
+        assert!(!floats::few64(&mut got, None));
+        assert!(got == f);
+    }
+}
+
+/// `adversarial::singletons_alone` (12 values, 8 repeated and 4 seen once
+/// by the sample): the count is taken while the 4 singletons
+/// foresee few values (4096 keys: 124 more), refused for nothing from
+/// 30 000 keys (the array untouched): the price of the rule's first case.
+#[test]
+fn few_on_four_singletons() {
+    use crate::adversarial::singletons_alone;
+    for (n, counted) in [(4096usize, true), (30_000, false), (100_000, false)] {
+        let raw = &singletons_alone(n, 32, 21)[0].1;
+        let a: Vec<u32> = raw.iter().map(|&x| x as u32).collect();
+        let mut got = a.clone();
+        let done = crate::v2::pipelines::devour::u32::detectors::few(&mut got, &spread(&a));
+        assert_eq!(done, counted, "n={}", n);
+        if done {
+            let mut e = a.clone();
+            e.sort_unstable();
+            assert!(got == e, "n={}: not sorted", n);
+        } else {
+            assert!(got == a, "n={}: refused but changed", n);
+        }
+    }
+}
+
+/// `sample_in_order_pays` called directly: never below `HEAVY_MIN` keys;
+/// below `DENSE_MIN` the answer of `may_be_heavy` (the dense test is not
+/// asked); from `DENSE_MIN` the dense test or a counter at `SAMPLE / 8`.
+#[test]
+fn sample_in_order_pays_asks_each_refusal() {
+    use super::heavy::{may_be_heavy, sample_in_order_pays, HEAVY_MIN};
+    let distinct: [u8; SAMPLE] = std::array::from_fn(|i| i as u8);
+    let mut heavy = distinct;
+    for k in 0..SAMPLE / 8 {
+        heavy[k * 8 + 1] = 200;
+    }
+    for sample in [&distinct, &heavy] {
+        assert!(!sample_in_order_pays(HEAVY_MIN - 1, sample, || panic!("asked"), |x| x));
+        for n in [HEAVY_MIN, DENSE_MIN - 1] {
+            assert_eq!(
+                sample_in_order_pays(n, sample, || panic!("asked"), |x| x),
+                may_be_heavy(sample, |x, y| x == y)
+            );
+        }
+    }
+    for n in [DENSE_MIN, 1 << 20] {
+        assert!(!sample_in_order_pays(n, &distinct, || false, |x| x));
+        assert!(sample_in_order_pays(n, &distinct, || true, |x| x));
+        assert!(sample_in_order_pays(n, &heavy, || false, |x| x));
+    }
+}
+
+/// `HeavyOff`: the step is off while a guard lives, nested guards restore
+/// the state they found, and a panic under a guard restores it too.
+#[test]
+fn heavy_off_guard_restores_its_state() {
+    use super::heavy::{heavy_off, HeavyOff};
+    assert!(!heavy_off());
+    {
+        let _outer = HeavyOff::new();
+        assert!(heavy_off());
+        {
+            let _inner = HeavyOff::new();
+            assert!(heavy_off());
+        }
+        assert!(heavy_off(), "the inner guard turned the step back on");
+    }
+    assert!(!heavy_off());
+    let caught = std::panic::catch_unwind(|| {
+        let _guard = HeavyOff::new();
+        panic!("under the guard");
+    });
+    assert!(caught.is_err());
+    assert!(!heavy_off(), "a panic left the step off");
+}
+
+/// `heavy_sorted_by` called directly on its three branches: a value heavy
+/// in the sample only (the rest is sorted with the step off, counted); a
+/// value heavy in the array (the rest sorted with the step on); the step
+/// off (declined, nothing moved).
+#[test]
+fn heavy_sorted_by_branches() {
+    use super::heavy::{heavy_off, heavy_sorted_by, HeavyOff, RESTS_OFF};
+    let eq = |x: u64, y: u64| x == y;
+    let lt = |x: u64, y: u64| x < y;
+    let mut r = Rng(5);
+    let n = 5000;
+    // The sample: 32 copies of 7, then distinct keys above it, in order.
+    let sample: [u64; SAMPLE] = std::array::from_fn(|i| if i < 32 { 7 } else { 1000 + i as u64 });
+    for (copies, off) in [(10usize, true), (n / 2, false)] {
+        let mut a: Vec<u64> = (0..n).map(|_| 100 + r.next() % 1_000_000).collect();
+        for slot in a.iter_mut().take(copies) {
+            *slot = 7;
+        }
+        let seen_off = std::cell::Cell::new(None);
+        let sort = |rest: &mut [u64]| {
+            seen_off.set(Some(heavy_off()));
+            rest.sort_unstable();
+        };
+        let before = RESTS_OFF.with(|c| c.get());
+        let mut got = a.clone();
+        assert!(heavy_sorted_by(&mut got, &sample, 0, &sort, eq, lt), "copies={}", copies);
+        a.sort_unstable();
+        assert!(got == a, "copies={}: not sorted", copies);
+        assert_eq!(seen_off.get(), Some(off), "copies={}", copies);
+        assert_eq!(RESTS_OFF.with(|c| c.get()) - before, off as usize, "copies={}", copies);
+        assert!(!heavy_off(), "copies={}: the step left off", copies);
+    }
+    let a: Vec<u64> = (0..n).map(|i| if i % 2 == 0 { 7 } else { 100 + r.next() % 1000 }).collect();
+    let mut got = a.clone();
+    let _guard = HeavyOff::new();
+    assert!(!heavy_sorted_by(&mut got, &sample, 0, &|_: &mut [u64]| panic!("sorted"), eq, lt));
+    assert!(got == a);
+}
+
+/// The spread positions beyond 2^32 keys (a slice of a zero-sized type
+/// costs no memory): inside the array, spread over all of it, and no
+/// overflow in the product (it passed 2^64 at position 3 of 5 x 2^30 keys).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn spread_positions_beyond_4g_keys() {
+    let n = 5usize << 30;
+    let units = vec![(); n];
+    let _ = spread(&units);
+    for i in 0..256 {
+        assert!(spread_at(i, n) < n);
+    }
+    assert!((0..64).any(|i| spread_at(i, n) > u32::MAX as usize));
+    // Below 2^32 keys: the positions as before.
+    for (i, n) in [(3usize, 1000usize), (63, 1 << 20), (255, u32::MAX as usize)] {
+        let old =
+            ((((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as usize;
+        assert_eq!(spread_at(i, n), old);
+    }
 }

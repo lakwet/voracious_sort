@@ -3,12 +3,15 @@
 
 use std::mem::MaybeUninit;
 
-use super::safety::{inconsistent_key, Moving};
+use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 
 /// Most heavy keys, and the share of the sample each must hold (1/10).
 const HEAVY_MAX: usize = 8;
 /// Keys in the spread sample.
 const SAMPLE: usize = 256;
+/// Shortest array the heavy step takes: the step's limit since 2.0.0 (a
+/// literal until 2.1.12), kept as it was; not measured again.
+pub(crate) const HEAVY_MIN: usize = 4096;
 
 /// Heavy keys: a spread sample of 256 keys names the keys holding at least
 /// a tenth of it (at most 8); when they hold at least 40 % of the sample,
@@ -24,7 +27,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     sort: &dyn Fn(&mut [T]),
 ) -> bool {
     let n = arr.len();
-    if n < 4096 {
+    if n < HEAVY_MIN {
         return false;
     }
     // Pre-test: 16 keys spread over the array; keys holding 40 % of it make
@@ -89,7 +92,7 @@ pub(crate) fn heavy_keys<T, E: Fn(&T) -> u128>(
     }
     heads[h] = 0;
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: every record is copied once into the buffer: a write at n or
     // beyond, or a piece not filled to its end, aborts (`safety`: the key
     // function changed its mind), so the pieces cover 0..n exactly. The
@@ -162,7 +165,7 @@ fn one_heavy<T, E: Fn(&T) -> u128>(
     let n = arr.len();
     let c = n - others;
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(others + 1);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: each record is written both to the array at `w <= i` (kept
     // when of the heavy key) and to the buffer at `o <= others` (kept
     // otherwise; checked, the buffer holds `others + 1`); the array slot `w`

@@ -3,6 +3,7 @@
 use std::mem::MaybeUninit;
 
 use super::*;
+use crate::v2::detectors::records::{few, heavy, spread, Sample};
 use crate::v2::testing::*;
 
 /// A record: its key, its first position (shows the stability) and a
@@ -142,7 +143,7 @@ fn tries<const N: usize>() {
             }
         };
         let mut got = a.clone();
-        let done = few::few_keys(&mut got, &enc, &Sample::new());
+        let done = few::few_keys(&mut got, &enc, &Sample::new(), false);
         check("few_keys", done, &got);
         assert!(done || shape != "few" || n < 128, "{}: few keys missed", what("few_keys"));
         let mut got = a.clone();
@@ -570,7 +571,7 @@ fn lo_bits<R: Record>(v: &[R]) -> (u128, u32) {
 fn engines<R: Record>() -> [Engine<R>; 18] {
     [
         ("few_keys", |v, k| {
-            few::few_keys(v, &|r: &R| k(r) as u128, &Sample::new());
+            few::few_keys(v, &|r: &R| k(r) as u128, &Sample::new(), false);
         }),
         ("few_keys_wide", |v, k| {
             few::few_keys_wide(v, &|r: &R| k(r) as u128);
@@ -888,7 +889,7 @@ fn few_keys_give_up_on_colliding_hashes() {
             let a = records::<4>(&keys);
             let mut got = a.clone();
             let done = if d == 64 {
-                few::few_keys(&mut got, &enc, &Sample::new())
+                few::few_keys(&mut got, &enc, &Sample::new(), false)
             } else {
                 few::few_keys_wide(&mut got, &enc)
             };
@@ -898,6 +899,341 @@ fn few_keys_give_up_on_colliding_hashes() {
             } else {
                 kept(&format!("d={} {}", d, what), &a, &got);
             }
+        }
+    }
+}
+
+/// The calls of an honest key function stay within `n * (2 log2 n + 40)`
+/// on every adversarial shape (`adversarial::cases`), through the stable
+/// and unstable entries, in the cache and beyond a small one: a path that
+/// reads the keys again per level or per lookup (quadratic) goes past it
+/// at these sizes. The largest ratio is printed.
+#[test]
+fn honest_key_calls_bounded() {
+    let mut worst = (0.0f64, String::new());
+    for cache in [0usize, 16 << 10] {
+        let _cache = (cache > 0).then(|| ForcedCache::new(cache));
+        for n in [1000usize, 5000, 40_000, 200_000] {
+            let log = (usize::BITS - n.leading_zeros()) as usize;
+            let bound = n * (2 * log + 40);
+            for (shape, raw) in crate::adversarial::cases(n, 64, n as u64) {
+                for unstable in [false, true] {
+                    let mut v: Vec<(u64, u64)> =
+                        raw.iter().enumerate().map(|(i, &x)| (x as u64, i as u64)).collect();
+                    let calls = Cell::new(0usize);
+                    let key = |r: &(u64, u64)| {
+                        calls.set(calls.get() + 1);
+                        r.0
+                    };
+                    if unstable {
+                        famished_sort_unstable_by_key(&mut v, key);
+                    } else {
+                        famished_sort_by_key(&mut v, key);
+                    }
+                    let c = calls.get();
+                    let what = format!("{} n={} cache {} unstable {}", shape, n, cache, unstable);
+                    assert!(v.windows(2).all(|w| w[0].0 <= w[1].0), "{}: not sorted", what);
+                    assert!(c <= bound, "{}: {} key calls, bound {}", what, c, bound);
+                    let ratio = c as f64 / n as f64;
+                    if ratio > worst.0 {
+                        worst = (ratio, what);
+                    }
+                }
+            }
+        }
+    }
+    println!("key calls per record, worst: {:.1} ({})", worst.0, worst.1);
+}
+
+/// `few_keys` on a heavy-hitter shape (one key for 4 records of 5, the
+/// others distinct): refused on the sample (the family's rule,
+/// `special::few_sample`), the records untouched; the stable and unstable
+/// sorts of small records still sort it (the heavy step after the count).
+#[test]
+fn few_keys_refuses_keys_foreseen_by_the_singletons() {
+    for n in [8192usize, 100_000] {
+        let mut r = Rng(n as u64 + 1);
+        let keys: Vec<u64> =
+            (0..n).map(|_| if r.next().is_multiple_of(5) { r.next() | 1 } else { 0 }).collect();
+        let a = records::<4>(&keys);
+        let mut got = a.clone();
+        assert!(!few::few_keys(&mut got, &enc, &Sample::new(), false), "n={}", n);
+        kept(&format!("n={}", n), &a, &got);
+        let small: Vec<(u32, u32)> =
+            keys.iter().enumerate().map(|(i, &k)| (k as u32, i as u32)).collect();
+        let mut expected = small.clone();
+        expected.sort();
+        let mut got = small.clone();
+        crate::famished_sort_by_key(&mut got, |x| x.0);
+        assert!(got == expected, "n={}: stable sort of small records", n);
+        let mut got = small.clone();
+        crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+        got.sort();
+        assert!(got == expected, "n={}: unstable sort of small records", n);
+    }
+}
+
+/// Small records with few keys (the count tried before the heavy step):
+/// sorted and stable at each size around the steps' limits, with 2, 16 and
+/// 200 keys.
+#[test]
+fn small_records_few_keys_first() {
+    for n in [127usize, 128, 129, 1000, 4095, 4096, 10_000, 65_535, 65_536, 100_000] {
+        for d in [2u64, 16, 200] {
+            let mut r = Rng(n as u64 * 31 + d);
+            let values: Vec<u32> = (0..d).map(|_| r.next() as u32).collect();
+            let a: Vec<(u32, u32)> =
+                (0..n).map(|i| (values[(r.next() % d) as usize], i as u32)).collect();
+            let mut expected = a.clone();
+            expected.sort();
+            let mut got = a.clone();
+            crate::famished_sort_by_key(&mut got, |x| x.0);
+            assert!(got == expected, "n={} d={}: stable", n, d);
+            let mut got = a.clone();
+            crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+            got.sort();
+            assert!(got == expected, "n={} d={}: unstable", n, d);
+        }
+    }
+}
+
+/// `few_keys` with `dominant_aside`: one key for 3 records of 4 (and 4
+/// others) is declined, untouched, and counted without the flag; one key
+/// for half of them is counted either way. The stable sort of small
+/// records sorts both (the heavy step after the declined count).
+#[test]
+fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
+    for n in [4096usize, 100_000] {
+        for (share, aside) in [(75u64, true), (50, false)] {
+            let mut r = Rng(n as u64 + share);
+            let keys: Vec<u64> =
+                (0..n).map(|_| if r.next() % 100 < share { 0 } else { 1 + r.next() % 4 }).collect();
+            let a = records::<4>(&keys);
+            let mut got = a.clone();
+            let done = few::few_keys(&mut got, &enc, &Sample::new(), true);
+            assert_eq!(done, !aside, "n={} share={}", n, share);
+            if done {
+                stable(&format!("n={} share={}", n, share), &a, &got);
+            } else {
+                kept(&format!("n={} share={}", n, share), &a, &got);
+            }
+            let mut got = a.clone();
+            assert!(few::few_keys(&mut got, &enc, &Sample::new(), false));
+            stable(&format!("n={} share={} counted", n, share), &a, &got);
+            let small: Vec<(u32, u32)> =
+                keys.iter().enumerate().map(|(i, &k)| (k as u32, i as u32)).collect();
+            let mut expected = small.clone();
+            expected.sort();
+            let mut got = small.clone();
+            crate::famished_sort_by_key(&mut got, |x| x.0);
+            assert!(got == expected, "n={} share={}: small records", n, share);
+        }
+    }
+}
+
+/// The small records' `chain` and `small_path` called directly (stable):
+/// few keys, random keys, a key dominant in the sample only
+/// (`adversarial::dominant_sample`); `small_path` with and without its
+/// few-keys count (`try_few`).
+#[test]
+fn small_records_chain_and_path_called_directly() {
+    use crate::v2::pipelines::famished::records::small::{chain, small_path};
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let mut r = Rng(17);
+    for n in [300usize, 4096, 30_000] {
+        let few: Vec<u32> = (0..n).map(|_| (r.next() % 16) as u32 * 1000).collect();
+        let random: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+        let mut sets = vec![("few", few), ("random", random)];
+        for (name, raw) in crate::adversarial::dominant_sample(n, 32, 7) {
+            sets.push((name, raw.iter().map(|&x| x as u32).collect()));
+        }
+        for (name, keys) in sets {
+            let a: Vec<(u32, u32)> = keys.iter().enumerate().map(|(i, &k)| (k, i as u32)).collect();
+            let mut expected = a.clone();
+            expected.sort();
+            let mut got = a.clone();
+            chain(&mut got, &enc);
+            assert!(got == expected, "chain {} n={}", name, n);
+            for try_few in [true, false] {
+                let mut got = a.clone();
+                small_path(&mut got, &enc, &Sample::new(), try_few);
+                assert!(got == expected, "small_path {} n={} try_few={}", name, n, try_few);
+            }
+        }
+    }
+}
+
+/// The records' key sample and shape tests (moved to `detectors::records`):
+/// `Sample::at` / `first` read the spread positions, each once;
+/// `sample_distinct` counts the distinct keys of 512 of them;
+/// `locally_sorted` holds on sorted keys and not on random ones.
+#[test]
+fn records_sample_and_shape() {
+    use crate::v2::detectors::records::{locally_sorted, sample_distinct};
+    let n = 10_000usize;
+    let a: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, i)).collect();
+    let reads = std::cell::Cell::new(0usize);
+    let enc = |x: &(u32, u32)| {
+        reads.set(reads.get() + 1);
+        x.0 as u128
+    };
+    let sample = Sample::new();
+    let at = |i: u64| (((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32) as u128;
+    assert_eq!(sample.at(&a, &enc, 5), at(5));
+    assert_eq!(reads.get(), 6);
+    let first = sample.first(&a, &enc, 64);
+    assert_eq!(reads.get(), 64, "keys already read are not read again");
+    assert!(first.iter().enumerate().all(|(i, &k)| k == at(i as u64)));
+    assert_eq!(sample_distinct(&a, &enc, &sample), 512);
+    assert_eq!(reads.get(), 512);
+    assert_eq!(sample_distinct(&a, &enc, &sample), 512);
+    assert_eq!(reads.get(), 512, "the count is kept");
+    let few: Vec<(u32, u32)> = (0..n as u32).map(|i| (i % 16, i)).collect();
+    assert_eq!(sample_distinct(&few, &|x: &(u32, u32)| x.0 as u128, &Sample::new()), 16);
+    assert!(locally_sorted(&a, &|x: &(u32, u32)| x.0 as u128));
+    let mut r = Rng(3);
+    let random: Vec<(u32, u32)> = (0..n as u32).map(|i| (r.next() as u32, i)).collect();
+    assert!(!locally_sorted(&random, &|x: &(u32, u32)| x.0 as u128));
+}
+
+/// `short_end`: under an eighth of the records, without wrapping on a
+/// 32-bit usize (8 x 2^29 = 2^32).
+#[test]
+fn short_end_does_not_wrap_on_32_bits() {
+    assert!(!super::short_end(1 << 29, (1 << 30) + 2));
+    assert!(!super::short_end((1 << 29) + 5, (1 << 31) + 100));
+    assert!(super::short_end(7, 64));
+    assert!(!super::short_end(8, 64));
+    assert!(super::short_end(0, 1));
+}
+
+/// `dominant_votes`: a key on two thirds of the first 16 sampled keys and
+/// of the whole sample is found; on the first 16 only, or on the rest
+/// only, it is not (the rule of `few_keys` then decides on its table).
+#[test]
+fn dominant_votes_on_both_samples() {
+    use crate::v2::detectors::records::few::dominant_votes;
+    let two_thirds = |i: usize| if i % 3 == 2 { 100 + i as u128 } else { 7 };
+    assert!(dominant_votes(256, two_thirds));
+    assert!(dominant_votes(16, two_thirds));
+    assert!(dominant_votes(64, |_| 7));
+    let head_only = |i: usize| if i < 16 { 7 } else { 100 + i as u128 };
+    assert!(!dominant_votes(256, head_only));
+    let tail_only = |i: usize| if i < 16 { 100 + i as u128 } else { 7 };
+    assert!(!dominant_votes(256, tail_only));
+    assert!(!dominant_votes(256, |i| i as u128));
+    // Just under two thirds of the first 16 (10 of 16).
+    assert!(!dominant_votes(256, |i| if i % 16 < 10 { 7 } else { 100 + i as u128 }));
+}
+
+/// `nearly_sorted` of the records. Few breaks: true when at least half are
+/// one key out of place (first, middle and last positions), false on two
+/// long runs; no break: true. Past `DROPS_MAX` breaks: the keys 64 apart,
+/// in order on jittered keys, not on random or descending ones.
+#[test]
+fn nearly_sorted_on_isolated_keys_and_on_jitter() {
+    use crate::v2::detectors::records::nearly_sorted;
+    use crate::v2::pipelines::famished::{Scan, DROPS_MAX};
+    let enc = |x: &u32| *x as u128;
+    let answer = |a: &[u32], forced: Option<usize>| {
+        let drops: Vec<usize> = (1..a.len()).filter(|&j| a[j] < a[j - 1]).collect();
+        let s = Scan {
+            lo: 0,
+            hi: 0,
+            ascending: drops.is_empty(),
+            strictly_descending: false,
+            turns: 0,
+            drops: forced.unwrap_or(drops.len()),
+        };
+        nearly_sorted(a, &enc, &s, &drops)
+    };
+    let n = 10_000usize;
+    let sorted: Vec<u32> = (0..n as u32).map(|i| 100 + 10 * i).collect();
+    assert!(answer(&sorted, None), "no break");
+    for at in [1usize, n / 2, n - 1] {
+        let mut a = sorted.clone();
+        // One key out of place, its neighbours in order around it.
+        a[at] = a[at - 1] - 5;
+        assert!(answer(&a, None), "isolated key at {}", at);
+    }
+    let runs: Vec<u32> = (0..n as u32).map(|i| i % (n as u32 / 2)).collect();
+    assert!(!answer(&runs, None), "two long runs");
+    // Past the limit of breaks: the sample of keys 64 apart.
+    let jitter: Vec<u32> = (0..n as u32).map(|i| 10 * (i ^ 1)).collect();
+    assert!(answer(&jitter, Some(DROPS_MAX + 1)), "local disorder");
+    let mut r = Rng(9);
+    let random: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
+    assert!(!answer(&random, Some(DROPS_MAX + 1)), "random keys");
+    let desc: Vec<u32> = (0..n as u32).rev().collect();
+    assert!(!answer(&desc, Some(DROPS_MAX + 1)), "descending keys");
+}
+
+/// `ends` takes the array when its two sorted ends hold three quarters of
+/// it, and leaves it (untouched) one record below.
+#[test]
+fn ends_takes_three_quarters_in_sorted_ends() {
+    let n = 1000usize;
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let sort = |x: &mut [(u32, u32)]| x.sort_by_key(|r| r.0);
+    for (front, back, taken) in [(375usize, 375usize, true), (375, 374, false), (374, 375, false)] {
+        let middle = n - front - back;
+        // The middle starts below the front run and ends above the back one.
+        let keys = (0..front as u32)
+            .map(|i| 1000 + i)
+            .chain((0..middle as u32).map(|i| if i % 2 == 0 { i } else { 9000 - i }))
+            .enumerate()
+            .map(|(at, k)| if at == front + middle - 1 { 9999 } else { k })
+            .chain((0..back as u32).map(|i| 2000 + i));
+        let a: Vec<(u32, u32)> = keys.enumerate().map(|(i, k)| (k, i as u32)).collect();
+        assert_eq!(a.len(), n);
+        let mut got = a.clone();
+        let done = ends(&mut got, &enc, &mut (0, false), &sort);
+        assert_eq!(done, taken, "front {} back {}", front, back);
+        if done {
+            let mut expected = a.clone();
+            expected.sort_by_key(|r| r.0);
+            assert!(got == expected, "front {} back {}: not sorted", front, back);
+        } else {
+            assert!(got == a, "front {} back {}: touched", front, back);
+        }
+    }
+}
+
+/// `heavy_keys` counts before it moves anything: a key on every sampled
+/// position is taken when it holds 30 % of the records, and refused (the
+/// records untouched) one record below.
+#[test]
+fn heavy_keys_counts_three_tenths() {
+    use crate::v2::detectors::records::{heavy::heavy_keys, spread, Sample};
+    use crate::v2::detectors::special::spread_at;
+    let n = 10_000usize;
+    let enc = |x: &(u32, u32)| x.0 as u128;
+    let sort = |x: &mut [(u32, u32)]| x.sort_by_key(|r| r.0);
+    for (copies, taken) in [(3000usize, true), (2999, false)] {
+        // Distinct keys, descending; the key 7 on the sampled positions, then
+        // on the first other positions up to `copies`.
+        let mut a: Vec<(u32, u32)> = (0..n as u32).map(|i| (100_000 - i, i)).collect();
+        let sampled = (0..512).map(|i| spread_at(i, n)).chain((0..32).map(|i| spread(i, 32, n)));
+        for at in sampled {
+            a[at].0 = 7;
+        }
+        let mut have = a.iter().filter(|r| r.0 == 7).count();
+        for r in a.iter_mut() {
+            if have < copies && r.0 != 7 {
+                r.0 = 7;
+                have += 1;
+            }
+        }
+        assert_eq!(a.iter().filter(|r| r.0 == 7).count(), copies);
+        let mut got = a.clone();
+        let done = heavy_keys(&mut got, &enc, &Sample::new(), &sort);
+        assert_eq!(done, taken, "{} copies", copies);
+        if done {
+            let mut expected = a.clone();
+            expected.sort_by_key(|r| r.0);
+            assert!(got == expected, "{} copies: not a stable sort", copies);
+        } else {
+            assert!(got == a, "{} copies: touched", copies);
         }
     }
 }

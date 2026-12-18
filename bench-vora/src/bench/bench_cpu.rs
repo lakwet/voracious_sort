@@ -420,6 +420,7 @@ pub(super) fn sorted_copy_of<T: Clone + PartialOrd>(
 /// Each run of equal keys of `out` holds the elements of the same run of
 /// `want` (both sorted by `cmp`), compared whole. Elements unequal to
 /// themselves (a NaN key) are taken as equal: their keys already matched.
+#[allow(clippy::eq_op)] // `x != x`: a NaN key, whatever the element type
 fn same_elements_per_key<T: Clone + PartialOrd>(
     out: &[T],
     want: &[T],

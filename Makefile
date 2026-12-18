@@ -37,6 +37,21 @@ kani: ## Kani model-checker proofs (src/v2/kani.rs; Linux / macOS, `cargo instal
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
+test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
+	@cargo test --release $(FEATURES) --lib --tests --no-run
+	@RUST_MIN_STACK=1048576 cargo test --release $(FEATURES) --lib --tests
+
+# The end-to-end tests two at a time: run all together, their large arrays
+# exhaust the 4 GiB address space of a 32-bit process (an allocation of
+# 80 MB failed on the first run).
+I686 = RUSTFLAGS="-C overflow-checks=on" cargo test --release --target i686-unknown-linux-gnu $(FEATURES)
+test-i686: ## correctness tests on 32-bit x86 with overflow checks (Linux: gcc-multilib, rustup target add i686-unknown-linux-gnu)
+	@$(I686) --lib
+	@$(I686) --test correctness -- --test-threads=2
+	@$(I686) --test fuzzy
+	@$(I686) --doc
+	@$(I686) --test fuzzy -- --ignored
+
 test-fuzzy: ## random arrays against the standard sort for FUZZ_SECONDS (60); FUZZ_SEED=<seed> replays a case
 	@cargo test --release $(FEATURES) --test fuzzy -- --ignored --nocapture
 
@@ -325,4 +340,4 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help
-.PHONY: test test-scalar test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help
+.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help

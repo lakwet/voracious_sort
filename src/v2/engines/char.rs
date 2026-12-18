@@ -170,6 +170,7 @@ pub(crate) unsafe fn half_buffer_lsd(keys: &mut [u32]) {
 /// (wide keys, found early), nothing written then. Idea of blazing-radix's
 /// one-byte count; its sample bet (a miss throws the count away: Late emoji
 /// 5.7-6x slower there) replaced by the outliers set aside (Axelle's rule).
+#[allow(clippy::needless_range_loop)] // b indexes the four counter tables and is the byte written
 pub(crate) fn byte_count(keys: &mut [u32], base: u32) -> bool {
     let n = keys.len();
     let mut c = [[0u32; 256]; 4];

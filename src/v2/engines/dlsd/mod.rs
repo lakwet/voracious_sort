@@ -97,7 +97,11 @@ const BYTES_MIN: usize = 1000;
 const TOP_DIGIT_BITS: u32 = 32;
 const TOP_DIGIT_KEYS: usize = 8192;
 // The last prefix was forced to one top digit (`passes_and_finish` then
-// skips the insertion attempt).
+// skips the insertion attempt). It may stay set after a sort (the gapped
+// sort does not read it): harmless, every prefix clears it before deciding
+// (`prefix_from_sample`), so a sort never sees the value another one left.
+// Kept as a flag: a returned value would change the signatures around the
+// engine's hot loops for no gain.
 thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };

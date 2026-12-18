@@ -2,17 +2,17 @@
 //! (the keys arrive encoded as u128 by `SortKey`, in the same order).
 //!
 //! Records of at most 8 bytes: runs at both ends, many repeats (unstable),
-//! heavy keys, Verge on locally sorted keys, then their own path
+//! few keys, heavy keys, Verge on locally sorted keys, then their own path
 //! (`small_path`: one read with the byte histograms, the LSD on the records).
 
-use crate::v2::pipelines::famished::heavy::heavy_keys;
+use crate::v2::detectors::records::few::few_keys;
+use crate::v2::detectors::records::heavy::{heavy_keys, HEAVY_MIN};
+use crate::v2::detectors::records::{locally_sorted, sample_distinct, Sample};
 use crate::v2::pipelines::famished::small::lsd::lsd;
 use crate::v2::pipelines::famished::small::verge::verge;
 use crate::v2::pipelines::famished::small::{scan, Scan};
 use crate::v2::pipelines::famished::verge::verge_if;
-use crate::v2::pipelines::famished::{
-    self as bk, few::few_keys, packed::sort_in_place, Sample, Unstable,
-};
+use crate::v2::pipelines::famished::{self as bk, packed::sort_in_place, Unstable};
 
 /// Runs at both ends tried from this length.
 const ENDS_MIN_N: usize = 64;
@@ -39,7 +39,7 @@ pub(crate) fn sort_unstable<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
 }
 
 /// The chain (first matching rule wins).
-fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
+pub(crate) fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
     let n = arr.len();
     if n < 2 {
         return;
@@ -52,18 +52,32 @@ fn chain<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) {
         "ends" if n >= ENDS_MIN_N => try bk::ends(arr, enc, &mut start, &again);
         "std_unstable_dups" if bk::unstable()
             && n >= UNSTABLE_STD_MIN
-            && bk::sample_distinct(arr, enc, &sample) < MANY_DISTINCT
+            && sample_distinct(arr, enc, &sample) < MANY_DISTINCT
             => do { arr.sort_unstable_by_key(|x| enc(x)) };
+        // Few keys counted before the heavy step, as the larger records do
+        // (stable sort, 16 keys or a Zipf law, Ryzen 9 3950X: 1.4 to 2 times
+        // faster than heavy, the scan, then the count). After "many
+        // repeats": from `UNSTABLE_STD_MIN` records the unstable standard
+        // sort beats the count (2.7 times, same machine).
+        // One key for two thirds of the sample: left to the heavy step
+        // (from its minimum size).
+        "few_first" => try few_keys(arr, enc, &sample, n >= HEAVY_MIN);
         "heavy" => try heavy_keys(arr, enc, &sample, &again);
-        "verge_runs" if n >= VERGE_MIN && bk::locally_sorted(arr, enc)
+        "verge_runs" if n >= VERGE_MIN && locally_sorted(arr, enc)
             => try verge_if(arr, enc, true, &again);
-        "small_path" => do { small_path(arr, enc, &sample) };
+        "small_path" => do { small_path(arr, enc, &sample, false) };
     }
 }
 
 /// The small records' own path, after one read of the keys. `sample`: the
-/// key sample of the chain (same array, nothing moved since).
-fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
+/// key sample of the chain (same array, nothing moved since). `try_few`:
+/// the few-keys count not yet tried on this array (the gaps of Verge).
+pub(crate) fn small_path<T, E: Fn(&T) -> u128>(
+    arr: &mut [T],
+    enc: &E,
+    sample: &Sample,
+    try_few: bool,
+) {
     let n = arr.len();
     if n < 2 {
         return;
@@ -81,11 +95,11 @@ fn small_path<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E, sample: &Sample) {
     };
     let key_bits = u128::BITS - (s.hi - s.lo).leading_zeros();
     // Verge's gaps: this path again (fresh sample: the array moved).
-    let again = |a: &mut [T]| small_path(a, enc, &Sample::new());
+    let again = |a: &mut [T]| small_path(a, enc, &Sample::new(), true);
     chain! {
         "presorted" if s.ascending => do {};
         "reversed" if s.strictly_descending => do { arr.reverse() };
-        "few" => try few_keys(arr, enc, sample);
+        "few" if try_few => try few_keys(arr, enc, sample, false);
         // Few turns: long runs likely.
         "verge" if beyond_cache && n >= SMALL_VERGE_MIN && s.turns <= n / 8
             => try verge(arr, enc, &again);

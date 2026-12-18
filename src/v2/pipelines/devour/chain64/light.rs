@@ -30,7 +30,7 @@ fn light_takes(arr: &[Key], known: Unsorted) -> bool {
 /// heavy, Verge). 151 to 8192 keys:
 /// Surface 5-20 % faster on most inputs (Few 4 0.26-0.53),
 /// Ryzen 102 cells faster, 7 slower of 217.
-fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
+pub(crate) fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
     let n = arr.len();
     let sample = spread(arr);
     if few4(arr, &sample) {
@@ -57,14 +57,11 @@ fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
         arr.sort_unstable();
         return;
     }
-    if (distinct16(&sample) <= 6 || n >= 512)
-        && !(sep_mode() & 512 != 0 && few_hopeless(&sample, n))
-        && detectors::few(arr, &sample)
-    {
+    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }
-    if n >= DENSE_MIN {
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {

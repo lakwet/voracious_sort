@@ -6,7 +6,7 @@
 //! through `merge_out`, exponential galloping.
 
 mod inplace;
-mod kernel;
+pub(crate) mod kernel;
 mod rotation;
 mod tree;
 

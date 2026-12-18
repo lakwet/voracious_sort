@@ -109,7 +109,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         return Some(Unsorted { ascending_prefix: prefix, probes: None });
     }
     let checked = if simd && n >= 262_144 {
-        crate::v2::detectors::inspect::presorted::presorted_by::<32, 3, Key>(arr)
+        crate::v2::detectors::inspect::presorted::presorted_by::<32, true, Key>(arr)
     } else {
         presorted(arr)
     };
@@ -170,7 +170,7 @@ fn light_known(arr: &mut [Key], known: Unsorted) -> Option<Unsorted> {
 /// near-sorted repair when nearly all spread pairs go one way, then
 /// few4, range, a dominant value, few, dense on the spread sample;
 /// then the engine (no plateaus, heavy, Verge).
-fn light(arr: &mut [Key], known: Unsorted) {
+pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
     // Nearly all pairs in one direction (30 of 32: saw teeth show
@@ -210,14 +210,14 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // Below 512 keys `few` only when the first 16 sample keys hold
     // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
     // values at 300 keys, 1.5x slower than the DLSD).
-    if (distinct16(&sample) <= 6 || n >= 512) && few_sampled(arr, &sample) {
+    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }
     // From `DENSE_MIN` keys a dense range with outliers (Int late
     // out: 2.3x slower without it at 5000 keys), on the sorted
     // sample as `detect`.
-    if n >= DENSE_MIN {
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {
