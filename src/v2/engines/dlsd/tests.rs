@@ -569,3 +569,40 @@ fn gapped_keys_as_they_are() {
         }
     }
 }
+
+/// `const_width`: 64-bit keys, two digits of 9 to 12 bits, from `BYTES_MIN`
+/// keys (not 8 bits: the two bytes; not 13, three digits, 32-bit keys or
+/// fewer keys); the DLSD end to end on layouts it takes (widths 9 to 12,
+/// with a finish and exact).
+#[test]
+fn const_width_rule_and_sorts() {
+    use super::du64::{const_width, Layout};
+    let at = |w: u32, d: usize| {
+        let mut l = Layout::new(64, 64, 100_000);
+        l.width = w;
+        l.digits = d;
+        l
+    };
+    for w in 9..=12 {
+        assert!(const_width(&at(w, 2), super::BYTES_MIN), "w={}", w);
+    }
+    assert!(!const_width(&at(8, 2), super::BYTES_MIN));
+    assert!(!const_width(&at(13, 2), super::BYTES_MIN));
+    assert!(!const_width(&at(10, 3), super::BYTES_MIN));
+    assert!(!const_width(&at(10, 2), super::BYTES_MIN - 1));
+    assert!(!super::du32::const_width(&super::du32::Layout::new(20, 32, 100_000), 100_000));
+    let mut r = Rng(79);
+    for n in [super::BYTES_MIN, 8192, 10_000, 20_000, 40_000, 100_000] {
+        let wide: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let narrow: Vec<u64> = (0..n).map(|_| r.next() & 0x3FFFFF).collect();
+        for (what, keys) in [("wide", &wide), ("narrow", &narrow)] {
+            let mut a = keys.clone();
+            super::du64::dlsd(&mut a);
+            assert!(sorted_by(&a, |b| b) && same_values(&a, keys), "{} n={}", what, n);
+            let s: Vec<u64> = keys.iter().map(|&k| k ^ (1 << 63)).collect();
+            let mut b = s.clone();
+            super::di64::dlsd(&mut b);
+            assert!(sorted_by(&b, |x| x as i64) && same_values(&b, &s), "i64 {} n={}", what, n);
+        }
+    }
+}

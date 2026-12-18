@@ -225,22 +225,11 @@ macro_rules! dlsd_stack_parts {
                 unsafe { sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits) };
                 return;
             }
-            // Dev only (trial 4194304 of the finish switch): 64-bit keys, two
-            // digits of 9 to 12 bits: their width and mask constants in the
-            // hot loops (as the two bytes; blazing-radix's fixed 9-bit
-            // digits, its idea: Ryzen u64 10k uniform 3.16 against 2.78 ns
-            // per key, the count and scatter passes 1.24x its own).
-            #[cfg(feature = "ab")]
-            if <$uint>::BITS == 64
-                && layout.digits == 2
-                && (9..=12).contains(&layout.width)
-                && keys.len() >= BYTES_MIN
-                && !super::FORCED_TOP.with(|f| f.get())
-                && crate::v2::pipelines::devour::AB_FINISH
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    & 4194304
-                    != 0
-            {
+            // 64-bit keys, two digits of 9 to 12 bits: their width and mask
+            // constants in the hot loops, as the two bytes (blazing-radix's
+            // fixed-width digits, its idea). Cold, Ryzen: u64 random keys
+            // 8192-200k 0.93-0.97, i64 100k-200k 0.94-0.97, nothing lost.
+            if const_width(layout, keys.len()) && !super::FORCED_TOP.with(|f| f.get()) {
                 let base = layout.base;
                 // SAFETY: see `passes_and_finish`.
                 unsafe {
@@ -624,9 +613,17 @@ macro_rules! dlsd_stack_parts {
             }
         }
 
+        /// Whether `sort_prefix` takes `sort_prefix_const`: 64-bit keys, two
+        /// digits of 9 to 12 bits (`MAX_DIGIT_BITS`), from `BYTES_MIN` keys.
+        pub(crate) fn const_width(layout: &Layout, n: usize) -> bool {
+            <$uint>::BITS == 64
+                && layout.digits == 2
+                && (9..=super::MAX_DIGIT_BITS).contains(&layout.width)
+                && n >= BYTES_MIN
+        }
+
         /// `sort_prefix_bytes` with digits of `W` bits (width and mask
         /// constants in the hot loops).
-        #[cfg(feature = "ab")]
         #[inline(never)]
         $(#[target_feature(enable = $tf)])?
         fn sort_prefix_const<const RAW: bool, const W: u32>(
