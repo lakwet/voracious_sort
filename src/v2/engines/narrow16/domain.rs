@@ -389,6 +389,8 @@ macro_rules! narrow16_domain {
 
         /// Fills `keys` from the start until `head` keys are written (plain stores);
         /// returns the next bucket and what is left of the current one.
+        /// (Used by the streamed writes of aarch64 and x86-64 only.)
+        #[cfg_attr(not(any(target_arch = "aarch64", target_arch = "x86_64")), allow(dead_code))]
         #[inline(always)]
         fn stream_head(keys: &mut [u16], counts: &[u32], head: usize) -> (usize, usize) {
             let (mut d, mut rem, mut p) = (0usize, 0usize, 0usize);

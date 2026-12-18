@@ -643,3 +643,323 @@ fn adversarial_cases_small_l2() {
         }
     }
 }
+
+/// `sorted_sample_pays` of each chain: never below `HEAVY_MIN` keys; below
+/// `DENSE_MIN` the answer of `may_be_heavy`; from `DENSE_MIN` yes on a
+/// sample `dense` would take (48 keys in a narrow window), yes on a sample
+/// holding a value 8 times, no on distinct spread keys.
+#[test]
+fn sorted_sample_pays_when_a_step_can_fire() {
+    use crate::v2::detectors::special::heavy::{may_be_heavy, HEAVY_MIN};
+    use crate::v2::detectors::special::{DENSE_MIN, SAMPLE};
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    macro_rules! chain {
+        ($m:ident, $t:ty) => {{
+            let spread_keys: [$t; SAMPLE] = std::array::from_fn(|i| {
+                ((i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 34) as $t
+            });
+            let mut dense = spread_keys;
+            for (i, slot) in dense.iter_mut().enumerate().take(3 * SAMPLE / 4) {
+                *slot = 1000 + i as $t;
+            }
+            let mut heavy = spread_keys;
+            for k in 0..SAMPLE / 8 {
+                heavy[k * 8 + 3] = 77;
+            }
+            let what = stringify!($m);
+            for sample in [&spread_keys, &dense, &heavy] {
+                assert!(
+                    !$m::sorted_sample_pays(HEAVY_MIN - 1, sample),
+                    "{}: below the minimum",
+                    what
+                );
+                for n in [HEAVY_MIN, DENSE_MIN - 1] {
+                    assert_eq!(
+                        $m::sorted_sample_pays(n, sample),
+                        may_be_heavy(sample, |x, y| x == y),
+                        "{} n={}",
+                        what,
+                        n
+                    );
+                }
+            }
+            for n in [DENSE_MIN, 8192, 1 << 20] {
+                assert!(!$m::sorted_sample_pays(n, &spread_keys), "{} n={}: spread keys", what, n);
+                assert!($m::sorted_sample_pays(n, &dense), "{} n={}: dense sample", what, n);
+                assert!($m::sorted_sample_pays(n, &heavy), "{} n={}: heavy sample", what, n);
+            }
+        }};
+    }
+    chain!(cu32, u32);
+    chain!(ci32, i32);
+    chain!(cu64, u64);
+    chain!(ci64, i64);
+}
+
+/// The scan of `short32` (no count of the descents) against its facts
+/// computed key by key, and `short32` called directly on the arrays the
+/// order steps return on before it (sorted, reversed, constant, reversed
+/// with equal keys): it still sorts them.
+#[test]
+fn short_scan_facts_and_short32_on_ordered_arrays() {
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    let mut r = Rng(77);
+    for n in [2usize, 97, 300, 600] {
+        for span in [50u64, 1 << 20, 1 << 32] {
+            let bits: Vec<u32> = (0..n).map(|_| (r.next() % span) as u32).collect();
+            let (up, down, e0, any_below, max) = cu32::short_scan(&bits);
+            assert_eq!(e0, bits[0]);
+            assert_eq!(max, *bits.iter().max().unwrap());
+            let wrapped = |b: u32| b.wrapping_sub(e0);
+            let below = |b: u32| wrapped(b) >> 31 == 1;
+            assert_eq!(any_below, bits.iter().any(|&b| below(b)), "n={} span={}", n, span);
+            let ors = |keep: bool| {
+                bits[1..]
+                    .iter()
+                    .filter(|&&b| below(b) != keep)
+                    .fold(0u32, |a, &b| a | if keep { wrapped(b) } else { !wrapped(b) })
+            };
+            assert_eq!(up, ors(true), "n={} span={}", n, span);
+            assert_eq!(down, ors(false), "n={} span={}", n, span);
+            let (_, _, e0, _, max) = ci32::short_scan(&bits);
+            assert_eq!(e0, bits[0] ^ 0x8000_0000);
+            assert_eq!(max, bits.iter().map(|&b| b ^ 0x8000_0000).max().unwrap());
+        }
+    }
+    for n in [97usize, 128, 129, 300, 512, 600] {
+        let asc: Vec<u32> = (0..n as u32).map(|i| i * 3).collect();
+        let desc: Vec<u32> = asc.iter().rev().copied().collect();
+        let steps: Vec<u32> = (0..n as u32).map(|i| (n as u32 - i) / 7).collect();
+        let wide: Vec<u32> = (0..n as u32).rev().map(|i| i << 20).collect();
+        for (name, a) in [
+            ("asc", asc),
+            ("desc", desc),
+            ("constant", vec![9; n]),
+            ("steps", steps),
+            ("wide desc", wide),
+        ] {
+            let mut e = a.clone();
+            e.sort_unstable();
+            let mut got = a.clone();
+            cu32::short32(&mut got);
+            assert!(got == e, "u32 {} n={}", name, n);
+            let i: Vec<i32> = a.iter().map(|&x| x as i32 - 1000).collect();
+            let mut e = i.clone();
+            e.sort_unstable();
+            let mut got = i.clone();
+            ci32::short32(&mut got);
+            assert!(got == e, "i32 {} n={}", name, n);
+        }
+    }
+}
+
+/// `detect` and `light` of each chain called directly on every test case
+/// of their sizes: `light` sorts; `detect` sorts when it says so and keeps
+/// every key otherwise. Also the heavy arms of the 128-bit and `f64` chains
+/// and `char`'s `heavy_try` (their counter slots), through arrays where one
+/// value holds half the keys.
+#[test]
+fn detect_and_light_called_directly() {
+    use crate::v2::detectors::inspect::presorted::Unsorted;
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    let mut lights = 0;
+    macro_rules! chain {
+        ($t:ty, $u:ty, $detect:expr, $light:expr) => {
+            for_each_case::<$u>(|shape, raw| {
+                let a: Vec<$t> = raw.iter().map(|&x| x as $t).collect();
+                let n = a.len();
+                if n < 601 {
+                    return;
+                }
+                let mut expected = a.clone();
+                expected.sort_unstable();
+                let mut got = a.clone();
+                let done = ($detect)(&mut got);
+                if !done {
+                    got.sort_unstable();
+                }
+                assert!(got == expected, "{} detect {} n={}", stringify!($t), shape, n);
+                if n <= 8192 {
+                    let mut got = a.clone();
+                    ($light)(&mut got);
+                    assert!(got == expected, "{} light {} n={}", stringify!($t), shape, n);
+                    lights += 1;
+                }
+            });
+        };
+    }
+    chain!(u32, u32, |a: &mut [u32]| cu32::detect(a, 0), |a: &mut [u32]| cu32::light(
+        a,
+        Unsorted::default()
+    ));
+    chain!(i32, u32, |a: &mut [i32]| ci32::detect(a, 0), |a: &mut [i32]| ci32::light(
+        a,
+        Unsorted::default()
+    ));
+    chain!(u64, u64, |a: &mut [u64]| cu64::detect(a, 0), |a: &mut [u64]| cu64::light(
+        a,
+        &|c: &mut [u64]| c.sort_unstable()
+    ));
+    chain!(i64, u64, |a: &mut [i64]| ci64::detect(a, 0), |a: &mut [i64]| ci64::light(
+        a,
+        &|c: &mut [i64]| c.sort_unstable()
+    ));
+    chain!(u8, u8, |a: &mut [u8]| super::u8::detect(a, 0), |a: &mut [u8]| a.sort_unstable());
+    chain!(i8, u8, |a: &mut [i8]| super::i8::detect(a, 0), |a: &mut [i8]| a.sort_unstable());
+    assert!(lights > 0);
+    let mut r = Rng(91);
+    for n in [4096usize, 30_000] {
+        let half: Vec<u64> =
+            (0..n).map(|_| if r.next().is_multiple_of(2) { 42 } else { r.next() }).collect();
+        let wide: Vec<u128> = half.iter().map(|&x| (x as u128) << 40 | x as u128).collect();
+        let mut expected = wide.clone();
+        expected.sort_unstable();
+        let mut got = wide.clone();
+        super::u128::sort(&mut got);
+        assert!(got == expected, "u128 n={}", n);
+        let signed: Vec<i128> = wide.iter().map(|&x| x as i128 - (1 << 100)).collect();
+        let mut expected = signed.clone();
+        expected.sort_unstable();
+        let mut got = signed.clone();
+        super::i128::sort(&mut got);
+        assert!(got == expected, "i128 n={}", n);
+        let floats: Vec<f64> = half.iter().map(|&x| (x >> 11) as f64 - 1e15).collect();
+        let mut expected = floats.clone();
+        expected.sort_unstable_by(|a, b| a.total_cmp(b));
+        let mut got = floats.clone();
+        crate::ravenous_sort(&mut got);
+        assert!(got.iter().zip(&expected).all(|(a, b)| a.to_bits() == b.to_bits()), "f64 n={}", n);
+        let text: Vec<char> =
+            half.iter().map(|&x| std::char::from_u32((x % 0xD000) as u32).unwrap_or('a')).collect();
+        let mut expected = text.clone();
+        expected.sort_unstable();
+        let mut got = text.clone();
+        super::char::sort(&mut got);
+        assert!(got == expected, "char n={}", n);
+    }
+}
+
+/// `tiny_range` at the limit of its counters: 65 535 keys on 16-bit counters
+/// (random keys within 256 values, and one value holding them all), 65 536
+/// on 32-bit ones; a wider range is refused, nothing written.
+#[test]
+fn tiny_range_at_the_limit_of_its_counters() {
+    use crate::v2::pipelines::devour::narrow16::{ni16, nu16};
+    let mut r = Rng(11);
+    for (n, wide) in [(65_535usize, false), (65_536, true), (767, false), (768, false)] {
+        for equal in [false, true] {
+            let keys: Vec<u16> =
+                (0..n).map(|_| if equal { 1000 } else { 1000 + (r.next() % 256) as u16 }).collect();
+            let mut expected = keys.clone();
+            expected.sort_unstable();
+            for signed in [false, true] {
+                let mut got = keys.clone();
+                let done = match (signed, wide) {
+                    (false, false) => nu16::tiny_range_test::<false>(&mut got),
+                    (false, true) => nu16::tiny_range_test::<true>(&mut got),
+                    (true, false) => ni16::tiny_range_test::<false>(&mut got),
+                    (true, true) => ni16::tiny_range_test::<true>(&mut got),
+                };
+                assert!(done && got == expected, "n={} equal={} signed={}", n, equal, signed);
+            }
+        }
+    }
+    let mut far: Vec<u16> = (0..1000).map(|i| 1000 + (i % 257) as u16).collect();
+    let before = far.clone();
+    assert!(!nu16::tiny_range_test::<false>(&mut far) && far == before);
+}
+
+/// Past the limit of 16-bit counters, `tiny_range` refuses in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic]
+fn tiny_range_past_its_counters() {
+    let mut keys = vec![7u16; 65_536];
+    crate::v2::pipelines::devour::narrow16::nu16::tiny_range_test::<false>(&mut keys);
+}
+
+/// The dev steps of the 32-bit chain (`ab_step`): each leaves the keys as
+/// they were or sorted (a test that fires may sort), the two engines sort,
+/// an unknown step does nothing.
+#[cfg(feature = "ab")]
+#[test]
+fn ab_step_keeps_or_sorts_the_keys() {
+    use crate::v2::pipelines::devour::chain32::cu32::ab_step;
+    let mut r = Rng(5);
+    let random = |r: &mut Rng, n: usize| (0..n).map(|_| r.next() as u32).collect::<Vec<u32>>();
+    let few = |r: &mut Rng, n: usize| (0..n).map(|_| (r.next() % 3) as u32).collect::<Vec<u32>>();
+    let short = ["eqxor", "presorted", "order", "scan", "probe8", "pairs", "spread", "nothing"];
+    let long = [
+        "eqxor",
+        "presorted",
+        "order",
+        "pairs",
+        "spread",
+        "few4",
+        "range",
+        "few",
+        "fewalways",
+        "dominant16",
+        "dense",
+        "trend",
+        "narrow16",
+        "sstat",
+        "lightall",
+        "nothing",
+    ];
+    for (n, steps) in [(500usize, &short[..]), (5000, &long[..])] {
+        for keys in [random(&mut r, n), few(&mut r, n), (0..n as u32).collect()] {
+            let mut expected = keys.clone();
+            expected.sort_unstable();
+            for &step in steps {
+                let mut got = keys.clone();
+                ab_step(step, &mut got);
+                assert!(got == keys || got == expected, "step {} n={}", step, n);
+                assert!(step != "nothing" || got == keys);
+            }
+        }
+    }
+    let keys = random(&mut r, 200);
+    let mut expected = keys.clone();
+    expected.sort_unstable();
+    let mut engines = vec!["short32"];
+    if crate::v2::engines::simd32::available() {
+        engines.push("direct");
+    }
+    for step in engines {
+        let mut got = keys.clone();
+        ab_step(step, &mut got);
+        assert!(got == expected, "engine {}", step);
+    }
+}
+
+/// The mark of narrowed keys: set while a `Narrowing` lives, the mark found
+/// at its start put back at its end (a nested one leaves the outer one's),
+/// after a panic too.
+#[test]
+fn narrowing_puts_back_the_mark_it_found() {
+    use crate::v2::pipelines::devour::narrow64::{narrowed, Narrowing};
+    assert!(!narrowed());
+    {
+        let _outer = Narrowing::start();
+        assert!(narrowed());
+        {
+            let _inner = Narrowing::start();
+            assert!(narrowed());
+        }
+        assert!(narrowed(), "the nested mark cleared the outer one");
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = Narrowing::start();
+            panic!("unwinding through a mark");
+        });
+        assert!(unwound.is_err() && narrowed());
+    }
+    assert!(!narrowed());
+    let unwound = std::panic::catch_unwind(|| {
+        let _mark = Narrowing::start();
+        panic!("unwinding through a mark");
+    });
+    assert!(unwound.is_err() && !narrowed());
+}

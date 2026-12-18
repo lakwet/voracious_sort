@@ -33,7 +33,9 @@ fn check_integers<T>(
             by_trait.voracious_sort();
             assert!(by_trait == expected, "voracious_sort {} {} size {}", ty, name, size);
         }
-        let mut arr: Vec<T> = (0..size).map(|i| extremes[(i * 7919) % extremes.len()]).collect();
+        let mut arr: Vec<T> = (0..size)
+            .map(|i| extremes[((i as u64 * 7919) % extremes.len() as u64) as usize])
+            .collect();
         let mut expected = arr.clone();
         expected.par_sort_unstable();
         devour_sort(&mut arr);

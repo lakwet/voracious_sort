@@ -45,6 +45,7 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 2.1.9 the 8-bit integers (`u8`, `i8`); 2.1.10 fixes a wrong order of `f32`
 (2.1.8 and 2.1.9) and makes the sorts by key sound whatever the key function does;
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
+2.1.12 widens the tests and has the detectors read and judge their samples once;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,
@@ -142,8 +143,8 @@ memory. A strictly in-place sort (no buffer at all) will be added later.
 The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
 131 072 keys or more (a table of counters over the whole 16-bit domain,
 faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters) for `u32`, `i32`, `f32` and `char` arrays below
-4096 keys. The
+few tens of KiB (buffers and counters, about 50 KiB at most) for arrays of 32-bit and
+64-bit keys of any size. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.

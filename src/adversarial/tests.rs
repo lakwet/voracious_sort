@@ -223,7 +223,9 @@ fn dense_plant_fills_the_sample() {
 #[test]
 fn heavy_per_level_holds_a_quarter_at_every_level() {
     for (k, window) in [(16usize, 64usize), (9, 16)] {
-        let mut a = heavy_per_level(600, 100_000, k, window, 32, 21);
+        // Up to 2^20 keys: the product of the placement overflowed a 32-bit
+        // usize there (found by the i686 run of the end-to-end tests).
+        let mut a = heavy_per_level(600, 1 << 20, k, window, 32, 21);
         let mut levels = 0;
         while a.len() > 600 {
             let n = a.len();
@@ -285,6 +287,45 @@ fn skewed_few_has_257_values() {
     let a = &skewed_few(10_000, 32, 3)[0].1;
     assert_eq!(distinct(a).len(), 257);
     assert_eq!(a.iter().filter(|&&x| x == a[10_000 - 2]).count(), 1);
+}
+
+/// `distinct_sample`: few values, the 64 sample positions all distinct in
+/// the first array, one value repeated among them in the second; nothing
+/// below 4096 keys or 8 bits.
+#[test]
+fn distinct_sample_plants_the_sample() {
+    for (n, width) in [(4096usize, 8u32), (8192, 32), (100_000, 64)] {
+        let cases = distinct_sample(n, width, 5);
+        assert_eq!(cases.len(), 2);
+        for (k, (_, a)) in cases.iter().enumerate() {
+            assert_eq!(a.len(), n);
+            assert!(distinct(a).len() <= DISTINCT_SAMPLE_VALUES);
+            assert!(a.iter().all(|&x| x <= mask(width)));
+            let sample: Vec<u128> = (0..64).map(|i| a[spread_position(i, n)]).collect();
+            assert_eq!(distinct(&sample).len(), 64 - k, "n {} width {} case {}", n, width, k);
+        }
+    }
+    assert!(distinct_sample(4095, 32, 5).is_empty());
+    assert!(distinct_sample(8192, 4, 5).is_empty());
+}
+
+/// `singletons_alone`: 12 values, 4 of them once each in the whole array,
+/// at positions of the spread sample.
+#[test]
+fn singletons_alone_plants_four_values() {
+    for (n, width) in [(4096usize, 8u32), (30_000, 32), (100_000, 64)] {
+        let a = &singletons_alone(n, width, 9)[0].1;
+        assert_eq!(a.len(), n);
+        assert_eq!(distinct(a).len(), 12);
+        let once: Vec<u128> = distinct(a)
+            .into_iter()
+            .filter(|&v| a.iter().filter(|&&x| x == v).count() == 1)
+            .collect();
+        assert_eq!(once.len(), 4, "n {} width {}", n, width);
+        let sample: Vec<u128> = (0..64).map(|i| a[spread_position(i, n)]).collect();
+        assert!(once.iter().all(|v| sample.contains(v)));
+    }
+    assert!(singletons_alone(4095, 32, 9).is_empty());
 }
 
 /// Every value in the same slot of the table, all distinct, in the width.
@@ -349,4 +390,34 @@ fn char_generators_give_code_points() {
         assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), count);
         assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
     }
+}
+
+/// `dominant_sample`: 8 keys, one of them on two thirds of the first 256
+/// sample positions and on less than a quarter of the records.
+#[test]
+fn dominant_sample_plants_two_thirds_of_the_sample() {
+    for (n, width) in [(4096usize, 8u32), (30_000, 32), (100_000, 64)] {
+        let a = &dominant_sample(n, width, 11)[0].1;
+        assert_eq!(a.len(), n);
+        assert_eq!(distinct(a).len(), 8);
+        let top = distinct(a)[0];
+        let sampled = (0..256).filter(|&i| a[spread_position(i, n)] == top).count();
+        assert!(3 * sampled >= 2 * 256, "n {}: {} of 256", n, sampled);
+        let copies = a.iter().filter(|&&x| x == top).count();
+        assert!(4 * copies < n, "n {}: {} copies", n, copies);
+    }
+    assert!(dominant_sample(4095, 32, 11).is_empty());
+}
+
+/// `char_block_outliers` at a size whose placement product passes 2^32
+/// (it overflowed a 32-bit usize): the outliers are all placed, off the
+/// sample positions.
+#[test]
+fn char_block_outliers_past_the_32_bit_product() {
+    let n = 9_000_000;
+    let c = char_block_outliers(n, 3);
+    let (_, a) = &c[1];
+    assert_eq!(a.len(), n);
+    assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), n / 16);
+    assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
 }

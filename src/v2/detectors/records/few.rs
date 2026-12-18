@@ -2,20 +2,32 @@
 
 use std::mem::MaybeUninit;
 
-use super::safety::inconsistent_key;
+use crate::v2::pipelines::famished::safety::inconsistent_key;
 
 #[allow(unused_imports)]
 use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
-/// Few distinct keys: a spread sample gives up as soon as half of it is
-/// distinct; else one pass counts the keys in a hash table (giving up
+/// Share of the sample (`DOMINANT.0 / DOMINANT.1`) from which one key is
+/// left to the heavy step by `few_keys(dominant_aside)`. Measured, records
+/// of 8 bytes, one key for a share of the records and 4 to 200 others,
+/// 4096 to 1M records, stable sort: the count first wins up to 60 %, the
+/// heavy step first from 70 % (Snapdragon X: 1.1 to 2.3 times).
+const DOMINANT: (usize, usize) = (2, 3);
+
+/// Few distinct keys: the sample rule of the few-values family first
+/// (`special::few_sample`); else one pass counts the keys in a hash table (giving up
 /// beyond `FEW_MAX`, nothing moved), the distinct keys are sorted, and one
 /// pass moves every element to its key's next slot in a buffer (stable),
-/// copied back.
+/// copied back. `dominant_aside`: also declined when one key holds
+/// `DOMINANT` of the sample or more, left to the heavy step of the caller
+/// (in place: one pass sets the key aside and the rest, a third of the
+/// records at most, is sorted; the count moves every record to a buffer
+/// and back).
 pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
     arr: &mut [T],
     enc: &E,
     sample: &super::Sample,
+    dominant_aside: bool,
 ) -> bool {
     let n = arr.len();
     if n < 128 {
@@ -48,20 +60,20 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         }
         Some((h, new))
     };
-    let s = (n / 32).clamp(16, 256);
-    let mut distinct = 0;
-    for i in 0..s {
-        let e = sample.at(arr, enc, i);
-        let Some((_, new)) = find(e, &mut keys, &mut used) else {
-            return false;
-        };
-        if new {
-            distinct += 1;
-            if distinct > s / 2 {
-                return false;
-            }
-        }
+    // The sample rule of the family (its own small table: the count
+    // below starts from an empty one).
+    use crate::v2::detectors::special::{few_sample, few_sample_len};
+    let s = few_sample_len(n);
+    if dominant_aside && dominant_votes(s, |i| sample.at(arr, enc, i)) {
+        return false;
     }
+    let Some((_, top)) = few_sample(n, |i| sample.at(arr, enc, i), hash) else {
+        return false;
+    };
+    if dominant_aside && DOMINANT.1 * top >= DOMINANT.0 * s.min(255) {
+        return false;
+    }
+    let mut distinct = 0;
     let mut counts = [0usize; FEW_TABLE];
     for x in arr.iter() {
         let Some((h, new)) = find(enc(x), &mut keys, &mut used) else {
@@ -75,9 +87,7 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         }
         counts[h] += 1;
     }
-    // Slots in key order, then the start of each slot's run. Every slot in
-    // the table, counted or not (a sampled key the count did not meet
-    // again): the end check below then covers every slot a lookup finds.
+    // Slots in key order, then the start of each slot's run.
     let mut order: Vec<usize> = (0..FEW_TABLE).filter(|&h| used[h]).collect();
     order.sort_unstable_by_key(|&h| keys[h]);
     let mut heads = [0usize; FEW_TABLE];
@@ -110,6 +120,34 @@ pub(crate) fn few_keys<T, E: Fn(&T) -> u128>(
         std::ptr::copy_nonoverlapping(dst, arr.as_mut_ptr(), n);
     }
     true
+}
+
+/// Keys of the sample read by the first vote of `dominant_votes`: a
+/// quarter of the 64 keys every sample reads first, enough for two thirds
+/// to be 11 keys.
+const VOTE: usize = 16;
+
+/// A dominant key found without the sample's table: the majority of the
+/// first `VOTE` sampled keys (Boyer-Moore) holds `DOMINANT` of them, then of
+/// the `s` sampled keys. A shortcut of the rule of `few_keys` (which
+/// decides on the whole sample when this one says no): on a dominant key
+/// the table's hashing was 3 to 8 % of the sort at 4096 to 10 000 records
+/// (Ryzen 9 3950X), for an answer the comparisons give.
+pub(crate) fn dominant_votes(s: usize, mut key: impl FnMut(usize) -> u128) -> bool {
+    let (mut candidate, mut votes) = (key(0), 0usize);
+    for i in 0..VOTE.min(s) {
+        let k = key(i);
+        if votes == 0 {
+            candidate = k;
+        }
+        votes = if k == candidate { votes + 1 } else { votes - 1 };
+    }
+    let copies = |upto: usize, key: &mut dyn FnMut(usize) -> u128| {
+        (0..upto).filter(|&i| key(i) == candidate).count()
+    };
+    let first = VOTE.min(s);
+    DOMINANT.1 * copies(first, &mut key) >= DOMINANT.0 * first
+        && DOMINANT.1 * copies(s, &mut key) >= DOMINANT.0 * s
 }
 
 /// The slot of key `e` in a table with at least one free slot; a key not in
@@ -200,7 +238,7 @@ pub(crate) fn few_keys_wide<T, E: Fn(&T) -> u128>(arr: &mut [T], enc: &E) -> boo
         start += counts[h];
     }
     let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(n);
-    super::merge::prefault(&mut buf);
+    crate::v2::pipelines::famished::merge::prefault(&mut buf);
     // SAFETY: as `few_keys` (the same checks).
     unsafe {
         let src = arr.as_ptr();

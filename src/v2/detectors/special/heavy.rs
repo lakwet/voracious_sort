@@ -2,6 +2,36 @@
 
 use super::{DENSE_MIN, SAMPLE};
 
+std::thread_local! {
+    /// Set while the rest of an extraction whose values held less than a
+    /// quarter of the keys is sorted: the heavy step stays off inside it,
+    /// so the rest goes through the chain's engines (radix) without
+    /// recursing on values planted at the sample (depth 1).
+    static HEAVY_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Turns the heavy step off until dropped (restores the previous state,
+/// also on a panic).
+pub(crate) struct HeavyOff(bool);
+
+impl HeavyOff {
+    pub(crate) fn new() -> Self { HeavyOff(HEAVY_OFF.with(|c| c.replace(true))) }
+}
+
+impl Drop for HeavyOff {
+    fn drop(&mut self) { HEAVY_OFF.with(|c| c.set(self.0)); }
+}
+
+/// Whether the heavy step is turned off on this thread (tests).
+#[cfg(test)]
+pub(crate) fn heavy_off() -> bool { HEAVY_OFF.with(|c| c.get()) }
+
+#[cfg(test)]
+std::thread_local! {
+    /// Rests sorted with the step off (tests).
+    pub(crate) static RESTS_OFF: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Shortest array tried for heavy hitters (keys of 8 to 64 bits; below
 /// `DENSE_MIN` after the `may_be_heavy` filter). Lower than 4096 so that
 /// sparse data of a few thousand keys is caught (four times faster than
@@ -22,7 +52,9 @@ pub(crate) const HEAVY_MIN: usize = 2048;
 /// `total_cmp`, so that -0.0 and +0.0 stay apart). From `min` keys (wider
 /// keys: each comparison and move costs more, the extraction pays off on
 /// shorter arrays). `sample`: the spread sample (`special::spread`), read
-/// by the caller (shared with the other detectors).
+/// by the caller (shared with the other detectors). `slot`: a counter for
+/// each key, the same for keys equal by `eq` (`heavy_possible`: the sample
+/// is sorted only when a value can be heavy).
 pub(crate) fn heavy_from_spread<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T) -> bool + Copy>(
     arr: &mut [T],
     mut sample: [T; SAMPLE],
@@ -30,11 +62,17 @@ pub(crate) fn heavy_from_spread<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T)
     sort: &dyn Fn(&mut [T]),
     eq: E,
     lt: L,
+    slot: impl Fn(T) -> u8,
 ) -> bool {
     if arr.len() < min {
         return false;
     }
-    if arr.len() < DENSE_MIN && !may_be_heavy(&sample, eq) {
+    let may = if arr.len() < DENSE_MIN {
+        may_be_heavy(&sample, eq)
+    } else {
+        heavy_possible(&sample, slot)
+    };
+    if !may {
         return false;
     }
     sample.sort_unstable_by(|a, b| {
@@ -92,6 +130,41 @@ pub(crate) fn may_be_heavy<T: Copy, E: Fn(T, T) -> bool + Copy>(
     })
 }
 
+/// Whether a chain sorts its spread sample: the heavy step or `dense` can
+/// still take it. Below `DENSE_MIN` keys the heavy step alone, on 8 picks
+/// (`may_be_heavy`); from `DENSE_MIN` the two exact refusals
+/// (`dense_possible`, asked through the closure, and `heavy_possible`: 4
+/// and 60 ns on a Snapdragon X against 385 for the sort, which random keys
+/// paid for nothing).
+#[inline(always)]
+pub(crate) fn sample_in_order_pays<T: Copy + PartialEq>(
+    n: usize,
+    sample: &[T; SAMPLE],
+    dense_possible: impl FnOnce() -> bool,
+    slot: impl Fn(T) -> u8,
+) -> bool {
+    if n < DENSE_MIN {
+        return n >= HEAVY_MIN && may_be_heavy(sample, |x, y| x == y);
+    }
+    dense_possible() || heavy_possible(sample, slot)
+}
+
+/// Whether the heavy step can still take a value of this sample, read
+/// before sorting it (an exact refusal). The step needs a value seen
+/// `SAMPLE / 8` times; equal keys share a counter (`slot`: any function of
+/// the key's value), so no counter reaching `SAMPLE / 8` refutes it, and
+/// the sample need not be sorted for this step.
+pub(crate) fn heavy_possible<T: Copy>(sample: &[T; SAMPLE], slot: impl Fn(T) -> u8) -> bool {
+    let mut counts = [0u8; 256];
+    let mut most = 0;
+    for &v in sample {
+        let c = &mut counts[slot(v) as usize];
+        *c += 1;
+        most = most.max(*c);
+    }
+    most as usize >= SAMPLE / 8
+}
+
 /// `heavy_by` on a spread sample already sorted (by `lt`).
 pub(crate) fn heavy_sorted_by<T: Copy, E: Fn(T, T) -> bool + Copy, L: Fn(T, T) -> bool + Copy>(
     arr: &mut [T],
@@ -120,7 +193,7 @@ pub(crate) fn heavy_sorted_inline<
     lt: L,
 ) -> bool {
     let n = arr.len();
-    if n < min {
+    if n < min || HEAVY_OFF.with(|c| c.get()) {
         return false;
     }
     let mut values = [arr[0]; 4];
@@ -146,23 +219,21 @@ pub(crate) fn heavy_sorted_inline<
         3 => compact::<T, E, 3>(arr, values, eq),
         _ => compact::<T, E, 4>(arr, values, eq),
     };
-    // Back into the chain only when the heavy values held a quarter of the
-    // keys or more (the depth stays logarithmic); values heavy in the sample
-    // only (planted at the sampled positions, level after level) recursed
-    // once per level: 30 000 u32 overflowed a 1 MiB stack, in quadratic
-    // time. The rest is then sorted without the chain.
+    // Back into the chain: with this step on when the heavy values held a
+    // quarter of the keys or more (the depth stays logarithmic), off
+    // otherwise. Values heavy in the sample only (planted at the sampled
+    // positions, level after level) recursed once per level (30 000 u32
+    // overflowed a 1 MiB stack, in quadratic time); the standard sort that
+    // replaced it in 2.1.11 took 3x the time of a random array (u32,
+    // 10 000 to 4M keys, Snapdragon X Elite): the chain without this step
+    // sorts the rest by radix, one level deep.
     if 4 * (n - rest) >= n {
         sort(&mut arr[..rest]);
     } else {
-        arr[..rest].sort_unstable_by(|&x, &y| {
-            if lt(x, y) {
-                std::cmp::Ordering::Less
-            } else if lt(y, x) {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        });
+        let _off = HeavyOff::new();
+        #[cfg(test)]
+        RESTS_OFF.with(|c| c.set(c.get() + 1));
+        sort(&mut arr[..rest]);
     }
     // Heavy values in ascending order (the sample was sorted), inserted from
     // the largest: the keys above it move to the end, then its run.

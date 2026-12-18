@@ -1,3 +1,60 @@
+# Version **2.1.12** (December 16<sup>th</sup> 2026)
+
+A release of tests and of work on the detectors (the steps that recognise
+an unusual input before the radix sort): wider test coverage, one detector
+made robust, the detectors' samples read and judged once, and two fixes
+for very large arrays. No API change.
+
+- Fix, 32-bit targets: sorting by key 2^30 or more records of one byte
+  made of two long sorted runs (for example two sorted halves of 1.1
+  billion bytes) recursed without end (a stack overflow): a product of the
+  run's length wrapped.
+- Fix, arrays of more than 2^32 keys: the positions of the detectors'
+  sample were computed with a product that passed 2^64 (in a build with
+  overflow checks: a panic; else the sample was read in the first 2^32
+  keys only, the result staying right).
+- **Tests.** The whole test suite now also runs on a 32-bit x86 target with
+  overflow checks (`make test-i686`, a CI job; with two minutes of random
+  arrays against the standard sort), and on stacks of 1 MiB
+  (`make test-small-stack`, a CI job). No overflow was found in the
+  library; three were found and fixed in the tests' own generators. The
+  mutation run of 2.1.11 is treated: every surviving change of the code is
+  now caught by a unit test, or explained as a choice between two correct
+  paths; one unused form of the reversal check was removed.
+- **Heavy values, the rest of the keys.** When a few values hold a large
+  share of the keys they are set aside and the other keys sorted. When the
+  values held less than a quarter of the keys (a sample that
+  over-represents them), the other keys are now sorted by the radix path
+  with this step off, one level deep, instead of the standard sort (3
+  times the time of a random array before).
+- **The detectors' sample.** The integer and `char` sorts read 64 keys
+  spread over the array. Two steps need them in order (a dense range with
+  outliers, heavy values): the sample is now sorted only when one of them
+  can still accept it, which two exact tests on the unsorted keys answer
+  (they refuse only what the step would refuse, so no array changes path).
+  Arrays where no detector fires are 1 to 6 % faster from 4096 to 30 000
+  keys (`u32`, `i32`, `f32`, `char`, `u64`, `i64`, `f64`; Ryzen 9 3950X and
+  Snapdragon X).
+- **Few distinct values, one rule for every type.** The sample that decides
+  whether the keys hold few values (at most 256, then counted) follows one
+  rule for integers, floats and records sorted by key: it stops when half
+  of it is distinct, when its first 64 keys are, or when the values seen
+  once foresee more than 256 values. The 64-bit integers, `f64` and the
+  records had no such foresight: on a few heavy values among distinct keys
+  they counted, then gave up; they now refuse on the sample (0.62 to 0.97
+  of the time from 1000 to 100 000 keys on a Snapdragon X). The 32-bit
+  sorts keep the paths they had.
+- **Records of at most 8 bytes with few keys.** The count is tried before
+  the heavy-values step, as the larger records do: faster on few-valued
+  keys in the stable sort, and in the unstable sort below
+  65 536 records (up to 2.2 times). One key holding two thirds of the
+  records is left to the heavy-values step (in place).
+- Short `u32` / `i32` arrays (97 to 600 keys): their one pass over the keys
+  no longer counts the descents (sorted and reversed arrays are found
+  before it): up to 9 % faster at 600 keys on x86-64.
+- The benchmark results of 2.1.9 stay the reference: the next series comes
+  with a later release.
+
 # Version **2.1.11** (December 15<sup>th</sup> 2026)
 
 A fix release: a wrong result and out-of-bounds writes in 2.1.9 and 2.1.10
