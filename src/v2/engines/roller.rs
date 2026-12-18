@@ -63,6 +63,24 @@ macro_rules! roller_width {
                     d::dlsd(bits);
                     return;
                 }
+                // Dev only (trial 4194304 of the finish switch): a codec that
+                // is a translation (`encode(k) = k + encode(0)`: integers) keeps
+                // the raw keys, `key - min` being the same on them with the
+                // raw `min`; no encoding pass written back (i64 300k uniform
+                // 1.09x the u64 time on the Ryzen).
+                #[cfg(feature = "ab")]
+                if translation()
+                    && crate::v2::pipelines::devour::AB_FINISH
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        & 4194304
+                        != 0
+                {
+                    let (lo, hi) = min_max_raw(bits);
+                    let e0 = w::encode_key(0);
+                    let mut scratch: Vec<MaybeUninit<$uint>> = Vec::new();
+                    msd::<true>(bits, lo.wrapping_sub(e0), hi.wrapping_sub(e0), &mut scratch);
+                    return;
+                }
                 // Encode in place and find the range of the keys.
                 let (mut min, mut max) = (<$uint>::MAX, 0);
                 for b in bits.iter_mut() {
@@ -72,7 +90,50 @@ macro_rules! roller_width {
                     max = max.max(k);
                 }
                 let mut scratch: Vec<MaybeUninit<$uint>> = Vec::new();
-                msd(bits, min, max, &mut scratch);
+                msd::<false>(bits, min, max, &mut scratch);
+            }
+
+            /// Whether the codec is a translation: `encode(k) = k + encode(0)`
+            /// (unsigned and signed integers; not floats).
+            #[inline(always)]
+            #[allow(dead_code)]
+            pub(crate) fn translation() -> bool {
+                let e0 = w::encode_key(0);
+                let top = (1 as $uint) << (<$uint>::BITS - 1);
+                [1 as $uint, top, <$uint>::MAX, top - 1]
+                    .iter()
+                    .all(|&k| w::encode_key(k) == k.wrapping_add(e0))
+            }
+
+            /// The range of the encoded keys, read without writing them.
+            #[allow(dead_code)]
+            pub(crate) fn min_max_raw(keys: &[$uint]) -> ($uint, $uint) {
+                keys.iter().fold((<$uint>::MAX, 0), |(lo, hi), &k| {
+                    let e = w::encode_key(k);
+                    (lo.min(e), hi.max(e))
+                })
+            }
+
+            /// The bounds of a bucket as `msd` takes them: encoded keys, or raw
+            /// keys (`RAW`, a translation codec) as their raw `min` / `max`.
+            fn bounds<const RAW: bool>(keys: &[$uint]) -> ($uint, $uint) {
+                if RAW {
+                    let (lo, hi) = min_max_raw(keys);
+                    let e0 = w::encode_key(0);
+                    (lo.wrapping_sub(e0), hi.wrapping_sub(e0))
+                } else {
+                    min_max(keys)
+                }
+            }
+
+            /// A leaf: the DLSD on encoded keys (decoded at the end), or on raw
+            /// keys (`RAW`).
+            fn leaf<const RAW: bool>(bucket: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
+                if RAW {
+                    d::dlsd_with(bucket, scratch);
+                } else {
+                    d::dlsd_encoded(bucket, scratch);
+                }
             }
 
             /// Dev only (feature `ab`): seconds spent in the top level's
@@ -115,7 +176,7 @@ macro_rules! roller_width {
                         d::dlsd_encoded(bucket, &mut scratch);
                     } else {
                         let (lo, hi) = min_max(bucket);
-                        msd(bucket, lo, hi, &mut scratch);
+                        msd::<false>(bucket, lo, hi, &mut scratch);
                     }
                 }
                 let t4 = Instant::now();
@@ -133,18 +194,20 @@ macro_rules! roller_width {
             }
 
             /// Sorts encoded keys (all in `min..=max`) and writes them back decoded.
-            fn msd(
+            fn msd<const RAW: bool>(
                 keys: &mut [$uint],
                 min: $uint,
                 max: $uint,
                 scratch: &mut Vec<MaybeUninit<$uint>>,
             ) {
-                let range = max - min;
+                let range = max.wrapping_sub(min);
                 if range == 0 {
-                    keys.iter_mut().for_each(|k| *k = w::decode_key(*k));
+                    if !RAW {
+                        keys.iter_mut().for_each(|k| *k = w::decode_key(*k));
+                    }
                     return;
                 }
-                if $spread && spread_on() && spread_pass(keys, min, range, scratch) {
+                if $spread && spread_on() && spread_pass::<RAW>(keys, min, range, scratch) {
                     return;
                 }
                 // `key - min` fits in `top` bits; the digit takes the top `width`.
@@ -165,10 +228,10 @@ macro_rules! roller_width {
                 for (&start, &end) in starts.iter().zip(ends.iter()) {
                     let bucket = &mut keys[start..end];
                     if bucket.len() <= LEAF_SLACK * LEAF_KEYS {
-                        d::dlsd_encoded(bucket, scratch);
+                        leaf::<RAW>(bucket, scratch);
                     } else {
-                        let (lo, hi) = min_max(bucket);
-                        msd(bucket, lo, hi, scratch);
+                        let (lo, hi) = bounds::<RAW>(bucket);
+                        msd::<RAW>(bucket, lo, hi, scratch);
                     }
                 }
             }
@@ -189,7 +252,7 @@ macro_rules! roller_width {
             /// 12-14 (0.78-0.81), 100M 20, TwoDup / EightDup 1.05. ARM level
             /// (Surface 10M-100M: 0.96-1.03, Clusters 1.15 at 10M): x86-64
             /// only. `false`: not taken, nothing done.
-            pub(super) fn spread_pass(
+            pub(super) fn spread_pass<const RAW: bool>(
                 keys: &mut [$uint],
                 min: $uint,
                 range: $uint,
@@ -206,7 +269,7 @@ macro_rules! roller_width {
                 let shift = top - width;
                 let mask = ((1usize << width) - 1) as $uint;
                 let digit = |k: &$uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
-                if !looks_spread(keys, &digit, width) {
+                if !looks_spread::<RAW>(keys, &digit, width) {
                     return false;
                 }
                 trace!("roller_spread");
@@ -223,11 +286,11 @@ macro_rules! roller_width {
                     let bucket = &mut keys[start..end];
                     if bucket.len() <= LEAF_SLACK * LEAF_KEYS {
                         if !bucket.is_empty() {
-                            d::dlsd_encoded(bucket, scratch);
+                            leaf::<RAW>(bucket, scratch);
                         }
                     } else {
-                        let (lo, hi) = min_max(bucket);
-                        msd(bucket, lo, hi, scratch);
+                        let (lo, hi) = bounds::<RAW>(bucket);
+                        msd::<RAW>(bucket, lo, hi, scratch);
                     }
                     start = end;
                 }
@@ -241,7 +304,11 @@ macro_rules! roller_width {
             /// (Zipf's heavy values), no order trend (ascending neighbour
             /// pairs within 25-75 %: Timestamps, runs, which the key-by-key
             /// permutation serves better). It only picks the pass: both sort.
-            fn looks_spread(keys: &[$uint], digit: &impl Fn(&$uint) -> usize, width: u32) -> bool {
+            fn looks_spread<const RAW: bool>(
+                keys: &[$uint],
+                digit: &impl Fn(&$uint) -> usize,
+                width: u32,
+            ) -> bool {
                 let n = keys.len();
                 let s = SPREAD_SAMPLE;
                 let mut seen = [0u16; 1 << SPREAD_BITS];
@@ -253,7 +320,8 @@ macro_rules! roller_width {
                     distinct += (seen[d] == 0) as usize;
                     seen[d] += 1;
                     most = most.max(seen[d]);
-                    asc += (i > 0 && k > prev) as usize;
+                    let up = if RAW { w::encode_key(k) > w::encode_key(prev) } else { k > prev };
+                    asc += (i > 0 && up) as usize;
                     prev = k;
                 }
                 let buckets = (1usize << width) as f64;
