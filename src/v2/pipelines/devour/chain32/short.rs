@@ -3,12 +3,11 @@
 // (imports, `Key`, the engines' aliases) and the other parts.
 
 /// The short sort (up to `SHORT32_MAX` keys), few questions. One
-/// pass: the descents and the bounds (ORs of the distances to the
-/// first key); sorted or reversed (no descent, or all); a range of
-/// at most n values counted; 8 spread probes (at most 4 values, a
+/// pass: the bounds (ORs of the distances to the first key); a range
+/// of at most n values counted; 8 spread probes (at most 4 values, a
 /// dominant one, many duplicates); x86: the SIMD networks, then the
 /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
-fn short32(arr: &mut [Key]) {
+pub(crate) fn short32(arr: &mut [Key]) {
     let n = arr.len();
     if profile::NET_NARROW
         && n <= simd::SIMD_MAX
@@ -30,16 +29,7 @@ fn short32(arr: &mut [Key]) {
         small_dlsd(bits_of(arr));
         return;
     }
-    let (up, down, desc, e0, any_below, max) = short_scan(bits_of(arr));
-    if desc == 0 {
-        trace!("short32_sorted");
-        return;
-    }
-    if desc == n - 1 {
-        trace!("short32_reversed");
-        arr.reverse();
-        return;
-    }
+    let (up, down, e0, any_below, max) = short_scan(bits_of(arr));
     let bounds = short_bounds(up, down, e0, any_below, max);
     if let Some((lo, hi)) = bounds {
         // Counted up to n values (as blazing-radix); up to 256 on the

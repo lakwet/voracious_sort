@@ -14,7 +14,7 @@ name: CI
 # so `--cfg voracious_scalar` there only documents it). The `scalar` job
 # runs the tests natively with the x86 SIMD never detected
 # (`--cfg voracious_scalar`). The fuzzy tests are run by hand
-# (`make test-fuzzy`).
+# (`make test-fuzzy`), and for 2 minutes by the `i686` job.
 
 on:
   push:
@@ -66,6 +66,55 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - name: Correctness tests
         run: cargo +stable test --release --features "voracious_multithread"
+
+  # Every test on threads of 1 MiB (the main thread of Windows; the
+  # documented stack use must fit there): a recursion that grows with the
+  # input fails here before a user's thread does (2.1.11: the heavy and
+  # dominant steps overflowed 1 MiB, found by a review).
+  small-stack:
+    name: Tests (Linux x86-64, 1 MiB stacks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      # Built first without the variable: it also shrinks the threads of
+      # rustc and of the build scripts (they crashed on 1 MiB) and of
+      # rustdoc's compiler (the documentation examples run in the jobs
+      # above). An environment variable does not make cargo rebuild.
+      - name: Build
+        run: cargo +stable test --release --features "voracious_multithread" --lib --tests --no-run
+      - name: Correctness tests
+        env:
+          RUST_MIN_STACK: 1048576
+        run: cargo +stable test --release --features "voracious_multithread" --lib --tests
+
+  # A 32-bit target (i686), with overflow checks: a usize of 32 bits wraps
+  # where 64-bit targets do not (2.1.11 fixed five such products, found by
+  # reviews, none by a test run). Also the paths of x86 without x86-64 SIMD.
+  i686:
+    name: Tests (Linux i686, 32-bit, overflow checks)
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -C overflow-checks=on
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: rustup toolchain install stable --profile minimal --target i686-unknown-linux-gnu
+      - name: Library tests
+        run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --lib
+      # Two at a time: together, their large arrays exhaust the 4 GiB
+      # address space of a 32-bit process.
+      - name: End-to-end tests
+        run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test correctness -- --test-threads=2
+      - name: Random tests and documentation examples
+        run: |
+          cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy
+          cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --doc
+      # The random arrays against the standard sort (ignored by `cargo test`).
+      - name: Fuzzy, 2 min
+        env:
+          FUZZ_SECONDS: 120
+        run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy -- --ignored
 
   msrv:
     name: Minimum Rust version (1.88)

@@ -22,7 +22,7 @@ macro_rules! chain_char {
             };
             use crate::v2::detectors::shape::{globally_ordered, locally_ordered};
             use crate::v2::detectors::special::heavy::{
-                dominant, heavy_from_spread, heavy_sorted_inline, may_be_heavy, HEAVY_MIN,
+                dominant, heavy_from_spread, heavy_sorted_inline, HEAVY_MIN,
             };
             use crate::v2::detectors::special::{spread, DENSE_MIN};
             use crate::v2::detectors::verge::verge_sort_preprocessing_runs;

@@ -98,6 +98,7 @@ fn sort_large(arr: &mut [f64]) {
                 &|r: &mut [f64]| sort(r),
                 f64_bits::same,
                 f64_bits::less,
+                |x| crate::v2::detectors::special::slot8(x.to_bits()),
             );
         }
         false

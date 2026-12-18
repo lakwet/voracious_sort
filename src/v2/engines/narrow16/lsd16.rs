@@ -13,6 +13,8 @@ macro_rules! narrow16_lsd16 {
         /// sums on half the bytes), 32 bits beyond.
         trait Count16: Copy {
             const ZERO: Self;
+            /// The largest count a counter holds: the most keys it may count.
+            const MAX: usize;
             fn inc(&mut self);
             fn get(self) -> usize;
             fn put(&mut self, v: usize);
@@ -20,6 +22,7 @@ macro_rules! narrow16_lsd16 {
 
         impl Count16 for u16 {
             const ZERO: Self = 0;
+            const MAX: usize = u16::MAX as usize;
             #[inline(always)]
             fn inc(&mut self) { *self = self.wrapping_add(1) }
             #[inline(always)]
@@ -30,6 +33,7 @@ macro_rules! narrow16_lsd16 {
 
         impl Count16 for u32 {
             const ZERO: Self = 0;
+            const MAX: usize = u32::MAX as usize;
             #[inline(always)]
             fn inc(&mut self) { *self += 1 }
             #[inline(always)]

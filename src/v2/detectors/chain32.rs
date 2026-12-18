@@ -48,6 +48,12 @@ macro_rules! chain32_detectors {
             true
         }
 
+        /// Dev only (feature `ab`): the key's bits as an unsigned value
+        /// (`few4_k32`).
+        #[cfg(feature = "ab")]
+        #[inline(always)]
+        fn bits_of_one(v: Key) -> u32 { v as u32 }
+
         /// Dev only (feature `ab`): `few4_k` with 32-bit counters on the
         /// keys' bits, 4 lanes per value (the 64-bit counters halve the
         /// vector lanes; one counter per value chains its adds).
@@ -130,24 +136,24 @@ macro_rules! chain32_detectors {
         }
 
         /// The one pass of `short32` on raw bits: the ORs of the distances
-        /// to the first key above and below it, the descents, the first
-        /// key (encoded), whether a key lies below it, the largest key
-        /// (encoded). A key 2^31 or more above the first one wraps and
-        /// counts as below: the largest key shows it (`short_bounds`).
+        /// to the first key above and below it, the first key (encoded),
+        /// whether a key lies below it, the largest key (encoded). A key
+        /// 2^31 or more above the first one wraps and counts as below: the
+        /// largest key shows it (`short_bounds`). No count of the descents:
+        /// the order steps before `short32` have already returned on sorted
+        /// and reversed arrays (`presorted`; a strictly descending array
+        /// starts higher than it ends, so the descending scan took it).
         #[inline(always)]
-        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, usize, u32, bool, u32) {
+        pub(crate) fn short_scan(bits: &[u32]) -> (u32, u32, u32, bool, u32) {
             let e0 = codec(bits[0]);
-            let (up, down, desc, any, max) = bits.iter().zip(&bits[1..]).fold(
-                (0u32, 0u32, 0u32, 0u32, e0),
-                |(u, dn, d, a_, m), (&a, &b)| {
-                    let (ea, eb) = (codec(a), codec(b));
+            let (up, down, any, max) =
+                bits[1..].iter().fold((0u32, 0u32, 0u32, e0), |(u, dn, a_, m), &b| {
+                    let eb = codec(b);
                     let x = eb.wrapping_sub(e0);
                     let below = ((x as i32) >> 31) as u32;
-                    let up = u | (x & !below);
-                    (up, dn | (!x & below), d + (ea > eb) as u32, a_ | below, m.max(eb))
-                },
-            );
-            (up, down, desc as usize, e0, any != 0, max)
+                    (u | (x & !below), dn | (!x & below), a_ | below, m.max(eb))
+                });
+            (up, down, e0, any != 0, max)
         }
 
         /// Bounds of the encoded keys from the scan of `short32` (powers of
@@ -235,7 +241,7 @@ macro_rules! chain32_detectors {
         /// The detectors, on one spread sample (sorted once, only when the detectors
         /// that need it in order are reached). `equal_pairs`: equal pairs among the
         /// probes of the near-sorted repair.
-        fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
+        pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
             let mut sample = spread(arr);
             chain! {
                 return true;
@@ -247,19 +253,10 @@ macro_rules! chain32_detectors {
                 "dominant" if arr.len() < DENSE_MIN
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
-                // `few_sampled` below 24 576 keys (above, FakeZipf's rare values
-                // look like a tail: 1.15x slower at 30k on the Ryzen and
-                // the Surface, 1.45x at 50k-100k).
-                "few" => try if arr.len() < 24_576 {
-                    few_sampled(arr, &sample)
-                } else {
-                    detectors::few(arr, &sample)
-                };
+                "few" => try detectors::few(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
-            if arr.len() < HEAVY_MIN
-                || (arr.len() < DENSE_MIN && !may_be_heavy(&sample, |x, y| x == y))
-            {
+            if !sorted_sample_pays(arr.len(), &sample) {
                 return false;
             }
             sample.sort_unstable();

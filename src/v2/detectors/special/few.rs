@@ -2,8 +2,8 @@
 
 macro_rules! int_few {
     ($t:ty, $uint:ty, $encode:expr, $decode:expr) => {
-        /// Few distinct values (at most `FEW_MAX`): a spread sample gives up
-        /// as soon as half of it is distinct; else one pass counts every
+        /// Few distinct values (at most `FEW_MAX`): the sample rule of the
+        /// family first (`few_sample`); else one pass counts every
         /// value in an open-addressing hash table (4 lanes of counters),
         /// giving up beyond `FEW_MAX` values with nothing written; the
         /// distinct values are sorted and the array rewritten (same scheme
@@ -17,31 +17,11 @@ macro_rules! int_few {
                 ((v as $uint as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - FEW_TABLE_BITS))
                     as usize
             };
-            let s = (n / 32).clamp(16, 256);
-            let mut keys = [0 as $t; FEW_TABLE];
-            let mut used = [false; FEW_TABLE];
-            let mut distinct = 0;
             // Its first keys are the shared spread sample (same positions).
-            for i in 0..s as u64 {
-                let v = if (i as usize) < SAMPLE {
-                    sample[i as usize]
-                } else {
-                    values[(((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * n as u64) >> 32)
-                        as usize]
-                };
-                let mut h = hash(v);
-                while used[h] && keys[h] != v {
-                    h = (h + 1) & (FEW_TABLE - 1);
-                }
-                if !used[h] {
-                    used[h] = true;
-                    keys[h] = v;
-                    distinct += 1;
-                    if distinct > s / 2 {
-                        return false;
-                    }
-                }
-            }
+            let key = |i: usize| if i < SAMPLE { sample[i] } else { values[spread_at(i, n)] };
+            let Some((distinct, _)) = few_sample(n, key, hash) else {
+                return false;
+            };
             // Many values in the sample: a table 4 times larger, so that
             // the probe chains stay short (the time follows the
             // collisions). Below `FEW_BIG_MIN` keys, zeroing it costs more
@@ -54,6 +34,9 @@ macro_rules! int_few {
         }
 
         /// The counting pass of `few` in a table of `TABLE` slots.
+        // Its own function, never inlined: the hot loop of the count keeps
+        // its code whoever calls it.
+        #[inline(never)]
         pub(crate) fn few_count<const TABLE: usize>(values: &mut [$t]) -> bool {
             let n = values.len();
             let bits = TABLE.trailing_zeros();

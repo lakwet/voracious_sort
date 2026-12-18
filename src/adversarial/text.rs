@@ -60,7 +60,7 @@ pub fn char_block_outliers(n: usize, seed: u64) -> Vec<(&'static str, Vec<u32>)>
         let mut placed = 0;
         let mut i = 1;
         while placed < count {
-            let at = (i * 7919) % n;
+            let at = ((i as u64 * 7919) % n as u64) as usize;
             if !sampled.contains(&at) && a[at] < 0x1_0000 {
                 a[at] = 0x1_F600 + (r.next() % 80) as u32;
                 placed += 1;

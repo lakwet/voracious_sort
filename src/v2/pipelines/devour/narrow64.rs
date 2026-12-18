@@ -19,18 +19,17 @@ thread_local! {
 #[inline]
 pub(crate) fn narrowed() -> bool { NARROWED.with(|f| f.get()) }
 
-/// Marks the keys as narrowed while it lives (reset on unwind too).
-struct Narrowing;
+/// Marks the keys as narrowed while it lives; the mark found at its start
+/// is put back when it ends (on unwind too), so that a nested one does not
+/// clear the outer one's.
+pub(crate) struct Narrowing(bool);
 
 impl Narrowing {
-    fn start() -> Self {
-        NARROWED.with(|f| f.set(true));
-        Narrowing
-    }
+    pub(crate) fn start() -> Self { Narrowing(NARROWED.with(|f| f.replace(true))) }
 }
 
 impl Drop for Narrowing {
-    fn drop(&mut self) { NARROWED.with(|f| f.set(false)); }
+    fn drop(&mut self) { NARROWED.with(|f| f.set(self.0)); }
 }
 
 /// A type narrower than 64 bits.

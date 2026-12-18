@@ -53,107 +53,6 @@ fn sort_large(arr: &mut [Key]) {
     path(arr, known, &detect, &sort_chunk);
 }
 
-/// Dev only (feature `ab`): one test of the chain alone on `arr`
-/// (the cost inventory of the detectors: each timed on inputs
-/// where it does not fire); a test that fires may sort `arr`. Called for
-/// u32 / i32 only (the other instances of the chain leave it unused).
-#[cfg(feature = "ab")]
-#[allow(dead_code)]
-pub(crate) fn ab_step(step: &str, arr: &mut [Key]) {
-    use std::hint::black_box;
-    match step {
-        "eqxor" => {
-            black_box(all_equal_xor(bits_of(arr)));
-        },
-        "presorted" => {
-            black_box(presorted(arr).is_ok());
-        },
-        "order" => {
-            black_box(order_steps(arr).is_some());
-        },
-        "scan" => {
-            black_box(short_scan(bits_of(arr)));
-        },
-        "probe8" => {
-            black_box(probe8(arr));
-        },
-        "pairs" => {
-            black_box(probe_pairs(arr).ascending);
-        },
-        "spread" => {
-            black_box(spread(arr));
-        },
-        "few4" => {
-            let sample = spread(arr);
-            black_box(few4(arr, &sample));
-        },
-        "range" => {
-            let sample = spread(arr);
-            black_box(detectors::range(arr, &sample));
-        },
-        "few" => {
-            let sample = spread(arr);
-            black_box(distinct16(&sample) <= 6 && few_sampled(arr, &sample));
-        },
-        // `few_sampled` as the light chain calls it from 512 keys
-        // (no distinct16 gate).
-        "fewalways" => {
-            let sample = spread(arr);
-            black_box(few_sampled(arr, &sample));
-        },
-        "dominant16" => {
-            let sample = spread(arr);
-            black_box(dominant16(&sample[..16]));
-        },
-        // The spread sample's statistics, printed (choosing the
-        // network / DLSD switch from data): distinct values, distinct
-        // high halves, distinct top bytes, span bits, sorted-sample
-        // gaps above the mean span.
-        "sstat" => {
-            let s = spread(arr);
-            // SAFETY: the 32-bit key types are plain 32-bit integers.
-            let raw = unsafe {
-                std::slice::from_raw_parts(s.as_ptr().cast::<u32>(), s.len())
-            };
-            let mut e: Vec<u32> = raw.iter().map(|&b| codec(b)).collect();
-            e.sort_unstable();
-            let distinct = |f: &dyn Fn(u32) -> u32| {
-                let mut v: Vec<u32> = e.iter().map(|&x| f(x)).collect();
-                v.dedup();
-                v.len()
-            };
-            let span = e[e.len() - 1] - e[0];
-            let mean = span / (e.len() as u32 - 1).max(1);
-            let big_gaps = e.windows(2).filter(|w| w[1] - w[0] > 4 * mean.max(1)).count();
-            eprintln!(
-                "SSTAT {} distinct {} hi16 {} top8 {} spanbits {} biggaps {}",
-                arr.len(),
-                distinct(&|x| x),
-                distinct(&|x| x >> 16),
-                distinct(&|x| x >> 24),
-                32 - span.leading_zeros(),
-                big_gaps
-            );
-            black_box(&e);
-        },
-        // The two small-array engines alone (they sort): the
-        // direct SIMD networks, and `short32` (its switches as
-        // the profile sets).
-        "direct" => direct(arr),
-        "short32" => short32(arr),
-        "lightall" => {
-            // The light chain's tests without the sort at the end.
-            let sample = spread(arr);
-            black_box(probe_pairs(arr).ascending);
-            black_box(few4(arr, &sample));
-            black_box(detectors::range(arr, &sample));
-            black_box(dominant16(&sample[..16]));
-            black_box(few_sampled(arr, &sample));
-        },
-        _ => {},
-    }
-}
-
 /// The order steps of the head, in one place: constant (ARM),
 /// reversed, sorted, a sorted head with a short tail, few values
 /// on the spread probes. `None`: the keys are sorted; else what
@@ -193,7 +92,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         }
     }
     let checked = if simd && n >= 262_144 {
-        crate::v2::detectors::inspect::presorted::presorted_by::<32, 3, Key>(arr)
+        crate::v2::detectors::inspect::presorted::presorted_by::<32, true, Key>(arr)
     } else {
         presorted(arr)
     };
@@ -263,7 +162,7 @@ fn narrow16(arr: &[Key]) -> bool {
 /// when 16 spread keys show a narrow span, the near-sorted repair when nearly
 /// all spread pairs go one way, then few4, range, a dominant value, few, dense
 /// on the spread sample; then the engine (no plateaus, heavy, Verge).
-fn light(arr: &mut [Key], known: Unsorted) {
+pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     // few4 and a narrow range before the near-sorted repair (saw teeth: the
     // repair was tried and failed, 0.11-0.17 ns per key at 1000 keys, then the
@@ -316,14 +215,14 @@ fn light(arr: &mut [Key], known: Unsorted) {
     // Below 512 keys `few` only when the first 16 sample keys hold
     // at most 6 values (Heavy 4 shows about 10: few sorts its ~120
     // values at 300 keys, 1.5x slower than the DLSD).
-    if few_gate(n, distinct16(&sample)) && few_sampled(arr, &sample) {
+    if few_gate(n, distinct16(&sample)) && detectors::few(arr, &sample) {
         trace!("light_few");
         return;
     }
     // From `DENSE_MIN` keys a dense range with outliers (Int late
     // out: 2.3x slower without it at 5000 keys), on the sorted
-    // sample as `detect`.
-    if n >= DENSE_MIN {
+    // sample as `detect`, sorted only when `dense` can take it.
+    if n >= DENSE_MIN && detectors::dense_possible(n, &sample) {
         let mut sorted = sample;
         sorted.sort_unstable();
         if detectors::dense(arr, &sorted) {

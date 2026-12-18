@@ -106,3 +106,113 @@ fn reverse_checks_short_arrays() {
         }
     }
 }
+
+/// Arrays whose last key is below the first, of `n` keys: non-increasing
+/// (with equal keys), the same with one ascent at the front, in the first
+/// block, at the middle, near the end and at the last pair, and random.
+fn descending_ended(n: usize, r: &mut Rng) -> Vec<Vec<u32>> {
+    let desc: Vec<u32> = (0..n as u32).rev().map(|x| 10 + x / 2 * 4).collect();
+    let mut all = vec![desc.clone()];
+    for &at in [1, 2, n / 4, n / 2, n - 2, n - 1].iter() {
+        if at >= 1 && at < n {
+            let mut a = desc.clone();
+            a[at] = a[at - 1] + 1;
+            if a[0] > a[n - 1] {
+                all.push(a);
+            }
+        }
+    }
+    let mut random: Vec<u32> = (0..n).map(|_| 10 + (r.next() % 1000) as u32).collect();
+    random[0] = 5000;
+    random[n - 1] = 1;
+    all.push(random);
+    all
+}
+
+/// `reverse_checked_split`, every block size: a non-increasing array is
+/// reversed; otherwise `Err(i)` with the first and last `i` keys exchanged
+/// and the middle untouched (exchanging them back gives the array as it was).
+#[test]
+fn reverse_checked_split_keeps_its_contract() {
+    fn check<const B: usize>(a: &[u32]) {
+        let n = a.len();
+        let mut got = a.to_vec();
+        let desc = a.windows(2).all(|w| w[0] >= w[1]);
+        match reverse_checked_split::<B, u32>(&mut got) {
+            Ok(()) => {
+                assert!(desc, "B={} n={}: Ok on an array with an ascent", B, n);
+                let mut e = a.to_vec();
+                e.reverse();
+                assert_eq!(got, e, "B={} n={}: not reversed", B, n);
+            },
+            Err(i) => {
+                assert!(!desc, "B={} n={}: a non-increasing array refused", B, n);
+                assert!(2 * i <= n && i % B == 0, "B={} n={}: i={}", B, n, i);
+                assert_eq!(got[i..n - i], a[i..n - i], "B={} n={}: middle touched", B, n);
+                for k in 0..i {
+                    got.swap(k, n - 1 - k);
+                }
+                assert_eq!(got, a, "B={} n={}: ends not exchanged", B, n);
+            },
+        }
+    }
+    let mut r = Rng(21);
+    for n in (2usize..=140).chain(vec![255, 256, 257, 1000, 4097]) {
+        for a in descending_ended(n, &mut r) {
+            check::<8>(&a);
+            check::<16>(&a);
+            check::<32>(&a);
+        }
+    }
+}
+
+/// `presorted_by`, fused or not, blocks of 16 and 32 pairs, on every key
+/// type the chains give it (the SIMD forms of 32- and 64-bit integers, the
+/// split form of `char`): the same answer, array and ascending prefix as
+/// `presorted`, below and beyond the probes' size.
+#[test]
+fn presorted_by_agrees_with_presorted() {
+    fn check<T: Copy + PartialOrd + std::fmt::Debug + 'static>(a: &[T], what: &str) {
+        let mut expected = a.to_vec();
+        let answer = presorted(&mut expected);
+        let prefix = |r: &Result<(), Unsorted>| r.as_ref().err().map(|u| u.ascending_prefix);
+        let mut runs: Vec<(&str, Vec<T>, Result<(), Unsorted>)> = Vec::new();
+        let mut got = a.to_vec();
+        let r = presorted_by::<16, false, T>(&mut got);
+        runs.push(("16 plain", got, r));
+        let mut got = a.to_vec();
+        let r = presorted_by::<16, true, T>(&mut got);
+        runs.push(("16 fused", got, r));
+        let mut got = a.to_vec();
+        let r = presorted_by::<32, false, T>(&mut got);
+        runs.push(("32 plain", got, r));
+        let mut got = a.to_vec();
+        let r = presorted_by::<32, true, T>(&mut got);
+        runs.push(("32 fused", got, r));
+        for (mode, got, r) in runs {
+            let what = format!("{} {} n={}", what, mode, a.len());
+            assert_eq!(r.is_ok(), answer.is_ok(), "{}: answer", what);
+            assert_eq!(got, expected, "{}: array", what);
+            assert_eq!(prefix(&r), prefix(&answer), "{}: prefix", what);
+        }
+    }
+    let mut r = Rng(22);
+    let sizes = [2usize, 3, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 1000];
+    for n in sizes.iter().copied().chain(vec![PROBE_MIN - 1, PROBE_MIN, PROBE_MIN + 1, 5000]) {
+        let mut shapes = descending_ended(n, &mut r);
+        shapes.push((0..n as u32).collect());
+        shapes.push(vec![7; n]);
+        shapes.push((0..n).map(|_| r.next() as u32 % 100_000).collect());
+        for a in shapes {
+            check::<u32>(&a, "u32");
+            let v: Vec<i32> = a.iter().map(|&x| x as i32 - 2000).collect();
+            check::<i32>(&v, "i32");
+            let v: Vec<u64> = a.iter().map(|&x| (x as u64) << 31).collect();
+            check::<u64>(&v, "u64");
+            let v: Vec<i64> = a.iter().map(|&x| ((x as i64) << 31) - (1 << 40)).collect();
+            check::<i64>(&v, "i64");
+            let v: Vec<char> = a.iter().map(|&x| char::from_u32(x).unwrap_or('a')).collect();
+            check::<char>(&v, "char");
+        }
+    }
+}

@@ -53,6 +53,8 @@ fn near16(a: &[u16]) -> bool {
 /// `L`: 1 one table per byte; 2 keys in turn on two tables; 3 two tables,
 /// 8 keys sharing a byte added at once.
 fn lsd<const F: u16, const L: usize>(a: &mut [u16]) {
+    // The low byte is counted and written without `F`: `F` flips high bits only.
+    const { assert!(F & 255 == 0) };
     let n = a.len();
     let ord = |k: u16| k ^ F;
     let mut lo = [0u32; 256];

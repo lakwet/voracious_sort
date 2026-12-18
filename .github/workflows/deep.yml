@@ -106,8 +106,19 @@ jobs:
           # (cache sizes, CPU vendor and features, the gates between two
           # correct paths): both sides sort, only the speed differs, so no
           # test can catch them; and the width test of `window_offset`, whose
-          # saturating branch is compiled on 32-bit targets only.
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/mod.rs|replace < with \S+ in window_offset'
+          # saturating branch is compiled on 32-bit targets only. Added after
+          # the 2.1.11 run: the cores' speeds read from the system
+          # (`cache/os.rs`) and the SIMD detections (`available`, `avx2`:
+          # the runners have the instructions, the scalar side is the
+          # scalar job's); the SIMD reverse-checks answering `None` (their
+          # caller then takes the split form, same results); shortcuts whose
+          # removal leaves the general path (the one-byte cases of the short
+          # 16-bit LSD, the float arms of the SIMD run merges, the MSD's
+          # buckets of one key, the rank sort's limit); the positions of the
+          # records' heavy pre-test (any 16 records do: only the operators of
+          # `i * 2 + 1`, by column; the thresholds of the step stay tested); the block counts of
+          # the v1 multithread sorts; the Kani harnesses.
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
@@ -396,6 +407,33 @@ jobs:
           echo "AddressSanitizer (${{ matrix.arch }}): the v1 / other tests failed" \
             "(report only, see the log)." >> "$GITHUB_STEP_SUMMARY"
 
+  # MemorySanitizer: reads of uninitialised memory at full sizes (Miri sees
+  # them on small arrays only): the stack tables zeroed in part
+  # (count_stack4, the half buffer LSD) and the MaybeUninit buffers. x86-64
+  # only; report only until its first runs are read (the inline assembly of
+  # the streamed stores is not instrumented: its writes may show as
+  # uninitialised).
+  msan:
+    name: MemorySanitizer (x86-64, report only)
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      RUSTFLAGS: -Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: v2 tests (report only)
+        id: msan
+        continue-on-error: true
+        run: >
+          cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --release --lib
+          --features voracious_multithread -- v2:: tests::v2_cases:: tests::v2_matrix:: adversarial::
+      - if: ${{ !cancelled() && steps.msan.outcome == 'failure' }}
+        run: |
+          echo "MemorySanitizer: the v2 tests failed (report only, see the log)." \
+            >> "$GITHUB_STEP_SUMMARY"
+
   # The tests at release speed with overflow checks and debug assertions
   # (`profile.checked`): an overflow or a broken precondition fails here
   # instead of wrapping silently in the release builds of the other jobs.
@@ -568,7 +606,9 @@ jobs:
   kani:
     name: Kani proofs
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The reduced-buffer LSD's proof alone takes about 48 minutes on a
+    # runner (the whole job 56 to 58: at 60 it was cancelled once).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: model-checking/kani-github-action@v1

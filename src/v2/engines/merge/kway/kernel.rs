@@ -308,7 +308,7 @@ pub const GALLOP_MIN: usize = 8;
 
 /// A merge gallops when its short run is under a quarter (galloping from
 /// 1:16 only, out of place, was measured neutral to 13 % slower).
-pub fn skewed(short: usize, len: usize) -> bool { 4 * short < len }
+pub fn skewed(short: usize, len: usize) -> bool { 4 * (short as u64) < len as u64 }
 
 /// Out-of-place stable merge of `a` and `b` into `d`, all disjoint (v2
 /// `merge_out`): ordered → copied; head and tail blocks already ordered
