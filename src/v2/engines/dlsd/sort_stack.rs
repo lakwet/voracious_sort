@@ -225,6 +225,34 @@ macro_rules! dlsd_stack_parts {
                 unsafe { sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits) };
                 return;
             }
+            // Dev only (trial 4194304 of the finish switch): 64-bit keys, two
+            // digits of 9 to 12 bits: their width and mask constants in the
+            // hot loops (as the two bytes; blazing-radix's fixed 9-bit
+            // digits, its idea: Ryzen u64 10k uniform 3.16 against 2.78 ns
+            // per key, the count and scatter passes 1.24x its own).
+            #[cfg(feature = "ab")]
+            if <$uint>::BITS == 64
+                && layout.digits == 2
+                && (9..=12).contains(&layout.width)
+                && keys.len() >= BYTES_MIN
+                && !super::FORCED_TOP.with(|f| f.get())
+                && crate::v2::pipelines::devour::AB_FINISH
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    & 4194304
+                    != 0
+            {
+                let base = layout.base;
+                // SAFETY: see `passes_and_finish`.
+                unsafe {
+                    match layout.width {
+                        9 => sort_prefix_const::<RAW, 9>(keys, scratch, min, base, 2),
+                        10 => sort_prefix_const::<RAW, 10>(keys, scratch, min, base, 2),
+                        11 => sort_prefix_const::<RAW, 11>(keys, scratch, min, base, 2),
+                        _ => sort_prefix_const::<RAW, 12>(keys, scratch, min, base, 2),
+                    }
+                }
+                return;
+            }
             let (prep, dig) = (layout.prep(min), layout.dig());
             let (r, digits) = (layout.buckets, layout.digits);
             // Histograms: on the stack when they fit (only the part used is
@@ -588,6 +616,42 @@ macro_rules! dlsd_stack_parts {
             };
             let exact = base == 0;
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, exact);
+            if exact {
+                return;
+            }
+            if !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
+            }
+        }
+
+        /// `sort_prefix_bytes` with digits of `W` bits (width and mask
+        /// constants in the hot loops).
+        #[cfg(feature = "ab")]
+        #[inline(never)]
+        $(#[target_feature(enable = $tf)])?
+        fn sort_prefix_const<const RAW: bool, const W: u32>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            base: u32,
+            digits: usize,
+        ) {
+            let mask: $uint = (1 << W) - 1;
+            let prep = move |k: $uint| k.wrapping_sub(min) >> base;
+            let dig = move |t: usize, a: $uint| ((a >> (t as u32 * W)) & mask) as usize;
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let r = 1usize << W;
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let full = move |t: usize, k: $uint| {
+                ((k.wrapping_sub(min) >> (base + t as u32 * W)) & mask) as usize
+            };
+            let pass = move |t: usize| {
+                let shift = base + t as u32 * W;
+                move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize
+            };
+            let exact = base == 0;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, exact);
             if exact {
                 return;
             }
