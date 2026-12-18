@@ -480,3 +480,18 @@ fn straddle_gap_crosses_2_40() {
         assert!(a.iter().all(|&x| (x - base) & low & !free == 0), "run {}", run);
     }
 }
+
+/// `dominant_probes`: 0 at the 8 probes `i * n / 8`, few zeros in all (at
+/// most 24), every other key odd.
+#[test]
+fn dominant_probes_plants_the_probes() {
+    for &n in &[1usize, 500, 3000] {
+        let a = dominant_probes(n, 32, 5);
+        assert_eq!(a.len(), n);
+        for i in 0..8 {
+            assert_eq!(a[i * n / 8], 0, "n={}", n);
+        }
+        assert!(a.iter().filter(|&&x| x == 0).count() <= 24);
+        assert!(a.iter().all(|&x| x == 0 || x & 1 == 1));
+    }
+}
