@@ -39,8 +39,8 @@ macro_rules! dlsd_windows {
                 }
             };
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, specs.len(), exact);
-            if !exact && !finish_by_insertion::<false>(keys) {
-                finish_groups_by::<false>(keys, scratch, group_of);
+            if !exact && !finish_by_insertion(keys) {
+                finish_groups_by(keys, scratch, group_of);
             }
         }
 
