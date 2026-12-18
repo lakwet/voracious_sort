@@ -546,7 +546,7 @@ macro_rules! dlsd_sort_small {
         /// (`SUB`) or of the encoded key, then finished when `base > 0`.
         /// Counters and heads of type `C` (u16 below 65536 keys).
         $(#[target_feature(enable = $tf)])?
-        fn two_bytes<const SUB: bool, C: SmallCounter>(
+        pub(crate) fn two_bytes<const SUB: bool, C: SmallCounter>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             min: $uint,
@@ -629,40 +629,26 @@ macro_rules! dlsd_sort_small {
             exclusive_sums(h0);
             exclusive_sums(h1);
             let exact = base == 0;
-            // Dev only (trial 4194304): an inexact prefix's last pass writes
-            // the keys decoded, the finish compares them encoded.
-            let dec = dec_finish() && !exact;
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            let dec = !exact;
             let buf = scratch.slots(n);
             // SAFETY: each pass reads `n` keys of one array and writes the
             // `n` slots of the other once (heads: the exclusive sums of its
             // digit over the same keys); `keys` and `buf` do not overlap.
             unsafe {
                 let bslice = || std::slice::from_raw_parts(buf, n);
-                match (p0, p1, exact || dec) {
-                    (true, true, true) => {
+                match (p0, p1) {
+                    (true, true) => {
                         pass::<true, false, SUB, C>(keys, buf, h0, min, base);
                         pass::<false, true, SUB, C>(bslice(), keys.as_mut_ptr(), h1, min, base + 8);
                     },
-                    (true, true, false) => {
-                        pass::<true, false, SUB, C>(keys, buf, h0, min, base);
-                        pass::<false, false, SUB, C>(
-                            bslice(),
-                            keys.as_mut_ptr(),
-                            h1,
-                            min,
-                            base + 8,
-                        );
-                    },
-                    (true, false, e) | (false, true, e) => {
+                    (true, false) | (false, true) => {
                         let (heads, shift) = if p0 { (h0, base) } else { (h1, base + 8) };
-                        if e {
-                            pass::<true, true, SUB, C>(keys, buf, heads, min, shift);
-                        } else {
-                            pass::<true, false, SUB, C>(keys, buf, heads, min, shift);
-                        }
+                        pass::<true, true, SUB, C>(keys, buf, heads, min, shift);
                         keys.copy_from_slice(bslice());
                     },
-                    (false, false, _) => {
+                    (false, false) => {
                         if !dec {
                             keys.iter_mut().for_each(|k| *k = w::encode_key(*k))
                         }

@@ -606,3 +606,163 @@ fn const_width_rule_and_sorts() {
         }
     }
 }
+
+/// i64 keys (raw bits) in the order of their encoded keys (the sign bit
+/// flipped), and the sorted copy of `a`.
+fn i64_order(a: &[u64]) -> Vec<u64> {
+    let mut want = a.to_vec();
+    want.sort_unstable_by_key(|&k| k ^ 1 << 63);
+    want
+}
+
+/// Raw i64 keys around 0 (encoded: `span_bits` bits around 2^63), sorted
+/// up to groups of equal `encoded >> base` and shuffled inside each group
+/// (the state an inexact prefix leaves); `encoded`: the keys given encoded.
+fn grouped_i64(r: &mut Rng, n: usize, span_bits: u32, base: u32, encoded: bool) -> Vec<u64> {
+    let low = (1u64 << 63) - (1u64 << (span_bits - 1));
+    let mut tagged: Vec<(u64, u64)> =
+        (0..n).map(|_| ((r.next() >> (64 - span_bits)).wrapping_add(low), r.next())).collect();
+    tagged.sort_unstable_by_key(|&(e, tag)| (e >> base, tag));
+    tagged.iter().map(|&(e, _)| if encoded { e } else { e ^ 1 << 63 }).collect()
+}
+
+/// `insertion_by`: sorts by its key (the encoded i64 order on raw bits), on
+/// 0, 1, 2, 16 and 17 keys, with repeated keys.
+#[test]
+fn insertion_by_sorts_by_key() {
+    let mut r = Rng(83);
+    for n in [0usize, 1, 2, 16, 17, 40] {
+        let a: Vec<u64> = (0..n).map(|_| r.next() >> (r.next() % 64) as u32).collect();
+        let mut got = a.clone();
+        super::di64::insertion_by(&mut got, |k| k ^ 1 << 63);
+        assert!(got == i64_order(&a), "n={}", n);
+    }
+}
+
+/// `finish_by_insertion`: keys sorted up to small groups, given encoded
+/// (`DEC` false) or decoded (`DEC` true), come out sorted and decoded; past
+/// its budget of moves (keys in reverse) it gives up and keeps the keys.
+#[test]
+fn finish_by_insertion_both_codings() {
+    let mut r = Rng(89);
+    for n in [1usize, 15, 16, 17, 33, 1000] {
+        for encoded in [true, false] {
+            let a = grouped_i64(&mut r, n, 16, 4, encoded);
+            let raw: Vec<u64> = a.iter().map(|&k| if encoded { k ^ 1 << 63 } else { k }).collect();
+            let mut got = a.clone();
+            let done = if encoded {
+                super::di64::finish_by_insertion::<false>(&mut got)
+            } else {
+                super::di64::finish_by_insertion::<true>(&mut got)
+            };
+            assert!(done && got == i64_order(&raw), "n={} encoded={}", n, encoded);
+        }
+    }
+    let raw: Vec<u64> = (0..1000u64).rev().map(|k| k ^ 1 << 63).collect();
+    for dec in [false, true] {
+        let mut got: Vec<u64> = raw.iter().map(|&k| if dec { k } else { k ^ 1 << 63 }).collect();
+        let done = if dec {
+            super::di64::finish_by_insertion::<true>(&mut got)
+        } else {
+            super::di64::finish_by_insertion::<false>(&mut got)
+        };
+        let mut back: Vec<u64> = got.iter().map(|&k| if dec { k } else { k ^ 1 << 63 }).collect();
+        back.sort_unstable();
+        let mut want = raw.clone();
+        want.sort_unstable();
+        assert!(!done && back == want, "dec={}", dec);
+    }
+}
+
+/// `finish_group`, `finish_groups_by` and `finish_prefix`: groups of one
+/// key, of `GROUP_INSERTION` keys or fewer and larger (the DLSD again),
+/// given encoded or decoded, the insertion skipped or not: sorted, decoded.
+#[test]
+fn finish_groups_both_codings() {
+    use super::di64::{finish_group, finish_groups_by, finish_prefix, Scratch};
+    let mut r = Rng(97);
+    let mut stack = [MaybeUninit::<u64>::uninit(); 64];
+    let mut heap = Vec::new();
+    // (keys, span bits, prefix base): groups of about 1, 12 and 47 keys.
+    for (n, span, base) in [(1000usize, 40, 4), (200, 24, 20), (3000, 24, 18)] {
+        for encoded in [true, false] {
+            let a = grouped_i64(&mut r, n, span, base, encoded);
+            let raw: Vec<u64> = a.iter().map(|&k| if encoded { k ^ 1 << 63 } else { k }).collect();
+            let want = i64_order(&raw);
+            let what = format!("n={} base={} encoded={}", n, base, encoded);
+            let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+            let mut got = a.clone();
+            if encoded {
+                finish_groups_by::<false>(&mut got, &mut s, |k| k >> base);
+            } else {
+                finish_groups_by::<true>(&mut got, &mut s, |k| k >> base);
+            }
+            assert!(got == want, "groups {}", what);
+            for skip in [false, true] {
+                let mut got = a.clone();
+                finish_prefix(&mut got, &mut s, |k| k >> base, !encoded, skip);
+                assert!(got == want, "prefix {} skip={}", what, skip);
+            }
+        }
+    }
+    for n in [1usize, super::GROUP_INSERTION, super::GROUP_INSERTION + 1, 3000] {
+        for encoded in [true, false] {
+            let a = grouped_i64(&mut r, n, 64, 0, encoded);
+            let raw: Vec<u64> = a.iter().map(|&k| if encoded { k ^ 1 << 63 } else { k }).collect();
+            let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+            let mut got: Vec<u64> = a.iter().rev().copied().collect();
+            if encoded {
+                finish_group::<false>(&mut got, &mut s);
+            } else {
+                finish_group::<true>(&mut got, &mut s);
+            }
+            assert!(got == i64_order(&raw), "one group n={} encoded={}", n, encoded);
+        }
+    }
+}
+
+/// The small engine's two bytes (`two_bytes`): each byte digit passed or
+/// not (both, the low only, the high only, neither), the prefix exact or
+/// finished, from `key - min` or the encoded key, both counter types: i64
+/// keys sorted in their order.
+#[test]
+fn small_two_bytes_every_pass() {
+    use super::mi64::{two_bytes, Scratch};
+    let mut r = Rng(101);
+    let mut stack = [MaybeUninit::<u64>::uninit(); 4096];
+    let mut heap = Vec::new();
+    // (offset mask, base): the bits that vary in `key - min`, the prefix base.
+    let shapes: [(u64, u32); 9] = [
+        (0xFFFF, 0),
+        (0xFF, 0),
+        (0xFF00, 0),
+        (0, 0),
+        (0xFF_FFFF, 8),
+        (0xFFFF, 8),
+        (0xFF_00FF, 8),
+        (0xFF, 8),
+        (0xFFFF_FF00, 16),
+    ];
+    for n in [2usize, 500, 3000] {
+        for &(mask, base) in &shapes {
+            let centre = r.next() >> 1;
+            let a: Vec<u64> = (0..n).map(|_| (centre + (r.next() & mask)) ^ 1 << 63).collect();
+            let min = a.iter().map(|&k| k ^ 1 << 63).min().unwrap();
+            let want = i64_order(&a);
+            for one_lane in [false, true] {
+                let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+                let mut got = a.clone();
+                two_bytes::<true, u16>(&mut got, &mut s, min, base, one_lane);
+                assert!(got == want, "u16 n={} mask={:x} base={}", n, mask, base);
+                let mut got = a.clone();
+                two_bytes::<true, u32>(&mut got, &mut s, min, base, one_lane);
+                assert!(got == want, "u32 n={} mask={:x} base={}", n, mask, base);
+            }
+        }
+        let a: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+        let mut got = a.clone();
+        two_bytes::<false, u32>(&mut got, &mut s, 0, 48, false);
+        assert!(got == i64_order(&a), "encoded n={}", n);
+    }
+}

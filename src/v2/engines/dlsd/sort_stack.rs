@@ -18,9 +18,9 @@ macro_rules! dlsd_stack_parts {
 
         /// The scratch buffer: `stack` when it holds the keys, else `heap`
         /// (grown when needed).
-        struct Scratch<'a> {
-            stack: &'a mut [MaybeUninit<$uint>],
-            heap: &'a mut Vec<MaybeUninit<$uint>>,
+        pub(crate) struct Scratch<'a> {
+            pub(crate) stack: &'a mut [MaybeUninit<$uint>],
+            pub(crate) heap: &'a mut Vec<MaybeUninit<$uint>>,
         }
 
         impl Scratch<'_> {
@@ -603,13 +603,13 @@ macro_rules! dlsd_stack_parts {
                 let shift = base + t as u32 * 8;
                 move |k: $uint| ((k.wrapping_sub(min) >> shift) & 0xFF) as usize
             };
-            let exact = base == 0;
-            let dec = dec_finish() && !exact;
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, exact || dec);
-            if exact {
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, true);
+            if base == 0 {
                 return;
             }
-            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, true, false);
         }
 
         /// Whether `sort_prefix` takes `sort_prefix_const`: 64-bit keys, two
@@ -646,13 +646,13 @@ macro_rules! dlsd_stack_parts {
                 let shift = base + t as u32 * W;
                 move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize
             };
-            let exact = base == 0;
-            let dec = dec_finish() && !exact;
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, exact || dec);
-            if exact {
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, true);
+            if base == 0 {
                 return;
             }
-            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, true, false);
         }
 
         /// The scatter passes of the prefix `layout` (its histograms counted in
@@ -681,7 +681,10 @@ macro_rules! dlsd_stack_parts {
             let t1 = std::time::Instant::now();
             // SAFETY (BMI2 twin, `tf`): this helper is inlined into the twin's
             // functions only, all compiled with the target feature.
-            let dec = dec_finish() && !layout.exact && !skip;
+            // An inexact prefix's last pass writes the keys decoded (the finish
+            // compares them encoded: no decoding pass after it), unless the
+            // prefix is forced (its own finish below).
+            let dec = !layout.exact && !skip;
             unsafe {
                 scatter_passes_by::<RAW, _>(
                     keys,
@@ -1041,7 +1044,7 @@ macro_rules! dlsd_stack_parts {
         /// key): the insertion sort (unless `skip`), else the groups one by
         /// one; `dec`: the keys were written decoded by the last pass.
         $(#[target_feature(enable = $tf)])?
-        fn finish_prefix(
+        pub(crate) fn finish_prefix(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             group_of: impl Fn($uint) -> $uint,
@@ -1064,7 +1067,7 @@ macro_rules! dlsd_stack_parts {
         /// Gives up (returns false) beyond `INSERTION_BUDGET` moves per key;
         /// returns true once every key is in place, decoded.
         $(#[target_feature(enable = $tf)])?
-        fn finish_by_insertion<const DEC: bool>(keys: &mut [$uint]) -> bool {
+        pub(crate) fn finish_by_insertion<const DEC: bool>(keys: &mut [$uint]) -> bool {
             // `DEC`: the keys are decoded already, compared encoded.
             let e = |k: $uint| if DEC { w::encode_key(k) } else { k };
             let n = keys.len();
@@ -1112,7 +1115,7 @@ macro_rules! dlsd_stack_parts {
         /// them) finished one by one: insertion sort, or the DLSD again at
         /// the scale of the group (its own min and max).
         $(#[target_feature(enable = $tf)])?
-        fn finish_groups_by<const DEC: bool>(
+        pub(crate) fn finish_groups_by<const DEC: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             group_of: impl Fn($uint) -> $uint,
@@ -1131,10 +1134,11 @@ macro_rules! dlsd_stack_parts {
             }
         }
 
-        /// One group of keys equal on the prefix (encoded), decoded.
+        /// One group of keys equal on the prefix, sorted and decoded (`DEC`:
+        /// given decoded).
         #[inline(always)]
         #[allow(unused_unsafe)]
-        fn finish_group<const DEC: bool>(g: &mut [$uint], scratch: &mut Scratch) {
+        pub(crate) fn finish_group<const DEC: bool>(g: &mut [$uint], scratch: &mut Scratch) {
             if DEC {
                 // Decoded keys: sorted as raw keys.
                 if g.len() <= GROUP_INSERTION {
@@ -1156,7 +1160,7 @@ macro_rules! dlsd_stack_parts {
 
         /// Insertion sort of `a` by `key` (small groups of decoded keys).
         #[inline(always)]
-        fn insertion_by(a: &mut [$uint], key: impl Fn($uint) -> $uint) {
+        pub(crate) fn insertion_by(a: &mut [$uint], key: impl Fn($uint) -> $uint) {
             for i in 1..a.len() {
                 let v = a[i];
                 let kv = key(v);
@@ -1166,25 +1170,6 @@ macro_rules! dlsd_stack_parts {
                     j -= 1;
                 }
                 a[j] = v;
-            }
-        }
-
-        /// Dev only (trial 4194304 of the finish switch): an inexact prefix's
-        /// last pass writes the keys decoded and the finish compares them
-        /// encoded (no decoding pass after the insertion: i64 10k uniform
-        /// 3.32 against 3.03 ns per key for u64 on the Ryzen, the finish 1.4x
-        /// its u64 share).
-        #[inline(always)]
-        fn dec_finish() -> bool {
-            #[cfg(feature = "ab")]
-            {
-                crate::v2::pipelines::devour::AB_FINISH.load(std::sync::atomic::Ordering::Relaxed)
-                    & 4194304
-                    != 0
-            }
-            #[cfg(not(feature = "ab"))]
-            {
-                false
             }
         }
     };
