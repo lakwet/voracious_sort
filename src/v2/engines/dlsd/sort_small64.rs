@@ -169,8 +169,8 @@ macro_rules! dlsd_sort_small {
             }
             #[allow(unused_unsafe)]
             unsafe {
-                if !finish_by_insertion(keys) {
-                    finish_groups_by(keys, scratch, |k: $uint| k >> lo);
+                if !finish_by_insertion::<false>(keys) {
+                    finish_groups_by::<false>(keys, scratch, |k: $uint| k >> lo);
                 }
             }
         }
@@ -671,8 +671,8 @@ macro_rules! dlsd_sort_small {
             // has it); elsewhere the block is a plain call.
             #[allow(unused_unsafe)]
             unsafe {
-                if !finish_by_insertion(keys) {
-                    finish_groups_by(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
+                if !finish_by_insertion::<false>(keys) {
+                    finish_groups_by::<false>(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
                 }
             }
         }
