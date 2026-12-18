@@ -129,9 +129,22 @@ macro_rules! roller_width {
             /// A leaf: the DLSD on encoded keys (decoded at the end), or on raw
             /// keys (`RAW`).
             fn leaf<const RAW: bool>(bucket: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
-                if RAW {
+                // Dev only (trial 8388608 on top of 4194304): the raw leaf
+                // through the raw DLSD (its gapped digits); without it, the
+                // leaf encoded in place (in the cache) and sorted as before.
+                #[cfg(feature = "ab")]
+                let raw_leaf = crate::v2::pipelines::devour::AB_FINISH
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    & 8388608
+                    != 0;
+                #[cfg(not(feature = "ab"))]
+                let raw_leaf = true;
+                if RAW && raw_leaf {
                     d::dlsd_with(bucket, scratch);
                 } else {
+                    if RAW {
+                        bucket.iter_mut().for_each(|k| *k = w::encode_key(*k));
+                    }
                     d::dlsd_encoded(bucket, scratch);
                 }
             }
