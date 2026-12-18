@@ -131,6 +131,12 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     if width >= 16 {
         out.push(("magnitude late", magnitude_late(n, width, seed ^ 15)));
     }
+    out.push(("few4 late", few4_late(n, width, seed ^ 16)));
+    if width >= 64 {
+        out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
+        out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));
+        out.push(("straddle gap 8", straddle_gap(n, width, 8, seed ^ 19)));
+    }
     out
 }
 

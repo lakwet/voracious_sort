@@ -119,3 +119,22 @@ pub fn singletons_alone(n: usize, width: u32, seed: u64) -> Vec<(&'static str, V
     }
     vec![("few, 4 singletons", a)]
 }
+
+/// Against the few-values count of 4 values (`few4_k`, x86 gate: at most 4
+/// values in the sample, each seen twice): 4 values everywhere and a fifth
+/// as the very last key, so the sample sees 4 and the count meets the fifth
+/// at its last key (its keys set aside, or the count refused untouched).
+pub fn few4_late(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let values: [u128; 4] = std::array::from_fn(|_| (r.next() as u128) & m);
+    let mut a: Vec<u128> = (0..n).map(|_| values[r.next() as usize % 4]).collect();
+    if let Some(last) = a.last_mut() {
+        let mut v = (r.next() as u128) & m;
+        while values.contains(&v) {
+            v = v.wrapping_add(1) & m;
+        }
+        *last = v;
+    }
+    a
+}

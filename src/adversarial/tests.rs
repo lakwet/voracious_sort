@@ -440,3 +440,43 @@ fn magnitude_late_spreads_only_the_read_keys() {
     }
     assert_eq!(magnitude_late(10, 64, 1).len(), 10);
 }
+
+/// `few4_late`: 4 values for every key but the last, a fifth value last.
+#[test]
+fn few4_late_has_a_fifth_value_last() {
+    for &width in &[8u32, 16, 32, 64, 128] {
+        let a = few4_late(1000, width, 3);
+        let head = distinct(&a[..999]);
+        assert!(head.len() <= 4, "width {}", width);
+        assert!(!head.contains(&a[999]), "width {}", width);
+        assert!(a.iter().all(|&x| x <= mask(width)));
+    }
+    assert!(few4_late(0, 64, 1).is_empty());
+}
+
+/// `gap_filled`: the run at bits 17-21 is empty for most keys and filled
+/// by one key in 500 (at least one).
+#[test]
+fn gap_filled_fills_the_run_rarely() {
+    for &n in &[10usize, 5000] {
+        let a = gap_filled(n, 64, 7);
+        let run = 31u128 << 17;
+        let filled = a.iter().filter(|&&x| x & run != 0).count();
+        assert!(filled >= 1 && filled <= (n / 500).max(1), "n={} filled={}", n, filled);
+        assert!(a.iter().all(|&x| x < 1 << 64));
+    }
+}
+
+/// `straddle_gap`: keys across 2^40 with the `run` bits below bit 22 empty
+/// before the base is added (their raw bits vary from 22 to 40).
+#[test]
+fn straddle_gap_crosses_2_40() {
+    for &run in &[5u32, 8] {
+        let a = straddle_gap(5000, 64, run, 9);
+        let base = (1u128 << 40) - (1 << 28);
+        assert!(a.iter().any(|&x| x >= 1 << 40) && a.iter().any(|&x| x < 1 << 40));
+        let low = (1u128 << 22) - 1;
+        let free = (1u128 << (22 - run)) - 1;
+        assert!(a.iter().all(|&x| (x - base) & low & !free == 0), "run {}", run);
+    }
+}

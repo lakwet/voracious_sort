@@ -47,3 +47,36 @@ pub fn magnitude_late(n: usize, width: u32, seed: u64) -> Vec<u128> {
     }
     a
 }
+
+/// Against the gapped digits' gate (`sort_gapped`: 16 spread keys show a
+/// constant run of `GAP_BITS` bits or more, then the full OR of the XORs
+/// confirms it): Snowflake-like ids (a constant run at bits 17-21), but one
+/// key in 500 (at least one) with bits in the run, so the sample sees the
+/// run and the keys do not (the full read paid for nothing). 64 bits and
+/// more.
+pub fn gap_filled(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    assert!(width >= 64, "gap_filled: 64 bits or more");
+    let mut r = Rng(seed | 1);
+    let base = 1_700_000_000_000u128;
+    let mut a: Vec<u128> = (0..n)
+        .map(|i| ((base + i as u128 / 4) << 22) | (r.below(32) << 12) | r.below(4096))
+        .collect();
+    if n > 0 {
+        for _ in 0..(n / 500).max(1) {
+            let at = r.next() as usize % n;
+            a[at] |= (r.below(31) + 1) << 17;
+        }
+    }
+    a
+}
+
+/// Against `above_run` (the gapped digits on keys whose range crosses a
+/// power of two above a constant run): keys from 2^40 - 2^28 up across
+/// 2^40, a constant run of `run` bits just below bit 22 (the raw keys vary
+/// on every bit from 22 to 40, `key - min` on fewer). 64 bits and more.
+pub fn straddle_gap(n: usize, width: u32, run: u32, seed: u64) -> Vec<u128> {
+    assert!(width >= 64 && (1..=16).contains(&run), "straddle_gap: 64 bits, a run of 1-16");
+    let mut r = Rng(seed | 1);
+    let base = (1u128 << 40) - (1 << 28);
+    (0..n).map(|_| base + ((r.below(128) << 22) | r.below(1 << (22 - run)))).collect()
+}
