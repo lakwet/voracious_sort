@@ -169,8 +169,8 @@ macro_rules! dlsd_sort_small {
             }
             #[allow(unused_unsafe)]
             unsafe {
-                if !finish_by_insertion(keys) {
-                    finish_groups_by(keys, scratch, |k: $uint| k >> lo);
+                if !finish_by_insertion::<false>(keys) {
+                    finish_groups_by::<false>(keys, scratch, |k: $uint| k >> lo);
                 }
             }
         }
@@ -629,13 +629,16 @@ macro_rules! dlsd_sort_small {
             exclusive_sums(h0);
             exclusive_sums(h1);
             let exact = base == 0;
+            // Dev only (trial 4194304): an inexact prefix's last pass writes
+            // the keys decoded, the finish compares them encoded.
+            let dec = dec_finish() && !exact;
             let buf = scratch.slots(n);
             // SAFETY: each pass reads `n` keys of one array and writes the
             // `n` slots of the other once (heads: the exclusive sums of its
             // digit over the same keys); `keys` and `buf` do not overlap.
             unsafe {
                 let bslice = || std::slice::from_raw_parts(buf, n);
-                match (p0, p1, exact) {
+                match (p0, p1, exact || dec) {
                     (true, true, true) => {
                         pass::<true, false, SUB, C>(keys, buf, h0, min, base);
                         pass::<false, true, SUB, C>(bslice(), keys.as_mut_ptr(), h1, min, base + 8);
@@ -659,7 +662,11 @@ macro_rules! dlsd_sort_small {
                         }
                         keys.copy_from_slice(bslice());
                     },
-                    (false, false, _) => keys.iter_mut().for_each(|k| *k = w::encode_key(*k)),
+                    (false, false, _) => {
+                        if !dec {
+                            keys.iter_mut().for_each(|k| *k = w::encode_key(*k))
+                        }
+                    },
                 }
             }
             if exact && (p0 || p1) {
@@ -671,9 +678,7 @@ macro_rules! dlsd_sort_small {
             // has it); elsewhere the block is a plain call.
             #[allow(unused_unsafe)]
             unsafe {
-                if !finish_by_insertion(keys) {
-                    finish_groups_by(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
-                }
+                finish_prefix(keys, scratch, move |k: $uint| above::<SUB>(k, min, base), dec, false);
             }
         }
 
