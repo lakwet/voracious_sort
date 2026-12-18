@@ -63,7 +63,7 @@ fn spread_blocks() {
         for (name, a, taken) in cases {
             let (lo, hi) = (*a.iter().min().unwrap(), *a.iter().max().unwrap());
             let mut got = a.clone();
-            let done = super::ru64::spread_pass::<false>(&mut got, lo, hi - lo, &mut Vec::new());
+            let done = super::ru64::spread_pass(&mut got, lo, hi - lo, &mut Vec::new());
             let what = format!("spread_pass {} n={}", name, n);
             assert_eq!(done, taken, "{}: taken", what);
             if done {
