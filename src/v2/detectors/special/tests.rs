@@ -542,6 +542,8 @@ fn few_hopeless_foresees_the_values_not_seen() {
     assert!(few_hopeless(FEW_MAX + 1, 0, 0, n, s));
     // Up to 3 singletons: Chao1 (3 values at most), whatever the length.
     assert!(!few_hopeless(FEW_MAX - 3, 3, 0, n, s));
+    // Chao1 with 3 singletons, none twice: 3 x 2 / 2 = 3 values foreseen.
+    assert!(few_hopeless(FEW_MAX - 2, 3, 0, n, s));
     assert!(!few_hopeless(10, 3, 0, 1 << 30, s));
     // 4 singletons beside 6 repeated values: a tail, met at the sample's
     // rate along the array, 4 x (n - 256) / 256 more values.
@@ -845,4 +847,18 @@ fn range_whole_counts_spans_within_n_from_fresh_buffers() {
     let mut got = u.clone();
     assert!(!d32::range_whole(&mut got, &spread(&u)));
     assert!(got == u);
+}
+
+/// `sample_in_order_pays` below `DENSE_MIN`: a sample whose 8 picks hold a
+/// heavy value pays from `HEAVY_MIN` keys, not below.
+#[test]
+fn sample_in_order_pays_heavy_from_heavy_min() {
+    use super::heavy::{may_be_heavy, sample_in_order_pays, HEAVY_MIN};
+    let mut heavy: [u8; SAMPLE] = std::array::from_fn(|i| i as u8);
+    for k in 0..SAMPLE / 8 {
+        heavy[k * 8] = 200;
+    }
+    assert!(may_be_heavy(&heavy, |x, y| x == y));
+    assert!(!sample_in_order_pays(HEAVY_MIN - 1, &heavy, || panic!("asked"), |x| x));
+    assert!(sample_in_order_pays(HEAVY_MIN, &heavy, || panic!("asked"), |x| x));
 }
