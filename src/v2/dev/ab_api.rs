@@ -951,6 +951,18 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         },
         ("dlsd", false) => dlsd::du64::dlsd(bits),
         ("dlsd", true) => dlsd::di64::dlsd(bits),
+        // The separate small sort's engine with its phases timed (m0 sample,
+        // m1 min / max, m2 two bytes; printed every 20000 calls).
+        ("smprof", _) => {
+            use std::sync::atomic::AtomicU64;
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::pipelines::devour::AB_PROF.store(true, Relaxed);
+            ab_bits64_engine("sm", bits, signed);
+            v2::pipelines::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
+                eprintln!("PROF n {}{}", bits.len(), v2::pipelines::devour::ab_prof_dump());
+            }
+        },
         // The DLSD with its phases timed (marks summed, printed every 20000
         // calls): measure only.
         ("dlsdprof", _) => {

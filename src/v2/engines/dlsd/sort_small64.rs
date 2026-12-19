@@ -283,6 +283,8 @@ macro_rules! dlsd_sort_small {
             // checking every key, before the min / max pass (Surface cold,
             // Few 4 / Binary 2000-3000 keys: 1.55-2.0x the best rival with
             // the count after min / max).
+            #[cfg(feature = "ab")]
+            let t0 = std::time::Instant::now();
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
             let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -290,6 +292,8 @@ macro_rules! dlsd_sort_small {
                 *slot = w::encode_key(keys[spread_position(i, n)]);
             }
             sort_sample(sample);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(0, t0);
             if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
                 return true;
             }
@@ -314,7 +318,11 @@ macro_rules! dlsd_sort_small {
             // not have costs that read, nothing else: the plain path follows).
             let sample_var = sample.iter().fold(0 as $uint, |v, &k| v | (k ^ sample[0]));
             let hint = mode & 64 != 0 && gapped_bytes(sample_var, <$uint>::BITS + 1).is_some();
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
             let (min, max) = min_max::<true>(keys);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(1, t1);
             let range = max - min;
             if range == 0 {
                 return true;
@@ -395,12 +403,16 @@ macro_rules! dlsd_sort_small {
                 let hi = base + 16;
                 let raw = mode & 2 != 0 && (hi >= <$uint>::BITS || (min ^ max) >> hi == 0);
                 let one = mode & 32 != 0;
+                #[cfg(feature = "ab")]
+                let t2 = std::time::Instant::now();
                 match (raw, mode & 4 != 0) {
                     (false, false) => two_bytes::<true, u32>(keys, scratch, min, base, one),
                     (false, true) => two_bytes::<true, u16>(keys, scratch, min, base, one),
                     (true, false) => two_bytes::<false, u32>(keys, scratch, min, base, one),
                     (true, true) => two_bytes::<false, u16>(keys, scratch, min, base, one),
                 }
+                #[cfg(feature = "ab")]
+                crate::v2::pipelines::devour::ab_prof(2, t2);
                 return true;
             }
             sort_prefix::<true>(keys, scratch, min, &layout);

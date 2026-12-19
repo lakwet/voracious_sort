@@ -191,9 +191,9 @@ fn adversary8<T: Copy + 'static>(conv: fn(u8) -> T) -> Gens<T> {
             })
             .collect()
     }
-    let all: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n| make(n, conv, &|r| r as u8)));
-    let eight: &'static dyn Fn(usize) -> Vec<T> =
-        Box::leak(Box::new(move |n| {
+    let all: &'static dyn Fn(usize) -> Vec<T> =
+        Box::leak(Box::new(move |n| make(n, conv, &|r| r as u8)));
+    let eight: &'static dyn Fn(usize) -> Vec<T> = Box::leak(Box::new(move |n| {
         make(n, conv, &|r| [1u8, 40, 77, 120, 150, 180, 230, 250][(r % 8) as usize])
     }));
     // The spread sample's own positions (frac(i x golden ratio) x n, as
@@ -366,15 +366,42 @@ impl Key for f32 {
         b ^ ((((b as i32) >> 31) as u32) | 0x8000_0000)
     }
 }
-other_key!(
-    f64,
-    generators::float_64::generators_f64(),
-    voracious_radix_sort::ravenous_sort,
-    // The unstable std sort (the "std" column; the stable one is not std at its
-    // best); the total order separates every bit pattern, so it is also the
-    // reference of the checks.
-    |w: &mut [f64]| w.sort_unstable_by(f64::total_cmp)
-);
+/// f64 keys encoded to u64 in their total order in one pass (`sort` on the
+/// integers), decoded after (as `f32_as_u32`).
+fn f64_as_u64(w: &mut [f64], sort: impl Fn(&mut [u64])) {
+    // SAFETY: f64 and u64 have the same size and alignment.
+    let u = unsafe { std::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<u64>(), w.len()) };
+    u.iter_mut().for_each(|k| *k ^= (((*k as i64) >> 63) as u64) | 0x8000_0000_0000_0000);
+    sort(u);
+    u.iter_mut().for_each(|k| *k ^= ((!*k as i64 >> 63) as u64) | 0x8000_0000_0000_0000);
+}
+
+impl Key for f64 {
+    fn v2(w: &mut [f64]) { voracious_radix_sort::ravenous_sort(w) }
+    // The unstable std sort (the "std" column; the stable one is not std at
+    // its best); the total order separates every bit pattern, so it is also
+    // the reference of the checks.
+    fn reference(w: &mut [f64]) { w.sort_unstable_by(f64::total_cmp) }
+    fn glide(w: &mut [f64]) { glidesort::sort_by(w, f64::total_cmp) }
+    fn gens() -> Gens<f64> { generators::float_64::generators_f64() }
+    fn lsd(_: &mut [f64]) { panic!("ab_u32: no lsd column for f64") }
+    // blazing-radix sorts no f64: the rival a user would build from it, the
+    // keys encoded to u64 in their total order, its u64 sort, decoded (our
+    // assembly, timed whole; the f64 bar to clear, as blazing on integers).
+    fn blz(w: &mut [f64]) { f64_as_u64(w, blazing_radix::radix_sort::<u64>) }
+    fn v1(w: &mut [f64]) { voracious_v1::RadixSort::voracious_sort(w) }
+    fn turbo(w: &mut [f64]) { turbosort::sort(w) }
+    fn std_enc(w: &mut [f64]) { f64_as_u64(w, |u| u.sort_unstable()) }
+    fn glide_enc(w: &mut [f64]) { f64_as_u64(w, glidesort::sort) }
+    // Our u64 chain on the encoded keys (column `u64chain`).
+    fn std_pcmp(w: &mut [f64]) { f64_as_u64(w, voracious_radix_sort::devour_sort) }
+    // The encoding and decoding passes of `blz` alone (no sort): what a
+    // blazing with f64 built in (the flip inside its passes) would save at
+    // most.
+    fn copy(w: &mut [f64]) { f64_as_u64(w, |_| {}) }
+    fn engine(name: &str, _: &mut [f64]) { panic!("ab_u32: no engine column {} for f64", name) }
+    fn enc(_: f64) -> u32 { 0 }
+}
 
 /// A column's sort, called on each work array.
 type SortFn<T> = Box<dyn Fn(&mut [T])>;
@@ -404,6 +431,10 @@ fn resolve<T: Key>(name: &str) -> SortFn<T> {
         "glide" => Box::new(T::glide),
         "lsd" => Box::new(T::lsd),
         "copy" => Box::new(T::copy),
+        // f64: the encoding passes of `blz` alone (not a sort: never checked).
+        "encdec" => Box::new(T::copy),
+        // f64: encoded in one pass, our u64 chain, decoded (`std_enc` slot).
+        "u64chain" => Box::new(T::std_pcmp),
         other => {
             let other = other.to_string();
             Box::new(move |w: &mut [T]| run(&other, w))
@@ -413,9 +444,7 @@ fn resolve<T: Key>(name: &str) -> SortFn<T> {
 
 /// The 8-bit switches a column runs with (`v2eq<mask>`; 0 for the others),
 /// stored before each sort, outside the timer.
-fn bytes8_mask(name: &str) -> u32 {
-    name.strip_prefix("v2eq").map_or(0, |v| v.parse().unwrap())
-}
+fn bytes8_mask(name: &str) -> u32 { name.strip_prefix("v2eq").map_or(0, |v| v.parse().unwrap()) }
 
 fn run<T: Key>(name: &str, w: &mut [T]) {
     // `v2eq<mask>`: the library with the 8-bit trials of `mask`
@@ -474,25 +503,42 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "sm" | "dlsd32p" | "dlsdk"
-        | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2" | "pack" | "rdst" => {
-            T::engine(name, w)
-        },
+        "dlsd" | "dlsdr" | "dlsds" | "sm" | "smprof" | "dlsd32p" | "dlsdk" | "roller" | "lsd8"
+        | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2"
+        | "pack" | "rdst" => T::engine(name, w),
         d if d.starts_with("dv") || d.starts_with("nw_") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
         d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) || F32_NAMES.contains(&d) => {
             T::engine(name, w)
         },
         "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
-        a if a == "nobmil" || a == "nop_first" || a == "nop_last" || a == "raw_chain_xr" || a == "raw_chain_xs" || a.starts_with("raw_chain_xz") || a.starts_with("f32t") || a.starts_with("f32prof") || a == "raw_eqw" || a == "raw_chain_cand" || a == "raw_chain_xt" || a.starts_with("raw_chain_xe") || a.starts_with("raw_chain_xl") || a.starts_with("raw_chain_xm") || a.starts_with("raw_auto") || a.starts_with("rawb_auto") || a.starts_with("rawc_cut") || a.starts_with("rawd_cut") => T::engine(a, w),
-        "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0" | "raw_hook2"
-        | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf" | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf" | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc" | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2"
-        | "raw_chain_s3" => {
-            T::engine(name, w)
+        a if a == "nobmil"
+            || a == "nop_first"
+            || a == "nop_last"
+            || a == "raw_chain_xr"
+            || a == "raw_chain_xs"
+            || a.starts_with("raw_chain_xz")
+            || a.starts_with("f32t")
+            || a.starts_with("f32prof")
+            || a == "raw_eqw"
+            || a == "raw_chain_cand"
+            || a == "raw_chain_xt"
+            || a.starts_with("raw_chain_xe")
+            || a.starts_with("raw_chain_xl")
+            || a.starts_with("raw_chain_xm")
+            || a.starts_with("raw_auto")
+            || a.starts_with("rawb_auto")
+            || a.starts_with("rawc_cut")
+            || a.starts_with("rawd_cut") =>
+        {
+            T::engine(a, w)
         },
-        d if d.starts_with("lsdnt") => {
-            T::engine(name, w)
-        },
+        "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0"
+        | "raw_hook2" | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf"
+        | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf"
+        | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc"
+        | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2" | "raw_chain_s3" => T::engine(name, w),
+        d if d.starts_with("lsdnt") => T::engine(name, w),
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
         // columns measured the library; `raw_e_lsd` was the rollercoaster).
@@ -612,8 +658,8 @@ fn bench<T: Key>(sorts: &[String], sizes: &[usize]) {
             f,
             "== machine
 cpu,{}
-settings,ab_u32 example: median of {} interleaved, random order, each sort timed alone, {} keys per \
-             measure{}",
+settings,ab_u32 example: median of {} interleaved, random order, each sort timed alone, {} keys \
+             per measure{}",
             cpu,
             reps,
             total,
@@ -679,7 +725,11 @@ cols,{},size,gen,{}",
                                 // Cold too: the first array checked (outside the timer).
                                 // (`step_` names time one test of the chain
                                 // alone: they do not sort.)
-                                if rep == 0 && i == 0 && !sorts[v].contains("step_") {
+                                if rep == 0
+                                    && i == 0
+                                    && !sorts[v].contains("step_")
+                                    && sorts[v] != "encdec"
+                                {
                                     let mut r = a.clone();
                                     T::reference(&mut r);
                                     assert!(same_bits(w, &r), "{} {} {}", sorts[v], n, title);
@@ -728,9 +778,8 @@ cols,{},size,gen,{}",
             println!("{:>9} {:14}{} {:8.3}", n, name_of(title), cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
-                let vals: Vec<String> = (0..sorts.len())
-                    .map(|v| format!("{:.4}", med(&times[v])))
-                    .collect();
+                let vals: Vec<String> =
+                    (0..sorts.len()).map(|v| format!("{:.4}", med(&times[v]))).collect();
                 let gen_name = title.trim_start_matches("--").trim_end_matches(':').trim();
                 writeln!(f, "row,{},{},{},{}", label, n, gen_name, vals.join(",")).unwrap();
             }
