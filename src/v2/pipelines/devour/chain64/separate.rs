@@ -62,9 +62,16 @@ fn separate(arr: &mut [Key], known: Unsorted) {
         _ => 0,
     };
     // 262144: the prefix decided on the sample, before min / max;
-    // 2097152: the prefix decline up to 1024 keys only; 524288 /
+    // 2097152: the prefix decline up to 1024 keys only (the whole band on
+    // small-L2 cores, `prefix_refusal_capped`); 524288 /
     // 1048576: one value on 1 / 2 or 1 / 4 of the sample declined.
-    let prefix_out = if m & 2097152 != 0 && n > 1024 { 0 } else { prefix_out };
+    let prefix_out = if m & 2097152 != 0
+        && crate::v2::pipelines::devour::chain64::prefix_refusal_capped(n)
+    {
+        0
+    } else {
+        prefix_out
+    };
     let dominant = match m {
         m if m & 524288 != 0 => 2,
         m if m & 1048576 != 0 => 4,
@@ -168,8 +175,9 @@ fn sep_mode() -> u32 {
 /// sort's log2(n) comparisons a key against 6 radix passes and
 /// more), on x86 up to 1024 keys only (2097152: log2(n) <= 10;
 /// beyond, the engine stays faster on the Ryzen 9 3950X: Clusters /
-/// Bimodal 1500-3000 1.05-1.39 when declined; the i5-4690K gains to
-/// 1500); ARM in the whole band (Surface, cold, 300-3000: Clusters
+/// Bimodal 1500-3000 1.05-1.39 when declined), except on small-L2
+/// cores (`prefix_refusal_capped`: the i5-4690K gains in the whole
+/// band); ARM in the whole band (Surface, cold, 300-3000: Clusters
 /// 0.65-0.89, Exponential 0.54-0.79). Ryzen, cold, two placements:
 /// Sparse 90 % 500-3000 0.50-0.58, FakeZipf 0.73-0.84, Exponential /
 /// Bimodal / Clusters 500-700 0.72-0.95.

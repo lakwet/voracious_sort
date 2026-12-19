@@ -149,5 +149,24 @@ pub(crate) static AB_MID: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 #[cfg(feature = "ab")]
 pub(crate) static AB_SEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The separate small sort's prefix refusal (6 digits and more sent to
+/// `sort_unstable`, bit 2097152 of its mode on x86) stops at
+/// `PREFIX_REFUSAL_X86_MAX` keys, except on small-L2 cores (Intel Haswell to
+/// Comet Lake, `cache::small_l2`), which refuse in the whole band as ARM.
+/// Cold, 2 or 3 rounds, u64 / i64, refused against the engine from 1500 to
+/// 3000 keys: Ryzen 9 3950X Clusters 1.12-1.43, Bimodal 1.03-1.31 slower
+/// when refused; Core Ultra 9 185H Clusters / Bimodal 1.06-1.22 slower;
+/// i5-4690K Exponential 0.82-0.90, Bimodal 0.89-0.93 faster (Clusters
+/// 2000-3000 1.05).
+pub(crate) fn prefix_refusal_capped(n: usize) -> bool {
+    n > PREFIX_REFUSAL_X86_MAX && !crate::v2::cache::small_l2()
+}
+
+/// log2(n) <= 10: up to there the standard sort's comparisons per key stay
+/// under the radix passes of a 6-digit prefix; measured as the cross-over
+/// on the Ryzen 9 3950X and the Core Ultra 9 185H (at 1000 keys Clusters and
+/// Exponential pull opposite ways, 0.87-0.95 against 1.09-1.19).
+const PREFIX_REFUSAL_X86_MAX: usize = 1024;
+
 chain64!(cu64, u64, id64, du64, su64, wu64, ru64, mu64);
 chain64!(ci64, i64, flip64, di64, si64, wi64, ri64, mi64);

@@ -1134,3 +1134,20 @@ fn detectors_skipped_rule() {
     let mut long: Vec<u64> = (0..n + 1).map(|_| r.next()).collect();
     assert!(!detectors_skipped(&mut long));
 }
+
+/// The 64-bit separate small sort's prefix refusal stops at 1024 keys,
+/// except with a small L2 (the whole band, as ARM).
+#[test]
+fn prefix_refusal_capped_by_l2() {
+    use super::chain64::prefix_refusal_capped;
+    {
+        let _small = ForcedCache::new(256 << 10);
+        assert!(!prefix_refusal_capped(1024));
+        assert!(!prefix_refusal_capped(1025));
+        assert!(!prefix_refusal_capped(3000));
+    }
+    let _large = ForcedCache::new(2 << 20);
+    assert!(!prefix_refusal_capped(1024));
+    assert!(prefix_refusal_capped(1025));
+    assert!(prefix_refusal_capped(3000));
+}
