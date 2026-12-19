@@ -233,3 +233,45 @@ fn counters_width_by_vendor() {
     #[cfg(not(target_arch = "x86_64"))]
     assert!(!first);
 }
+
+/// The library's count: byte loads on x86-64 with a small L2 only, word
+/// reads otherwise (a large L2, or another architecture).
+#[test]
+fn count_mode_by_l2() {
+    {
+        let _small = ForcedCache::new(256 << 10);
+        let want = if cfg!(target_arch = "x86_64") { COUNT_BYTE_LOADS } else { COUNT_LIBRARY };
+        assert_eq!(library_count(), want);
+    }
+    let _large = ForcedCache::new(2 << 20);
+    assert_eq!(library_count(), COUNT_LIBRARY);
+}
+
+/// The byte-load count sorts u8 and i8 at the counters' limits and on every
+/// shape, with a small L2 forced (the path the small-L2 x86 cores take).
+#[test]
+fn byte_loads_sort() {
+    let _small = ForcedCache::new(256 << 10);
+    for_each_case::<u8>(|shape, raw| {
+        let mut want = raw.to_vec();
+        want.sort_unstable();
+        let mut got = raw.to_vec();
+        count_fill_with::<0, u32, COUNT_BYTE_LOADS>(&mut got);
+        assert!(got == want, "u8 {} n={}", shape, raw.len());
+        let mut want: Vec<i8> = raw.iter().map(|&x| x as i8).collect();
+        want.sort_unstable();
+        let mut bits = raw.to_vec();
+        count_fill_with::<0x80, u32, COUNT_BYTE_LOADS>(&mut bits);
+        let got: Vec<i8> = bits.iter().map(|&x| x as i8).collect();
+        assert!(got == want, "i8 {} n={}", shape, raw.len());
+    });
+    let mut r = Rng(7);
+    for &n in [257usize, 4095, 4096, 65535, 65536, 100_000].iter() {
+        let raw: Vec<u8> = (0..n).map(|_| r.next() as u8).collect();
+        let mut want = raw.clone();
+        want.sort_unstable();
+        let mut got = raw.clone();
+        count::<0>(&mut got);
+        assert!(got == want, "count u8 n={}", n);
+    }
+}

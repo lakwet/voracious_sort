@@ -241,9 +241,13 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     // Dev only (feature `ab`, `AB_HIST8`): the counting mode of a trial
     // (`COUNT_BYTE_LOADS`, `COUNT_FEW_X2`, `COUNT_FEW_X4`), else the library's.
     #[cfg(feature = "ab")]
-    let mode = crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed);
+    let mode =
+        match crate::v2::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed) {
+            COUNT_LIBRARY => library_count(),
+            m => m,
+        };
     #[cfg(not(feature = "ab"))]
-    let mode = COUNT_LIBRARY;
+    let mode = library_count();
     macro_rules! go {
         ($c:ty) => {
             match mode {
@@ -258,6 +262,26 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
         go!(u16);
     } else {
         go!(u32);
+    }
+}
+
+/// How the library counts the bytes: by byte loads on x86-64 cores with an
+/// L2 under 512 KiB (`cache::small_l2`: Intel Haswell to Comet Lake), by
+/// 8-byte words split by shifts elsewhere. i5-4690K, cold, 3 rounds, 500-1M:
+/// byte loads faster on u8 138 / 51 / 0 and i8 145 / 44 / 0 cells, cells lost
+/// against the best rival u8 116 -> 17, i8 100 -> 10. The words win on the
+/// newer cores (Ryzen 9 3950X: byte loads 1.2-1.4x slower on 22-27 of 30
+/// cells; Core Ultra 9 185H: u8 10 / 128 / 51, i8 6 / 85 / 98). The L2 size
+/// stands for the core generation here (the cause is the core: two extra
+/// shift and extension operations per key cost the older core more than the
+/// loads they save); an AMD or ARM core with such an L2 takes byte loads too
+/// (none measured).
+#[inline(always)]
+fn library_count() -> u8 {
+    if cfg!(target_arch = "x86_64") && crate::v2::cache::small_l2() {
+        COUNT_BYTE_LOADS
+    } else {
+        COUNT_LIBRARY
     }
 }
 
@@ -316,11 +340,10 @@ where
     *counts
 }
 
-/// How `count_fill_with` counts: the library's way (`FEW_VECTOR`), or a dev
-/// trial (`AB_HIST8`): the tables filled by byte loads (i5-4690K: 1k-100k
-/// won 25-28 of 30 against the word reads; Ryzen 9 3950X: lost 22-27 of 30,
-/// 1.2-1.4: pending the Core Ultra), the vector count with 2 / 4 copies of
-/// its counters.
+/// How `count_fill_with` counts: by 8-byte words (`COUNT_LIBRARY`; the vector
+/// count of few values where `FEW_VECTOR`), by byte loads (the library on
+/// small-L2 x86 cores: `library_count`), or a dev trial (`AB_HIST8`): the
+/// vector count with 2 / 4 copies of its counters.
 const COUNT_LIBRARY: u8 = 0;
 const COUNT_BYTE_LOADS: u8 = 2;
 const COUNT_FEW_X2: u8 = 6;
