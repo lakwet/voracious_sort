@@ -951,6 +951,18 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         },
         ("dlsd", false) => dlsd::du64::dlsd(bits),
         ("dlsd", true) => dlsd::di64::dlsd(bits),
+        // The DLSD with its phases timed (marks summed, printed every 20000
+        // calls): measure only.
+        ("dlsdprof", _) => {
+            use std::sync::atomic::AtomicU64;
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::pipelines::devour::AB_PROF.store(true, Relaxed);
+            ab_bits64_engine("dlsd", bits, signed);
+            v2::pipelines::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
+                eprintln!("PROF n {}{}", bits.len(), v2::pipelines::devour::ab_prof_dump());
+            }
+        },
         // The 32-bit chain's DLSD (its measured decisions) on 64-bit keys.
         ("dlsd32p", false) => dlsd::s64u::dlsd(bits),
         ("dlsd32p", true) => dlsd::s64i::dlsd(bits),
