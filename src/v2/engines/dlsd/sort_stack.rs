@@ -256,6 +256,20 @@ macro_rules! dlsd_stack_parts {
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
+        /// Whether an inexact prefix's last pass writes the keys decoded (the
+        /// finish then compares them encoded again): only when the codec is a
+        /// constant XOR (the integers: one instruction to re-encode a key), not
+        /// for the floats (a sign test per key in every comparison of the
+        /// finish). f64 with the decoded finish against the decoding pass, cold,
+        /// 1000-10k: M2 1.04-1.08 slower on 22-25 shapes per size (2 rounds), the
+        /// decoding pass back: 0.93-0.97 there, 102 cells faster, none slower
+        /// (i64 level); f32 level (Surface).
+        #[inline(always)]
+        pub(crate) fn dec_pays() -> bool {
+            let (z, all) = (w::encode_key(0 as $uint), <$uint>::MAX);
+            w::encode_key(all) == all ^ z && w::encode_key(1 as $uint) == (1 as $uint) ^ z
+        }
+
         /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
         /// bits or more between their lowest and highest bit.
         #[inline(always)]
@@ -605,11 +619,12 @@ macro_rules! dlsd_stack_parts {
             };
             // The last pass writes the keys decoded: sorted when the prefix is
             // exact, else the finish compares them encoded.
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, true);
+            let dec = base != 0 && dec_pays();
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, base == 0 || dec);
             if base == 0 {
                 return;
             }
-            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, true, false);
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
         }
 
         /// Whether `sort_prefix` takes `sort_prefix_const`: 64-bit keys, two
@@ -648,11 +663,12 @@ macro_rules! dlsd_stack_parts {
             };
             // The last pass writes the keys decoded: sorted when the prefix is
             // exact, else the finish compares them encoded.
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, true);
+            let dec = base != 0 && dec_pays();
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, base == 0 || dec);
             if base == 0 {
                 return;
             }
-            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, true, false);
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
         }
 
         /// The scatter passes of the prefix `layout` (its histograms counted in
@@ -684,7 +700,7 @@ macro_rules! dlsd_stack_parts {
             // An inexact prefix's last pass writes the keys decoded (the finish
             // compares them encoded: no decoding pass after it), unless the
             // prefix is forced (its own finish below).
-            let dec = !layout.exact && !skip;
+            let dec = !layout.exact && !skip && dec_pays();
             unsafe {
                 scatter_passes_by::<RAW, _>(
                     keys,

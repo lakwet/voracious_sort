@@ -766,3 +766,14 @@ fn small_two_bytes_every_pass() {
         assert!(got == i64_order(&a), "encoded n={}", n);
     }
 }
+
+/// The decoded finish only for the XOR codecs: the integers (unsigned:
+/// identity; signed: the sign bit) yes, the floats (a sign test per key) no.
+#[test]
+fn decoded_finish_codecs() {
+    assert!(super::du64::dec_pays());
+    assert!(super::di64::dec_pays());
+    assert!(super::s32u::dec_pays());
+    assert!(super::s32i::dec_pays());
+    assert!(!super::d64::dec_pays());
+}
