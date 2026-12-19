@@ -155,6 +155,36 @@ fn miri_domain_count16() {
     }
 }
 
+/// The domain count on small-L2 x86 cores: one load per key there
+/// (`keys_by_loads16` with a small L2 forced on x86-64 only, not with a large
+/// one), and the count right on narrow spans (the 32-bit table) of every size,
+/// u16 and i16.
+#[test]
+fn domain_count16_small_l2() {
+    use crate::v2::pipelines::devour::narrow16::{ni16, nu16};
+    {
+        let _small = ForcedCache::new(256 << 10);
+        assert_eq!(nu16::keys_by_loads16(), cfg!(target_arch = "x86_64"));
+        let mut r = Rng(11);
+        for &n in [2usize, 3, 4, 5, 300, 5000, 70_000].iter() {
+            // A span of 1024 values: narrow, the 32-bit table.
+            let a: Vec<u16> = (0..n).map(|_| 30_000 + (r.next() % 1024) as u16).collect();
+            let mut got = a.clone();
+            nu16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable();
+            assert!(got == want, "u16 n={}", n);
+            let mut got = a.clone();
+            ni16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable_by_key(|&x| x as i16);
+            assert!(got == want, "i16 n={}", n);
+        }
+    }
+    let _large = ForcedCache::new(2 << 20);
+    assert!(!nu16::keys_by_loads16());
+}
+
 /// The 16-bit chain's route to `count_all16` (beyond `u32::MAX` keys in the
 /// library), its limit lowered for this thread: arrays above it (the chain
 /// itself starts above 65 536 keys) counted by that path (its calls

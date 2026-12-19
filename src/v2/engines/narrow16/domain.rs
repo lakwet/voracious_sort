@@ -23,6 +23,20 @@ macro_rules! narrow16_domain {
             }
         }
 
+        /// Whether the domain count's 32-bit table reads the keys one load each
+        /// (else four keys per 64-bit load split by shifts): on x86-64 cores with
+        /// an L2 under 512 KiB (`cache::small_l2`: Intel Haswell to Comet Lake),
+        /// whose shifts cost more than the loads they save, as in the 8-bit count
+        /// (`engines::bytes::library_count`). i5-4690K, cold, pinned, 2 rounds,
+        /// u16 100k-5M: faster on 31 cells (0.91-0.95, keys of a narrow span from
+        /// 500k: Gaussian, Sensor, Normal 8, Bimodal), 105 level, none slower;
+        /// cells lost against the best rival 44 -> 39. The newer cores keep the
+        /// word reads (Zen 2: 10-20 % faster than one load per key).
+        #[inline(always)]
+        pub(crate) fn keys_by_loads16() -> bool {
+            cfg!(target_arch = "x86_64") && crate::v2::cache::small_l2()
+        }
+
         /// Counting sort over the 16-bit domain (copy of the shared `domain_count`,
         /// one lane of counters).
         ///
@@ -79,7 +93,12 @@ macro_rules! narrow16_domain {
             // call (64 page faults of 4 KiB: Core Ultra 185H 200k-1M up to 1.5x
             // slower).
             let mut counts = [0u32; 1 << 16];
-            {
+            if !run4 && keys_by_loads16() {
+                // One load per key on small-L2 x86 cores (`keys_by_loads16`).
+                for &k in keys.iter() {
+                    counts[ord(k) as usize] += 1;
+                }
+            } else {
                 let (quads, tail) = keys.as_chunks::<4>();
                 if !run4 {
                     // 4 keys read by one 64-bit load, the indexes taken by shifts:
