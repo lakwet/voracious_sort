@@ -117,9 +117,12 @@ thread_local! {
 /// left to it).
 const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
 /// Shortest constant run inside the varying bits that `sort_gapped` skips:
-/// half a byte digit (8 left the 5-bit run of Snowflake ids, ms << 22 |
-/// machine << 12 | counter, to the plain prefix: 2048-10k 0.44-0.70 with 4
-/// on the Surface).
+/// half a byte digit, a size of the digits, not of an input. A skipped run
+/// shortens the digits by its length; from half a digit on it saves at
+/// least half a digit's pass over every key, while a shorter run saves less
+/// than the cost of placing the digits around it. A whole digit (8) is too
+/// coarse: it left 5-bit runs to the plain prefix (ids of a millisecond, a
+/// machine and a counter: 2048-10k 0.44-0.70 with 4 on the Surface).
 const GAP_BITS: u32 = 4;
 /// Sample for the prefix length: n / `SAMPLE_DIV` keys, at least
 /// `SAMPLE_MIN` (a sample proportional to n keeps seeing pairs of keys of
