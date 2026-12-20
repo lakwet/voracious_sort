@@ -362,6 +362,7 @@ fn adversarial_records_wide() {
 
 /// The multithreaded sort on every standalone shape (u32, u64, f64, 1 and
 /// 4 threads), from the sizes where it splits the work.
+#[cfg(feature = "voracious_multithread")]
 #[test]
 fn adversarial_multithread() {
     let max = quick_max().min(1 << 20);

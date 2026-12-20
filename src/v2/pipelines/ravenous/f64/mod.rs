@@ -251,7 +251,7 @@ fn flip_worth(s: &[i64]) -> bool {
 /// that of its magnitudes, not the whole 64-bit range, which the raw bits
 /// cover (negatives in the lower half, the others in the upper half) so
 /// that a rollercoaster's top digit falls on the empty middle.
-fn flip_negatives(s: &mut [i64]) {
+pub(crate) fn flip_negatives(s: &mut [i64]) {
     for x in s.iter_mut() {
         *x ^= ((*x >> 63) as u64 >> 1) as i64;
     }

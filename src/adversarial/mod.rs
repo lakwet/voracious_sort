@@ -133,6 +133,10 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     }
     out.push(("few4 late", few4_late(n, width, seed ^ 16)));
     out.push(("dominant probes", dominant_probes(n, width, seed ^ 20)));
+    out.extend(span_probes(n, width, seed ^ 21));
+    out.extend(signs_at_spread(n, width, seed ^ 22));
+    out.extend(balanced_probes(n, width, seed ^ 23));
+    out.extend(engine_sample_repeats(n, width, seed ^ 24));
     if width >= 64 {
         out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
         out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));

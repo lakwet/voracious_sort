@@ -495,3 +495,96 @@ fn dominant_probes_plants_the_probes() {
         assert!(a.iter().all(|&x| x == 0 || x & 1 == 1));
     }
 }
+
+/// `span_probes`: the 16 probe keys may be anywhere, the others within n / 4
+/// values of each other (with wrapping).
+#[test]
+fn span_probes_builds_a_narrow_range() {
+    for width in [8u32, 32, 64, 128] {
+        for n in [16usize, 600, 5000] {
+            let (_, a) = &span_probes(n, width, 3)[0];
+            assert_eq!(a.len(), n);
+            let m = mask(width);
+            let probes: Vec<usize> = (0..16).map(|i| i * (n - 1) / 15).collect();
+            let rest: Vec<u128> = (0..n).filter(|i| !probes.contains(i)).map(|i| a[i]).collect();
+            let span = (n as u128 / 4).max(1);
+            if let Some(&r0) = rest.first() {
+                for &x in &rest {
+                    let d = (x.wrapping_sub(r0) & m).min(r0.wrapping_sub(x) & m);
+                    assert!(d < span || width == 8, "width {} n {}", width, n);
+                }
+            }
+        }
+    }
+}
+
+/// `signs_at_spread`: top bit set at 32 of the spread positions only, the
+/// other keys below 16.
+#[test]
+fn signs_at_spread_puts_the_sign_on_the_sample() {
+    for width in [16u32, 32, 64, 128] {
+        let n = 5000;
+        let (_, a) = &signs_at_spread(n, width, 4)[0];
+        let top = 1u128 << (width - 1);
+        let at: Vec<usize> = (0..64).step_by(2).map(|i| spread_position(i, n)).collect();
+        for (i, &x) in a.iter().enumerate() {
+            if at.contains(&i) {
+                assert!(x & top != 0);
+            } else {
+                assert!(x < 16);
+            }
+        }
+    }
+}
+
+/// `balanced_probes`: sorted but 16 swapped probe pairs, the probe pairs
+/// balanced (16 descending; the others ascending unless equal).
+#[test]
+fn balanced_probes_balances_the_probes() {
+    for n in [66usize, 1000, 20_000] {
+        let (_, a) = &balanced_probes(n, 64, 5)[0];
+        let step = (n - 1) / 32;
+        let (mut up, mut down) = (0, 0);
+        for k in 0..32 {
+            let i = k * step;
+            up += (a[i] < a[i + 1]) as usize;
+            down += (a[i] > a[i + 1]) as usize;
+        }
+        assert!(
+            down >= 15 && up >= 15 && 3 * up.min(down) > up.max(down),
+            "n {} {} {}",
+            n,
+            up,
+            down
+        );
+        let disorder = a.windows(2).filter(|w| w[0] > w[1]).count();
+        assert!(disorder <= 16, "n {} disorder {}", n, disorder);
+    }
+}
+
+/// `engine_sample_repeats`: distinct keys but for 4 values planted over the
+/// DLSD's prefix sample (repeated there), none beyond the width's domain.
+#[test]
+fn engine_sample_repeats_plants_the_dlsd_sample() {
+    let cases = [(150usize, 16u32), (1000, 64), (1023, 64), (1024, 64), (3001, 32), (8192, 64)];
+    for (n, width) in cases {
+        let a = &engine_sample_repeats(n, width, 7)[0].1;
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&x| x <= mask(width)));
+        let s = dlsd_sample_size(n);
+        let pos: std::collections::BTreeSet<usize> =
+            (0..s).map(|i| spread_position(i, n)).collect();
+        let sample: Vec<u128> = (0..s).map(|i| a[spread_position(i, n)]).collect();
+        assert_eq!(distinct(&sample).len(), 4, "n {}", n);
+        assert!(s - 4 >= 4, "at least 4 repeats in the sample");
+        // Off the sample, every key distinct and none of the planted values.
+        let rest: Vec<u128> = (0..n).filter(|i| !pos.contains(i)).map(|i| a[i]).collect();
+        assert_eq!(distinct(&rest).len(), rest.len());
+        assert!(rest.iter().all(|x| !sample.contains(x)));
+    }
+    assert_eq!(dlsd_sample_size(1000), 16);
+    assert_eq!(dlsd_sample_size(8192), 32);
+    assert!(engine_sample_repeats(63, 64, 7).is_empty());
+    assert!(engine_sample_repeats(70_000, 16, 7).is_empty());
+    assert!(engine_sample_repeats(1000, 8, 7).is_empty());
+}

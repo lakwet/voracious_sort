@@ -776,4 +776,101 @@ fn decoded_finish_codecs() {
     assert!(super::s32u::dec_pays());
     assert!(super::s32i::dec_pays());
     assert!(!super::d64::dec_pays());
+    assert!(!super::du128::dec_pays());
+    assert!(!super::di128::dec_pays());
+}
+
+/// `gapped_bytes`: two bytes split by a constant run of `GAP_BITS` bits or
+/// more; refused at 16 varying bits or fewer at the top, with nothing below
+/// the high byte, a run one bit short, or as many varying bits as the range
+/// has.
+#[test]
+fn small_gapped_bytes_rules() {
+    use super::mu64::gapped_bytes;
+    let top = 0xFFu64 << 40;
+    assert_eq!(gapped_bytes(top | 0xFF, 64), Some((0, 40)));
+    // The run below the high byte exactly `GAP_BITS`, then one bit short.
+    let g = 40 - super::GAP_BITS;
+    assert_eq!(gapped_bytes(top | 1 << (g - 1), 64), Some((g.saturating_sub(8), 40)));
+    assert_eq!(gapped_bytes(top | 1 << g, 64), None);
+    assert_eq!(gapped_bytes(0xFFFF, 64), None);
+    assert_eq!(gapped_bytes(top, 64), None);
+    let var = top | 0xFF;
+    assert_eq!(gapped_bytes(var, var.count_ones()), None);
+    assert_eq!(gapped_bytes(var, var.count_ones() + 1), Some((0, 40)));
+}
+
+/// `varying_bits`: the OR of every key XOR the first (encoded keys: identity
+/// for u64, the sign flipped for i64, so both give the same bits here).
+#[test]
+fn small_varying_bits() {
+    assert_eq!(super::mu64::varying_bits(&[5, 7, 4]), 3);
+    assert_eq!(super::mu64::varying_bits(&[9]), 0);
+    assert_eq!(super::mi64::varying_bits(&[-1i64 as u64, 1]), (-1i64 as u64) ^ 1);
+}
+
+/// `two_bytes_gapped`: keys varying on two bytes split by a constant run,
+/// and on bits below the low byte (then finished), sorted with u16 and u32
+/// counters, from 2 keys up.
+#[test]
+fn small_two_bytes_gapped_sorts() {
+    use super::mu64::{gapped_bytes, two_bytes_gapped, varying_bits, Scratch};
+    let mut r = Rng(103);
+    let mut stack = [MaybeUninit::<u64>::uninit(); 4096];
+    let mut heap = Vec::new();
+    let base = 0x1234u64 << 48;
+    // (bits that vary): the bytes at 40 and 0; at 40 and 16 with bits below.
+    for mask in [0xFFu64 << 40 | 0xFF, 0xFFu64 << 40 | 0xFF << 16 | 0xF] {
+        for n in [2usize, 500, 3000] {
+            let a: Vec<u64> = (0..n).map(|_| base | (r.next() & mask)).collect();
+            let Some((lo, hi)) = gapped_bytes(varying_bits(&a), 64) else {
+                // Two keys may vary on fewer bits: nothing to test there.
+                assert!(n == 2);
+                continue;
+            };
+            let mut want = a.clone();
+            want.sort_unstable();
+            let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+            let mut got = a.clone();
+            two_bytes_gapped::<u16>(&mut got, &mut s, lo, hi);
+            assert!(got == want, "u16 n={} mask={:x}", n, mask);
+            let mut got = a.clone();
+            two_bytes_gapped::<u32>(&mut got, &mut s, lo, hi);
+            assert!(got == want, "u32 n={} mask={:x}", n, mask);
+        }
+    }
+}
+
+/// `sort_prefix_const`: two digits of 9 to 12 bits over `key - min`, from
+/// bit 0 (exact: no finish) and from bit 5 (the finish sorts the rest).
+#[test]
+fn prefix_const_every_width() {
+    use super::du64::{sort_prefix_const, Scratch};
+    let mut r = Rng(107);
+    let mut stack = [MaybeUninit::<u64>::uninit(); 4096];
+    let mut heap = Vec::new();
+    for base in [0u32, 5] {
+        for n in [2usize, 1000, 5000] {
+            let a: Vec<u64> = (0..n).map(|_| 1000 + (r.next() >> 40)).collect();
+            let min = *a.iter().min().unwrap();
+            let mut want = a.clone();
+            want.sort_unstable();
+            macro_rules! check {
+                ($w:literal) => {{
+                    let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+                    let mut got: Vec<u64> =
+                        a.iter().map(|&k| k.min(min + (1 << (2 * $w + base)) - 1)).collect();
+                    let mut want = got.clone();
+                    want.sort_unstable();
+                    sort_prefix_const::<true, $w>(&mut got, &mut s, min, base, 2);
+                    assert!(got == want, "W={} n={} base={}", $w, n, base);
+                }};
+            }
+            check!(9);
+            check!(10);
+            check!(11);
+            check!(12);
+            let _ = want;
+        }
+    }
 }

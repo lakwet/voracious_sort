@@ -88,7 +88,7 @@ fn separate(arr: &mut [Key], known: Unsorted) {
         let flags = dups | late | out | early | (dominant * DECLINE_DOMINANT);
         if !sm_eng::dlsd_unless_dups(bits_of(arr), flags) {
             trace!("separate_dups");
-            if m & 16384 != 0 {
+            if m & 16384 != 0 || (m & 128 != 0 && n < REPEATED_STD_MAX) {
                 trace!("separate_std");
                 arr.sort_unstable();
             } else if m & 128 != 0 {
@@ -103,28 +103,36 @@ fn separate(arr: &mut [Key], known: Unsorted) {
     engine(arr);
 }
 
-/// Dev only (feature `ab`): the arrays the small engine declines
-/// (repeated keys in its sample): the light chain's detectors of
-/// repeated values only (few4, a dominant value, few), then the
-/// engine.
+/// The arrays the small engine declines (repeated keys in its
+/// sample; bit 128, from `REPEATED_STD_MAX` keys): the light chain's
+/// detectors of repeated values only (few4, a dominant value, few),
+/// then the engine.
 fn repeated(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
+    if !repeated_values(arr) {
+        trace!("light_engine");
+        engine(arr);
+    }
+}
+
+/// The light chain's detectors of repeated values (few4, a dominant
+/// value, few); true when one sorted the keys.
+pub(crate) fn repeated_values(arr: &mut [Key]) -> bool {
     let n = arr.len();
     let sample = spread(arr);
     if few4(arr, &sample) {
         trace!("light_few4");
-        return;
+        return true;
     }
     if dominant16(&sample[..16]) {
         trace!("light_dominant");
         arr.sort_unstable();
-        return;
+        return true;
     }
-    if (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample) {
+    let few = (distinct16(&sample) <= 6 || n >= 512) && detectors::few(arr, &sample);
+    if few {
         trace!("light_few");
-        return;
     }
-    trace!("light_engine");
-    engine(arr);
+    few
 }
 
 /// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`;
@@ -145,10 +153,11 @@ fn mid_mode() -> u32 {
 #[cfg_attr(not(feature = "ab"), allow(dead_code))]
 const MID_MAX: usize = 1 << 15;
 
-/// The mode of the separate small sort: `LIBRARY_SEP`, or (dev
-/// only, feature `ab`) the trial mode set by `ab_set_sep`.
+/// The mode of the separate small sort: `LIBRARY_SEP` (with
+/// `REPEATS` when the profile declines repeated keys), or (dev only,
+/// feature `ab`) the trial mode set by `ab_set_sep`.
 #[inline(always)]
-fn sep_mode() -> u32 {
+pub(crate) fn sep_mode() -> u32 {
     #[cfg(feature = "ab")]
     {
         let m = super::AB_SEP.load(std::sync::atomic::Ordering::Relaxed);
@@ -156,8 +165,30 @@ fn sep_mode() -> u32 {
             return m;
         }
     }
-    LIBRARY_SEP
+    if profile::repeats_declined() {
+        LIBRARY_SEP & !16384 | REPEATS
+    } else {
+        LIBRARY_SEP
+    }
 }
+
+/// The repeated keys declined (profile `repeats_declined`): 64 four
+/// equal neighbours or more in the engine's sorted sample (16 keys up
+/// to 4096: a few values each drawn about once in 16 show that many,
+/// spread keys none), 128 the declined arrays below
+/// `REPEATED_STD_MAX` keys to `sort_unstable`, from there to the
+/// repeated values' detectors (`repeated`). 16384 off: its other
+/// declines (one dominant value, a long prefix) take that route too.
+pub(crate) const REPEATS: u32 = 64 | 128;
+
+/// Below this size the arrays declined for repeated keys go to
+/// `sort_unstable`: log2(n) <= 10 comparisons a key, the bound of the
+/// prefix decline on x86 (2097152); the few count's spread sample and
+/// table cost more there (f64, cold, 700-1000 keys: Few 16 0.74-0.76
+/// of the time through the standard sort against 1.04-1.07 through the
+/// detectors, Heavy 4 0.82-0.92 against 1.10-1.29; with 512 as bound,
+/// 7 cells of 59 lost at 700 keys on the three machines).
+const REPEATED_STD_MAX: usize = 1024;
 
 /// The library's mode of the separate small sort (bits of
 /// `separate`): 2 a sorted half to the path, 2048 at either end and

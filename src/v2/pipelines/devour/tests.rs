@@ -1205,6 +1205,38 @@ fn profile64_int64_is_neutral() {
     assert_eq!(int64::roller_from_arm(), 5 << 16);
 }
 
+/// The separate small sort's mode per instance: the f64 raw bits decline
+/// repeated keys (`REPEATS` on, the declines' sort_unstable bit off), the
+/// integers keep the library's mode. `repeated_values`: sorts a few values
+/// (16 values, 1000 keys) and a dominant value, refuses spread keys with the
+/// array untouched.
+#[test]
+fn separate_mode_and_repeated_values() {
+    use super::chain64::{cf64, ci64, cu64};
+    let (f, u, i) = (cf64::sep_mode(), cu64::sep_mode(), ci64::sep_mode());
+    assert_eq!(f & cf64::REPEATS, cf64::REPEATS);
+    assert_eq!(f & 16384, 0);
+    assert_eq!(u & cu64::REPEATS, 0);
+    assert_eq!(u, i);
+    assert_eq!(u, f & !cf64::REPEATS | 16384);
+    let mut r = Rng(41);
+    let values: Vec<i64> = (0..16).map(|_| r.next() as i64).collect();
+    let few: Vec<i64> = (0..1000).map(|_| values[(r.next() % 16) as usize]).collect();
+    let dominant: Vec<i64> =
+        (0..1000).map(|j| if j % 8 == 0 { r.next() as i64 } else { 7 }).collect();
+    for a in [few, dominant] {
+        let mut got = a.clone();
+        assert!(cf64::repeated_values(&mut got));
+        let mut want = a;
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
+    let spread: Vec<i64> = (0..1000).map(|_| r.next() as i64).collect();
+    let mut got = spread.clone();
+    assert!(!cf64::repeated_values(&mut got));
+    assert_eq!(got, spread);
+}
+
 /// The 64-bit separate small sort's prefix refusal stops at 1024 keys,
 /// except with a small L2 (the whole band, as ARM).
 #[test]

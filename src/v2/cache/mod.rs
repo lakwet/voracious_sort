@@ -63,8 +63,9 @@ pub enum Budget {
     Records,
 }
 
-/// Every budget with its name (benchmarks and the threshold test).
-#[cfg(any(test, feature = "bench_api"))]
+/// Every budget with its name (benchmarks and the threshold test, which
+/// runs with `voracious_multithread`).
+#[cfg(any(all(test, feature = "voracious_multithread"), feature = "bench_api"))]
 pub const BUDGETS: [(Budget, &str); 10] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),

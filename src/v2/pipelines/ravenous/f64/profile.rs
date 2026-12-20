@@ -28,3 +28,15 @@ pub(crate) fn roller_from_arm() -> usize {
 /// The float steps after the order steps.
 #[inline(always)]
 pub(crate) fn hook(a: &mut [i64]) -> bool { super::hook::float_steps(a) }
+
+/// The separate small sort declines the arrays whose engine sample shows
+/// repeated keys (`separate`'s `REPEATS`): a few values of f64 keys spread
+/// over the whole 64 bits, where the engine's prefix takes 3 or 4 digits
+/// instead of a count. Cold, against the best rival per cell, 500 / 700 /
+/// 1000 / 1500 / 2000 keys, cells won: Snapdragon X 41-44 / 47-48 / 50-52 /
+/// 54-56 / 54-57, Apple M2 42-43 / 50 / 52 / 54-55 / 54-57, i5-4690K 51-50
+/// / 52-54 / 54-57 / 54-57 / 54-57 (Few 16 0.42-0.84 of the time, FakeZipf
+/// 0.65-0.85; Zipf below 1024 keys 1.12-1.20, Sparse 90 % / Heavy 4 from
+/// 1500 1.03-1.09).
+#[inline(always)]
+pub(crate) fn repeats_declined() -> bool { true }

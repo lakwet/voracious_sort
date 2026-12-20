@@ -138,3 +138,31 @@ pub fn few4_late(n: usize, width: u32, seed: u64) -> Vec<u128> {
     }
     a
 }
+
+/// The DLSD's prefix sample of `n` keys (`engines/dlsd`: n / 256 keys, at
+/// least 16).
+pub fn dlsd_sample_size(n: usize) -> usize { (n / 256).max(16).min(n) }
+
+/// Distinct keys, with 4 values repeated over the positions of the DLSD's
+/// prefix sample (`dlsd_sample_size`, `spread_position`): the sample shows
+/// many repeats on an array of distinct keys. Attacks the decline of the
+/// separate small sort for repeated keys (f64 profile, `repeats_declined`):
+/// the declined array must still come out sorted (the standard sort, or the
+/// few-values detectors giving up and the engine).
+pub fn engine_sample_repeats(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let m = mask(width);
+    if n < 64 || width < 16 || n as u128 + 4 > m {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    // i * G + c modulo 2^width (G odd): distinct for i < 2^width; the 4
+    // planted values are the next 4, found nowhere else.
+    let c = r.next() as u128;
+    let key = |i: usize| (i as u128).wrapping_mul(HASH_G as u128).wrapping_add(c) & m;
+    let mut a: Vec<u128> = (0..n).map(key).collect();
+    let planted = [key(n), key(n + 1), key(n + 2), key(n + 3)];
+    for i in 0..dlsd_sample_size(n) {
+        a[super::spread_position(i, n)] = planted[i % 4];
+    }
+    vec![("engine sample repeats", a)]
+}

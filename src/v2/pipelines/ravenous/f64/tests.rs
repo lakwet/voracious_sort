@@ -381,3 +381,42 @@ fn profile_and_float_steps_end_to_end() {
         assert_eq!(got, want, "n={}", v.len());
     }
 }
+
+/// The f64 profile declines repeated keys in the separate small sort (the
+/// integers' does not); every route it opens sorts in the total order, on
+/// each side of the separate band's limits and of `REPEATED_STD_MAX`: few
+/// values of both signs (the few count), one value on 9 keys of 10 (the
+/// dominant value), a skewed draw with a tail (the detectors give up, then
+/// the engine), and distinct keys whose DLSD sample alone repeats (declined
+/// for nothing).
+#[test]
+fn repeats_declined_routes_sort() {
+    use super::profile::repeats_declined;
+    use crate::v2::pipelines::devour::profile64::int64;
+    assert!(repeats_declined());
+    assert!(!int64::repeats_declined());
+    let mut r = Rng(31);
+    for n in [151, 511, 512, 1023, 1024, 1025, 2047, 2048, 2049, 2999, 3000, 3001] {
+        let values: Vec<f64> = spread_floats(&mut r, 16);
+        let few: Vec<f64> = (0..n).map(|_| values[(r.next() % 16) as usize]).collect();
+        let dominant: Vec<f64> =
+            (0..n).map(|i| if i % 10 == 0 { values[i % 16] * i as f64 } else { -3.5 }).collect();
+        let skewed: Vec<f64> = (0..n)
+            .map(|i| if r.next().is_multiple_of(4) { values[0] } else { i as f64 * -1.25 + 0.5 })
+            .collect();
+        let planted: Vec<f64> = crate::adversarial::engine_sample_repeats(n, 64, 9)[0]
+            .1
+            .iter()
+            .map(|&x| f64::from_bits(x as u64))
+            .collect();
+        let cases =
+            [("few", few), ("dominant", dominant), ("skewed", skewed), ("planted", planted)];
+        for (name, v) in cases {
+            let (_, want) = bits_and_sorted(&v);
+            let mut got = v.clone();
+            sort(&mut got);
+            let got: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+            assert_eq!(got, want, "{} n={}", name, n);
+        }
+    }
+}

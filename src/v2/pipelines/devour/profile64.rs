@@ -17,4 +17,10 @@ pub(crate) mod int64 {
     /// Steps after the order steps; true when they sorted the keys.
     #[inline(always)]
     pub(crate) fn hook<T>(_: &mut [T]) -> bool { false }
+
+    /// The separate small sort declines the arrays whose engine sample shows
+    /// repeated keys (`separate`'s `REPEATS`): no, integers with few values
+    /// span little and the engine counts them (`exact_count`).
+    #[inline(always)]
+    pub(crate) fn repeats_declined() -> bool { false }
 }

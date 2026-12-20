@@ -72,7 +72,7 @@ macro_rules! dlsd_sort_small {
         /// encoded across 2^63) varies on every bit below it in the raw keys,
         /// where `key - min` keeps only the span's bits.
         $(#[target_feature(enable = $tf)])?
-        fn gapped_bytes(var: $uint, range_bits: u32) -> Option<(u32, u32)> {
+        pub(crate) fn gapped_bytes(var: $uint, range_bits: u32) -> Option<(u32, u32)> {
             if var.count_ones() >= range_bits {
                 return None;
             }
@@ -89,18 +89,18 @@ macro_rules! dlsd_sort_small {
             (hi - g >= GAP_MIN).then(|| (g.saturating_sub(8), hi))
         }
 
-        /// Dev only: the varying bits of the encoded keys (the OR of each
-        /// XOR the first), every key read.
+        /// The varying bits of the encoded keys (the OR of each XOR the
+        /// first), every key read.
         $(#[target_feature(enable = $tf)])?
-        fn varying_bits(keys: &[$uint]) -> $uint {
+        pub(crate) fn varying_bits(keys: &[$uint]) -> $uint {
             let first = w::encode_key(keys[0]);
             keys.iter().fold(0 as $uint, |v, &k| v | (w::encode_key(k) ^ first))
         }
 
-        /// Dev only: the keys sorted on the bytes at `lo` and `hi` of the
-        /// encoded keys (`gapped_bytes`), then finished when `lo > 0`.
+        /// The keys sorted on the bytes at `lo` and `hi` of the encoded keys
+        /// (`gapped_bytes`), then finished when `lo > 0`.
         $(#[target_feature(enable = $tf)])?
-        fn two_bytes_gapped<C: SmallCounter>(
+        pub(crate) fn two_bytes_gapped<C: SmallCounter>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             lo: u32,
@@ -167,6 +167,10 @@ macro_rules! dlsd_sort_small {
             if exact && (p0 || p1) {
                 return;
             }
+            // SAFETY: in a twin compiled with a target feature (BMI2), the
+            // finishes carry it too and this body is inlined into its
+            // callers, which carry it as well (reached only on a CPU that
+            // has it); elsewhere the block is a plain call.
             #[allow(unused_unsafe)]
             unsafe {
                 if !finish_by_insertion::<false>(keys) {
@@ -179,7 +183,7 @@ macro_rules! dlsd_sort_small {
         /// count.
         pub(crate) const DUPS_LATE: usize = 1 << 16;
 
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
+        /// `dlsd_unless_dups`: also declined, the arrays whose
         /// generic prefix takes `d` digits or more, `d` in these bits (`d <<
         /// 17`; skewed keys: Clusters, Exponential, Bimodal take 7-8 at 500
         /// keys, a whole-key LSD, 1.5-1.9x `sort_unstable`; Unif 3).
@@ -189,7 +193,7 @@ macro_rules! dlsd_sort_small {
         /// sorted sample alone, before the min / max pass.
         pub(crate) const PREFIX_EARLY: usize = 1 << 21;
 
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
+        /// `dlsd_unless_dups`: also declined, the arrays whose
         /// sorted sample has one value on 1 / `k` of its keys or more, `k` in
         /// these bits (`k << 22`).
         pub(crate) const DECLINE_DOMINANT: usize = 1 << 22;
@@ -470,13 +474,22 @@ macro_rules! dlsd_sort_small {
             cb
         }
 
+        /// First block of `few_count_learning`: a head that misses the
+        /// known values ends the count after 64 keys (blazing-radix's
+        /// validation blocks, its idea).
+        const LEARN_HEAD: usize = 64;
+
+        /// Its next blocks: 8 KiB of 64-bit keys, within every L1 data cache
+        /// (32 KiB and more), read again when a key takes a new value.
+        const LEARN_BLOCK: usize = 1024;
+
         /// Counts the keys of at most 4 values, `reps[..k]` known first
-        /// (encoded), by blocks (64 keys, then 1024: blazing-radix's
-        /// validation blocks, its idea): a block whose keys all take a known
-        /// value is counted by comparisons alone; a block with another value
-        /// ends the count when the 4 slots are taken (`false`, nothing
-        /// written), else is counted again key by key, a new value taking a
-        /// free slot. Then the keys written as runs in order.
+        /// (encoded), by blocks (`LEARN_HEAD` keys, then `LEARN_BLOCK`): a
+        /// block whose keys all take a known value is counted by comparisons
+        /// alone; a block with another value ends the count when the 4 slots
+        /// are taken (`false`, nothing written), else is counted again key by
+        /// key, a new value taking a free slot. Then the keys written as runs
+        /// in order.
         $(#[target_feature(enable = $tf)])?
         pub(crate) fn few_count_learning(
             keys: &mut [$uint],
@@ -484,8 +497,8 @@ macro_rules! dlsd_sort_small {
             mut k: usize,
         ) -> bool {
             let mut c = [0usize; 4];
-            let (head, tail) = keys.split_at(keys.len().min(64));
-            for block in std::iter::once(head).chain(tail.chunks(1024)) {
+            let (head, tail) = keys.split_at(keys.len().min(LEARN_HEAD));
+            for block in std::iter::once(head).chain(tail.chunks(LEARN_BLOCK)) {
                 let cb = match k {
                     1 => count_known::<1>(block, &reps),
                     2 => count_known::<2>(block, &reps),
@@ -676,7 +689,8 @@ macro_rules! dlsd_sort_small {
             // has it); elsewhere the block is a plain call.
             #[allow(unused_unsafe)]
             unsafe {
-                finish_prefix(keys, scratch, move |k: $uint| above::<SUB>(k, min, base), dec, false);
+                let digit = move |k: $uint| above::<SUB>(k, min, base);
+                finish_prefix(keys, scratch, digit, dec, false);
             }
         }
 

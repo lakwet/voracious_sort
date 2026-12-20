@@ -263,11 +263,18 @@ macro_rules! dlsd_stack_parts {
         /// finish). f64 with the decoded finish against the decoding pass, cold,
         /// 1000-10k: M2 1.04-1.08 slower on 22-25 shapes per size (2 rounds), the
         /// decoding pass back: 0.93-0.97 there, 102 cells faster, none slower
-        /// (i64 level); f32 level (Surface).
+        /// (i64 level); f32 level (Surface). 32-bit integers, against the
+        /// decoding pass, cold, u32 / i32 500-100k: level (Snapdragon X 0-2
+        /// cells faster and 0-2 slower per size; Core Ultra 9 185H, 3 rounds,
+        /// 0-5 and 0-8, none in every round).
+        /// 128-bit keys keep the decoding pass (outside the 2.1.13 measures:
+        /// 53-55 cells of 160 moved by 1-4 % in instructions, i5-4690K).
         #[inline(always)]
         pub(crate) fn dec_pays() -> bool {
             let (z, all) = (w::encode_key(0 as $uint), <$uint>::MAX);
-            w::encode_key(all) == all ^ z && w::encode_key(1 as $uint) == (1 as $uint) ^ z
+            <$uint>::BITS <= 64
+                && w::encode_key(all) == all ^ z
+                && w::encode_key(1 as $uint) == (1 as $uint) ^ z
         }
 
         /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
@@ -620,7 +627,8 @@ macro_rules! dlsd_stack_parts {
             // The last pass writes the keys decoded: sorted when the prefix is
             // exact, else the finish compares them encoded.
             let dec = base != 0 && dec_pays();
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, base == 0 || dec);
+            let raw_first = base == 0 || dec;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, raw_first);
             if base == 0 {
                 return;
             }
@@ -640,7 +648,7 @@ macro_rules! dlsd_stack_parts {
         /// constants in the hot loops).
         #[inline(never)]
         $(#[target_feature(enable = $tf)])?
-        fn sort_prefix_const<const RAW: bool, const W: u32>(
+        pub(crate) fn sort_prefix_const<const RAW: bool, const W: u32>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             min: $uint,
@@ -664,7 +672,8 @@ macro_rules! dlsd_stack_parts {
             // The last pass writes the keys decoded: sorted when the prefix is
             // exact, else the finish compares them encoded.
             let dec = base != 0 && dec_pays();
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, base == 0 || dec);
+            let raw_first = base == 0 || dec;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, raw_first);
             if base == 0 {
                 return;
             }
@@ -725,7 +734,8 @@ macro_rules! dlsd_stack_parts {
                 let base = layout.base;
                 // SAFETY: as above.
                 unsafe {
-                    finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, true, false)
+                    let digit = move |k: $uint| k.wrapping_sub(min) >> base;
+                    finish_prefix(keys, scratch, digit, true, false)
                 };
                 return;
             }

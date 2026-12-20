@@ -136,3 +136,23 @@ pub fn probe_plants(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u
     }
     out
 }
+
+/// A nearly sorted array (sorted keys, then the pair at every other probe
+/// point `k * ((n - 1) / 32)` swapped), so the probe pairs come out balanced
+/// between ascending and descending. Attacks the repair's gate
+/// (`repair_nearly_sorted_clear`: one direction three times the other) on a
+/// shape it should take.
+pub fn balanced_probes(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 66 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(m) & m).collect();
+    a.sort_unstable();
+    let step = (n - 1) / 32;
+    for k in (0..32).step_by(2) {
+        a.swap(k * step, k * step + 1);
+    }
+    vec![("balanced probes", a)]
+}

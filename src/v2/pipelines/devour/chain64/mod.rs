@@ -6,14 +6,19 @@
 //! 2. already sorted, reversed or constant arrays (the constant test by
 //!    blocks of XORs, then one scan; beyond half the largest cache a
 //!    reversed array checked while it is reversed);
-//! 3. up to `SMALL` keys: `sort_unstable`;
-//! 4. up to `LIGHT_MAX` keys: the light chain of the 32-bit keys (few4,
+//! 3. the type's own steps (its profile's hook: f64's float steps; none for
+//!    the integers), then up to `SMALL` keys `sort_unstable`;
+//! 4. up to `SEPARATE_MAX` keys the separate small sort (`separate`), then
+//!    up to `LIGHT_MAX` keys the light chain of the 32-bit keys (few4,
 //!    range, a dominant value, few, dense on the spread sample, then the
 //!    engine), unless the array shows a sorted half, plateaus or (x86)
 //!    sorted runs;
-//! 5. beyond: the radix path (`path`), with the detectors (`detect`) and the
-//!    engine of each chunk (`sort_chunk`): the DLSD, the rollercoaster from
-//!    2^18 keys and L2 / 12; from 2^22 keys whose span fits 32 bits, or
+//! 5. beyond: the radix path (`path`: a sorted half then its tail, merged,
+//!    a descending tail merged without its reversal), with the detectors
+//!    (`detect`, among them keys over many magnitudes sorted by magnitude)
+//!    and the engine of each chunk (`sort_chunk`): the DLSD, the
+//!    rollercoaster from `roller_from()` keys (x86: 2^18 and L2 / 12; ARM:
+//!    the profile's threshold); from 2^22 keys whose span fits 32 bits, or
 //!    from 4096 keys with a global trend under local noise, the keys
 //!    narrowed in place and sorted by the u32 chain (`narrow64`).
 //!

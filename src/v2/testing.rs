@@ -25,6 +25,7 @@ pub(crate) const SIZES: &[usize] = &[
 /// each budget (`cache::BUDGETS`, in bytes) divided by the key widths and
 /// by the divisors the chains use (L2 / 12, / 24, / 48...), minus one, the
 /// size itself, plus one. Up to `max` keys.
+#[cfg(feature = "voracious_multithread")]
 pub(crate) fn cache_sizes(max: usize) -> Vec<usize> {
     use crate::v2::cache::{budget, BUDGETS};
     let mut sizes = Vec::new();

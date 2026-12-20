@@ -293,12 +293,18 @@ macro_rules! chain64_detectors {
 
         /// At most one key in this many outside the counted values is set
         /// aside by `few4_k` (a sort of the keys set aside and a merge stay a
-        /// small part of the pass: 64 keys per miss).
+        /// small part of the pass). Measured against refusing at the first
+        /// other value: the few4 adversary (a fifth value in the last key)
+        /// 0.80-1.03 of the time instead of 1.28-1.64 (i5-4690K), Binary /
+        /// Few 4 unchanged; u64 / i64 against the chain before, 32 / 495 / 1
+        /// and 33 / 478 / 9 cells won / tied / lost (Surface).
         const FEW_MISSES_PER: usize = 64;
 
         /// Keys per block of `few4_k`'s count: the blocks holding other
-        /// values are read again (a few KiB each), the per-block sums cost
-        /// little against 1024 keys.
+        /// values are read again, 8 KiB of 64-bit keys, within the L1 data
+        /// cache of every core (32 KiB and more), and the per-block sums cost
+        /// little against 1024 keys (the validation blocks of blazing-radix,
+        /// its idea).
         const FEW_BLOCK: usize = 1024;
 
         /// The keys of `block` equal to each of `reps[..KN]` (x86: SSE2).
