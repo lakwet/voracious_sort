@@ -9,7 +9,8 @@
 //!    crossing zero, which the i64 chain sees unordered);
 //! 3. a head not ordered as i64: the float detectors (`detect64`: constant,
 //!    integer range, power-of-two grid);
-//! 4. the i64 chain on the raw bits, the negative block reversed.
+//! 4. the i64 chain on the raw bits (its rollercoaster with the float digit
+//!    width, `chain64::cf64`), the negative block reversed.
 //!
 //! Cold, against the f64 chain it replaces (encoded keys, NaNs set aside,
 //! the float detectors and the radix path), 500-1M keys, 59 shapes: Ryzen 9
@@ -21,6 +22,7 @@
 //! 59-81 lost).
 
 use crate::v2::detectors::special::floats::detect64;
+use crate::v2::detectors::special::{spread, SAMPLE};
 use crate::v2::detectors::verge::scan::{explore_forward_asc, explore_forward_desc};
 use crate::v2::engines::small::{network_sort, NETWORK_MAX};
 use crate::v2::pipelines::ravenous::f64_bits;
@@ -124,15 +126,67 @@ fn float_order(bits: &[u64]) -> FloatOrder {
 /// The raw bits read as i64 sorted by the i64 chain (non-negatives in
 /// order, negatives backwards), then the negative block reversed: the total
 /// order (-0.0, i64::MIN, ends the negatives; the NaNs of each sign at the
-/// matching end).
+/// matching end). On ARM (`flip_pays`), from the chain's rollercoaster size,
+/// spread keys of both signs (`flip_worth`) are flipped first (`flip_negatives`) and back after:
+/// no reversal then. Cold, flipped against raw, Snapdragon X, both signs
+/// (Normale, Unif +-, Small, F16 / BF16, Inf subn, NaN 5 %): 600k-3M
+/// 1.36-1.65x faster, 10M 1.2-1.3x; F32 up 1.15-1.29x.
 fn raw_i64_chain(arr: &mut [f64]) {
+    use crate::v2::pipelines::devour::chain64::cf64;
     let bits = f64_bits::bits(arr);
     // SAFETY: u64 and i64 have the same size and alignment, every bit
     // pattern is valid for both, and the borrow is exclusive.
     let s = unsafe { std::slice::from_raw_parts_mut(bits.as_mut_ptr().cast::<i64>(), bits.len()) };
-    crate::v2::pipelines::devour::devour_sort(s);
+    if s.len() >= cf64::roller_from() && flip_pays() && flip_worth(s) {
+        trace!("flip_negatives");
+        flip_negatives(s);
+        cf64::sort(s);
+        flip_negatives(s);
+        return;
+    }
+    cf64::sort(s);
     let neg = s.partition_point(|&x| x < 0);
     s[..neg].reverse();
+}
+
+/// Whether the flip runs: on ARM only. Cold, flipped against raw at 300k-3M
+/// keys, both x86 cores lose (Ryzen 9 3950X 10 / 13 / 17 cells 1.04-1.16x
+/// slower, Core Ultra 9 185H 9 / 10 / 15 cells 1.04-1.17x, none faster):
+/// their 18-bit rollercoaster digit already splits the two signs, and the
+/// flip adds two passes.
+fn flip_pays() -> bool {
+    cfg!(target_arch = "aarch64")
+}
+
+/// Whether the flip pays, read on the shared spread sample (`SAMPLE` keys):
+/// both signs in it (else the gap, if any, holds few keys), and at least
+/// half of it distinct (repeated values go to the chain's few-values and
+/// heavy steps, not to the radix engine whose top digit the flip serves:
+/// the flip would only cost its two passes there). A wrong guess costs time
+/// only: both paths sort. Cold, 600k-3M keys, Snapdragon X, against a scan
+/// of every sign bit: one-sign arrays 1.03-1.06x faster (the scan was a
+/// pass), Few 16 / Sparse 90 % / Zeros +- 1.1-1.65x faster (not flipped),
+/// both-sign spread arrays the same.
+fn flip_worth(s: &[i64]) -> bool {
+    let mut sample = spread(s);
+    if !(sample.iter().any(|&x| x < 0) && sample.iter().any(|&x| x >= 0)) {
+        return false;
+    }
+    sample.sort_unstable();
+    let distinct = 1 + sample.windows(2).filter(|w| w[0] != w[1]).count();
+    distinct * 2 >= SAMPLE
+}
+
+/// The bits under the sign flipped on the negative keys (its own inverse).
+/// As i64 the keys are then in the floats' total order, the negatives
+/// right below the non-negatives: the span of an array of both signs is
+/// that of its magnitudes, not the whole 64-bit range, which the raw bits
+/// cover (negatives in the lower half, the others in the upper half) so
+/// that a rollercoaster's top digit falls on the empty middle.
+fn flip_negatives(s: &mut [i64]) {
+    for x in s.iter_mut() {
+        *x ^= ((*x >> 63) as u64 >> 1) as i64;
+    }
 }
 
 #[cfg(test)] mod tests;

@@ -1135,6 +1135,22 @@ fn detectors_skipped_rule() {
     assert!(!detectors_skipped(&mut long));
 }
 
+/// The rollercoaster thresholds of the 64-bit chains: integers alike, the
+/// raw bits of f64 keys earlier on ARM, the same as i64 elsewhere.
+#[test]
+fn roller_from_per_instance() {
+    use super::chain64::{cf64, ci64, cu64};
+    assert_eq!(ci64::roller_from(), cu64::roller_from());
+    if cfg!(target_arch = "aarch64") {
+        assert_eq!(cu64::roller_from(), 5 << 16);
+        assert_eq!(cf64::roller_from(), 1 << 17);
+    } else {
+        assert_eq!(cf64::roller_from(), ci64::roller_from());
+        let _small = ForcedCache::new(256 << 10);
+        assert_eq!(cf64::roller_from(), 1 << 18);
+    }
+}
+
 /// The 64-bit separate small sort's prefix refusal stops at 1024 keys,
 /// except with a small L2 (the whole band, as ARM).
 #[test]

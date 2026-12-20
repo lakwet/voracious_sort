@@ -35,6 +35,7 @@ fn unsigned() {
 fn signed() {
     check!(ri32, u32, |b| b ^ 1 << 31);
     check!(ri64, u64, |b| b ^ 1 << 63);
+    check!(rf64, u64, |b| b ^ 1 << 63);
     check!(ri128, u128, |b| b ^ 1 << 127);
 }
 

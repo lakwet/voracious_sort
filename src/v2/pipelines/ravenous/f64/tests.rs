@@ -1,6 +1,10 @@
 //! Unit tests of the f64 chain (a child module: sees its private items).
 
-use super::{float_order, head_ordered, raw_i64_chain, sort, FloatOrder, ORDER_HEAD};
+use super::{
+    flip_negatives, flip_pays, flip_worth, float_order, head_ordered, raw_i64_chain, sort, FloatOrder,
+    ORDER_HEAD,
+};
+use crate::v2::detectors::special::{spread, SAMPLE};
 use crate::v2::testing::*;
 
 /// The order `total_cmp` sees: ascending, descending (both when all equal),
@@ -137,4 +141,84 @@ fn raw_chain_and_sort_total_order() {
             }
         }
     }
+}
+
+/// The rollercoaster of the raw chain (`chain64::cf64`, float digit width):
+/// reached from 2^18 keys on x86 with a small cache forced, 327 680 on ARM;
+/// spread raw bits (NaNs included), floats of both signs over a few
+/// exponents (the top digit concentrated; both signs: the flipped path)
+/// and positive ones on one exponent (the raw path), against `total_cmp`,
+/// bit for bit.
+#[test]
+fn raw_chain_rollercoaster_total_order() {
+    let _cache = ForcedCache::new(16 << 10);
+    let mut r = Rng(9);
+    let n = 330_000;
+    for shape in 0..3 {
+        let a: Vec<f64> = (0..n)
+            .map(|_| {
+                let m = (r.next() >> 11) as f64 / (1u64 << 53) as f64;
+                match shape {
+                    0 => f64::from_bits(r.next()),
+                    1 => (m - 0.5) * 64.0,
+                    _ => 1.0 + m,
+                }
+            })
+            .collect();
+        let mut want = a.clone();
+        want.sort_by(|x, y| x.total_cmp(y));
+        let mut got = a.clone();
+        raw_i64_chain(&mut got);
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+        assert!(bits(&got) == bits(&want), "n={} shape={}", n, shape);
+    }
+}
+
+/// `flip_worth`: one sign in the sample (all non-negative, all negative,
+/// -0.0 counted negative) refuses; both signs with half the sample distinct
+/// accept, one distinct value fewer refuses (the sample's positions read
+/// from `spread` on the indices, so the limit is set on the keys it reads).
+#[test]
+fn flip_worth_wants_both_signs_and_half_distinct() {
+    let n = 10_000;
+    let pos: Vec<i64> = (0..n as i64).collect();
+    let neg: Vec<i64> = (0..n as i64).map(|i| i64::MIN + i).collect();
+    let zeros = vec![(-0.0f64).to_bits() as i64; n];
+    assert!(!flip_worth(&pos));
+    assert!(!flip_worth(&neg));
+    assert!(!flip_worth(&zeros));
+    let at = spread(&(0..n).collect::<Vec<usize>>());
+    for (distinct, want) in [(SAMPLE, true), (SAMPLE / 2, true), (SAMPLE / 2 - 1, false), (2, false)] {
+        let mut s = vec![0i64; n];
+        for (k, &i) in at.iter().enumerate() {
+            let v = (k % distinct) as i64;
+            s[i] = if v % 2 == 0 { v } else { -v };
+        }
+        assert_eq!(flip_worth(&s), want, "distinct={}", distinct);
+    }
+}
+
+/// `flip_negatives` is its own inverse and puts the raw bits, read as i64,
+/// in the `total_cmp` order (signed zeros, NaNs of both signs, infinities,
+/// subnormals); the flip runs by default.
+#[test]
+fn flip_negatives_gives_the_total_order() {
+    let mut r = Rng(11);
+    let specials =
+        [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, 1e-310, -1e-310];
+    let a: Vec<f64> = (0..5000)
+        .map(|i| if i % 7 == 0 { specials[i % 8] } else { f64::from_bits(r.next()) })
+        .collect();
+    let raw: Vec<i64> = a.iter().map(|x| x.to_bits() as i64).collect();
+    let mut s = raw.clone();
+    flip_negatives(&mut s);
+    let mut back = s.clone();
+    flip_negatives(&mut back);
+    assert_eq!(back, raw);
+    let mut by_flip: Vec<usize> = (0..a.len()).collect();
+    by_flip.sort_by_key(|&i| (s[i], i));
+    let mut by_cmp: Vec<usize> = (0..a.len()).collect();
+    by_cmp.sort_by(|&i, &j| a[i].total_cmp(&a[j]).then(i.cmp(&j)));
+    assert_eq!(by_flip, by_cmp);
+    assert_eq!(flip_pays(), cfg!(target_arch = "aarch64"));
 }

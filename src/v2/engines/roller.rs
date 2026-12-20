@@ -350,6 +350,16 @@ roller_width!(u32, w32, d32, r32, MAX_BITS, false);
 roller_width!(u64, wu64, du64, ru64, MAX_BITS_INT64, true);
 roller_width!(u32, wu32, du32, ru32, MAX_BITS, false);
 roller_width!(u64, wi64, di64, ri64, MAX_BITS_INT64, true);
+// The raw bits of f64 keys read as i64 (`chain64::cf64`): digits up to
+// `MAX_BITS`. Their top bits are the sign and the exponent, so the keys
+// gather on a few values of a 12-bit top digit (as Exponential for the
+// integers, see `MAX_BITS_INT64`) and the wider digit splits them in one
+// pass. Cold, against `MAX_BITS_INT64`, 1M-3M keys: Core Ultra 9 185H
+// 1.1-1.4x faster on 13 spread shapes of 21, the others tied; on the
+// Snapdragon X only once the negatives are flipped next to the positives
+// (`ravenous::f64`), as the top digit then no longer falls on the empty gap
+// between the two signs.
+roller_width!(u64, wi64, di64, rf64, MAX_BITS, true);
 roller_width!(u32, wi32, di32, ri32, MAX_BITS, false);
 roller_width!(u128, wu128, du128, ru128, MAX_BITS, false);
 roller_width!(u128, wi128, di128, ri128, MAX_BITS, false);
