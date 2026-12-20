@@ -26,84 +26,40 @@ pub trait Sortable: sealed::Sealed + Copy {
 }
 
 macro_rules! sortable {
-    ($sort:path, $($t:ty),*) => {$(
+    ($sort:path, $($t:ty => $mt:ident),*) => {$(
         impl Sortable for $t {
             #[inline]
             fn sort_impl(arr: &mut [$t]) { $sort(arr) }
 
             #[cfg(feature = "voracious_multithread")]
             fn mt_sort_impl(arr: &mut [$t], thread_n: usize) {
-                crate::v1::RadixSort::voracious_mt_sort(arr, thread_n)
+                crate::v2::pipelines::peeka::$mt(arr, thread_n)
             }
         }
     )*};
 }
 sortable!(
     crate::v2::pipelines::devour::devour_sort,
-    bool,
-    char,
-    u8,
-    u16,
-    u32,
-    u64,
-    u128,
-    usize,
-    i8,
-    i16,
-    i32,
-    i64,
-    i128,
-    isize
+    bool => sort_bool,
+    char => sort_char,
+    u8 => sort_unsigned,
+    u16 => sort_unsigned,
+    u32 => sort_unsigned,
+    u64 => sort_unsigned,
+    u128 => sort_unsigned,
+    usize => sort_usize,
+    i8 => sort_i8,
+    i16 => sort_i16,
+    i32 => sort_i32,
+    i64 => sort_i64,
+    i128 => sort_i128,
+    isize => sort_isize
 );
-macro_rules! sortable_float {
-    ($($t:ty),*) => {$(
-        impl Sortable for $t {
-            #[inline]
-            fn sort_impl(arr: &mut [$t]) { crate::v2::pipelines::ravenous::ravenous_sort(arr) }
-
-            #[cfg(feature = "voracious_multithread")]
-            fn mt_sort_impl(arr: &mut [$t], thread_n: usize) {
-                crate::v1::RadixSort::voracious_mt_sort(arr, thread_n);
-                order_signed_zeros(arr);
-            }
-        }
-    )*};
-}
-sortable_float!(f32, f64);
-
-/// The 1.x multithread sort compares floats by `partial_cmp`, where -0.0 and
-/// +0.0 are equal: they come out mixed in one block. The order of floats
-/// the documentation promises (`total_cmp`, the same as the other sorts):
-/// every -0.0 before every +0.0, written back in that block. Everything
-/// else is in that order already (NaN set aside by sign).
-#[cfg(feature = "voracious_multithread")]
-fn order_signed_zeros<F: TotalOrder>(arr: &mut [F]) {
-    let (neg, pos) = (-F::default(), F::default());
-    let start = arr.partition_point(|x| x.total_lt(neg));
-    let end = start + arr[start..].partition_point(|x| !pos.total_lt(*x));
-    let zeros = &mut arr[start..end];
-    let negatives = zeros.iter().filter(|x| x.is_negative_zero()).count();
-    zeros[..negatives].fill(neg);
-    zeros[negatives..].fill(pos);
-}
-
-/// `total_cmp` and the sign of zero, for `order_signed_zeros`.
-#[cfg(feature = "voracious_multithread")]
-trait TotalOrder: Copy + Default + std::ops::Neg<Output = Self> {
-    fn total_lt(&self, other: Self) -> bool;
-    fn is_negative_zero(&self) -> bool;
-}
-
-macro_rules! total_order {
-    ($($t:ty),*) => {$(
-        #[cfg(feature = "voracious_multithread")]
-        impl TotalOrder for $t {
-            fn total_lt(&self, other: $t) -> bool { self.total_cmp(&other).is_lt() }
-            fn is_negative_zero(&self) -> bool { *self == 0.0 && self.is_sign_negative() }
-        }
-    )*};
-}
-total_order!(f32, f64);
+sortable!(
+    crate::v2::pipelines::ravenous::ravenous_sort,
+    f32 => sort_f32,
+    f64 => sort_f64
+);
 
 /// Radix sorts of a slice.
 ///

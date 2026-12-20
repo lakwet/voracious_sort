@@ -35,22 +35,3 @@ fn mt_sort_orders_signed_zeros() {
         }
     }
 }
-
-/// `order_signed_zeros` alone: the block of zeros rewritten, the rest
-/// untouched, no zero, all zeros, NaN of both signs at the ends.
-#[test]
-fn signed_zeros_block() {
-    let mut a = [f64::NAN.copysign(-1.0), -1.0, 0.0, -0.0, 0.0, -0.0, 2.0, f64::NAN];
-    order_signed_zeros(&mut a);
-    let bits: Vec<u64> = a.iter().map(|x| x.to_bits()).collect();
-    let want = [f64::NAN.copysign(-1.0), -1.0, -0.0, -0.0, 0.0, 0.0, 2.0, f64::NAN];
-    assert!(bits.iter().zip(want.iter()).all(|(&b, w)| b == w.to_bits()));
-    let mut none = [-1.0f32, 1.0];
-    order_signed_zeros(&mut none);
-    assert_eq!(none, [-1.0, 1.0]);
-    let mut all = [0.0f32, -0.0, 0.0];
-    order_signed_zeros(&mut all);
-    assert!(all[0].is_sign_negative() && all[1].is_sign_positive() && all[2].is_sign_positive());
-    let mut empty: [f32; 0] = [];
-    order_signed_zeros(&mut empty);
-}

@@ -55,4 +55,5 @@ pub(crate) mod famished;
 #[cfg_attr(not(feature = "argsort"), allow(dead_code))]
 pub(crate) mod gluttonous;
 pub(crate) mod path;
+#[cfg(feature = "voracious_multithread")] pub(crate) mod peeka;
 pub(crate) mod ravenous;
