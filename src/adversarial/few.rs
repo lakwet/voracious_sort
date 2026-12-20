@@ -1,4 +1,4 @@
-//! Against the few-values detectors (`special/few.rs`, the float `few64`,
+//! Against the few-values detectors (`special/few.rs`,
 //! the 128-bit `few`, the records' `few_keys` / `few_keys_wide`): a sample
 //! that shows few values, then more past the limit; values whose hashes
 //! collide in the counting table; few values whose spread sample is all

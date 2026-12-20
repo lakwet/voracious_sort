@@ -341,9 +341,10 @@ macro_rules! roller_width {
     };
 }
 
+// The float encoded-key rollercoasters: tests and dev measures only (f32 and
+// f64 sort their raw bits through the i32 / i64 engines).
+#[cfg(test)]
 roller_width!(u64, w64, d64, r64, MAX_BITS, false);
-// The f32 encoded-key rollercoaster: tests and dev measures only (f32
-// sorts its raw bits through the i32 engines).
 #[cfg(any(test, feature = "ab"))]
 roller_width!(u32, w32, d32, r32, MAX_BITS, false);
 roller_width!(u64, wu64, du64, ru64, MAX_BITS_INT64, true);

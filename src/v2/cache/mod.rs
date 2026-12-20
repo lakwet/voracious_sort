@@ -49,10 +49,6 @@ pub enum Budget {
     Roller64,
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
-    /// f64: rollercoaster instead of the DLSD (`ravenous::f64`).
-    RollerF64,
-    /// DLSD on floats: from which size bucket starts are checked for aliasing.
-    AliasFloat,
     /// DLSD on integers: the same.
     AliasInt,
     /// Counting sort: 4 counter lanes while the 4 tables fit (`engines::counting`).
@@ -69,13 +65,11 @@ pub enum Budget {
 
 /// Every budget with its name (benchmarks and the threshold test).
 #[cfg(any(test, feature = "bench_api"))]
-pub const BUDGETS: [(Budget, &str); 12] = [
+pub const BUDGETS: [(Budget, &str); 10] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),
     (Budget::Roller64, "roller64"),
     (Budget::Roller128, "roller128"),
-    (Budget::RollerF64, "rollerf64"),
-    (Budget::AliasFloat, "aliasfloat"),
     (Budget::AliasInt, "aliasint"),
     (Budget::CountLanes, "countlanes"),
     (Budget::WideCount, "widecount"),

@@ -139,11 +139,14 @@ const INSERTION_BUDGET: usize = 2;
 /// Groups of equal prefix up to this size are finished by insertion sort.
 const GROUP_INSERTION: usize = 16;
 
-/// Floats: the bucket starts are checked for cache aliasing from L2 x 4 / 3
-/// bytes of keys (below, keys and buffer mostly stay in L2, where staging
-/// costs more than it saves).
+/// Floats (the encoded-key DLSDs, tests and dev measures only): the bucket
+/// starts are checked for cache aliasing from L2 x 4 / 3 bytes of keys
+/// (below, keys and buffer mostly stay in L2, where staging costs more than
+/// it saves). The L2 read through the integers' budget: no float chain
+/// takes this engine any more.
+#[cfg(any(test, feature = "ab"))]
 fn alias_min_bytes() -> usize {
-    crate::v2::cache::budget(crate::v2::cache::Budget::AliasFloat) / 3 * 4
+    crate::v2::cache::budget(crate::v2::cache::Budget::AliasInt) / 3 * 4
 }
 
 /// Integers: from L2 / 32 bytes (integer sequences give regular bucket sizes
@@ -235,9 +238,10 @@ macro_rules! dlsd_width {
     };
 }
 
+// The float encoded-key DLSDs: tests (and, f32, dev measures) only (f32 and
+// f64 sort their raw bits through the i32 / i64 engines).
+#[cfg(test)]
 dlsd_width!(u64, w64, d64, alias_min_bytes);
-// The f32 encoded-key DLSD: tests and dev measures only (f32 sorts its raw bits
-// through the i32 engines).
 #[cfg(any(test, feature = "ab"))]
 dlsd_width!(u32, w32, d32, alias_min_bytes);
 dlsd_width!(u64, wu64, du64, alias_min_bytes_int; twin du64_bmi2);

@@ -1,186 +1,138 @@
-//! f64: the whole decision chain of this type (copy of the shared float
-//! chain; edit here only, see `types`). Sorted through the
-//! encoded bits (`sorts::ravenous`: unsigned order = `total_cmp` order).
+//! f64: the whole decision chain of this type. The raw bits read as i64
+//! are in the floats' total order for the non-negative keys and backwards
+//! for the negative ones (sign bit set): the i64 chain sorts them, then the
+//! negative block is reversed. No encoding pass, and the NaNs need no step of
+//! their own (their bits place them as `total_cmp` does).
 //!
-//! 1. at most `NETWORK_MAX` keys: a sorting network;
-//! 2. NaN set aside (negative first, positive last, by their bits);
-//! 3. below `PRESORTED_FIRST_MIN` keys: the float detectors, then up to
-//!    `SMALL` keys `sort_unstable` on the encoded keys;
-//! 4. else the presorted check first;
-//! 5. the radix path (`path`), with the detectors and the engine of each
-//!    chunk; -0.0 before +0.0 at the end.
+//! 1. at most `NETWORK_MAX` keys: a sorting network on the encoded keys;
+//! 2. ends of different signs: the floats' order checked (an ordered array
+//!    crossing zero, which the i64 chain sees unordered);
+//! 3. a head not ordered as i64: the float detectors (`detect64`: constant,
+//!    integer range, power-of-two grid);
+//! 4. the i64 chain on the raw bits, the negative block reversed.
+//!
+//! Cold, against the f64 chain it replaces (encoded keys, NaNs set aside,
+//! the float detectors and the radix path), 500-1M keys, 59 shapes: Ryzen 9
+//! 3950X 298 cells faster, 40 slower (two rounds), Core Ultra 9 185H 299 /
+//! 26, Apple M2 285 / 45 (one round); the slower ones are few values at
+//! 500-3000 (Few 16 1.5-2.4x) and short sawtooths. Against blazing-radix on
+//! the keys encoded to u64 (both passes timed): 336 / 10 / 8, 336 / 7 / 11,
+//! 332 / 14 / 8 cells won / tied / lost (the replaced chain: 266-282 won,
+//! 59-81 lost).
 
-use crate::v2::cache::{budget, Budget};
-use crate::v2::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
-use crate::v2::detectors::special::floats::{detect64, few64};
-use crate::v2::detectors::special::heavy::{dominant, heavy_from_spread, HEAVY_MIN};
-use crate::v2::detectors::special::{spread, DENSE_MIN};
-use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
-use crate::v2::engines::merge::{self, merge_runs};
+use crate::v2::detectors::special::floats::detect64;
+use crate::v2::detectors::verge::scan::{explore_forward_asc, explore_forward_desc};
 use crate::v2::engines::small::{network_sort, NETWORK_MAX};
-use crate::v2::engines::{dlsd::d64, roller::r64};
-use crate::v2::pipelines::path::{can_skip_verge, merges_unpredictable};
 use crate::v2::pipelines::ravenous::f64_bits;
 
-/// Up to this size: `sort_unstable` on the encoded keys (measured where it
-/// crosses the radix path, median over the distributions).
-const SMALL: usize = 700;
-
-/// From this size the presorted check and the repair of nearly sorted
-/// arrays come before the float detectors (timestamps: a few distinct
-/// values nearly in order); below, the detectors first.
-const PRESORTED_FIRST_MIN: usize = 4096;
-
-/// The rollercoaster from this size (L2 / 48, where the DLSD's keys and
-/// buffer take a third of the L2).
-fn roller_min() -> usize { budget(Budget::RollerF64) / 48 }
-
-/// Sorts `arr` in the total order (`total_cmp`): NaNs set aside at the
-/// ends first, then a sorting network up to `NETWORK_MAX` keys, else the
-/// chain.
+/// Sorts `arr` in the total order (`total_cmp`): a sorting network up to
+/// `NETWORK_MAX` keys, else the steps of the module comment.
 pub(crate) fn sort(arr: &mut [f64]) {
     if arr.len() <= NETWORK_MAX {
         trace!("network");
         network_sort(f64_bits::bits(arr), f64_bits::encode, f64_bits::decode);
     } else {
-        let rest = f64_bits::nan_aside(arr);
-        if rest.len() <= NETWORK_MAX {
-            network_sort(f64_bits::bits(rest), f64_bits::encode, f64_bits::decode);
-        } else {
-            sort_large(rest);
-        }
+        sort_large(arr);
     }
 }
 
-/// Arrays beyond the network (no NaN): detectors, small path, radix path.
+/// Arrays beyond the network, NaNs included.
 #[inline(never)]
 fn sort_large(arr: &mut [f64]) {
-    let presorted_first = arr.len() >= PRESORTED_FIRST_MIN;
-    chain! {
-        "float_detect" if !presorted_first => try detect64(arr);
-        "std_small" if !presorted_first && arr.len() <= SMALL
-            => do { f64_bits::sort_small(f64_bits::bits(arr)) };
-    }
-    // As for integers: the presorted check first, then the repair of nearly
-    // sorted arrays, and only then the detectors (in `detect`).
-    let known = if presorted_first {
-        match presorted(arr) {
-            Ok(()) => {
+    let bits = f64_bits::bits(arr);
+    let n = bits.len();
+    // An array ordered in the floats' order with ends of one sign holds that
+    // sign only: its raw bits are ordered as i64 and the i64 chain's own
+    // checks take it. Only an ordered array crossing zero has ends of
+    // different signs (a necessary condition, not a guess on the shape).
+    if (bits[0] ^ bits[n - 1]) >> 63 == 1 {
+        match float_order(bits) {
+            FloatOrder::Ascending => {
                 trace!("presorted");
-                f64_bits::order_signed_zeros(arr);
                 return;
             },
-            Err(known) => known,
+            FloatOrder::Descending => {
+                trace!("reversed");
+                bits.reverse();
+                return;
+            },
+            FloatOrder::Unsorted => {},
+        }
+    }
+    // The float detectors read a sample and may count the whole array: not
+    // on a head already ordered as i64 (sorted shapes, which the i64 chain's
+    // checks take while keeping their work).
+    if !head_ordered(bits) && detect64(arr) {
+        f64_bits::order_signed_zeros(arr);
+        return;
+    }
+    trace!("raw_i64");
+    raw_i64_chain(arr);
+}
+
+/// Keys read at the head by `head_ordered`: one block of the run scans
+/// (`verge`: 32 pairs).
+const ORDER_HEAD: usize = 33;
+
+/// The first `ORDER_HEAD` raw bits ordered as i64, either way.
+fn head_ordered(bits: &[u64]) -> bool {
+    let head = &bits[..bits.len().min(ORDER_HEAD)];
+    let le = |a: u64, b: u64| (a as i64) <= (b as i64);
+    head.windows(2).all(|w| le(w[0], w[1])) || head.windows(2).all(|w| le(w[1], w[0]))
+}
+
+/// The order of an array of floats, read on their bits.
+#[derive(Debug, PartialEq, Eq)]
+enum FloatOrder {
+    Ascending,
+    Descending,
+    Unsorted,
+}
+
+/// The floats' order of `bits` (whose first and last keys have different
+/// signs), read on the raw bits as i64 without encoding a key: the negatives
+/// are ordered backwards there. Ascending across zero is a run descending as
+/// i64 (the negatives) followed by a run ascending as i64 that starts at the
+/// first non-negative key; descending across zero is a run descending as i64
+/// (the non-negatives, then the first negative: the bottom) followed by a
+/// run ascending as i64 (the other negatives). Two run scans of `verge` on
+/// integers (vectorized compares), stopped at the first break.
+fn float_order(bits: &[u64]) -> FloatOrder {
+    // SAFETY: u64 and i64 have the same size and alignment, every bit
+    // pattern is valid for both, and the borrow is shared.
+    let s = unsafe { std::slice::from_raw_parts(bits.as_ptr().cast::<i64>(), bits.len()) };
+    let n = s.len();
+    let e = explore_forward_desc(s, 0);
+    if s[0] < 0 {
+        // Ascending: the negatives (one run descending as i64), then the
+        // non-negatives ascending as i64 from the run's end.
+        if e < n && s[e] >= 0 && explore_forward_asc(s, e) == n {
+            return FloatOrder::Ascending;
         }
     } else {
-        Unsorted::default()
-    };
-    let buffer = std::cell::RefCell::new(Vec::new());
-    let detect = |a: &mut [f64], _| {
-        chain! {
-            return true;
-            "float_detect" if presorted_first => try detect64(a);
-            // One dominant value among spread ones, short array: the std
-            // partition settles the keys equal to its pivot in one pass.
-            "dominant" if a.len() < DENSE_MIN
-                && dominant(&spread(a), f64_bits::same)
-                => do { f64_bits::sort_small(f64_bits::bits(a)) };
+        // Descending: the non-negatives (descending as i64), then the
+        // negatives ascending as i64 from the first one (keys equal to it may
+        // close the descending run).
+        let b = s[..e].partition_point(|&x| x >= 0);
+        if b < n && explore_forward_asc(s, b) == n {
+            return FloatOrder::Descending;
         }
-        // One spread sample for both (heavy reads it from `HEAVY_MIN`).
-        let sample = (a.len() >= HEAVY_MIN).then(|| spread(a));
-        chain! {
-            return true;
-            "few" => try few64(a, sample.as_ref());
-            "heavy" if sample.is_some() => try heavy_from_spread(
-                a,
-                sample.unwrap(),
-                HEAVY_MIN,
-                &|r: &mut [f64]| sort(r),
-                f64_bits::same,
-                f64_bits::less,
-                |x| crate::v2::detectors::special::slot8(x.to_bits()),
-            );
-        }
-        false
-    };
-    let sort_chunk = |chunk: &mut [f64]| {
-        if chunk.len() >= roller_min() {
-            trace!("roller");
-            r64::roller(f64_bits::bits(chunk));
-        } else {
-            trace!("dlsd");
-            d64::dlsd_with(f64_bits::bits(chunk), &mut buffer.borrow_mut());
-        }
-    };
-    path(arr, known, &detect, &sort_chunk);
-    f64_bits::order_signed_zeros(arr);
+    }
+    FloatOrder::Unsorted
 }
 
-/// The radix path (copy of `pipelines::path`); the first matching
-/// rule wins.
-fn path(
-    arr: &mut [f64],
-    known: Unsorted,
-    detect: &dyn Fn(&mut [f64], usize) -> bool,
-    sort: &dyn Fn(&mut [f64]),
-) {
-    let n = arr.len();
-    let p = known.ascending_prefix;
-    chain! {
-        // A sorted prefix of at least half the array: the tail alone goes
-        // through the path, then one merge. A short tail: sorted (or
-        // reversed) as it is, else the engine.
-        "tail_first" if tail_first(n, p) => do {
-            let tail = &mut arr[p..];
-            if tail.len() >= TAIL_PATH_MIN {
-                path(tail, Unsorted::default(), detect, sort);
-            } else if presorted(tail).is_err() {
-                sort(tail);
-            }
-            merge_runs(arr, &mut vec![0, p, n]);
-        };
-    }
-    let simd_rule = merge::simd_rule_applies::<f64>(n);
-    let (sorted, equal_pairs) = repair_nearly_sorted(arr, known);
-    chain! {
-        "repaired" if sorted => do {};
-        _ => try detect(arr, equal_pairs);
-        "no_verge" if can_skip_verge(arr) => do { sort(arr) };
-    }
-    // Verge: the unsorted chunks are recorded, sorted after the merge rule.
-    let base = arr.as_ptr() as usize;
-    let chunks: std::cell::RefCell<Vec<(usize, usize)>> = std::cell::RefCell::new(Vec::new());
-    let mut separators = verge_sort_preprocessing_fast::<_, false>(arr, &|chunk: &mut [f64]| {
-        let start = (chunk.as_ptr() as usize - base) / std::mem::size_of::<f64>();
-        chunks.borrow_mut().push((start, chunk.len()));
-    });
-    let chunks = chunks.into_inner();
-    // SIMD merges: merging beats the radix sort up to a few merge levels.
-    let segments = separators.len().saturating_sub(1);
-    let levels = (usize::BITS - segments.saturating_sub(1).leading_zeros()) as usize;
-    let simd_merge = simd_rule && levels <= merge::SIMD_LEVELS;
-    let unpredictable = merges_unpredictable(arr, &separators, &chunks, levels);
-    let sort_chunks = |arr: &mut [f64]| {
-        for &(start, len) in chunks.iter() {
-            sort(&mut arr[start..start + len]);
-        }
-    };
-    chain! {
-        "verge_whole" if unpredictable && !simd_merge => do { sort(arr) };
-        "verge_simd_merge" if unpredictable => do {
-            sort_chunks(arr);
-            merge::merge_runs_simd(arr, &mut separators);
-        };
-        "verge_merge" => do {
-            sort_chunks(arr);
-            merge_runs(arr, &mut separators);
-        };
-    }
+/// The raw bits read as i64 sorted by the i64 chain (non-negatives in
+/// order, negatives backwards), then the negative block reversed: the total
+/// order (-0.0, i64::MIN, ends the negatives; the NaNs of each sign at the
+/// matching end).
+fn raw_i64_chain(arr: &mut [f64]) {
+    let bits = f64_bits::bits(arr);
+    // SAFETY: u64 and i64 have the same size and alignment, every bit
+    // pattern is valid for both, and the borrow is exclusive.
+    let s = unsafe { std::slice::from_raw_parts_mut(bits.as_mut_ptr().cast::<i64>(), bits.len()) };
+    crate::v2::pipelines::devour::devour_sort(s);
+    let neg = s.partition_point(|&x| x < 0);
+    s[..neg].reverse();
 }
 
-/// Tails from this length go through the whole path (repair, detectors);
-/// shorter ones go to the engine.
-const TAIL_PATH_MIN: usize = 4096;
-
-/// A sorted prefix of `p` keys out of `n`: the tail-first path.
-fn tail_first(n: usize, p: usize) -> bool { p >= n / 2 && p < n }
+#[cfg(test)] mod tests;

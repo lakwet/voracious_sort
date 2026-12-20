@@ -1847,15 +1847,6 @@ pub fn run() {
                         |a: &u128, b: &u128| a <= b
                     );
                 },
-                Budget::RollerF64 | Budget::AliasFloat => {
-                    tune!(
-                        f64,
-                        "f64",
-                        g::float_64::generators_f64(),
-                        |a: &mut [f64]| ravenous_sort(a),
-                        ord_total_f64
-                    );
-                },
                 Budget::MergeTwoWay | Budget::PingPong => {
                     tune!(
                         u64,
@@ -1999,7 +1990,7 @@ pub fn run() {
             |a: &u64, b: &u64| a <= b
         );
         big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
-        big!(f64, g::float_64::generators_f64(), B::RollerF64, ravenous_sort, ord_total_f64);
+        big!(f64, g::float_64::generators_f64(), B::Roller64, ravenous_sort, ord_total_f64);
     }
 
     // Thresholds derived from the L2: detected size against half and twice.

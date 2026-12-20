@@ -135,34 +135,23 @@ fn heavy() {
 /// `true` the array is in the total order (NaN, -0.0 included), else
 /// it is untouched.
 macro_rules! floats {
-    ($f:ty, $detect:path, $few:path, $key:expr) => {{
+    ($f:ty, $detect:path, $key:expr) => {{
         let key = $key;
         let mut r = Rng(37);
         let specials = [<$f>::NAN, -<$f>::NAN, 0.0, -0.0, <$f>::INFINITY, <$f>::NEG_INFINITY];
         for &n in [129usize, 1000, 20_000].iter() {
-            let cases: Vec<(&str, Vec<$f>, bool, bool)> = vec![
-                ("constant", vec![2.5; n], true, true),
-                ("integers", (0..n).map(|_| (r.next() % 50) as $f - 25.0).collect(), true, false),
-                (
-                    "few",
-                    (0..n).map(|_| [1.5, -3.0, 1e9][(r.next() % 3) as usize]).collect(),
-                    false,
-                    true,
-                ),
-                (
-                    "specials",
-                    (0..n).map(|_| specials[(r.next() % 6) as usize]).collect(),
-                    false,
-                    true,
-                ),
-                ("random", (0..n).map(|_| <$f>::from_bits(r.next() as _)).collect(), false, false),
+            let cases: Vec<(&str, Vec<$f>, bool)> = vec![
+                ("constant", vec![2.5; n], true),
+                ("integers", (0..n).map(|_| (r.next() % 50) as $f - 25.0).collect(), true),
+                ("few", (0..n).map(|_| [1.5, -3.0, 1e9][(r.next() % 3) as usize]).collect(), false),
+                ("specials", (0..n).map(|_| specials[(r.next() % 6) as usize]).collect(), false),
+                ("random", (0..n).map(|_| <$f>::from_bits(r.next() as _)).collect(), false),
             ];
-            for (name, a, by_detect, by_few) in cases {
-                for &(which, found) in [("detect", by_detect), ("few", by_few)].iter() {
+            for (name, a, found) in cases {
+                {
                     let mut got = a.clone();
-                    let done =
-                        if which == "detect" { $detect(&mut got) } else { $few(&mut got, None) };
-                    let what = format!("{} {} {} n={}", stringify!($f), which, name, n);
+                    let done = $detect(&mut got);
+                    let what = format!("{} detect {} n={}", stringify!($f), name, n);
                     if done {
                         assert!(
                             got.windows(2).all(|w| key(w[0]) <= key(w[1])),
@@ -184,13 +173,13 @@ macro_rules! floats {
 fn float_detectors() {
     // f32 has no such detectors since 2.1.8 (its float steps are part of the
     // 32-bit chain's profile, tested end to end with the sorts).
-    floats!(f64, floats::detect64, floats::few64, |x: f64| float_key_64(x.to_bits()));
+    floats!(f64, floats::detect64, |x: f64| float_key_64(x.to_bits()));
 }
 
 /// The probe budget of the few-values counts (`FEW_PROBES`): 256 values
 /// whose hashes fall in one slot make the count give up, nothing written;
 /// 256 values whose hashes spread are counted. Integer count (both table
-/// sizes) and the float count, called directly.
+/// sizes), called directly.
 #[test]
 fn few_counts_give_up_on_colliding_hashes() {
     use crate::adversarial::{draw, hash_collide, Rng as ARng};
@@ -215,79 +204,6 @@ fn few_counts_give_up_on_colliding_hashes() {
                 assert!(sorted_by(&got, |x| x) && same_values(&got, &a), "u64 {}", what);
             } else {
                 assert!(got == a, "u64 {} bits {}: gave up but changed", what, bits);
-            }
-            // The float count samples first (at most half the sample
-            // distinct): 64 values.
-            let few_values = if counted { &spread_values[..64] } else { &values[..64] };
-            let f: Vec<f64> =
-                draw(few_values, n, 9).iter().map(|&x| f64::from_bits(x as u64)).collect();
-            if bits == FEW_TABLE_BITS {
-                let mut got = f.clone();
-                let done = floats::few64(&mut got, None);
-                assert_eq!(done, counted, "f64 {}", what);
-                if !done {
-                    let same = got.iter().zip(&f).all(|(x, y)| x.to_bits() == y.to_bits());
-                    assert!(same, "f64 {}: gave up but changed", what);
-                }
-            }
-        }
-    }
-}
-
-/// The float count called directly (`few_count64`, no sample in front):
-/// `FEW_MAX` values, the special ones among them (both zeros, both
-/// infinities, a NaN of each sign, the smallest subnormals), sorted in
-/// the total order; `FEW_MAX + 1` values, and 256 values whose hashes
-/// fall in one slot, refused with nothing written; sizes leaving each
-/// remainder of the 4 lanes (0 to 3).
-#[test]
-fn few_count64_counts_or_gives_up_untouched() {
-    use crate::adversarial::{draw, hash_collide, Rng as ARng};
-    let mut r = ARng(11);
-    let special = [
-        0.0f64,
-        -0.0,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NAN,
-        -f64::NAN,
-        f64::from_bits(1),
-        -f64::from_bits(1),
-    ];
-    let mut values: Vec<u128> = special.iter().map(|x| x.to_bits() as u128).collect();
-    while values.len() < FEW_MAX + 1 {
-        let v = r.next() as u128;
-        if !values.contains(&v) {
-            values.push(v);
-        }
-    }
-    let collide = hash_collide(256, 64, FEW_TABLE_BITS, 5);
-    for n in
-        [FEW_MAX * 4 - 1, FEW_MAX * 4, FEW_MAX * 4 + 1, FEW_MAX * 4 + 2, FEW_MAX * 4 + 3, 1 << 14]
-    {
-        for (what, pool, counted) in [
-            ("FEW_MAX values", &values[..FEW_MAX], true),
-            ("FEW_MAX + 1 values", &values[..], false),
-            ("colliding", &collide[..], false),
-        ] {
-            // Every value of the pool once, then random draws.
-            let mut bits: Vec<u128> = pool.to_vec();
-            bits.extend(draw(pool, n - pool.len(), 13));
-            let a: Vec<f64> = bits.iter().map(|&x| f64::from_bits(x as u64)).collect();
-            let mut got = a.clone();
-            let done = floats::few_count64(&mut got);
-            assert_eq!(done, counted, "{} n={}", what, n);
-            if done {
-                let k = |x: &f64| float_key_64(x.to_bits());
-                assert!(got.windows(2).all(|w| k(&w[0]) <= k(&w[1])), "{} n={}", what, n);
-                let mut want: Vec<u64> = a.iter().map(|x| x.to_bits()).collect();
-                let mut have: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
-                want.sort_unstable();
-                have.sort_unstable();
-                assert!(want == have, "{} n={}: values changed", what, n);
-            } else {
-                let same = got.iter().zip(&a).all(|(x, y)| x.to_bits() == y.to_bits());
-                assert!(same, "{} n={}: gave up but changed", what, n);
             }
         }
     }
@@ -439,7 +355,7 @@ fn heavy_possible_never_refuses_a_heavy_sample() {
 }
 
 /// The stop of `few` on a sample all distinct (`adversarial::distinct_sample`):
-/// the integer `few` and the float `few64` refuse
+/// the integer `few` refuses
 /// the array whose 64 sample keys are distinct and leave it untouched; with
 /// one value repeated among them they count it (100 values) and sort it.
 #[test]
@@ -470,16 +386,6 @@ fn few_stops_on_a_distinct_sample() {
             int!(i32, crate::v2::pipelines::devour::i32::detectors::few);
             int!(u64, crate::v2::pipelines::devour::u64::detectors::few);
             int!(i64, crate::v2::pipelines::devour::i64::detectors::few);
-            let a: Vec<f64> = raw.iter().map(|&x| x as f64 - 1e6).collect();
-            for sample in [Some(spread(&a)), None] {
-                let mut got = a.clone();
-                assert_eq!(floats::few64(&mut got, sample.as_ref()), fires, "f64 {}", what);
-                if fires {
-                    assert!(got.windows(2).all(|w| w[0] <= w[1]), "f64 {}: not sorted", what);
-                } else {
-                    assert!(got == a, "f64 {}: refused but changed", what);
-                }
-            }
         }
     }
 }
@@ -632,7 +538,7 @@ fn few_sample_rules() {
 }
 
 /// The few-values counts on a heavy-hitter shape (one value for 4 keys of
-/// 5, the others distinct): the integer `few` and the float `few64` refuse
+/// 5, the others distinct): the integer `few` refuses
 /// on the sample, nothing written.
 #[test]
 fn few_refuses_values_foreseen_by_the_singletons() {
@@ -647,10 +553,6 @@ fn few_refuses_values_foreseen_by_the_singletons() {
         let mut got = u.clone();
         assert!(!crate::v2::pipelines::devour::u32::detectors::few(&mut got, &spread(&u)));
         assert!(got == u);
-        let f: Vec<f64> = a.iter().map(|&x| (x >> 12) as f64).collect();
-        let mut got = f.clone();
-        assert!(!floats::few64(&mut got, None));
-        assert!(got == f);
     }
 }
 
