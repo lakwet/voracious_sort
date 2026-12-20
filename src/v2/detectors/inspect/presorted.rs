@@ -1,5 +1,5 @@
 //! Already sorted arrays: sorted, reversed or constant ones found in one
-//! scan (idea from turbosort's presorted check), then the repair of nearly
+//! scan, then the repair of nearly
 //! sorted ones. What a failed scan learned is passed on.
 
 use super::near_sorted::repair_ascending_from_with;

@@ -3,7 +3,8 @@
 //! shapes (identifiers, timestamps, aligned addresses, sorted logs) and the
 //! worst cases of the detectors (late outlier, late extra value, random tail),
 //! and the distributions of other sort benchmarks (sort-research-rs: binary;
-//! IPS4o: exponential, RootDup, TwoDup, EightDup).
+//! exponential, Shun et al., PBBS, SPAA 2012; RootDup, TwoDup, EightDup,
+//! Edelkamp & Weiß, BlockQuicksort, ESA 2016; all four as used by IPS4o).
 
 use rand::seq::SliceRandom;
 use rand::RngExt;
@@ -212,7 +213,7 @@ macro_rules! int_extra {
                     .collect()
             }
 
-            // Exponential (IPS4o, Axtmann et al.): an interval [2^j, 2^(j+1))
+            // Exponential (Shun et al., PBBS, SPAA 2012): an interval [2^j, 2^(j+1))
             // chosen uniformly, then a value uniformly inside it
             pub fn exponential(size: usize) -> Vec<$t> {
                 const BITS: u32 = <$t>::BITS - 1;
@@ -227,14 +228,15 @@ macro_rules! int_extra {
                     .collect()
             }
 
-            // RootDup (IPS4o): i mod sqrt(n), a repeating ramp of sqrt(n)
+            // RootDup (Edelkamp & Weiß, ESA 2016): i mod sqrt(n), a repeating
+            // ramp of sqrt(n)
             // values
             pub fn root_dup(size: usize) -> Vec<$t> {
                 let root = ((size as f64).sqrt() as usize).max(1);
                 (0..size).into_par_iter().map(|i| (i % root) as $t).collect()
             }
 
-            // TwoDup (IPS4o): (i^2 + n/2) mod n
+            // TwoDup (Edelkamp & Weiß, ESA 2016): (i^2 + n/2) mod n
             pub fn two_dup(size: usize) -> Vec<$t> {
                 let n = size.max(1) as u128;
                 (0..size)
@@ -243,7 +245,7 @@ macro_rules! int_extra {
                     .collect()
             }
 
-            // EightDup (IPS4o): (i^8 + n/2) mod n
+            // EightDup (Edelkamp & Weiß, ESA 2016): (i^8 + n/2) mod n
             pub fn eight_dup(size: usize) -> Vec<$t> {
                 let n = size.max(1) as u128;
                 (0..size)

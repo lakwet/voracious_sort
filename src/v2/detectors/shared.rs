@@ -203,9 +203,7 @@ macro_rules! detectors_32_64 {
         /// At most 4 distinct values on the sample (Binary, Few 4): each key
         /// compared with them in one pass (no branch per key), the keys
         /// written back from the counts when they are all among them (else
-        /// nothing written). Port of the 16-bit `cheap_few`; idea of
-        /// blazing-radix (a sample proposes at most four keys, verified by a
-        /// full scan before any write).
+        /// nothing written). Port of the 16-bit `cheap_few`.
         fn few4(arr: &mut [Key], sample: &[Key]) -> bool {
             let mut reps = [sample[0]; 4];
             let mut k = 1;

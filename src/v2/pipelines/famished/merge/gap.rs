@@ -10,8 +10,9 @@ use crate::v2::pipelines::famished::safety::{inconsistent_key, Moving};
 /// in flight (`merge_two`, pipe organs): the merge is cut at crossover
 /// points into merges whose two inputs both lie outside their output, each
 /// done from both ends on both halves (four chains), instead of one chain
-/// from the side the buffered run came from. Idea of glidesort (Orson
-/// Peters, 2023: gap merges split at the crossover point); own code.
+/// from the side the buffered run came from. Idea: gap merges split at
+/// crossover points, run together (glidesort, Orson Peters, crate 0.1.0,
+/// 2023).
 /// Below this many elements on the shorter side a gap merge is finished
 /// with one chain.
 pub(crate) const X2_SMALL: usize = 64;

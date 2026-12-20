@@ -19,8 +19,7 @@
 //! - at most 256 keys (no more keys than values): one-byte counters in 2
 //!   tables (at most 128 keys each, no overflow) and each key placed at the
 //!   start of its cell in a 256-byte buffer on the stack, then copied back:
-//!   work in the keys, not in the 256 cells (idea from blazing-radix 0.1.0,
-//!   `byte_scatter`, reimplemented).
+//!   work in the keys, not in the 256 cells.
 //!
 //! Kept from `domain_count`: one `u64` load per 8 keys, split by shifts.
 //! See `algo_doc/comptage_octets.md`.
@@ -33,7 +32,7 @@ use crate::v2::detectors::verge::{explore_forward_asc, explore_forward_desc};
 /// Keys of the all-equal test's first block: most varying arrays differ
 /// within their first keys, so they leave at once. 128 keys: one to two
 /// cache lines (64 / 128 bytes), the first block of blazing-radix's constant
-/// test (an idea reimplemented); not measured on its own.
+/// test (its value); not measured on its own.
 const EQ_HEAD: usize = 128;
 /// Keys per block of the all-equal test after the first: one reduction and
 /// one test per 16 KiB, a block well inside the L1 of every CPU we know
@@ -41,8 +40,7 @@ const EQ_HEAD: usize = 128;
 const EQ_BLOCK: usize = 16384;
 
 /// Whether every key equals `first`: a short first block, then large blocks
-/// folded without an exit inside (vectorized; the block sizes of
-/// blazing-radix's `constant`, an idea reimplemented).
+/// folded without an exit inside (vectorized).
 #[inline]
 fn all_equal<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
     let block = |b: &[T]| b.iter().fold(true, |all, &v| all & (v == first));
@@ -362,7 +360,7 @@ const FEW_VECTOR: bool = cfg!(target_arch = "aarch64");
 const FEW_VALUES: usize = 4;
 
 /// The counts by vector compares when a sample of `SAMPLE` keys holds at
-/// most `FEW_VALUES` values (Axelle's idea; few values: Binary 0.43-0.58,
+/// most `FEW_VALUES` values (few values: Binary 0.43-0.58,
 /// Few_4 0.59-0.85 of the tables' time from 5k keys, Surface): each block of
 /// 16 keys compared with every such value (an equal key adds one to its
 /// value's byte lane: compares and adds the compiler vectorises), the lanes
@@ -388,7 +386,7 @@ where
     let mut cand = [0u8; FEW_VALUES];
     let mut k = 0;
     // The values of `SAMPLE` keys at the golden-ratio positions
-    // (`special::spread`; Axelle: not the first keys in a row, which an
+    // (`special::spread`: not the first keys in a row, which an
     // adversary shapes, nor a fixed stride, which aliases with periodic keys)
     // of the first `sample_floor` bytes, about one key per cache line: lines
     // the count reads first anyway, so the sample's misses are the count's
@@ -408,7 +406,7 @@ where
         }
     }
     let mut totals = [0u64; VALUES];
-    // `SETS` copies of the byte counters (Axelle's idea: the vector count
+    // `SETS` copies of the byte counters (the vector count
     // replicated like the tables), one per block of a group: the adds of
     // consecutive blocks do not wait on each other.
     let mut acc = [[[0u8; 16]; FEW_VALUES]; SETS];
@@ -586,9 +584,8 @@ const FILL_BLOCKS_MAX: usize = 4 * FILL_BLOCK;
 /// `fill_run` without a test of the count (an empty value also writes its
 /// block: the next values write over it): one fixed block of `FILL_BLOCK`
 /// copies up to that, as many blocks as the run needs up to `FILL_BLOCKS_MAX`
-/// (a trip count that repeats on even counts), else `fill` (the fixed stores
-/// of blazing-radix's `fill_byte_bucket`, an idea reimplemented: a test per
-/// value mispredicts on scattered values, Zipf).
+/// (a trip count that repeats on even counts), else `fill` (fixed stores: a
+/// test per value mispredicts on scattered values, Zipf).
 #[inline(always)]
 fn fill_fixed(keys: &mut [u8], start: usize, c: usize, v: u8) {
     let n = keys.len();

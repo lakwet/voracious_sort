@@ -1,4 +1,4 @@
-//! The split by sign (Axelle's idea): keys of both signs whose sides are each
+//! The split by sign: keys of both signs whose sides are each
 //! narrow (their constant low bits dropped) but span about 2^32 together
 //! (F16 / BF16 upcasts, Bimodal) sorted side by side: each sign by the u32
 //! chain, the negatives then reversed. F16 upcasts 1M-10M 0.31-0.36 of the

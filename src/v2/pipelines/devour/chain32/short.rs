@@ -32,7 +32,7 @@ pub(crate) fn short32(arr: &mut [Key]) {
     let (up, down, e0, any_below, max) = short_scan(bits_of(arr));
     let bounds = short_bounds(up, down, e0, any_below, max);
     if let Some((lo, hi)) = bounds {
-        // Counted up to n values (as blazing-radix); up to 256 on the
+        // Counted up to n values; up to 256 on the
         // stack.
         if ((hi - lo) as usize) < n {
             if hi - lo < 256 {

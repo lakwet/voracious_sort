@@ -85,7 +85,7 @@ fn path(
 /// A sorted head `arr[..p]` of at least half the array: a short
 /// tail (Front, Middle) sorted, then each of its keys inserted into
 /// the sorted head (binary search and one block move, no
-/// allocation, as blazing's repair); a longer one through the path
+/// allocation); a longer one through the path
 /// (or the engine), then one merge.
 fn tail_then_merge(
     arr: &mut [Key],

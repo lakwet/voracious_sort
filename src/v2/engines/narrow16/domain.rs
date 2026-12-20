@@ -237,8 +237,7 @@ macro_rules! narrow16_domain {
         /// - else the touched buckets only, by 32-key stores when they hold 12 keys
         ///   or more on average (from 256 spread counters), else by 16-key stores;
         ///   no branch per bucket on its count (a test of each count against 16
-        ///   mispredicts around 15 keys per value). Idea: blazing-radix
-        ///   `counting16` (fixed 64-byte stores). Unif 1M 15 % faster, Sensor 300k
+        ///   mispredicts around 15 keys per value). Unif 1M 15 % faster, Sensor 300k
         ///   22-25 %.
         ///
         /// The copies written past a bucket are overwritten by the next buckets.

@@ -3,8 +3,8 @@
 // `F`, `enc16`) and the other parts.
 
 /// Short arrays (`MERGE_MAX` to `SHORT_SORT_MAX` keys): the chain's
-/// questions, those that mostly fail made cheap or dropped (ideas:
-/// blazing-radix `prepare`). One order scan (`run_win`); below `TINY_MAX`
+/// questions, those that mostly fail made cheap or dropped. One order
+/// scan (`run_win`); below `TINY_MAX`
 /// probes on 18 keys, beyond them the sample's detectors; then the LSD,
 /// through the path only after a sorted head of half the array (Pipe
 /// organ): no near-sorted repair, no Verge. Against blazing-radix from 300
@@ -113,8 +113,7 @@ fn light_lsd(arr: &mut [u16]) {
 const SHORT_FEW_MIN: usize = 1024;
 
 /// Below this size, the short preparation (`tiny`) in front of the
-/// whole path. Idea: blazing-radix `prepare` (cheap probes on a few keys,
-/// each giving up at once).
+/// whole path (cheap probes on a few keys, each giving up at once).
 const TINY_MAX: usize = 1100;
 
 /// Per architecture, where the CPUs disagree (the code each one runs best,
@@ -130,7 +129,7 @@ fn blocks16_scan() -> bool { cfg!(target_arch = "aarch64") }
 #[inline(always)]
 fn narrow_counters() -> bool { cfg!(target_arch = "aarch64") }
 
-/// The high pass of the LSD one key at a time (blazing-style): x86 (Zen 2
+/// The high pass of the LSD one key at a time: x86 (Zen 2
 /// 1-2 %, Haswell 2-6 % faster); ARM keeps the branch-free positions
 /// (Surface: 1-3 % faster).
 #[inline(always)]

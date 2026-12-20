@@ -143,7 +143,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
-        // rollercoaster2 (Axelle's MSD by cache-sized pieces, prototype).
+        // rollercoaster2 (an MSD by cache-sized pieces, prototype).
         "roller2" => roller2(keys),
         // First passes alone, `bits`-bit digit: `p_flag<bits>` the current
         // rollercoaster's (key by key), `p_r2a<bits>` / `p_r2s<bits>`
@@ -304,7 +304,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     }
 }
 
-/// Dev only (feature `ab`): rollercoaster2, Axelle's MSD by cache-sized
+/// Dev only (feature `ab`): rollercoaster2, an MSD by cache-sized
 /// pieces (first prototype, u32): the global histogram of the first digit
 /// (8 bits or more, so that each bucket fits the largest cache); the bucket
 /// regions handled in order: the unplaced keys at the head of the current
@@ -314,6 +314,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
 /// every other run is swapped with the block under its bucket's head, the
 /// displaced keys coming back into the piece, which starts again; then each
 /// bucket (now within the cache) is sorted by the DLSD.
+/// Idea: MSD by cache-sized pieces (Axelle Piot, 2026).
 fn roller2(keys: &mut [u32]) {
     let n = keys.len();
     let cache = v2::cache::largest_bytes();
@@ -394,7 +395,8 @@ fn roller2(keys: &mut [u32]) {
 }
 
 /// Dev only (feature `ab`): one digit partition in place, as the loop of
-/// ska_sort's in-place MSD (the idea, written our own way): for every bucket
+/// American flag sort's in-place MSD (McIlroy, Bostic & McIlroy 1993) with
+/// ska_sort's swap loop (Skarupke, 2016): for every bucket
 /// not yet complete, each key of its remaining zone swapped to its digit's
 /// head; repeated over the buckets left incomplete. `starts`: the exclusive
 /// prefix sums of the digit over `a` (length nb + 1).
@@ -508,8 +510,7 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
 }
 
 /// Dev only (feature `ab`): rollercoaster2's first pass by fixed blocks
-/// (Axelle's cache-sized pieces, every move a whole block; the block
-/// idea of the in-place block sorts, IPS²Ra). (1) The keys are read in order
+/// (every move a whole block). (1) The keys are read in order
 /// and dealt to one buffer of `b` keys per bucket (all buffers within half
 /// the largest cache); a full buffer is written as a whole block behind the
 /// read front (non-temporal with `nt`). (2) The full blocks are grouped by
@@ -517,6 +518,8 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
 /// bucket's group is moved to its exact start, from the last bucket down,
 /// and its buffer's rest appended (prototype: one move pass more than
 /// buckets aligned on blocks would need).
+/// Idea: in-place distribution by blocks (IPS4o / IPS²Ra, Axtmann et al.,
+/// ESA 2017 / TOPC 2022).
 fn first_pass_blocks(keys: &mut [u32], bits: u32, nt: bool) {
     let n = keys.len();
     let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
@@ -807,8 +810,8 @@ fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place:
 /// Dev only (feature `ab`): keys of the light LSD on the stack.
 const LIGHT_LSD_KEYS: usize = 4096;
 
-/// Dev only (feature `ab`): a light LSD for small arrays (as blazing's
-/// kernel: no digit planning): the 4 bytes of every key counted in one read
+/// Dev only (feature `ab`): a light LSD for small arrays (no digit
+/// planning): the 4 bytes of every key counted in one read
 /// (tables on the stack), the constant bytes skipped, then straight passes
 /// between the keys and a buffer on the stack. `flip` is xored into the sort
 /// key only (0 for u32, the sign bit for i32), the stored values unchanged.

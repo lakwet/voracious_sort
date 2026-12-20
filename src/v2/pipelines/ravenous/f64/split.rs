@@ -1,4 +1,4 @@
-//! The split by sign (Axelle's idea, from the f32 chain): keys of both signs
+//! The split by sign (as in the f32 chain): keys of both signs
 //! whose sides are each narrow (their constant low bits dropped) but span
 //! much more together (the raw bits of both signs cover the whole 64-bit
 //! range): each sign sorted by the u64 chain, the negatives then reversed.

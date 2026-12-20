@@ -116,11 +116,12 @@ macro_rules! char_engines {
 }
 
 /// LSD of code points (at most 21 bits) in two passes through a buffer of
-/// `u16` (idea of the user): after the first pass, on the low `LB` bits, the
+/// `u16`: after the first pass, on the low `LB` bits, the
 /// bucket of a key gives those bits, so the buffer keeps only the high
 /// `21 - LB` bits (2n bytes instead of 4n: half the new pages of a cold
 /// sort); the second pass reads it bucket by bucket and rebuilds each key.
-/// The first digit: 12 bits from `HALF_BIG_DIGIT` keys; from 2^16, 9 bits
+/// Idea: the reduced-buffer LSD (Axelle Piot, 2026). The first digit: 12
+/// bits from `HALF_BIG_DIGIT` keys; from 2^16, 9 bits
 /// where the L2 holds 512 KiB or more (its 4096-counter second pass stays
 /// there); otherwise log2(n) - 4 bits (10 to 13). Cold sweep of 8 to 13
 /// bits, 65k-4M: Haswell (256 KiB L2) 12 best everywhere, small first digits
@@ -167,9 +168,9 @@ pub(crate) unsafe fn half_buffer_lsd(keys: &mut [u32]) {
 /// bounds and a countable span goes on in a wider table (`widen_count`) that
 /// keeps every count. At the end the outliers below the block, sorted, the
 /// counted values, then the outliers above. False only past n / 16 outliers
-/// (wide keys, found early), nothing written then. Idea of blazing-radix's
-/// one-byte count; its sample bet (a miss throws the count away: Late emoji
-/// 5.7-6x slower there) replaced by the outliers set aside (Axelle's rule).
+/// (wide keys, found early), nothing written then. No bet on a sample (one
+/// whose miss throws the count away was 5.7-6x slower on Late emoji): the
+/// outliers are set aside instead.
 #[allow(clippy::needless_range_loop)] // b indexes the four counter tables and is the byte written
 pub(crate) fn byte_count(keys: &mut [u32], base: u32) -> bool {
     let n = keys.len();

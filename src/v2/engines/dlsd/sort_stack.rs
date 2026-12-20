@@ -226,8 +226,8 @@ macro_rules! dlsd_stack_parts {
                 return;
             }
             // 64-bit keys, two digits of 9 to 12 bits: their width and mask
-            // constants in the hot loops, as the two bytes (blazing-radix's
-            // fixed-width digits, its idea). Cold, Ryzen: u64 random keys
+            // constants in the hot loops, as the two bytes. Cold, Ryzen: u64
+            // random keys
             // 8192-200k 0.93-0.97, i64 100k-200k 0.94-0.97, nothing lost.
             if const_width(layout, keys.len()) && !super::FORCED_TOP.with(|f| f.get()) {
                 let base = layout.base;
@@ -301,7 +301,7 @@ macro_rules! dlsd_stack_parts {
         }
 
         /// Digits placed on the bits that vary (the OR of the XORs of the
-        /// encoded keys), as blazing-radix does: each digit's top on the
+        /// encoded keys): each digit's top on the
         /// highest varying bit not yet covered, the constant runs between
         /// them skipped (bit fields; the plain prefix of `key - min` spends
         /// whole digits there, and the borrows of the subtraction hide the
@@ -535,8 +535,8 @@ macro_rules! dlsd_stack_parts {
         /// The shifts of the gapped digits (least significant first), their
         /// count, the bits they cover and their width: from the top varying
         /// bit down, each digit's top on the highest varying bit left, until
-        /// log2(n) + 3 varying bits are covered (about one key per 8 buckets:
-        /// blazing-radix's rule, its idea; the bits left go to the finish);
+        /// log2(n) + 3 varying bits are covered (about one key per 8 buckets;
+        /// the bits left go to the finish);
         /// digits of `layout.width`, widened up to `MAX_DIGIT_BITS` when that
         /// saves a pass, within about n / 4 counters a digit (log2(n) - 3
         /// bits), without adding a finish where the narrower digits had none,

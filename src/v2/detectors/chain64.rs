@@ -303,8 +303,7 @@ macro_rules! chain64_detectors {
         /// Keys per block of `few4_k`'s count: the blocks holding other
         /// values are read again, 8 KiB of 64-bit keys, within the L1 data
         /// cache of every core (32 KiB and more), and the per-block sums cost
-        /// little against 1024 keys (the validation blocks of blazing-radix,
-        /// its idea).
+        /// little against 1024 keys.
         const FEW_BLOCK: usize = 1024;
 
         /// The keys of `block` equal to each of `reps[..KN]` (x86: SSE2).
