@@ -1,6 +1,6 @@
 //! Gargantua: a stable LSD radix sort, 8-bit digits, in place up to a
 //! constant pool (the array plus `AUX_MAX` slots, whatever n).
-//! Idea of Typhoon (Liu, Arman, Loguinov, IEEE BigData 2025): slice-scrambled LSD.
+//! Idea: slice-scrambled LSD (Liu, Arman, Loguinov, IEEE BigData, 2025).
 //!
 //! The array is cut into slots of K keys; a pass reads the slots of the
 //! previous pass in order and appends each key to its bucket through a small
