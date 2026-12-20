@@ -35,6 +35,11 @@ pub fn ab_gargantua_u32(keys: &mut [u32]) { v2::engines::gargantua::sort(keys) }
 #[doc(hidden)]
 pub fn ab_gargantua_u64(keys: &mut [u64]) { v2::engines::gargantua::sort(keys) }
 
+/// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.
+pub fn ab_gargantua_unscramble_ns() -> u64 {
+    v2::engines::gargantua::UNSCRAMBLE_NS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Dev only (feature `ab`): the i32 LSD engine alone.
 #[doc(hidden)]
 pub fn ab_i32_lsd(keys: &mut [i32]) {

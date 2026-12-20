@@ -90,5 +90,14 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize) {
     }
     let shift = 8 * last as u32;
     let mut src = place::place_pass(&cur.lists, &counts, shift, &hist[last], &mut sc, &mut slots);
+    #[cfg(feature = "ab")]
+    let t = std::time::Instant::now();
     unscramble::unscramble(&mut slots, &mut src);
+    #[cfg(feature = "ab")]
+    UNSCRAMBLE_NS.store(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// Dev only (feature `ab`): the time of the last sort's un-scramble, in ns (the part the page
+/// remapping is meant to remove), read by `ab_gargantua_unscramble_ns`.
+#[cfg(feature = "ab")]
+pub(crate) static UNSCRAMBLE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

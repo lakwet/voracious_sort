@@ -56,3 +56,7 @@ required-features = ["ab"]
 [[example]]
 name = "small_prof"
 required-features = ["ab"]
+
+[[example]]
+name = "garg_time"
+required-features = ["ab"]
