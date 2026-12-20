@@ -41,6 +41,11 @@ fn sort_large(arr: &mut [Key]) {
         },
         Err(known) => known,
     };
+    // The type's own steps after the order steps (f64: signed zeros,
+    // integer values, the split by sign).
+    if profile::hook(arr) {
+        return;
+    }
     chain! {
         "std_small" if n <= SMALL => do { arr.sort_unstable() };
     }

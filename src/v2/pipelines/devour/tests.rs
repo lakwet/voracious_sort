@@ -1136,19 +1136,32 @@ fn detectors_skipped_rule() {
 }
 
 /// The rollercoaster thresholds of the 64-bit chains: integers alike, the
-/// raw bits of f64 keys earlier on ARM, the same as i64 elsewhere.
+/// raw bits of f64 keys earlier on ARM with 4 KiB pages, the same as i64
+/// elsewhere.
 #[test]
 fn roller_from_per_instance() {
     use super::chain64::{cf64, ci64, cu64};
     assert_eq!(ci64::roller_from(), cu64::roller_from());
     if cfg!(target_arch = "aarch64") {
         assert_eq!(cu64::roller_from(), 5 << 16);
-        assert_eq!(cf64::roller_from(), 1 << 17);
+        let large = crate::v2::cache::large_pages();
+        assert_eq!(cf64::roller_from(), if large { 5 << 16 } else { 1 << 17 });
     } else {
         assert_eq!(cf64::roller_from(), ci64::roller_from());
         let _small = ForcedCache::new(256 << 10);
         assert_eq!(cf64::roller_from(), 1 << 18);
     }
+}
+
+/// The integers' 64-bit profile changes nothing: no hook, the ARM
+/// rollercoaster threshold of the integers.
+#[test]
+fn profile64_int64_is_neutral() {
+    use super::profile64::int64;
+    let mut a = [3u64, 1, 2];
+    assert!(!int64::hook(&mut a));
+    assert_eq!(a, [3, 1, 2]);
+    assert_eq!(int64::roller_from_arm(), 5 << 16);
 }
 
 /// The 64-bit separate small sort's prefix refusal stops at 1024 keys,

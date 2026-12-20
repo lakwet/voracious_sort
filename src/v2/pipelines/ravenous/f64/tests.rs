@@ -1,10 +1,11 @@
 //! Unit tests of the f64 chain (a child module: sees its private items).
 
 use super::{
-    flip_negatives, flip_pays, flip_worth, float_order, head_ordered, raw_i64_chain, sort, FloatOrder,
-    ORDER_HEAD,
+    as_i64, flip_negatives, flip_pays, flip_step, flip_worth, float_order, is_top, raw_i64_chain,
+    sort, FloatOrder, Scope,
 };
 use crate::v2::detectors::special::{spread, SAMPLE};
+use crate::v2::pipelines::ravenous::f64_bits;
 use crate::v2::testing::*;
 
 /// The order `total_cmp` sees: ascending, descending (both when all equal),
@@ -87,27 +88,6 @@ fn float_order_single_run() {
     assert_eq!(order_of(&[2.0, -1.0]), FloatOrder::Descending);
 }
 
-/// `head_ordered`: the first `ORDER_HEAD` raw bits ordered either way as
-/// i64 (equal keys count as ordered); a break just inside the head is seen,
-/// one just past it is not.
-#[test]
-fn head_ordered_reads_the_head_only() {
-    let up: Vec<u64> = (0..100u64).collect();
-    assert!(head_ordered(&up));
-    let down: Vec<u64> = up.iter().rev().copied().collect();
-    assert!(head_ordered(&down));
-    assert!(head_ordered(&[7u64; 50]));
-    let mut b = up.clone();
-    b.swap(ORDER_HEAD - 2, ORDER_HEAD - 1);
-    assert!(!head_ordered(&b));
-    let mut b = up.clone();
-    b.swap(ORDER_HEAD - 1, ORDER_HEAD);
-    assert!(head_ordered(&b));
-    // As i64: a negative raw word is below every non-negative one.
-    assert!(!head_ordered(&[1u64, 1 << 63, 2]));
-    assert!(head_ordered(&[2u64, 1, 1 << 63]));
-}
-
 /// `raw_i64_chain` and the whole `sort` give the `total_cmp` order (bit for
 /// bit: signed zeros and NaN payloads kept) on every size around the
 /// network, the head, and the chains' limits, for random, few-valued,
@@ -132,7 +112,7 @@ fn raw_chain_and_sort_total_order() {
             want.sort_by(|x, y| x.total_cmp(y));
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
             let mut got = a.clone();
-            raw_i64_chain(&mut got);
+            raw_i64_chain(f64_bits::bits(&mut got));
             assert_eq!(bits(&got), bits(&want), "raw n={} shape={}", n, shape);
             for start in [a.clone(), want.clone(), want.iter().rev().copied().collect()] {
                 let mut got = start;
@@ -168,7 +148,7 @@ fn raw_chain_rollercoaster_total_order() {
         let mut want = a.clone();
         want.sort_by(|x, y| x.total_cmp(y));
         let mut got = a.clone();
-        raw_i64_chain(&mut got);
+        raw_i64_chain(f64_bits::bits(&mut got));
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
         assert!(bits(&got) == bits(&want), "n={} shape={}", n, shape);
     }
@@ -188,7 +168,9 @@ fn flip_worth_wants_both_signs_and_half_distinct() {
     assert!(!flip_worth(&neg));
     assert!(!flip_worth(&zeros));
     let at = spread(&(0..n).collect::<Vec<usize>>());
-    for (distinct, want) in [(SAMPLE, true), (SAMPLE / 2, true), (SAMPLE / 2 - 1, false), (2, false)] {
+    for (distinct, want) in
+        [(SAMPLE, true), (SAMPLE / 2, true), (SAMPLE / 2 - 1, false), (2, false)]
+    {
         let mut s = vec![0i64; n];
         for (k, &i) in at.iter().enumerate() {
             let v = (k % distinct) as i64;
@@ -220,5 +202,182 @@ fn flip_negatives_gives_the_total_order() {
     let mut by_cmp: Vec<usize> = (0..a.len()).collect();
     by_cmp.sort_by(|&i, &j| a[i].total_cmp(&a[j]).then(i.cmp(&j)));
     assert_eq!(by_flip, by_cmp);
-    assert_eq!(flip_pays(), cfg!(target_arch = "aarch64"));
+    let small_pages = !crate::v2::cache::large_pages();
+    assert_eq!(flip_pays(), cfg!(target_arch = "aarch64") && small_pages);
+}
+
+/// Raw bits of `v`, and of `v` sorted by `total_cmp`.
+fn bits_and_sorted(v: &[f64]) -> (Vec<u64>, Vec<u64>) {
+    let mut want = v.to_vec();
+    want.sort_by(|x, y| x.total_cmp(y));
+    (v.iter().map(|x| x.to_bits()).collect(), want.iter().map(|x| x.to_bits()).collect())
+}
+
+/// Spread finite floats of both signs, never zero.
+fn spread_floats(r: &mut Rng, n: usize) -> Vec<f64> {
+    (0..n).map(|_| ((r.next() >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1e6 + 0.25).collect()
+}
+
+/// `zeros_aside`: from 64 keys to `ZEROS_ASIDE_MAX - 1`, at least 8 zeros of
+/// both signs at the 64 sample positions set them aside and sort the rest
+/// (total order, bit for bit, a NaN and an extra zero elsewhere included);
+/// 7 sample zeros, zeros of one sign, or a size out of the band refuse and
+/// leave the keys untouched.
+#[test]
+fn zeros_aside_needs_both_signs_in_the_sample() {
+    use super::hook::zeros_aside;
+    let mut r = Rng(21);
+    let case = |r: &mut Rng, n: usize, neg: usize, pos: usize| {
+        let mut v = spread_floats(r, n);
+        v[n / 3] = f64::NAN;
+        v[n / 2 + 1] = -0.0;
+        let step = n / 64;
+        for i in 0..neg {
+            v[i * step] = -0.0;
+        }
+        for i in neg..neg + pos {
+            v[i * step] = 0.0;
+        }
+        v
+    };
+    for n in [64, 65, 1000, 4095] {
+        let v = case(&mut r, n, 4, 4);
+        let (mut got, want) = bits_and_sorted(&v);
+        assert!(zeros_aside(&mut got), "n={}", n);
+        assert_eq!(got, want, "n={}", n);
+    }
+    for (n, neg, pos) in [(1000, 3, 4), (1000, 0, 8), (1000, 8, 0), (63, 4, 4), (4096, 4, 4)] {
+        let mut v = case(&mut r, n.max(64), neg, pos);
+        v.truncate(n);
+        let (mut got, _) = bits_and_sorted(&v);
+        let before = got.clone();
+        assert!(!zeros_aside(&mut got), "n={} neg={} pos={}", n, neg, pos);
+        assert_eq!(got, before);
+    }
+}
+
+/// Floats of both signs with 8-bit mantissas over 4 binades: each side spans
+/// about 10 bits once the constant low bits are dropped.
+fn narrow_both_signs(r: &mut Rng, n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|_| {
+            let x = r.next();
+            let m = 1.0 + (x & 255) as f64 / 256.0;
+            let v = m * (1u64 << ((x >> 8) & 3)) as f64;
+            if x >> 63 == 1 {
+                -v
+            } else {
+                v
+            }
+        })
+        .collect()
+}
+
+/// The split by sign: from `MIN_KEYS` (65 536) keys, narrow sides of both
+/// signs are split and sorted (total order); one key fewer, wide keys or one
+/// sign refuse untouched; a sample that sees narrow sides on keys that are
+/// wide elsewhere still sorts (the exact statistics refuse, the partitioned
+/// keys are sorted whole).
+#[test]
+fn split_by_sign_takes_narrow_sides_only() {
+    use super::split::{self, sign_stats};
+    let mut r = Rng(22);
+    let n = 1 << 16;
+    let (mut got, want) = bits_and_sorted(&narrow_both_signs(&mut r, n));
+    assert!(split::sort(&mut got));
+    assert_eq!(got, want);
+    let (mut short, _) = bits_and_sorted(&narrow_both_signs(&mut r, n - 1));
+    let before = short.clone();
+    assert!(!split::sort(&mut short));
+    assert_eq!(short, before);
+    let (mut wide, _) = bits_and_sorted(&spread_floats(&mut r, n));
+    let before = wide.clone();
+    assert!(!split::sort(&mut wide));
+    assert_eq!(wide, before);
+    let pos: Vec<f64> = narrow_both_signs(&mut r, n).iter().map(|x| x.abs()).collect();
+    let (mut one, _) = bits_and_sorted(&pos);
+    let before = one.clone();
+    assert!(!split::sort(&mut one));
+    assert_eq!(one, before);
+    // Narrow at the sample positions, wide elsewhere.
+    let mut v = spread_floats(&mut r, n);
+    let narrow = narrow_both_signs(&mut r, 64);
+    for i in 0..64 {
+        v[i * (n / 64)] = narrow[i];
+    }
+    let (mut got, want) = bits_and_sorted(&v);
+    assert!(split::sort(&mut got));
+    assert_eq!(got, want);
+    // The statistics: one sign, or both signs within 16 bits as a whole,
+    // refuse.
+    assert!(!sign_stats([1u64, 2, 3].iter().copied()).narrow_sides());
+    assert!(!sign_stats([1u64 << 63, 0].iter().copied()).narrow_sides());
+}
+
+/// `flip_step`: below the chain's rollercoaster size it refuses untouched;
+/// at 330 000 keys of both signs (small cache forced) it flips where the
+/// flip pays (ARM, 4 KiB pages) and leaves the keys in the total order.
+#[test]
+fn flip_step_where_it_pays() {
+    use crate::v2::pipelines::devour::chain64::cf64;
+    let _cache = ForcedCache::new(16 << 10);
+    let mut r = Rng(23);
+    let short = spread_floats(&mut r, cf64::roller_from() - 1);
+    let (mut b, _) = bits_and_sorted(&short);
+    let before = b.clone();
+    assert!(!flip_step(as_i64(&mut b)));
+    assert_eq!(b, before);
+    let (mut b, want) = bits_and_sorted(&spread_floats(&mut r, 330_000));
+    let before = b.clone();
+    let flipped = flip_step(as_i64(&mut b));
+    assert_eq!(flipped, flip_pays());
+    assert_eq!(b, if flipped { want } else { before });
+}
+
+/// `Scope`: the float steps see the slice handed to the chain only, a nested
+/// scope (flipped keys: none) hides it, and leaving restores the caller's
+/// state; `float_steps` refuses a part of the top slice.
+#[test]
+fn scope_marks_the_top_slice_only() {
+    use super::hook::float_steps;
+    let mut a = vec![1i64; 100];
+    assert!(!is_top(&a));
+    {
+        let _outer = Scope::enter(Some(&a));
+        assert!(is_top(&a));
+        assert!(!is_top(&a[..50]));
+        {
+            let _inner = Scope::enter(None);
+            assert!(!is_top(&a));
+        }
+        assert!(is_top(&a));
+        assert!(!float_steps(&mut a[..50]));
+    }
+    assert!(!is_top(&a));
+}
+
+/// The float profile: the ARM rollercoaster threshold by page size; the
+/// whole sort keeps the total order on a grid of both signs from the flip's
+/// size (the grid is counted before any flip) and on signed zeros around
+/// the zeros' band.
+#[test]
+fn profile_and_float_steps_end_to_end() {
+    use super::profile::roller_from_arm;
+    let large = crate::v2::cache::large_pages();
+    assert_eq!(roller_from_arm(), if large { 5 << 16 } else { 1 << 17 });
+    let _cache = ForcedCache::new(16 << 10);
+    let mut r = Rng(24);
+    let grid: Vec<f64> = (0..330_000).map(|_| ((r.next() % 256) as f64 - 128.0) * 0.25).collect();
+    let zeros = |n: usize, r: &mut Rng| -> Vec<f64> {
+        (0..n).map(|_| [0.0, -0.0, 1.5, -2.5][(r.next() % 4) as usize]).collect()
+    };
+    let cases =
+        [grid, zeros(63, &mut r), zeros(64, &mut r), zeros(4095, &mut r), zeros(4096, &mut r)];
+    for v in cases {
+        let (_, want) = bits_and_sorted(&v);
+        let mut got = v.clone();
+        sort(&mut got);
+        let got: Vec<u64> = got.iter().map(|x| x.to_bits()).collect();
+        assert_eq!(got, want, "n={}", v.len());
+    }
 }

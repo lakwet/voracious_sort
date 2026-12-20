@@ -27,6 +27,7 @@ pub(crate) mod profile32;
 pub(crate) mod chain32;
 pub(crate) mod chain64;
 pub(crate) mod narrow64;
+pub(crate) mod profile64;
 pub(crate) mod u128;
 pub(crate) mod u16;
 pub(crate) mod u32;
