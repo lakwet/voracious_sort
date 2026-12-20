@@ -524,6 +524,7 @@ dependencies = [
  "block-pseudorand",
  "criterion",
  "partition",
+ "rayon",
  "tikv-jemallocator",
  "voracious_radix_sort 1.2.2",
 ]
