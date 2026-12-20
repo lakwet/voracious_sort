@@ -26,6 +26,15 @@ pub fn ab_i16_gen(keys: &mut [i16]) { v2::pipelines::devour::i16::sort(keys) }
 #[doc(hidden)]
 pub fn ab_u32_lsd(keys: &mut [u32]) { v2::engines::lsd::wu32::lsd(keys) }
 
+/// Dev only (feature `ab`): gargantua (the slice-scrambled LSD, first
+/// version) on u32 keys, default slot and buffer sizes.
+#[doc(hidden)]
+pub fn ab_gargantua_u32(keys: &mut [u32]) { v2::engines::gargantua::sort(keys) }
+
+/// Dev only (feature `ab`): gargantua on u64 keys.
+#[doc(hidden)]
+pub fn ab_gargantua_u64(keys: &mut [u64]) { v2::engines::gargantua::sort(keys) }
+
 /// Dev only (feature `ab`): the i32 LSD engine alone.
 #[doc(hidden)]
 pub fn ab_i32_lsd(keys: &mut [i32]) {

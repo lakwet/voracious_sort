@@ -1,0 +1,57 @@
+//! The keys' digits: the key trait, the histograms of every digit in one
+//! read, the digits worth a pass, the buckets' offsets.
+
+/// Buckets of a pass: one per value of an 8-bit digit.
+pub(super) const BUCKETS: usize = 256;
+
+/// A histogram of one digit.
+pub(super) type Hist = [usize; BUCKETS];
+
+/// Unsigned keys sorted by gargantua: digit b is byte b, from the least
+/// significant (`shift` = 8 b).
+pub(crate) trait Key: Copy + Default {
+    /// Bytes (digits) of a key.
+    const BYTES: usize;
+    /// The 8-bit digit at bit `shift`.
+    fn digit(self, shift: u32) -> usize;
+}
+
+macro_rules! key_impl {
+    ($($t:ty),*) => {$(
+        impl Key for $t {
+            const BYTES: usize = size_of::<$t>();
+            #[inline(always)]
+            fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
+        }
+    )*};
+}
+key_impl!(u32, u64);
+
+/// The histograms of every digit, in one read of the keys.
+#[inline(never)]
+pub(super) fn histograms<T: Key>(keys: &[T]) -> Vec<Hist> {
+    let mut hist = vec![[0usize; BUCKETS]; T::BYTES];
+    for &k in keys {
+        for (b, h) in hist.iter_mut().enumerate() {
+            h[k.digit(8 * b as u32)] += 1;
+        }
+    }
+    hist
+}
+
+/// The digits worth a pass, least significant first: those where the n
+/// keys do not all share one value.
+pub(super) fn active_digits(hist: &[Hist], n: usize) -> Vec<usize> {
+    (0..hist.len()).filter(|&b| !hist[b].contains(&n)).collect()
+}
+
+/// Each bucket's first position in the sorted output (exclusive prefix sums).
+pub(super) fn offsets(hist: &Hist) -> Hist {
+    let mut off = [0usize; BUCKETS];
+    let mut sum = 0;
+    for (o, &c) in off.iter_mut().zip(hist) {
+        *o = sum;
+        sum += c;
+    }
+    off
+}

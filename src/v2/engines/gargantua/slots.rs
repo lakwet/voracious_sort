@@ -1,0 +1,139 @@
+//! The slot space: the array's full slots (ids 0 to `full` - 1), then the
+//! auxiliary slots of one allocation (ids from `full`); the free stack; the
+//! array's tail (n mod K keys), kept in the first auxiliary slot meanwhile.
+
+use std::marker::PhantomData;
+use std::mem::MaybeUninit;
+
+/// An output slot not touched yet.
+pub(super) const NONE: u32 = u32::MAX;
+
+/// The slot space of one sort.
+pub(super) struct Slots<'a, T> {
+    /// The array (its full slots and its tail).
+    arr: *mut T,
+    /// The auxiliary slots (`aux_mem`).
+    aux: *mut T,
+    /// Full slots of the array.
+    full: usize,
+    /// Keys of the array's tail.
+    tail: usize,
+    /// Auxiliary slots.
+    aux_n: usize,
+    /// log2 of the slot's keys.
+    k_log: u32,
+    /// Slots holding nothing to read.
+    free: Vec<u32>,
+    /// Owns the auxiliary slots: never touched after `new` but through `aux`
+    /// (moving the Vec keeps its heap block in place).
+    _aux_mem: Vec<MaybeUninit<T>>,
+    /// The array stays borrowed while its slots are in use.
+    _keys: PhantomData<&'a mut [T]>,
+}
+
+impl<'a, T: Copy> Slots<'a, T> {
+    /// The slots of `keys` (2^`k_log` keys each) plus `aux_n` auxiliary ones;
+    /// the tail goes into the first auxiliary slot, the other auxiliary
+    /// slots on the free stack (popped in ascending order).
+    pub(super) fn new(keys: &'a mut [T], k_log: u32, aux_n: usize) -> Self {
+        let n = keys.len();
+        let full = n >> k_log;
+        let tail = n - (full << k_log);
+        assert!(aux_n > (tail > 0) as usize, "gargantua: {} auxiliary slots", aux_n);
+        let mut aux_mem = Vec::with_capacity(aux_n << k_log);
+        aux_mem.extend(keys[full << k_log..].iter().map(|&k| MaybeUninit::new(k)));
+        let first_free = full + (tail > 0) as usize;
+        let free = (first_free..full + aux_n).rev().map(|s| s as u32).collect();
+        let aux = aux_mem.as_mut_ptr() as *mut T;
+        let arr = keys.as_mut_ptr();
+        Self { arr, aux, full, tail, aux_n, k_log, free, _aux_mem: aux_mem, _keys: PhantomData }
+    }
+
+    /// Full slots of the array (the ids below it are array slots).
+    pub(super) fn full(&self) -> usize { self.full }
+
+    /// Keys of the array's tail.
+    pub(super) fn tail_len(&self) -> usize { self.tail }
+
+    /// log2 of a slot's keys.
+    pub(super) fn k_log(&self) -> u32 { self.k_log }
+
+    /// Keys of a slot.
+    pub(super) fn slot_keys(&self) -> usize { 1 << self.k_log }
+
+    /// Slots of the sorted output: the full ones, plus the tail's.
+    pub(super) fn out_slots(&self) -> usize { self.full + (self.tail > 0) as usize }
+
+    /// Slots in all.
+    pub(super) fn total(&self) -> usize { self.full + self.aux_n }
+
+    /// Free slots.
+    #[cfg(test)]
+    pub(super) fn free_len(&self) -> usize { self.free.len() }
+
+    /// The input's slots in order: the array's, then the tail's.
+    pub(super) fn first_chain(&self) -> Vec<u32> { (0..self.out_slots() as u32).collect() }
+
+    /// A free slot. Never empty while the pool holds `aux_slots` slots (the
+    /// bound of `AUX_MAX`): a panic here is a bug of that bound.
+    #[inline]
+    pub(super) fn pop(&mut self) -> u32 {
+        self.free.pop().expect("gargantua: no free slot (auxiliary bound)")
+    }
+
+    /// Slot `s` holds nothing to read any more.
+    #[inline]
+    pub(super) fn push(&mut self, s: u32) { self.free.push(s) }
+
+    /// The first key of slot `s`.
+    #[inline]
+    fn ptr(&self, s: u32) -> *mut T {
+        let s = s as usize;
+        assert!(s < self.total(), "gargantua: slot {} of {}", s, self.total());
+        if s < self.full {
+            self.arr.wrapping_add(s << self.k_log)
+        } else {
+            self.aux.wrapping_add((s - self.full) << self.k_log)
+        }
+    }
+
+    /// The first `len` keys of slot `s`.
+    ///
+    /// # Safety
+    /// Those keys were written (the input, or a pass's output), and nothing
+    /// writes slot `s` while the slice lives (it is neither free nor in a
+    /// bucket being written).
+    #[inline]
+    pub(super) unsafe fn input<'b>(&self, s: u32, len: usize) -> &'b [T] {
+        assert!(len <= self.slot_keys());
+        // SAFETY: `ptr` is the start of a slot in bounds of its allocation,
+        // `len` keys fit in it; initialised and unaliased by the contract.
+        unsafe { std::slice::from_raw_parts(self.ptr(s), len) }
+    }
+
+    /// Writes `keys` into slot `s` from its key `at`.
+    #[inline]
+    pub(super) fn write(&mut self, s: u32, at: usize, keys: &[T]) {
+        assert!(at + keys.len() <= self.slot_keys());
+        // SAFETY: the range is within slot `s` (asserted); `keys` lives in
+        // another allocation (a write-combining buffer) or in another slot
+        // (`input`'s contract: no write to a slot being read).
+        unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), self.ptr(s).add(at), keys.len()) }
+    }
+
+    /// Copies the whole slot `from` into slot `to`.
+    pub(super) fn copy_slot(&mut self, from: u32, to: u32) {
+        assert_ne!(from, to);
+        // SAFETY: two distinct slots, each of K keys within its allocation,
+        // never overlap; `from` holds K written keys (a full output slice).
+        unsafe { std::ptr::copy_nonoverlapping(self.ptr(from), self.ptr(to), self.slot_keys()) }
+    }
+
+    /// Copies the tail's keys from slot `s` back to the array's tail.
+    pub(super) fn store_tail(&mut self, s: u32) {
+        let at = self.full << self.k_log;
+        // SAFETY: the tail lies past every array slot, within the array; slot
+        // `s` holds the tail's `tail` written keys and is another range.
+        unsafe { std::ptr::copy_nonoverlapping(self.ptr(s), self.arr.add(at), self.tail) }
+    }
+}
