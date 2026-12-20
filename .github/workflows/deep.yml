@@ -477,6 +477,12 @@ jobs:
       RUSTFLAGS: -Zsanitizer=thread
       V2_QUICK: 1
       QUICK: 1
+      # rayon's work-stealing deque (crossbeam-deque) synchronises with fences,
+      # which TSan does not model: its reports there are not races of ours.
+      TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/tsan.supp
+      # ARM64: the test binary died at start (SIGSEGV, 2.1.11 and 2.1.12) with
+      # address space randomisation on; TSan's fixed shadow layout needs it off.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: setarch aarch64 -R
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src
