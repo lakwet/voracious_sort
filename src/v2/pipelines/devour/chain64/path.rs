@@ -77,8 +77,11 @@ fn path(
             // merge; a few keys go in by block moves), where the merge takes
             // the gap merge (from `FRESH_BUFFER` bytes, in the cache; beyond
             // it the k-way merge): merged without its reversal (Surface,
-            // cold, Pipe Organ 30 000-300 000 0.87-0.94).
+            // cold, Pipe Organ 30 000-300 000 0.87-0.94). The tail at most
+            // as long as the prefix (`merge_asc_desc`'s contract): `tail_first`
+            // takes p from n / 2 rounded down, one key short of it at odd n.
             if 4 * (n - p) >= n
+                && n - p <= p
                 && std::mem::size_of_val(arr) >= crate::v2::cache::FRESH_BUFFER
                 && std::mem::size_of_val(arr)
                     <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2

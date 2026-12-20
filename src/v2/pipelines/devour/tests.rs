@@ -1153,6 +1153,47 @@ fn roller_from_per_instance() {
     }
 }
 
+/// A sorted prefix of n / 2 keys rounded down, then a descending tail one
+/// key longer (odd n): the 64-bit path's asc / desc merge takes only a tail
+/// at most as long as the prefix (it panicked there: its run longer than the
+/// prefix), so this one goes through the tail path and a merge. u64, i64
+/// (around zero) and f64 (positive: no float step takes it), with an L2
+/// large enough for the merge's band and with the machine's own.
+#[test]
+fn asc_desc_tail_longer_than_prefix() {
+    use crate::RadixSort;
+    for big_l2 in [true, false] {
+        let _cache = big_l2.then(|| ForcedCache::new(4 << 20));
+        for n in [16_385usize, 16_386, 20_001, 32_767] {
+            let p = n / 2;
+            let shape = |i: usize| -> u64 {
+                // The tail starts just below the prefix's last key, then descends
+                // through the prefix's values.
+                if i < p {
+                    10 + 2 * i as u64
+                } else {
+                    (2 * p + 7 - (i - p)) as u64
+                }
+            };
+            let mut a: Vec<u64> = (0..n).map(shape).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            a.voracious_sort();
+            assert_eq!(a, want, "u64 n={} big_l2={}", n, big_l2);
+            let mut b: Vec<i64> = (0..n).map(|i| shape(i) as i64 - n as i64).collect();
+            let mut want = b.clone();
+            want.sort_unstable();
+            b.voracious_sort();
+            assert_eq!(b, want, "i64 n={} big_l2={}", n, big_l2);
+            let mut c: Vec<f64> = (0..n).map(|i| shape(i) as f64 * 0.5).collect();
+            let mut want = c.clone();
+            want.sort_by(|x, y| x.total_cmp(y));
+            c.voracious_sort();
+            assert!(c.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits()), "f64 n={}", n);
+        }
+    }
+}
+
 /// The integers' 64-bit profile changes nothing: no hook, the ARM
 /// rollercoaster threshold of the integers.
 #[test]
