@@ -173,9 +173,8 @@ macro_rules! int_range {
                 // half the L2 and enough keys share each counter: one read
                 // and one write against the radix passes.
                 if <$uint>::BITS >= 32 && n <= u32::MAX as usize {
-                    let wide = ((budget(Budget::WideCount) / 8)
-                        .min(n / wide_keys_per_counter(<$uint>::BITS, n)))
-                        as u128;
+                    let wide =
+                        ((budget(Budget::WideCount) / 8).min(n / WIDE_KEYS_PER_COUNTER)) as u128;
                     if ((hi as i128 - lo as i128) as u128) < wide {
                         let (lo, hi) =
                             values.iter().fold((lo, hi), |(l, h), &v| (l.min(v), h.max(v)));

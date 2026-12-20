@@ -36,9 +36,8 @@ pub fn ab_prof_dump() -> String {
     out
 }
 
-/// Dev only (feature `ab`): the DLSD's finish trial (`finN_<sort>`; 0: the
-/// library). 8 / 16 / 32: the wide count (see
-/// `wide_keys_per_counter`).
+/// Dev only (feature `ab`): the trial bits of the A/B columns `finN_<sort>`
+/// (0: the library). 20-25: the f64 layout trial (`ravenous::f64`).
 pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
