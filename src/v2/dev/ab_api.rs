@@ -314,7 +314,6 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
 /// every other run is swapped with the block under its bucket's head, the
 /// displaced keys coming back into the piece, which starts again; then each
 /// bucket (now within the cache) is sorted by the DLSD.
-/// Idea: MSD by cache-sized pieces (Axelle Piot, 2026).
 fn roller2(keys: &mut [u32]) {
     let n = keys.len();
     let cache = v2::cache::largest_bytes();
