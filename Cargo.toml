@@ -28,6 +28,7 @@ include = [
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
     "!src/v2/dev/ab_api.rs",
+    "!src/v2/engines/dlsd/sort_stack32x64.rs",
     "/README.md",
     "/LICENSE",
 ]
