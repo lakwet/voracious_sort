@@ -2,7 +2,7 @@
 //! full slots, the last one partial.
 
 use super::digits::{Key, BUCKETS};
-use super::scatter::{read_chains, Scatter, Target};
+use super::scatter::{read_chains, Piece, Scatter, Target};
 use super::slots::Slots;
 
 /// Each bucket's chain of slots (reused from pass to pass).
@@ -36,11 +36,10 @@ impl<T: Copy> Target<T> for Chains {
     }
 }
 
-/// One split pass on the digit at `shift`: reads `input`'s chains (`counts`
-/// keys each), leaves the buckets in `out`.
+/// One split pass on the digit at `shift`: reads the pieces `input` in
+/// order, leaves the buckets in `out`.
 pub(super) fn split_pass<T: Key>(
-    input: &[Vec<u32>],
-    counts: &[usize],
+    input: &[Piece<'_>],
     shift: u32,
     sc: &mut Scatter<T>,
     slots: &mut Slots<'_, T>,
@@ -48,6 +47,6 @@ pub(super) fn split_pass<T: Key>(
 ) {
     out.reset();
     sc.start(&[0; BUCKETS]);
-    read_chains(input, counts, shift, sc, slots, out);
+    read_chains(input, shift, sc, slots, out);
     sc.drain(slots, out);
 }

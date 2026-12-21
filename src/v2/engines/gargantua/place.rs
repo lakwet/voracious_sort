@@ -2,8 +2,10 @@
 //! offsets); output slice j (positions j K to j K + K) lives in the slot
 //! popped on its first write.
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
 use super::digits::{offsets, Hist, Key};
-use super::scatter::{read_chains, Scatter, Target};
+use super::scatter::{read_chains, Piece, Scatter, Target};
 use super::slots::{Slots, NONE};
 
 /// The slot holding each output slice (`NONE` until touched).
@@ -23,12 +25,35 @@ impl<T: Copy> Target<T> for Places {
     }
 }
 
-/// The last pass on the digit at `shift` (`hist` its histogram): reads
-/// `input`'s chains (`counts` keys each); returns the slot of each output
-/// slice.
+/// The output slices' slots of a multithread sort, shared by the threads:
+/// a slice holding positions of two threads' ranges or more is given its
+/// slot before the pass (`mt::shared_slices`); any other slice is touched by
+/// one thread only, which pops its slot on first write. So an entry is
+/// written by one thread at most during the pass (no ordering needed beyond
+/// the barriers around it).
+pub(super) struct SharedPlaces<'o> {
+    pub(super) out: &'o [AtomicU32],
+}
+
+impl<T: Copy> Target<T> for SharedPlaces<'_> {
+    /// `start` is a position of the sorted output, within this thread's
+    /// range of bucket `_d`.
+    #[inline]
+    fn write(&mut self, slots: &mut Slots<'_, T>, _d: usize, start: usize, keys: &[T]) {
+        let j = start >> slots.k_log();
+        let mut s = self.out[j].load(Relaxed);
+        if s == NONE {
+            s = slots.pop();
+            self.out[j].store(s, Relaxed);
+        }
+        slots.write(s, start & (slots.slot_keys() - 1), keys);
+    }
+}
+
+/// The last pass on the digit at `shift` (`hist` its histogram): reads the
+/// pieces `input` in order; returns the slot of each output slice.
 pub(super) fn place_pass<T: Key>(
-    input: &[Vec<u32>],
-    counts: &[usize],
+    input: &[Piece<'_>],
     shift: u32,
     hist: &Hist,
     sc: &mut Scatter<T>,
@@ -36,7 +61,7 @@ pub(super) fn place_pass<T: Key>(
 ) -> Vec<u32> {
     let mut places = Places { out: vec![NONE; slots.out_slots()] };
     sc.start(&offsets(hist));
-    read_chains(input, counts, shift, sc, slots, &mut places);
+    read_chains(input, shift, sc, slots, &mut places);
     sc.drain(slots, &mut places);
     places.out
 }

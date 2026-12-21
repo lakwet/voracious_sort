@@ -240,12 +240,18 @@ pub(super) fn scatter<T: Key, G: Target<T>>(
     sc.per_key::<G>()(input, shift, sc, slots, tg)
 }
 
-/// Reads the chains of the previous pass in order (bucket by bucket, each
-/// chain's slots in order; `counts` the keys of each chain) through the
-/// per-key loop, each slot freed once read.
+/// A run of one chain: its slots (all full but maybe the last) and its keys.
+pub(super) type Piece<'c> = (&'c [u32], usize);
+
+/// The chains `chains` (`counts` keys each) as pieces, in order.
+pub(super) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'c>> {
+    chains.iter().zip(counts).map(|(c, &n)| (c.as_slice(), n)).collect()
+}
+
+/// Reads the pieces of the previous pass's chains in order (each piece's
+/// slots in order) through the per-key loop, each slot freed once read.
 pub(super) fn read_chains<T: Key, G: Target<T>>(
-    chains: &[Vec<u32>],
-    counts: &[usize],
+    pieces: &[Piece<'_>],
     shift: u32,
     sc: &mut Scatter<T>,
     slots: &mut Slots<'_, T>,
@@ -253,7 +259,7 @@ pub(super) fn read_chains<T: Key, G: Target<T>>(
 ) {
     let k = slots.slot_keys();
     let per_key = sc.per_key::<G>();
-    for (chain, &count) in chains.iter().zip(counts) {
+    for &(chain, count) in pieces {
         debug_assert_eq!(chain.len(), count.div_ceil(k));
         for (i, &s) in chain.iter().enumerate() {
             let len = (count - i * k).min(k);

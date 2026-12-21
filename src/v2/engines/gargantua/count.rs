@@ -3,6 +3,7 @@
 //! placement pass.
 
 use super::digits::{Hist, Key, BUCKETS};
+use super::scatter::Piece;
 use super::slots::Slots;
 
 /// Interleaved histograms of `count4`: one per key of a group of four, so
@@ -20,11 +21,10 @@ const STRIDE: usize = BUCKETS + 1;
 /// The `HISTS` histograms of `count4`.
 pub(super) type Hists = [usize; HISTS * STRIDE];
 
-/// The histogram of the digit at `shift` over the chains (`counts` keys
-/// each), with `count4` if `four`, else `count1`.
+/// The histogram of the digit at `shift` over the pieces `chains`, with
+/// `count4` if `four`, else `count1`.
 pub(super) fn count_chains<T: Key>(
-    chains: &[Vec<u32>],
-    counts: &[usize],
+    chains: &[Piece<'_>],
     shift: u32,
     slots: &Slots<'_, T>,
     four: bool,
@@ -32,7 +32,7 @@ pub(super) fn count_chains<T: Key>(
     let k = slots.slot_keys();
     let mut one = [0usize; BUCKETS];
     let mut lanes = [0usize; HISTS * STRIDE];
-    for (chain, &count) in chains.iter().zip(counts) {
+    for &(chain, count) in chains {
         for (i, &s) in chain.iter().enumerate() {
             // SAFETY: slot s holds the chain's keys from i K on (min(K,
             // rest) of them); nothing writes a slot during this read.

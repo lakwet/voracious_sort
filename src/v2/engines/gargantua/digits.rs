@@ -9,7 +9,7 @@ pub(super) type Hist = [usize; BUCKETS];
 
 /// Unsigned keys sorted by gargantua: digit b is byte b, from the least
 /// significant (`shift` = 8 b).
-pub(crate) trait Key: Copy + Default {
+pub(crate) trait Key: Copy + Default + Send + Sync {
     /// Bytes (digits) of a key.
     const BYTES: usize;
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes

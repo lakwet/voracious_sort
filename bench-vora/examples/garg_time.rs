@@ -10,7 +10,13 @@
 //! u,a,a2,a23,a234,u23), `SHAPES` (uniform: random keys; runs16: each random key 16 times in a
 //! row; rr16: random keys whose low byte is 16 i mod 256, a round-robin over 16 buckets; default
 //! all three), `OTHERS` (1: also the LSD, voracious_sort, sort_unstable; default 1).
+//!
+//! `MT=1`: the multithread version instead, uniform keys (`SIZES` default 100M for u32, 50M for
+//! u64), on each of `THREADS` (default 1,2,4,6,8,12) for each of `VARIANTS` (default a24,a234),
+//! the un-scramble on the threads (`par`) and on the calling thread (`one`); next to
+//! voracious_sort, voracious_mt_sort and rayon's par_sort_unstable on as many threads.
 
+use rayon::prelude::*;
 use std::time::Instant;
 use voracious_radix_sort::RadixSort;
 
@@ -112,9 +118,58 @@ fn run<T: Copy + Ord>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
     }
 }
 
+/// Keys of `SIZES` (with an M suffix for millions).
+fn sizes(list: &str) -> Vec<usize> {
+    list.split(',').map(|s| s.trim().replace('M', "000000").parse::<usize>().unwrap()).collect()
+}
+
+/// The multithread mode (`MT=1`), uniform keys.
+fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u64) -> T,
+    garg: fn(&str, &mut [T], usize, bool) -> bool, vora: fn(&mut [T]),
+    vora_mt: fn(&mut [T], usize)) {
+    let variants = env("VARIANTS", "a24,a234");
+    let threads: Vec<usize> =
+        env("THREADS", "1,2,4,6,8,12").split(',').map(|t| t.trim().parse().unwrap()).collect();
+    for n in sizes(list) {
+        if stop() {
+            std::process::exit(0);
+        }
+        let mut cols: Vec<Column<'_, T>> = Vec::new();
+        cols.push(("voracious_sort".into(), Box::new(vora), false));
+        for &t in &threads {
+            for v in variants.split(',').map(str::trim) {
+                for (par, tag) in [(true, "par"), (false, "one")] {
+                    let col = format!("t{t:<2} {v} {tag}");
+                    let v = v.to_string();
+                    let f = move |a: &mut [T]| assert!(garg(&v, a, t, par));
+                    cols.push((col, Box::new(f), true));
+                }
+            }
+            cols.push((format!("t{t:<2} vora_mt"), Box::new(move |a| vora_mt(a, t)), false));
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+            let ray = move |a: &mut [T]| pool.install(|| a.par_sort_unstable());
+            cols.push((format!("t{t:<2} rayon"), Box::new(ray), false));
+        }
+        cell(&format!("{name} {n:>9} uniform"), &input("uniform", n, from), reps, &cols);
+    }
+}
+
 fn main() {
     let reps: usize = env("REPS", "3").parse().unwrap();
     let t = env("T", "both");
+    if env("MT", "0") == "1" {
+        if t == "u32" || t == "both" {
+            run_mt::<u32>("u32", &env("SIZES", "100M"), reps, |x| x as u32,
+                          voracious_radix_sort::ab_gargantua_mt_u32, |a| a.voracious_sort(),
+                          |a, t| a.voracious_mt_sort(t));
+        }
+        if t == "u64" || t == "both" {
+            run_mt::<u64>("u64", &env("SIZES", "50M"), reps, |x| x,
+                          voracious_radix_sort::ab_gargantua_mt_u64, |a| a.voracious_sort(),
+                          |a, t| a.voracious_mt_sort(t));
+        }
+        return;
+    }
     if t == "u32" || t == "both" {
         run::<u32>("u32", &env("SIZES", "10M,100M"), reps, |x| x as u32,
                    voracious_radix_sort::ab_gargantua_cfg_u32, voracious_radix_sort::ab_u32_lsd,

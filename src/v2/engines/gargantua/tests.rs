@@ -1,7 +1,7 @@
 use super::count::{count1, count4, count_chains, fold, Hists};
 use super::digits::{active_digits, histograms, offsets, Hist, Key, BUCKETS};
 use super::place::place_pass;
-use super::scatter::{read_chains, scatter, stagger, Scatter, Target};
+use super::scatter::{read_chains, scatter, stagger, whole, Scatter, Target};
 use super::slots::{Slots, NONE};
 use super::split::{split_pass, Chains};
 use super::unscramble::{place_chains, place_cycles, sources, unscramble};
@@ -16,10 +16,10 @@ const VARIANTS: [&str; 12] =
 fn variants() -> Vec<Config> { VARIANTS.iter().map(|v| Config::parse(v).unwrap()).collect() }
 
 /// A xorshift64 stream (fixed seed per test).
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -355,7 +355,7 @@ fn gargantua_read_chains_frees_slots() {
     let mut rec = Record::default();
     let chain = slots.first_chain();
     let before = slots.free_len();
-    read_chains(&[chain], &[11], 0, &mut sc, &mut slots, &mut rec);
+    read_chains(&[(&chain, 11)], 0, &mut sc, &mut slots, &mut rec);
     assert_eq!(slots.free_len(), before + 3);
     assert_eq!(sc.pos.iter().sum::<usize>(), 11);
 }
@@ -377,12 +377,12 @@ fn gargantua_split_pass_stable_chains() {
         }
         let mut out = Chains::new();
         let first = vec![slots.first_chain()];
-        split_pass(&first, &[37], 0, &mut sc, &mut slots, &mut out);
+        split_pass(&whole(&first, &[37]), 0, &mut sc, &mut slots, &mut out);
         let mut used = 0;
-        for d in 0..BUCKETS {
+        for (d, &c) in h[0].iter().enumerate() {
             let want: Vec<u32> = orig.iter().copied().filter(|k| k.digit(0) == d).collect();
-            assert_eq!(chain_keys(&slots, &out.lists[d], h[0][d]), want, "bucket {}", d);
-            assert_eq!(sc.pos[d], h[0][d]);
+            assert_eq!(chain_keys(&slots, &out.lists[d], c), want, "bucket {}", d);
+            assert_eq!(sc.pos[d], c);
             used += out.lists[d].len();
         }
         assert_eq!(used + slots.free_len(), total);
@@ -406,7 +406,7 @@ fn gargantua_place_pass_positions() {
             sc.wc.stag.iter_mut().enumerate().for_each(|(i, s)| *s = i % 2);
         }
         let first = vec![slots.first_chain()];
-        let out = place_pass(&first, &[45], 0, &h[0], &mut sc, &mut slots);
+        let out = place_pass(&whole(&first, &[45]), 0, &h[0], &mut sc, &mut slots);
         assert_eq!(out.len(), 6);
         assert!(!out.contains(&NONE));
         let mut got = Vec::new();
@@ -454,11 +454,11 @@ fn gargantua_count_chains_both_ways() {
     let mut sc = Scatter::new(1, false, false);
     let mut out = Chains::new();
     let first = vec![slots.first_chain()];
-    split_pass(&first, &[203], 0, &mut sc, &mut slots, &mut out);
+    split_pass(&whole(&first, &[203]), 0, &mut sc, &mut slots, &mut out);
     let counts = sc.pos.to_vec();
     let want = histograms(&orig)[3];
     for four in [false, true] {
-        assert_eq!(count_chains(&out.lists, &counts, 24, &slots, four), want);
+        assert_eq!(count_chains(&whole(&out.lists, &counts), 24, &slots, four), want);
     }
 }
 
@@ -467,7 +467,8 @@ fn gargantua_count_chains_both_ways() {
 /// Writes output slice j (the positions j K.. as values) into slot `src[j]`
 /// of an array of n keys in slots of 4, `aux` auxiliary slots; un-scrambles
 /// with `f`; the array must read 0, 1, 2...
-fn unscramble_case(n: usize, aux: usize, src: &[u32], f: fn(&mut Slots<'_, u32>, &mut [u32])) {
+pub(super) fn unscramble_case(n: usize, aux: usize, src: &[u32],
+                              f: impl Fn(&mut Slots<'_, u32>, &mut [u32])) {
     let mut keys = vec![u32::MAX; n];
     {
         let mut slots = Slots::new(&mut keys, 2, aux);
@@ -561,7 +562,7 @@ fn check<T: Key + Ord + std::fmt::Debug>(keys: &[T], k: usize, w: usize) {
 }
 
 /// The test distributions, n keys from 64-bit draws `bits` wide.
-fn shapes(n: usize, bits: u32, seed: u64) -> Vec<Vec<u64>> {
+pub(super) fn shapes(n: usize, bits: u32, seed: u64) -> Vec<Vec<u64>> {
     let mut rng = Rng(seed);
     let top = |v: u64| v << (64 - bits) >> (64 - bits);
     let random: Vec<u64> = (0..n).map(|_| top(rng.next())).collect();

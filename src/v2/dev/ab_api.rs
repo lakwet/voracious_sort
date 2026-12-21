@@ -51,6 +51,22 @@ pub fn ab_gargantua_cfg_u64(name: &str, keys: &mut [u64]) -> bool {
     Config::parse(name).map(|c| sort_cfg(keys, c)).is_some()
 }
 
+/// Dev only (feature `ab`): gargantua's variant `name` (as `ab_gargantua_cfg_u32`) on `threads`
+/// threads (0: the available parallelism), the un-scramble on the threads if `par_un`, else on
+/// the calling thread; false (keys untouched) for an unknown name.
+#[doc(hidden)]
+pub fn ab_gargantua_mt_u32(name: &str, keys: &mut [u32], threads: usize, par_un: bool) -> bool {
+    use v2::engines::gargantua::{sort_mt_cfg, Config};
+    Config::parse(name).map(|c| sort_mt_cfg(keys, threads, c, par_un)).is_some()
+}
+
+/// Dev only (feature `ab`): gargantua multithread on u64 keys (as `ab_gargantua_mt_u32`).
+#[doc(hidden)]
+pub fn ab_gargantua_mt_u64(name: &str, keys: &mut [u64], threads: usize, par_un: bool) -> bool {
+    use v2::engines::gargantua::{sort_mt_cfg, Config};
+    Config::parse(name).map(|c| sort_mt_cfg(keys, threads, c, par_un)).is_some()
+}
+
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.
 pub fn ab_gargantua_unscramble_ns() -> u64 {
     v2::engines::gargantua::UNSCRAMBLE_NS.load(std::sync::atomic::Ordering::Relaxed)

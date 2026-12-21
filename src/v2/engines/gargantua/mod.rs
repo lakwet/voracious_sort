@@ -12,22 +12,28 @@
 //! un-scramble moves the slices home (`unscramble`, by copies in this
 //! version; page remapping later).
 //!
-//! First version: single thread, plain Rust (no SIMD, no prefetch), unsigned
-//! keys (`digits::Key`). Not compiled for users (A/B and tests only).
+//! Plain Rust (no SIMD, no prefetch), unsigned keys (`digits::Key`); single
+//! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). Not compiled for
+//! users (A/B and tests only).
 
+mod batch;
 mod count;
 mod digits;
+mod mt;
 mod place;
 mod scatter;
 mod slots;
 mod split;
 mod unscramble;
+mod unscramble_mt;
 
 #[cfg(test)] mod tests;
+#[cfg(test)] mod tests_mt;
 
 pub(crate) use digits::Key;
+pub(crate) use mt::sort_mt_cfg;
 use digits::{active_digits, histograms, Hist, BUCKETS};
-use scatter::Scatter;
+use scatter::{whole, Scatter};
 use slots::Slots;
 use split::Chains;
 
@@ -158,15 +164,21 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         sc = sc.unchecked();
     }
     let (chains, counts) = split_all(splits, &mut sc, &mut slots);
+    let pieces = whole(&chains.lists, &counts);
     let shift = 8 * last as u32;
     let hist: Hist = match upfront {
         Some(h) => h[last],
-        None => count::count_chains(&chains.lists, &counts, shift, &slots, cfg.four_hists),
+        None => count::count_chains(&pieces, shift, &slots, cfg.four_hists),
     };
-    let mut src = place::place_pass(&chains.lists, &counts, shift, &hist, &mut sc, &mut slots);
+    let mut src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
+    timed_unscramble(|| unscramble::unscramble(&mut slots, &mut src));
+}
+
+/// Runs the un-scramble `f`, its time kept in `UNSCRAMBLE_NS` (feature `ab`).
+fn timed_unscramble(f: impl FnOnce()) {
     #[cfg(feature = "ab")]
     let t = std::time::Instant::now();
-    unscramble::unscramble(&mut slots, &mut src);
+    f();
     #[cfg(feature = "ab")]
     UNSCRAMBLE_NS.store(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
 }
@@ -179,7 +191,7 @@ fn split_all<T: Key>(splits: &[usize], sc: &mut Scatter<T>, slots: &mut Slots<'_
     let mut counts = vec![slots.len()];
     let mut next = Chains::new();
     for &b in splits {
-        split::split_pass(&cur.lists, &counts, 8 * b as u32, sc, slots, &mut next);
+        split::split_pass(&whole(&cur.lists, &counts), 8 * b as u32, sc, slots, &mut next);
         std::mem::swap(&mut cur, &mut next);
         counts = sc.pos.to_vec();
     }
