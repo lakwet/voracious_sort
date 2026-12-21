@@ -47,6 +47,11 @@ pub(super) struct Scatter<T> {
     /// The next input slot's first lines requested near the end of each
     /// slot (`read_chains`, `prefetch`).
     prefetch: bool,
+    /// The digit's shift as a constant of the per-key loop (one loop per
+    /// digit, `scatter2c`): an immediate shift, one micro-op on every x86-64
+    /// CPU, where a shift by a register count takes three on x86 without
+    /// BMI2; pair mode without stagger only.
+    const_shift: bool,
 }
 
 /// A per-key loop over one input slot.
@@ -65,7 +70,8 @@ impl<T: Key> Scatter<T> {
             [0; BUCKETS]
         };
         let wc = Wc { buf, off: [0; BUCKETS], stag, w_log };
-        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked: false, prefetch: false }
+        let (unchecked, prefetch, const_shift) = (false, false, false);
+        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift }
     }
 
     /// The buffer writes of the per-key loop without bounds checks.
@@ -77,6 +83,13 @@ impl<T: Key> Scatter<T> {
     /// The next input slot requested near the end of each slot.
     pub(super) fn prefetching(mut self) -> Self {
         self.prefetch = true;
+        self
+    }
+
+    /// The digit's shift a constant of the per-key loop (pair mode without
+    /// stagger; otherwise no effect).
+    pub(super) fn const_shift(mut self) -> Self {
+        self.const_shift = true;
         self
     }
 
@@ -98,8 +111,29 @@ impl<T: Key> Scatter<T> {
         slots.fence();
     }
 
-    /// The per-key loop of this scatter's mode.
-    fn per_key<G: Target<T>>(&self) -> Loop<T, G> {
+    /// The per-key loop of this scatter's mode for the digit at `shift`.
+    fn per_key<G: Target<T>>(&self, shift: u32) -> Loop<T, G> {
+        if self.const_shift && self.pair && !self.staggered {
+            return match (shift, self.unchecked) {
+                (0, false) => scatter2c::<T, G, 0, false>,
+                (8, false) => scatter2c::<T, G, 8, false>,
+                (16, false) => scatter2c::<T, G, 16, false>,
+                (24, false) => scatter2c::<T, G, 24, false>,
+                (32, false) => scatter2c::<T, G, 32, false>,
+                (40, false) => scatter2c::<T, G, 40, false>,
+                (48, false) => scatter2c::<T, G, 48, false>,
+                (56, false) => scatter2c::<T, G, 56, false>,
+                (0, true) => scatter2c::<T, G, 0, true>,
+                (8, true) => scatter2c::<T, G, 8, true>,
+                (16, true) => scatter2c::<T, G, 16, true>,
+                (24, true) => scatter2c::<T, G, 24, true>,
+                (32, true) => scatter2c::<T, G, 32, true>,
+                (40, true) => scatter2c::<T, G, 40, true>,
+                (48, true) => scatter2c::<T, G, 48, true>,
+                (56, true) => scatter2c::<T, G, 56, true>,
+                _ => panic!("gargantua: shift {}", shift),
+            };
+        }
         match (self.pair, self.staggered, self.unchecked) {
             (false, false, false) => scatter1::<T, G, false, false>,
             (false, true, false) => scatter1::<T, G, true, false>,
@@ -239,6 +273,33 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
     }
 }
 
+/// As `scatter2` without stagger, the digit's shift a constant (`SHIFT`, the
+/// `shift` argument ignored): one loop per digit, an immediate shift.
+#[inline(never)]
+fn scatter2c<T: Key, G: Target<T>, const SHIFT: u32, const UNCHECKED: bool>(
+    input: &[T],
+    _shift: u32,
+    sc: &mut Scatter<T>,
+    slots: &mut Slots<'_, T>,
+    tg: &mut G,
+) {
+    let Scatter { pos, wc, .. } = sc;
+    let w_log = wc.w_log;
+    let (pairs, rest) = input.as_chunks::<2>();
+    for &[k0, k1] in pairs {
+        let (d0, d1) = (k0.digit(SHIFT), k1.digit(SHIFT));
+        let (p0, p1) = (pos[d0], pos[d1]);
+        let n0 = put::<T, G, false, UNCHECKED>(wc, w_log, d0, p0, k0, slots, tg);
+        pos[d0] = n0;
+        let p1 = if d0 == d1 { n0 } else { p1 };
+        pos[d1] = put::<T, G, false, UNCHECKED>(wc, w_log, d1, p1, k1, slots, tg);
+    }
+    for &k in rest {
+        let d = k.digit(SHIFT);
+        pos[d] = put::<T, G, false, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
+    }
+}
+
 /// The per-key loop of `sc`'s mode on `input` at digit `shift`.
 #[cfg(test)]
 pub(super) fn scatter<T: Key, G: Target<T>>(
@@ -248,7 +309,7 @@ pub(super) fn scatter<T: Key, G: Target<T>>(
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
-    sc.per_key::<G>()(input, shift, sc, slots, tg)
+    sc.per_key::<G>(shift)(input, shift, sc, slots, tg)
 }
 
 /// A run of one chain: its slots (all full but maybe the last) and its keys.
@@ -271,7 +332,7 @@ pub(super) fn read_chains<T: Key, G: Target<T>>(
     tg: &mut G,
 ) {
     let k = slots.slot_keys();
-    let per_key = sc.per_key::<G>();
+    let per_key = sc.per_key::<G>(shift);
     debug_assert!(pieces.iter().all(|&(c, n)| c.len() == n.div_ceil(k)));
     let mut seq = pieces
         .iter()

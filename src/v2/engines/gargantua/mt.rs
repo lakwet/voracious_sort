@@ -93,7 +93,7 @@ struct Shared<'a, T> {
 /// `par_un`, else on the calling thread.
 pub(crate) fn sort_mt_cfg<T: Key>(keys: &mut [T], t: usize, cfg: Config, par_un: bool) {
     let t = if t == 0 { std::thread::available_parallelism().map_or(1, |t| t.get()) } else { t };
-    sort_mt_with(keys, super::slot_keys::<T>(), super::wc_keys::<T>(), t, cfg, par_un);
+    sort_mt_with(keys, super::slot_keys::<T>(), super::wc_keys_cfg::<T>(cfg), t, cfg, par_un);
 }
 
 /// Sorts `keys` on `t` threads, slots of `k` keys and buffers of `w` keys
@@ -129,6 +129,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux);
     slots.set_stream(cfg.stream);
+    slots.set_fixed(cfg.fixed);
     let mut global = slots.take_free();
     let a0 = a0(n);
     let locals: Vec<Vec<u32>> = (0..t).map(|_| global.split_off(global.len() - a0)).collect();
@@ -210,6 +211,9 @@ fn thread<T: Key>(sh: &Shared<'_, T>, p: usize, free: Vec<u32>) {
     }
     if cfg.prefetch {
         sc = sc.prefetching();
+    }
+    if cfg.const_shift {
+        sc = sc.const_shift();
     }
     let mut cur = 0;
     for &b in &sh.splits {

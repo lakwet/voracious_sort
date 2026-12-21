@@ -68,6 +68,15 @@ fn slot_keys<T>() -> usize { SLOT_BYTES / size_of::<T>() }
 /// Keys of a bucket's write-combining buffer for key type `T`.
 fn wc_keys<T>() -> usize { WC_BYTES / size_of::<T>() }
 
+/// Keys of a bucket's write-combining buffer for key type `T` in variant
+/// `cfg` (`Config::wc_lines` cache lines, or the default `WC_BYTES`).
+fn wc_keys_cfg<T>(cfg: Config) -> usize {
+    match cfg.wc_lines {
+        0 => wc_keys::<T>(),
+        l => l * super::STAGING_LINE / size_of::<T>(),
+    }
+}
+
 /// Auxiliary slots for n keys in slots of k: `AUX_MAX`, or fewer for small
 /// arrays: every slot in use holds a key (but the one being read), so
 /// n + 1 slots in all always suffice.
@@ -106,6 +115,14 @@ pub(crate) struct Config {
     pub(crate) stream: bool,
     /// The next input slot requested near the end of each slot (`prefetch`).
     pub(crate) prefetch: bool,
+    /// Lines of a bucket's write-combining buffer (0: `WC_BYTES`): 256
+    /// buffers of 2 lines (128 bytes) fill 32 KiB, an L1 of Haswell to
+    /// Skylake (Typhoon tunes this per CPU and picks 128 bytes there).
+    pub(crate) wc_lines: usize,
+    /// Whole-buffer flushes as fixed-size copies (`slots::copy_fixed`).
+    pub(crate) fixed: bool,
+    /// The digit's shift a constant of the per-key loop (`Scatter::const_shift`).
+    pub(crate) const_shift: bool,
 }
 
 impl Config {
@@ -118,6 +135,9 @@ impl Config {
         unchecked: false,
         stream: false,
         prefetch: false,
+        wc_lines: 0,
+        fixed: false,
+        const_shift: false,
     };
 
     /// The default of `sort`.
@@ -125,7 +145,8 @@ impl Config {
 
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
-    /// `s` (`stream`), `p` (`prefetch`); e.g. `a234`.
+    /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
+    /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -133,13 +154,18 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c')) {
             return None;
         }
         let has = |c| rest.contains(c);
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
         let (stream, prefetch) = (has('s'), has('p'));
-        Some(Self { workflow, pair, stagger, four_hists, unchecked, stream, prefetch })
+        let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
+        let (fixed, const_shift) = (has('f'), has('c'));
+        Some(Self {
+            workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
+            const_shift,
+        })
     }
 }
 
@@ -148,7 +174,7 @@ pub(crate) fn sort<T: Key>(keys: &mut [T]) { sort_cfg(keys, Config::DEFAULT) }
 
 /// Sorts `keys` with variant `cfg` (default slot and buffer sizes).
 pub(crate) fn sort_cfg<T: Key>(keys: &mut [T], cfg: Config) {
-    sort_with(keys, slot_keys::<T>(), wc_keys::<T>(), cfg)
+    sort_with(keys, slot_keys::<T>(), wc_keys_cfg::<T>(cfg), cfg)
 }
 
 /// Sorts `keys` with slots of `k` keys and buffers of `w` keys (powers of
@@ -170,12 +196,16 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     let Some((&last, splits)) = digits.split_last() else { return };
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux_slots(n, k));
     slots.set_stream(cfg.stream);
+    slots.set_fixed(cfg.fixed);
     let mut sc = Scatter::new(w.trailing_zeros(), cfg.pair, cfg.stagger);
     if cfg.unchecked {
         sc = sc.unchecked();
     }
     if cfg.prefetch {
         sc = sc.prefetching();
+    }
+    if cfg.const_shift {
+        sc = sc.const_shift();
     }
     let (chains, counts) = split_all(splits, &mut sc, &mut slots);
     let pieces = whole(&chains.lists, &counts);

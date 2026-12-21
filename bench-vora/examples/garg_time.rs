@@ -45,6 +45,18 @@ fn input<T>(shape: &str, n: usize, from: fn(u64) -> T) -> Vec<T> {
             (0..n).map(|i| { if i % 16 == 0 { x = rng(&mut s) } from(x) }).collect()
         }
         "rr16" => (0..n).map(|i| from(rng(&mut s) & !0xFF | (16 * i as u64 % 256))).collect(),
+        // Typhoon's "normal" (D4): mean of the 32-bit range, deviation a third of it (Box-Muller),
+        // rounded and clamped to 32 bits; for u64 keys the same value in the high half.
+        "normal" => (0..n)
+            .map(|_| {
+                let u1 = ((rng(&mut s) >> 11) as f64 + 1.0) / (1u64 << 53) as f64;
+                let u2 = (rng(&mut s) >> 11) as f64 / (1u64 << 53) as f64;
+                let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                let mu = (u32::MAX >> 1) as f64;
+                let v = (mu + z * mu / 3.0).round().clamp(0.0, u32::MAX as f64) as u64;
+                from(if std::mem::size_of::<T>() == 8 { v << 32 } else { v })
+            })
+            .collect(),
         _ => panic!("unknown shape {}", shape),
     }
 }

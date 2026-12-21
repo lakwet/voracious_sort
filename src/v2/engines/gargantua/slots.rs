@@ -29,6 +29,9 @@ pub(super) struct Space<'a, T> {
     k_log: u32,
     /// Writes by streaming stores (`stream::copy`).
     stream: bool,
+    /// Plain writes of a whole buffer (64, 128 or 256 bytes) as one
+    /// fixed-size copy (`copy_fixed`) instead of a call to `memcpy`.
+    fixed: bool,
     /// The array and the auxiliary allocation stay borrowed meanwhile.
     _keys: PhantomData<&'a mut [T]>,
 }
@@ -107,6 +110,9 @@ impl<T: Copy> Space<'_, T> {
         if self.stream {
             // SAFETY: as below, in bytes.
             unsafe { super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys)) }
+        } else if self.fixed {
+            // SAFETY: as below, in bytes.
+            unsafe { copy_fixed(keys.as_ptr().cast(), dst.cast(), size_of_val(keys)) }
         } else {
             // SAFETY: the range is within slot `s` (asserted), unaliased by the
             // contract.
@@ -164,7 +170,7 @@ impl<'a, T: Copy> Slots<'a, T> {
         let free = (first_free..full + aux_n).rev().map(|s| s as u32).collect();
         let aux = aux_mem.as_mut_ptr() as *mut T;
         let arr = keys.as_mut_ptr();
-        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, _keys: PhantomData };
+        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, fixed: false, _keys: PhantomData };
         Self { sp, free, _aux_mem: aux_mem }
     }
 
@@ -188,6 +194,10 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Writes by streaming stores (each pass then ends with `fence`); set on
     /// the owner before the threads' views are made.
     pub(super) fn set_stream(&mut self, on: bool) { self.sp.stream = on }
+
+    /// Plain whole-buffer writes as fixed-size copies; set on the owner before
+    /// the threads' views are made.
+    pub(super) fn set_fixed(&mut self, on: bool) { self.sp.fixed = on }
 
     /// Orders this thread's streaming stores before its later stores (the end
     /// of a pass, before the barrier); nothing if the writes are plain.
@@ -277,5 +287,25 @@ impl<'a, T: Copy> Slots<'a, T> {
         // SAFETY: `&mut self` on the owner: no other user; slot `s` holds
         // the tail's slice (the un-scramble's callers).
         unsafe { self.sp.store_tail(s) }
+    }
+}
+
+/// Copies `bytes` bytes from `src` to `dst`; a whole buffer of 64, 128 or 256
+/// bytes as one fixed-size copy the compiler expands into vector moves (a
+/// flush is almost always one whole buffer), any other length by `memcpy`.
+///
+/// # Safety
+/// Both ranges are valid for `bytes` bytes and do not overlap.
+#[inline(always)]
+pub(super) unsafe fn copy_fixed(src: *const u8, dst: *mut u8, bytes: usize) {
+    // SAFETY (all arms): `bytes` bytes at both pointers, disjoint (contract);
+    // unaligned reads and writes need no alignment.
+    unsafe {
+        match bytes {
+            256 => dst.cast::<[u8; 256]>().write_unaligned(src.cast::<[u8; 256]>().read_unaligned()),
+            128 => dst.cast::<[u8; 128]>().write_unaligned(src.cast::<[u8; 128]>().read_unaligned()),
+            64 => dst.cast::<[u8; 64]>().write_unaligned(src.cast::<[u8; 64]>().read_unaligned()),
+            _ => std::ptr::copy_nonoverlapping(src, dst, bytes),
+        }
     }
 }

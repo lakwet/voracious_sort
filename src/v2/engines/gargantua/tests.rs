@@ -9,9 +9,10 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 18] = [
+const VARIANTS: [&str; 28] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
-    "up", "a24p", "a24sp",
+    "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
+    "a234c",
 ];
 
 /// The variants as configurations.
@@ -291,6 +292,42 @@ fn gargantua_scatter_pair_matches_single() {
     }
 }
 
+/// The constant-shift loop (`scatter2c`, checked and unchecked) writes the
+/// same keys at the same positions as the pair loop, on every digit of u32
+/// keys (the digit at shift s of keys built so that it varies).
+#[test]
+fn gargantua_scatter_const_shift_matches_pair() {
+    let mut rng = Rng(37);
+    for n in [0, 1, 2, 3, 5, 64, 257, 1001] {
+        for shift in [0u32, 8, 16, 24] {
+            let input: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            let off: Hist = [0; BUCKETS];
+            for w_log in [0, 2] {
+                let plain = trace_shift(&input, &off, Scatter::<u32>::new(w_log, true, false), shift);
+                for unchecked in [false, true] {
+                    let mut sc = Scatter::<u32>::new(w_log, true, false).const_shift();
+                    if unchecked {
+                        sc = sc.unchecked();
+                    }
+                    let c = trace_shift(&input, &off, sc, shift);
+                    assert_eq!(plain, c, "n {} shift {} w_log {} {}", n, shift, w_log, unchecked);
+                }
+            }
+        }
+    }
+}
+
+/// The trace of a scatter of `input` on the digit at `shift` with `sc`.
+fn trace_shift(input: &[u32], off: &Hist, mut sc: Scatter<u32>, shift: u32) -> Trace {
+    let mut keys = [0u32; 4];
+    let mut slots = Slots::new(&mut keys, 2, 1);
+    sc.start(off);
+    let mut rec = Record::default();
+    scatter(input, shift, &mut sc, &mut slots, &mut rec);
+    sc.drain(&mut slots, &mut rec);
+    (rec.per_key(), sc.pos)
+}
+
 #[test]
 fn gargantua_scatter_stagger_keeps_positions() {
     // A rotation changes where keys sit in the buffers, not where they land:
@@ -543,6 +580,12 @@ fn gargantua_config_parse() {
     assert!(!all.unchecked && a("a2x").unchecked);
     assert!(!all.stream && a("a24s").stream && a("us").stream && !a("u").stream);
     assert!(a("a24p").prefetch && a("a24sp").prefetch && !a("a24s").prefetch);
+    assert_eq!((a("a24").wc_lines, a("a24h").wc_lines, a("a24q").wc_lines), (0, 2, 1));
+    assert_eq!(super::wc_keys_cfg::<u32>(a("a24h")), 32);
+    assert_eq!(super::wc_keys_cfg::<u64>(a("a24q")), 8);
+    assert_eq!(super::wc_keys_cfg::<u32>(a("a24")), super::wc_keys::<u32>());
+    assert!(a("a24f").fixed && !a("a24").fixed && a("a24hf").wc_lines == 2);
+    assert!(a("a24c").const_shift && a("a24sc").const_shift && !a("a24").const_shift);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -724,4 +767,23 @@ fn gargantua_prefetch_parts() {
     lines(usize::MAX as *const u8, 1024);
     let v = vec![1u8; 100];
     lines(v.as_ptr(), 100);
+}
+
+// ---- fixed-size flushes ----
+
+/// `slots::copy_fixed` against a plain copy: lengths 0 to 300 bytes (the
+/// three fixed sizes and every other one), 8 misalignments of each side, the
+/// bytes around the range untouched.
+#[test]
+fn gargantua_copy_fixed() {
+    let src: Vec<u8> = (0..400u32).map(|i| (i * 13 + 1) as u8).collect();
+    for len in 0..300 {
+        for (ms, md) in [(0, 0), (1, 3), (5, 0), (0, 7), (3, 3), (7, 1), (2, 6), (6, 2)] {
+            let mut buf = vec![0x55u8; 400];
+            // SAFETY: ms + len < 400 and md + len < 400; distinct allocations.
+            unsafe { super::slots::copy_fixed(src.as_ptr().add(ms), buf.as_mut_ptr().add(md), len) };
+            assert_eq!(&buf[md..md + len], &src[ms..ms + len], "len {} {} {}", len, ms, md);
+            assert!(buf[..md].iter().chain(&buf[md + len..]).all(|&b| b == 0x55), "len {}", len);
+        }
+    }
 }
