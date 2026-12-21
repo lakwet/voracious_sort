@@ -52,6 +52,9 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Full slots of the array (the ids below it are array slots).
     pub(super) fn full(&self) -> usize { self.full }
 
+    /// Keys of the array.
+    pub(super) fn len(&self) -> usize { (self.full << self.k_log) + self.tail }
+
     /// Keys of the array's tail.
     pub(super) fn tail_len(&self) -> usize { self.tail }
 

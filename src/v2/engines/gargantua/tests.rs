@@ -1,10 +1,19 @@
+use super::count::{count1, count4, count_chains, fold, Hists};
 use super::digits::{active_digits, histograms, offsets, Hist, Key, BUCKETS};
 use super::place::place_pass;
-use super::scatter::{emit, read_chains, scatter, Scatter, Target};
+use super::scatter::{read_chains, scatter, stagger, Scatter, Target};
 use super::slots::{Slots, NONE};
 use super::split::{split_pass, Chains};
 use super::unscramble::{place_chains, place_cycles, sources, unscramble};
-use super::{aux_slots, slot_keys, sort, sort_with, wc_keys, AUX_MAX};
+use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
+use super::{Config, Workflow};
+
+/// Every variant measured (`Config::parse` names).
+const VARIANTS: [&str; 12] =
+    ["u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x"];
+
+/// The variants as configurations.
+fn variants() -> Vec<Config> { VARIANTS.iter().map(|v| Config::parse(v).unwrap()).collect() }
 
 /// A xorshift64 stream (fixed seed per test).
 struct Rng(u64);
@@ -27,6 +36,17 @@ struct Record {
 impl Target<u32> for Record {
     fn write(&mut self, _: &mut Slots<'_, u32>, d: usize, start: usize, keys: &[u32]) {
         self.writes.push((d, start, keys.to_vec()));
+    }
+}
+
+impl Record {
+    /// Each key written, with its bucket and position, in write order.
+    fn per_key(&self) -> Vec<(usize, usize, u32)> {
+        let mut out = Vec::new();
+        for (d, start, keys) in &self.writes {
+            out.extend(keys.iter().enumerate().map(|(i, &k)| (*d, start + i, k)));
+        }
+        out
     }
 }
 
@@ -133,14 +153,18 @@ fn gargantua_emit_aligned_runs() {
     let mut keys = [0u32; 4];
     let mut slots = Slots::new(&mut keys, 2, 1);
     let mut rec = Record::default();
-    let buf: Vec<u32> = (0..BUCKETS as u32 * 4).collect();
+    let mut sc = Scatter::<u32>::new(2, false, false);
+    sc.wc.buf = (0..BUCKETS as u32 * 4).collect();
+    let mut off: Hist = [0; BUCKETS];
+    (off[1], off[2]) = (6, 9);
+    sc.start(&off);
     // Bucket 1 (buffer keys 4..8) from position 6: the first run is 6..8.
-    emit(&buf, 6, 1, 8, 2, &mut slots, &mut rec);
+    sc.wc.emit(1, 8, &mut slots, &mut rec);
     // A full run 8..12, then a partial one 12..13.
-    emit(&buf, 6, 1, 12, 2, &mut slots, &mut rec);
-    emit(&buf, 6, 1, 13, 2, &mut slots, &mut rec);
+    sc.wc.emit(1, 12, &mut slots, &mut rec);
+    sc.wc.emit(1, 13, &mut slots, &mut rec);
     // A bucket starting and ending inside one run: 9..11.
-    emit(&buf, 9, 2, 11, 2, &mut slots, &mut rec);
+    sc.wc.emit(2, 11, &mut slots, &mut rec);
     let w = rec.writes;
     assert_eq!(w[0], (1, 6, vec![6, 7]));
     assert_eq!(w[1], (1, 8, vec![4, 5, 6, 7]));
@@ -149,31 +173,184 @@ fn gargantua_emit_aligned_runs() {
 }
 
 #[test]
+fn gargantua_emit_across_rotation() {
+    let mut keys = [0u32; 4];
+    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut rec = Record::default();
+    let mut sc = Scatter::<u32>::new(2, false, false);
+    sc.wc.buf = (0..BUCKETS as u32 * 4).collect();
+    sc.wc.stag[1] = 3;
+    let mut off: Hist = [0; BUCKETS];
+    off[1] = 5;
+    sc.start(&off);
+    // Positions 5..8 at buffer indices 0, 1, 2 (5 + 3 = 8 = 0 mod 4): one
+    // piece; 8..12 at 3, 0, 1, 2: two pieces, 8 then 9..12.
+    sc.wc.emit(1, 8, &mut slots, &mut rec);
+    sc.wc.emit(1, 12, &mut slots, &mut rec);
+    // A partial run 12..14 at 3, 0: two pieces.
+    sc.wc.emit(1, 14, &mut slots, &mut rec);
+    let want = vec![
+        (1, 5, vec![4, 5, 6]),
+        (1, 8, vec![7]),
+        (1, 9, vec![4, 5, 6]),
+        (1, 12, vec![7]),
+        (1, 13, vec![4]),
+    ];
+    assert_eq!(rec.writes, want);
+}
+
+#[test]
 fn gargantua_scatter_flush_and_drain() {
     let mut keys = [0u32; 4];
     let mut slots = Slots::new(&mut keys, 2, 1);
-    let mut sc = Scatter::<u32>::new(1);
-    let mut off: Hist = [0; BUCKETS];
-    off[1] = 1;
-    off[2] = 5;
-    sc.start(&off);
+    for pair in [false, true] {
+        let mut sc = Scatter::<u32>::new(1, pair, false);
+        let mut off: Hist = [0; BUCKETS];
+        off[1] = 1;
+        off[2] = 5;
+        sc.start(&off);
+        let mut rec = Record::default();
+        scatter(&[0x101, 0x202, 0x301, 0x401, 0x501], 0, &mut sc, &mut slots, &mut rec);
+        // Bucket 1 (from 1): run 1..2 at once, then 2..4; bucket 2 (from 5):
+        // run 5..6 at once.
+        let want = vec![(1, 1, vec![0x101]), (2, 5, vec![0x202]), (1, 2, vec![0x301, 0x401])];
+        assert_eq!(rec.writes, want);
+        assert_eq!((sc.pos[1], sc.pos[2]), (5, 6));
+        rec.writes.clear();
+        sc.drain(&mut slots, &mut rec);
+        assert_eq!(rec.writes, vec![(1, 4, vec![0x501])]);
+    }
+}
+
+/// The digit streams of the scatter tests (bucket = low byte, key i carries
+/// i above it): one bucket, pairs of equal buckets, alternating buckets,
+/// random buckets, few random buckets, and the round-robin 16 i mod 256 (16
+/// buckets written in lockstep).
+fn bucket_streams(n: usize, seed: u64) -> Vec<Vec<u32>> {
+    let mut rng = Rng(seed);
+    let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+    let id = |i: usize| (i as u32) << 8;
+    vec![
+        (0..n).map(|i| id(i) | 7).collect(),
+        (0..n).map(|i| id(i) | (i as u32 / 2 % 3)).collect(),
+        (0..n).map(|i| id(i) | (i as u32 % 2)).collect(),
+        random.iter().enumerate().map(|(i, &r)| id(i) | (r & 0xFF)).collect(),
+        random.iter().enumerate().map(|(i, &r)| id(i) | (r % 5)).collect(),
+        (0..n).map(|i| id(i) | (16 * i as u32 % 256)).collect(),
+    ]
+}
+
+/// A scatter's trace: each key written, in write order, with its bucket and
+/// position; and the final positions.
+type Trace = (Vec<(usize, usize, u32)>, Hist);
+
+/// The trace of a scatter of `input` from offsets `off` (then drained),
+/// buffers of 2^`w_log` keys rotated by `stag` if given.
+fn scatter_trace(input: &[u32], off: &Hist, w_log: u32, pair: bool, stag: Option<&Hist>)
+-> Trace {
+    trace_with(input, off, Scatter::<u32>::new(w_log, pair, stag.is_some()), stag)
+}
+
+/// `scatter_trace` with the fresh scatter `sc`.
+fn trace_with(input: &[u32], off: &Hist, mut sc: Scatter<u32>, stag: Option<&Hist>) -> Trace {
+    let mut keys = [0u32; 4];
+    let mut slots = Slots::new(&mut keys, 2, 1);
+    if let Some(st) = stag {
+        sc.wc.stag = *st;
+    }
+    sc.start(off);
     let mut rec = Record::default();
-    scatter(&[0x101, 0x202, 0x301, 0x401, 0x501], 0, &mut sc, &mut slots, &mut rec);
-    // Bucket 1 (from 1): run 1..2 at once, then 2..4; bucket 2 (from 5):
-    // run 5..6 at once.
-    let want = vec![(1, 1, vec![0x101]), (2, 5, vec![0x202]), (1, 2, vec![0x301, 0x401])];
-    assert_eq!(rec.writes, want);
-    assert_eq!((sc.pos[1], sc.pos[2]), (5, 6));
-    rec.writes.clear();
+    scatter(input, 0, &mut sc, &mut slots, &mut rec);
     sc.drain(&mut slots, &mut rec);
-    assert_eq!(rec.writes, vec![(1, 4, vec![0x501])]);
+    (rec.per_key(), sc.pos)
+}
+
+#[test]
+fn gargantua_scatter_pair_matches_single() {
+    let mut rng = Rng(23);
+    for n in [0, 1, 2, 3, 4, 5, 7, 8, 9, 31, 64, 257, 1001] {
+        for input in bucket_streams(n, n as u64 + 3) {
+            for w_log in [0, 1, 2, 3] {
+                let mut off: Hist = [0; BUCKETS];
+                off.iter_mut().for_each(|o| *o = (rng.next() % 9) as usize);
+                let one = scatter_trace(&input, &off, w_log, false, None);
+                let two = scatter_trace(&input, &off, w_log, true, None);
+                assert_eq!(one, two, "n {} w_log {}", n, w_log);
+                // Each key once, at consecutive positions of its bucket.
+                let mut next = off;
+                for &(d, p, k) in &one.0 {
+                    assert_eq!((d, p), ((k & 0xFF) as usize, next[d]));
+                    next[d] += 1;
+                }
+                assert_eq!(next, one.1);
+                assert_eq!(one.0.len(), n);
+            }
+        }
+    }
+}
+
+#[test]
+fn gargantua_scatter_stagger_keeps_positions() {
+    // A rotation changes where keys sit in the buffers, not where they land:
+    // the same keys at the same positions, flushes split around the buffer's
+    // end.
+    let mut rng = Rng(29);
+    for n in [0, 1, 3, 5, 17, 64, 333, 1024] {
+        for input in bucket_streams(n, n as u64 + 5) {
+            for w_log in [0, 1, 2, 3] {
+                let mut stag: Hist = [0; BUCKETS];
+                stag.iter_mut().for_each(|s| *s = (rng.next() % (1 << w_log)) as usize);
+                let mut off: Hist = [0; BUCKETS];
+                off.iter_mut().for_each(|o| *o = (rng.next() % 11) as usize);
+                for pair in [false, true] {
+                    let plain = scatter_trace(&input, &off, w_log, pair, None);
+                    let rotated = scatter_trace(&input, &off, w_log, pair, Some(&stag));
+                    assert_eq!(plain, rotated, "n {} w_log {} pair {}", n, w_log, pair);
+                    let sc = Scatter::<u32>::new(w_log, pair, true).unchecked();
+                    let unchecked = trace_with(&input, &off, sc, Some(&stag));
+                    assert_eq!(plain, unchecked, "unchecked n {} w_log {}", n, w_log);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn gargantua_stagger_formula() {
+    let count = |s: &Hist, v: usize| s.iter().filter(|&&x| x == v).count();
+    // 256-byte buffers, 64-byte lines, 4 KiB per way: groups of 16 buffers,
+    // group g rotated by g lines mod 4: each of the 4 rotations 64 times
+    // (in u32 keys: 0, 16, 32, 48).
+    let s = stagger(256, 64, 4096, 4);
+    for v in [0, 16, 32, 48] {
+        assert_eq!(count(&s, v), 64, "rotation {}", v);
+    }
+    // Shuffled: not the plain group order; fixed seed: the same each time.
+    let plain: Vec<usize> = (0..BUCKETS).map(|i| i / 16 % 4 * 16).collect();
+    assert_ne!(s.to_vec(), plain);
+    assert_eq!(s, stagger(256, 64, 4096, 4));
+    // The 16 buckets of the round-robin 16 i (one per group) do not all
+    // share one rotation.
+    assert!((0..16).any(|g| s[16 * g] != s[0]));
+    // u64 keys, 128-byte lines, 16 KiB per way: groups of 64, two rotations.
+    let s = stagger(256, 128, 16384, 8);
+    assert_eq!((count(&s, 0), count(&s, 16)), (128, 128));
+    // A buffer within one line: no rotation; buffers below a line:
+    // rotations within the buffer.
+    assert!(stagger(64, 64, 4096, 4).iter().all(|&x| x == 0));
+    assert!(stagger(16, 64, 4096, 8).iter().all(|&x| x < 2));
+    // Buffers of two ways (8 KiB): groups of one, bucket i rotated by i
+    // lines mod 128 lines: each of the 128 line rotations twice.
+    let s = stagger(1 << 13, 64, 4096, 4);
+    assert!(s.iter().all(|&x| x % 16 == 0 && x < 2048));
+    assert!((0..128).all(|l| count(&s, 16 * l) == 2));
 }
 
 #[test]
 fn gargantua_read_chains_frees_slots() {
     let mut keys: Vec<u32> = (0..11).collect();
     let mut slots = Slots::new(&mut keys, 2, 4);
-    let mut sc = Scatter::<u32>::new(1);
+    let mut sc = Scatter::<u32>::new(1, false, false);
     sc.start(&[0; BUCKETS]);
     let mut rec = Record::default();
     let chain = slots.first_chain();
@@ -189,21 +366,27 @@ fn gargantua_read_chains_frees_slots() {
 fn gargantua_split_pass_stable_chains() {
     let mut rng = Rng(7);
     let orig: Vec<u32> = (0..37).map(|_| rng.next() as u32 % 6).map(|d| d | 0x100).collect();
-    let mut keys = orig.clone();
-    let mut slots = Slots::new(&mut keys, 3, aux_slots(37, 8));
-    let total = slots.total();
-    let mut sc = Scatter::new(2);
-    let mut out = Chains::new();
-    let first = vec![slots.first_chain()];
-    split_pass(&first, &[37], 0, &mut sc, &mut slots, &mut out);
     let h = histograms(&orig);
-    let mut used = 0;
-    for d in 0..BUCKETS {
-        let want: Vec<u32> = orig.iter().copied().filter(|k| k.digit(0) == d).collect();
-        assert_eq!(chain_keys(&slots, &out.lists[d], h[0][d]), want, "bucket {}", d);
-        used += out.lists[d].len();
+    for (pair, staggered) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut keys = orig.clone();
+        let mut slots = Slots::new(&mut keys, 3, aux_slots(37, 8));
+        let total = slots.total();
+        let mut sc = Scatter::new(2, pair, staggered);
+        if staggered {
+            sc.wc.stag.iter_mut().enumerate().for_each(|(i, s)| *s = i % 4);
+        }
+        let mut out = Chains::new();
+        let first = vec![slots.first_chain()];
+        split_pass(&first, &[37], 0, &mut sc, &mut slots, &mut out);
+        let mut used = 0;
+        for d in 0..BUCKETS {
+            let want: Vec<u32> = orig.iter().copied().filter(|k| k.digit(0) == d).collect();
+            assert_eq!(chain_keys(&slots, &out.lists[d], h[0][d]), want, "bucket {}", d);
+            assert_eq!(sc.pos[d], h[0][d]);
+            used += out.lists[d].len();
+        }
+        assert_eq!(used + slots.free_len(), total);
     }
-    assert_eq!(used + slots.free_len(), total);
 }
 
 // ---- place pass ----
@@ -214,19 +397,69 @@ fn gargantua_place_pass_positions() {
     let orig: Vec<u32> = (0..45).map(|_| rng.next() as u32 & 0x0F0F).collect();
     let mut want = orig.clone();
     want.sort_by_key(|k| k & 0xFF);
-    let mut keys = orig.clone();
-    let mut slots = Slots::new(&mut keys, 3, aux_slots(45, 8));
-    let mut sc = Scatter::new(1);
-    let first = vec![slots.first_chain()];
     let h = histograms(&orig);
-    let out = place_pass(&first, &[45], 0, &h[0], &mut sc, &mut slots);
-    assert_eq!(out.len(), 6);
-    assert!(!out.contains(&NONE));
-    let mut got = Vec::new();
-    for (j, &s) in out.iter().enumerate() {
-        got.extend_from_slice(&chain_keys(&slots, &[s], (45 - 8 * j).min(8)));
+    for (pair, staggered) in [(false, false), (true, true)] {
+        let mut keys = orig.clone();
+        let mut slots = Slots::new(&mut keys, 3, aux_slots(45, 8));
+        let mut sc = Scatter::new(1, pair, staggered);
+        if staggered {
+            sc.wc.stag.iter_mut().enumerate().for_each(|(i, s)| *s = i % 2);
+        }
+        let first = vec![slots.first_chain()];
+        let out = place_pass(&first, &[45], 0, &h[0], &mut sc, &mut slots);
+        assert_eq!(out.len(), 6);
+        assert!(!out.contains(&NONE));
+        let mut got = Vec::new();
+        for (j, &s) in out.iter().enumerate() {
+            got.extend_from_slice(&chain_keys(&slots, &[s], (45 - 8 * j).min(8)));
+        }
+        assert_eq!(got, want);
     }
-    assert_eq!(got, want);
+}
+
+// ---- count of the last digit ----
+
+/// The count tests' inputs: random, all equal, runs of 16 equal keys.
+fn count_inputs(n: usize, seed: u64) -> Vec<Vec<u64>> {
+    let mut rng = Rng(seed);
+    let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+    let runs = (0..n).map(|i| random[i / 16 * 16]).collect();
+    vec![random, vec![0xABCD_EF01_2345_6789; n], runs]
+}
+
+#[test]
+fn gargantua_count4_matches_count1() {
+    for n in [0, 1, 3, 4, 5, 8, 15, 16, 17, 1000, 4099] {
+        for keys in count_inputs(n, n as u64 + 7) {
+            for shift in [0, 8, 56] {
+                let mut want: Hist = [0; BUCKETS];
+                count1(&keys, shift, &mut want);
+                let mut lanes: Hists = [0; 4 * (BUCKETS + 1)];
+                count4(&keys, shift, &mut lanes);
+                assert_eq!(fold(&lanes), want, "n {} shift {}", n, shift);
+                assert_eq!(want.iter().sum::<usize>(), n);
+                // The padding counters between the histograms stay at 0.
+                assert!((1..=4).all(|i| lanes[i * (BUCKETS + 1) - 1] == 0));
+            }
+        }
+    }
+}
+
+#[test]
+fn gargantua_count_chains_both_ways() {
+    let mut rng = Rng(31);
+    let orig: Vec<u32> = (0..203).map(|_| rng.next() as u32).collect();
+    let mut keys = orig.clone();
+    let mut slots = Slots::new(&mut keys, 3, aux_slots(203, 8));
+    let mut sc = Scatter::new(1, false, false);
+    let mut out = Chains::new();
+    let first = vec![slots.first_chain()];
+    split_pass(&first, &[203], 0, &mut sc, &mut slots, &mut out);
+    let counts = sc.pos.to_vec();
+    let want = histograms(&orig)[3];
+    for four in [false, true] {
+        assert_eq!(count_chains(&out.lists, &counts, 24, &slots, four), want);
+    }
 }
 
 // ---- un-scramble ----
@@ -295,16 +528,36 @@ fn gargantua_unscramble_random_maps() {
     }
 }
 
+// ---- variants ----
+
+#[test]
+fn gargantua_config_parse() {
+    let a = |s| Config::parse(s).unwrap();
+    assert_eq!(a("u"), Config::V0);
+    let all = a("a234");
+    assert_eq!(all.workflow, Workflow::Authors);
+    assert!(all.pair && all.stagger && all.four_hists);
+    assert!(!all.unchecked && a("a2x").unchecked);
+    let u3 = a("u3");
+    let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
+    assert_eq!(got, (Workflow::Upfront, false, true, false, false));
+    for bad in ["", "x", "a5", "ua", "a2b"] {
+        assert_eq!(Config::parse(bad), None, "{}", bad);
+    }
+}
+
 // ---- end to end ----
 
-/// Sorts a copy of `keys` with slots of k and buffers of w, checks it
-/// against `sort_unstable`.
+/// Sorts a copy of `keys` with slots of k and buffers of w, every variant,
+/// checks it against `sort_unstable`.
 fn check<T: Key + Ord + std::fmt::Debug>(keys: &[T], k: usize, w: usize) {
-    let mut got = keys.to_vec();
     let mut want = keys.to_vec();
     want.sort_unstable();
-    sort_with(&mut got, k, w);
-    assert!(got == want, "n {} k {} w {}", keys.len(), k, w);
+    for cfg in variants() {
+        let mut got = keys.to_vec();
+        sort_with(&mut got, k, w, cfg);
+        assert!(got == want, "n {} k {} w {} {:?}", keys.len(), k, w, cfg);
+    }
 }
 
 /// The test distributions, n keys from 64-bit draws `bits` wide.
@@ -324,6 +577,8 @@ fn shapes(n: usize, bits: u32, seed: u64) -> Vec<Vec<u64>> {
         random.iter().map(|v| v & 0xFF00).collect(),
         random.iter().map(|v| v >> (bits - 8) << (bits - 8)).collect(),
         random.iter().map(|v| v & 0x0003_0000_0F00_00FF & top(u64::MAX)).collect(),
+        (0..n).map(|i| random[i / 16 * 16]).collect(),
+        random.iter().enumerate().map(|(i, v)| v & !0xFF | (16 * i as u64 % 256)).collect(),
     ]
 }
 
@@ -371,11 +626,19 @@ fn gargantua_e2e_many_partial_slots() {
 #[test]
 fn gargantua_sort_entry() {
     let mut rng = Rng(9);
-    let mut keys: Vec<u64> = (0..50_000).map(|_| rng.next()).collect();
+    let keys: Vec<u64> = (0..50_000).map(|_| rng.next()).collect();
     let mut want = keys.clone();
     want.sort_unstable();
-    sort(&mut keys);
-    assert_eq!(keys, want);
+    let mut got = keys.clone();
+    sort(&mut got);
+    assert_eq!(got, want);
+    for cfg in variants() {
+        let mut got: Vec<u32> = keys.iter().map(|&v| v as u32).collect();
+        let mut want32 = got.clone();
+        want32.sort_unstable();
+        sort_cfg(&mut got, cfg);
+        assert_eq!(got, want32, "{:?}", cfg);
+    }
 }
 
 // ---- Miri ----

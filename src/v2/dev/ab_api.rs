@@ -35,6 +35,22 @@ pub fn ab_gargantua_u32(keys: &mut [u32]) { v2::engines::gargantua::sort(keys) }
 #[doc(hidden)]
 pub fn ab_gargantua_u64(keys: &mut [u64]) { v2::engines::gargantua::sort(keys) }
 
+/// Dev only (feature `ab`): gargantua's variant `name` on u32 keys: `u` (counts up front) or `a`
+/// (the published workflow), then any of `2` (two keys per step), `3` (rotated buffers), `4`
+/// (four interleaved histograms); false (keys untouched) for an unknown name.
+#[doc(hidden)]
+pub fn ab_gargantua_cfg_u32(name: &str, keys: &mut [u32]) -> bool {
+    use v2::engines::gargantua::{sort_cfg, Config};
+    Config::parse(name).map(|c| sort_cfg(keys, c)).is_some()
+}
+
+/// Dev only (feature `ab`): gargantua's variant `name` on u64 keys (as `ab_gargantua_cfg_u32`).
+#[doc(hidden)]
+pub fn ab_gargantua_cfg_u64(name: &str, keys: &mut [u64]) -> bool {
+    use v2::engines::gargantua::{sort_cfg, Config};
+    Config::parse(name).map(|c| sort_cfg(keys, c)).is_some()
+}
+
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.
 pub fn ab_gargantua_unscramble_ns() -> u64 {
     v2::engines::gargantua::UNSCRAMBLE_NS.load(std::sync::atomic::Ordering::Relaxed)

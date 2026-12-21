@@ -12,7 +12,8 @@ pub(super) type Hist = [usize; BUCKETS];
 pub(crate) trait Key: Copy + Default {
     /// Bytes (digits) of a key.
     const BYTES: usize;
-    /// The 8-bit digit at bit `shift`.
+    /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
+    /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
 }
 

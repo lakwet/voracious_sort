@@ -1,8 +1,15 @@
-//! Dev only (feature `ab`): gargantua's time in full and without its un-scramble (the part the
-//! page remapping is meant to remove), next to the crate's LSD, `voracious_sort` and
-//! `sort_unstable`. Cold: a fresh copy of the input for each sort (outside the timer), uniform
-//! keys, median of `REPS` (default 3). Each result checked against `sort_unstable`. Env: `SIZES`
-//! (keys, comma-separated, default 10M,100M for u32 and 10M,50M for u64), `T` (u32, u64, both).
+//! Dev only (feature `ab`): gargantua's variants, time in full and without the un-scramble (the
+//! part the page remapping is meant to remove), next to the crate's LSD, `voracious_sort` and
+//! `sort_unstable`. Cold: a fresh copy of the input for each sort (outside the timer), the
+//! columns interleaved within each round, median of `REPS` rounds (default 3). Each result
+//! checked against `sort_unstable`. Stops before the next cell if a file `STOP_GARG` exists in
+//! the working directory.
+//!
+//! Env: `SIZES` (keys, comma-separated, default 10M,100M for u32 and 10M,50M for u64), `T` (u32,
+//! u64, both), `VARIANTS` (gargantua variants, `ab_gargantua_cfg_u32` names, default
+//! u,a,a2,a23,a234,u23), `SHAPES` (uniform: random keys; runs16: each random key 16 times in a
+//! row; rr16: random keys whose low byte is 16 i mod 256, a round-robin over 16 buckets; default
+//! all three), `OTHERS` (1: also the LSD, voracious_sort, sort_unstable; default 1).
 
 use std::time::Instant;
 use voracious_radix_sort::RadixSort;
@@ -22,39 +29,86 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// Times `f` on fresh copies of `input`, checks each result; returns the median ns per key and,
-/// for gargantua, the median ns per key without the un-scramble.
-fn time<T: Copy + Ord>(input: &[T], want: &[T], reps: usize, garg: bool, f: &dyn Fn(&mut [T]))
--> (f64, f64) {
-    let n = input.len() as f64;
-    let (mut all, mut core) = (Vec::new(), Vec::new());
-    for _ in 0..reps {
-        let mut a = input.to_vec();
-        let t = Instant::now();
-        f(&mut a);
-        let ns = t.elapsed().as_nanos() as f64;
-        assert!(a == want, "wrong result");
-        all.push(ns / n);
-        let un = if garg { voracious_radix_sort::ab_gargantua_unscramble_ns() as f64 } else { 0.0 };
-        core.push((ns - un) / n);
+/// The input of shape `shape`, n keys from 64-bit draws.
+fn input<T>(shape: &str, n: usize, from: fn(u64) -> T) -> Vec<T> {
+    let mut s = n as u64;
+    match shape {
+        "uniform" => (0..n).map(|_| from(rng(&mut s))).collect(),
+        "runs16" => {
+            let mut x = 0;
+            (0..n).map(|i| { if i % 16 == 0 { x = rng(&mut s) } from(x) }).collect()
+        }
+        "rr16" => (0..n).map(|i| from(rng(&mut s) & !0xFF | (16 * i as u64 % 256))).collect(),
+        _ => panic!("unknown shape {}", shape),
     }
-    (median(all), median(core))
 }
 
-fn run<T: Copy + Ord + std::fmt::Debug>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
-    garg: fn(&mut [T]), lsd: fn(&mut [T]), vora: fn(&mut [T])) {
+/// A column: its name, the sort, whether it is gargantua (un-scramble timed).
+type Column<'a, T> = (String, Box<dyn Fn(&mut [T]) + 'a>, bool);
+
+/// Times every column on fresh copies of `input`, interleaved within each of `reps` rounds,
+/// checks each result; prints the median ns per key (and without the un-scramble).
+fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_, T>]) {
+    let mut want = input.to_vec();
+    want.sort_unstable();
+    let n = input.len() as f64;
+    let mut all = vec![Vec::new(); cols.len()];
+    let mut core = vec![Vec::new(); cols.len()];
+    for _ in 0..reps {
+        for (c, (_, f, garg)) in cols.iter().enumerate() {
+            let mut a = input.to_vec();
+            let t = Instant::now();
+            f(&mut a);
+            let ns = t.elapsed().as_nanos() as f64;
+            assert!(a == want, "wrong result: {label} {}", cols[c].0);
+            let un = voracious_radix_sort::ab_gargantua_unscramble_ns() as f64;
+            let un = if *garg { un } else { 0.0 };
+            all[c].push(ns / n);
+            core[c].push((ns - un) / n);
+        }
+    }
+    for (c, (name, _, garg)) in cols.iter().enumerate() {
+        let (a, k) = (median(all[c].clone()), median(core[c].clone()));
+        if *garg {
+            println!("{label} {name:>14} {a:6.2} (without un-scramble {k:6.2}) ns/key");
+        } else {
+            println!("{label} {name:>14} {a:6.2} ns/key");
+        }
+    }
+}
+
+fn stop() -> bool {
+    let s = std::path::Path::new("STOP_GARG").exists();
+    if s {
+        println!("STOP_GARG found: stopping");
+    }
+    s
+}
+
+fn run<T: Copy + Ord>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
+    garg: fn(&str, &mut [T]) -> bool, lsd: fn(&mut [T]), vora: fn(&mut [T])) {
+    let variants = env("VARIANTS", "u,a,a2,a23,a234,u23");
+    let others = env("OTHERS", "1") == "1";
     for n in sizes.split(',').map(|s| s.trim().replace('M', "000000").parse::<usize>().unwrap()) {
-        let mut s = n as u64;
-        let input: Vec<T> = (0..n).map(|_| from(rng(&mut s))).collect();
-        let mut want = input.clone();
-        want.sort_unstable();
-        let (g, gc) = time(&input, &want, reps, true, &|a| garg(a));
-        let (l, _) = time(&input, &want, reps, false, &|a| lsd(a));
-        let (v, _) = time(&input, &want, reps, false, &|a| vora(a));
-        let (u, _) = time(&input, &want, reps, false, &|a| a.sort_unstable());
-        println!("{name} {n}: gargantua {g:.2} (without un-scramble {gc:.2}, un-scramble {:.2}) \
-                  | lsd {l:.2} | voracious_sort {v:.2} | sort_unstable {u:.2} ns/key",
-                 g - gc);
+        for shape in env("SHAPES", "uniform,runs16,rr16").split(',') {
+            if stop() {
+                std::process::exit(0);
+            }
+            let mut cols: Vec<Column<'_, T>> = Vec::new();
+            for v in variants.split(',').map(str::trim) {
+                let v = v.to_string();
+                let vc = v.clone();
+                cols.push((format!("garg {v}"), Box::new(move |a| assert!(garg(&vc, a))), true));
+            }
+            if others {
+                cols.push(("lsd".into(), Box::new(lsd), false));
+                cols.push(("voracious_sort".into(), Box::new(vora), false));
+                let std_sort = |a: &mut [T]| a.sort_unstable();
+                cols.push(("sort_unstable".into(), Box::new(std_sort), false));
+            }
+            let label = format!("{name} {n:>9} {shape:>7}");
+            cell(&label, &input(shape, n, from), reps, &cols);
+        }
     }
 }
 
@@ -63,12 +117,12 @@ fn main() {
     let t = env("T", "both");
     if t == "u32" || t == "both" {
         run::<u32>("u32", &env("SIZES", "10M,100M"), reps, |x| x as u32,
-                   voracious_radix_sort::ab_gargantua_u32, voracious_radix_sort::ab_u32_lsd,
+                   voracious_radix_sort::ab_gargantua_cfg_u32, voracious_radix_sort::ab_u32_lsd,
                    |a| a.voracious_sort());
     }
     if t == "u64" || t == "both" {
         run::<u64>("u64", &env("SIZES", "10M,50M"), reps, |x| x,
-                   voracious_radix_sort::ab_gargantua_u64,
+                   voracious_radix_sort::ab_gargantua_cfg_u64,
                    |a| voracious_radix_sort::ab_u64_engine("lsd", a),
                    |a| a.voracious_sort());
     }

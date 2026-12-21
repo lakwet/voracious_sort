@@ -15,6 +15,7 @@
 //! First version: single thread, plain Rust (no SIMD, no prefetch), unsigned
 //! keys (`digits::Key`). Not compiled for users (A/B and tests only).
 
+mod count;
 mod digits;
 mod place;
 mod scatter;
@@ -25,7 +26,7 @@ mod unscramble;
 #[cfg(test)] mod tests;
 
 pub(crate) use digits::Key;
-use digits::{active_digits, histograms, BUCKETS};
+use digits::{active_digits, histograms, Hist, BUCKETS};
 use scatter::Scatter;
 use slots::Slots;
 use split::Chains;
@@ -63,33 +64,106 @@ fn wc_keys<T>() -> usize { WC_BYTES / size_of::<T>() }
 /// n + 1 slots in all always suffice.
 fn aux_slots(n: usize, k: usize) -> usize { AUX_MAX.min(n + 1 - n / k) }
 
-/// Sorts `keys` (stable LSD; default slot and buffer sizes).
-pub(crate) fn sort<T: Key>(keys: &mut [T]) { sort_with(keys, slot_keys::<T>(), wc_keys::<T>()) }
+/// How the digits are counted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Workflow {
+    /// Every digit's histogram in one read up front; the digits the keys
+    /// all share are skipped.
+    Upfront,
+    /// The published workflow: no count before the split passes. Every
+    /// digit but the most significant one is split without counting (a
+    /// chain's length is its bucket's last write position), then the most
+    /// significant digit is counted in one read-only pass over the chains,
+    /// then the placement pass.
+    Authors,
+}
+
+/// A variant of the engine (the ideas measured one by one).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Config {
+    pub(crate) workflow: Workflow,
+    /// Two keys per step of the scatter, both buckets' positions read
+    /// before either is written (`scatter::scatter2`).
+    pub(crate) pair: bool,
+    /// Each bucket's buffer rotated so that the write points sweep the L1
+    /// sets (`scatter::stagger`).
+    pub(crate) stagger: bool,
+    /// The most significant digit counted into four interleaved histograms
+    /// (`count::count4`; the `Authors` workflow only).
+    pub(crate) four_hists: bool,
+    /// The scatter's buffer writes without bounds checks.
+    pub(crate) unchecked: bool,
+}
+
+impl Config {
+    /// The first version: counts up front, one key per step.
+    pub(crate) const V0: Self = Self {
+        workflow: Workflow::Upfront,
+        pair: false,
+        stagger: false,
+        four_hists: false,
+        unchecked: false,
+    };
+
+    /// The default of `sort`.
+    pub(crate) const DEFAULT: Self = Self::V0;
+
+    /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
+    /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`);
+    /// e.g. `a234`.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        let workflow = match name.as_bytes().first()? {
+            b'u' => Workflow::Upfront,
+            b'a' => Workflow::Authors,
+            _ => return None,
+        };
+        let rest = &name[1..];
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x')) {
+            return None;
+        }
+        let has = |c| rest.contains(c);
+        let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
+        Some(Self { workflow, pair, stagger, four_hists, unchecked })
+    }
+}
+
+/// Sorts `keys` (stable LSD; default slot and buffer sizes, `Config::DEFAULT`).
+pub(crate) fn sort<T: Key>(keys: &mut [T]) { sort_cfg(keys, Config::DEFAULT) }
+
+/// Sorts `keys` with variant `cfg` (default slot and buffer sizes).
+pub(crate) fn sort_cfg<T: Key>(keys: &mut [T], cfg: Config) {
+    sort_with(keys, slot_keys::<T>(), wc_keys::<T>(), cfg)
+}
 
 /// Sorts `keys` with slots of `k` keys and buffers of `w` keys (powers of
-/// two, w <= k: a flush then never crosses a slot).
-fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize) {
+/// two, w <= k: a flush then never crosses a slot), variant `cfg`.
+fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     let n = keys.len();
     if n < 2 {
         return;
     }
     assert!(n / k + AUX_MAX < u32::MAX as usize, "gargantua: too many slots");
-    let hist = histograms(keys);
-    let digits = active_digits(&hist, n);
+    let (digits, upfront) = match cfg.workflow {
+        Workflow::Upfront => {
+            let hist = histograms(keys);
+            (active_digits(&hist, n), Some(hist))
+        }
+        Workflow::Authors => ((0..T::BYTES).collect(), None),
+    };
     let Some((&last, splits)) = digits.split_last() else { return };
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux_slots(n, k));
-    let mut sc = Scatter::new(w.trailing_zeros());
-    let mut cur = Chains { lists: vec![slots.first_chain()] };
-    let mut counts = vec![n];
-    let mut next = Chains::new();
-    for &b in splits {
-        split::split_pass(&cur.lists, &counts, 8 * b as u32, &mut sc, &mut slots, &mut next);
-        std::mem::swap(&mut cur, &mut next);
-        counts = hist[b].to_vec();
+    let mut sc = Scatter::new(w.trailing_zeros(), cfg.pair, cfg.stagger);
+    if cfg.unchecked {
+        sc = sc.unchecked();
     }
+    let (chains, counts) = split_all(splits, &mut sc, &mut slots);
     let shift = 8 * last as u32;
-    let mut src = place::place_pass(&cur.lists, &counts, shift, &hist[last], &mut sc, &mut slots);
+    let hist: Hist = match upfront {
+        Some(h) => h[last],
+        None => count::count_chains(&chains.lists, &counts, shift, &slots, cfg.four_hists),
+    };
+    let mut src = place::place_pass(&chains.lists, &counts, shift, &hist, &mut sc, &mut slots);
     #[cfg(feature = "ab")]
     let t = std::time::Instant::now();
     unscramble::unscramble(&mut slots, &mut src);
@@ -97,7 +171,23 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize) {
     UNSCRAMBLE_NS.store(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The split passes on digits `splits` (least significant first) from the
+/// input's chain; returns the last pass's chains and their key counts.
+fn split_all<T: Key>(splits: &[usize], sc: &mut Scatter<T>, slots: &mut Slots<'_, T>)
+-> (Chains, Vec<usize>) {
+    let mut cur = Chains { lists: vec![slots.first_chain()] };
+    let mut counts = vec![slots.len()];
+    let mut next = Chains::new();
+    for &b in splits {
+        split::split_pass(&cur.lists, &counts, 8 * b as u32, sc, slots, &mut next);
+        std::mem::swap(&mut cur, &mut next);
+        counts = sc.pos.to_vec();
+    }
+    (cur, counts)
+}
+
 /// Dev only (feature `ab`): the time of the last sort's un-scramble, in ns (the part the page
 /// remapping is meant to remove), read by `ab_gargantua_unscramble_ns`.
 #[cfg(feature = "ab")]
-pub(crate) static UNSCRAMBLE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) static UNSCRAMBLE_NS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
