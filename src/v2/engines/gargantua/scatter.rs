@@ -11,6 +11,7 @@
 //! the buffer in two pieces but lands in RAM unchanged.
 
 use super::digits::{Hist, Key, BUCKETS};
+use super::prefetch;
 use super::slots::Slots;
 use crate::v2::cache::{line_bytes, page_bytes};
 
@@ -43,6 +44,9 @@ pub(super) struct Scatter<T> {
     staggered: bool,
     /// Buffer writes without a bounds check (`put`).
     unchecked: bool,
+    /// The next input slot's first lines requested near the end of each
+    /// slot (`read_chains`, `prefetch`).
+    prefetch: bool,
 }
 
 /// A per-key loop over one input slot.
@@ -61,12 +65,18 @@ impl<T: Key> Scatter<T> {
             [0; BUCKETS]
         };
         let wc = Wc { buf, off: [0; BUCKETS], stag, w_log };
-        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked: false }
+        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked: false, prefetch: false }
     }
 
     /// The buffer writes of the per-key loop without bounds checks.
     pub(super) fn unchecked(mut self) -> Self {
         self.unchecked = true;
+        self
+    }
+
+    /// The next input slot requested near the end of each slot.
+    pub(super) fn prefetching(mut self) -> Self {
+        self.prefetch = true;
         self
     }
 
@@ -85,6 +95,7 @@ impl<T: Key> Scatter<T> {
                 self.wc.emit(d, end, slots, tg);
             }
         }
+        slots.fence();
     }
 
     /// The per-key loop of this scatter's mode.
@@ -249,7 +260,9 @@ pub(super) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'
 }
 
 /// Reads the pieces of the previous pass's chains in order (each piece's
-/// slots in order) through the per-key loop, each slot freed once read.
+/// slots in order) through the per-key loop, each slot freed once read; if
+/// `sc` prefetches, the next slot's first lines are requested before the
+/// last eighth of each slot (`prefetch`).
 pub(super) fn read_chains<T: Key, G: Target<T>>(
     pieces: &[Piece<'_>],
     shift: u32,
@@ -259,16 +272,27 @@ pub(super) fn read_chains<T: Key, G: Target<T>>(
 ) {
     let k = slots.slot_keys();
     let per_key = sc.per_key::<G>();
-    for &(chain, count) in pieces {
-        debug_assert_eq!(chain.len(), count.div_ceil(k));
-        for (i, &s) in chain.iter().enumerate() {
-            let len = (count - i * k).min(k);
-            // SAFETY: slot s holds `len` keys of the previous pass; it goes on
-            // the free stack only after this scatter, and no target writes a
-            // slot it did not pop, so nothing writes it while `input` lives.
-            let input = unsafe { slots.input(s, len) };
-            per_key(input, shift, sc, slots, tg);
-            slots.push(s);
+    debug_assert!(pieces.iter().all(|&(c, n)| c.len() == n.div_ceil(k)));
+    let mut seq = pieces
+        .iter()
+        .flat_map(|&(chain, count)| {
+            chain.iter().enumerate().map(move |(i, &s)| (s, (count - i * k).min(k)))
+        })
+        .peekable();
+    while let Some((s, len)) = seq.next() {
+        // SAFETY: slot s holds `len` keys of the previous pass; it goes on
+        // the free stack only after this scatter, and no target writes a
+        // slot it did not pop, so nothing writes it while `input` lives.
+        let input = unsafe { slots.input(s, len) };
+        match seq.peek() {
+            Some(&(next, _)) if sc.prefetch => {
+                let (head, tail) = input.split_at(prefetch::split_at(len));
+                per_key(head, shift, sc, slots, tg);
+                prefetch::lines(slots.addr(next), prefetch::PREFETCH_BYTES);
+                per_key(tail, shift, sc, slots, tg);
+            }
+            _ => per_key(input, shift, sc, slots, tg),
         }
+        slots.push(s);
     }
 }

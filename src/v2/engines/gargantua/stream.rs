@@ -1,0 +1,73 @@
+//! Non-temporal ("streaming") writes of the flushes: a flush writes whole
+//! lines that nothing reads again before the next pass, so they go to RAM
+//! without the line being read first (no read-for-ownership: a normal store
+//! to a line not in cache reads it from RAM, a third of the traffic of a
+//! scatter) and without evicting the buffers and counters from the caches.
+//! A pass ends with a fence (`fence`): streaming stores are not ordered with
+//! the other stores, so the next pass, on this thread or another one after
+//! the barrier, would otherwise not be sure to see them.
+//!
+//! x86-64: 16-byte `MOVNTDQ` (SSE2, on every x86-64 CPU), `SFENCE`. Other
+//! targets: ordinary copies (ARM's `STNP` to come).
+
+/// Copies `bytes` bytes from `src` to `dst`: the 16-byte aligned middle of
+/// `dst` by streaming stores, the unaligned head and tail by plain copies.
+///
+/// # Safety
+/// Both ranges are valid for `bytes` bytes and do not overlap.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
+    use core::arch::x86_64::{__m128i, _mm_loadu_si128, _mm_stream_si128};
+    let head = ((dst as usize).wrapping_neg() & 15).min(bytes);
+    // SAFETY: within both ranges (head <= bytes), disjoint by the contract.
+    unsafe { std::ptr::copy_nonoverlapping(src, dst, head) };
+    let mut i = head;
+    // SAFETY: each 16 bytes at i lie within both ranges (i + 16 <= bytes);
+    // dst + i is 16-byte aligned (dst + head is, and i - head is a multiple
+    // of 16), as `_mm_stream_si128` needs; the loads are unaligned. SSE2 is
+    // part of x86-64, so both intrinsics are available on every target CPU.
+    unsafe {
+        while i + 64 <= bytes {
+            let s = src.add(i).cast::<__m128i>();
+            let (a, b) = (_mm_loadu_si128(s), _mm_loadu_si128(s.add(1)));
+            let (c, d) = (_mm_loadu_si128(s.add(2)), _mm_loadu_si128(s.add(3)));
+            let o = dst.add(i).cast::<__m128i>();
+            _mm_stream_si128(o, a);
+            _mm_stream_si128(o.add(1), b);
+            _mm_stream_si128(o.add(2), c);
+            _mm_stream_si128(o.add(3), d);
+            i += 64;
+        }
+        while i + 16 <= bytes {
+            _mm_stream_si128(dst.add(i).cast(), _mm_loadu_si128(src.add(i).cast()));
+            i += 16;
+        }
+    }
+    // SAFETY: the rest of both ranges (i <= bytes).
+    unsafe { std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), bytes - i) };
+}
+
+/// Copies `bytes` bytes from `src` to `dst` (no streaming store on this
+/// target).
+///
+/// # Safety
+/// Both ranges are valid for `bytes` bytes and do not overlap.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
+    // SAFETY: by the contract.
+    unsafe { std::ptr::copy_nonoverlapping(src, dst, bytes) }
+}
+
+/// Orders the streaming stores made so far before any later store, so that
+/// whatever reads after the next release (a barrier, the pass's end) sees
+/// them.
+#[inline]
+pub(super) fn fence() {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: SSE is part of x86-64; `_mm_sfence` has no other requirement.
+    unsafe {
+        core::arch::x86_64::_mm_sfence()
+    }
+}

@@ -27,6 +27,8 @@ pub(super) struct Space<'a, T> {
     aux_n: usize,
     /// log2 of the slot's keys.
     k_log: u32,
+    /// Writes by streaming stores (`stream::copy`).
+    stream: bool,
     /// The array and the auxiliary allocation stay borrowed meanwhile.
     _keys: PhantomData<&'a mut [T]>,
 }
@@ -75,6 +77,10 @@ impl<T: Copy> Space<'_, T> {
         }
     }
 
+    /// The address of slot `s`'s first key, for a prefetch hint (never
+    /// dereferenced through this).
+    pub(super) fn addr(&self, s: u32) -> *const u8 { self.ptr(s).cast_const().cast() }
+
     /// The first `len` keys of slot `s`.
     ///
     /// # Safety
@@ -97,9 +103,15 @@ impl<T: Copy> Space<'_, T> {
     #[inline]
     pub(super) unsafe fn write(&self, s: u32, at: usize, keys: &[T]) {
         assert!(at + keys.len() <= self.slot_keys());
-        // SAFETY: the range is within slot `s` (asserted), unaliased by the
-        // contract.
-        unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), self.ptr(s).add(at), keys.len()) }
+        let dst = self.ptr(s).wrapping_add(at);
+        if self.stream {
+            // SAFETY: as below, in bytes.
+            unsafe { super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys)) }
+        } else {
+            // SAFETY: the range is within slot `s` (asserted), unaliased by the
+            // contract.
+            unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len()) }
+        }
     }
 
     /// Copies the whole slot `from` into slot `to`.
@@ -152,7 +164,7 @@ impl<'a, T: Copy> Slots<'a, T> {
         let free = (first_free..full + aux_n).rev().map(|s| s as u32).collect();
         let aux = aux_mem.as_mut_ptr() as *mut T;
         let arr = keys.as_mut_ptr();
-        let sp = Space { arr, aux, full, tail, aux_n, k_log, _keys: PhantomData };
+        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, _keys: PhantomData };
         Self { sp, free, _aux_mem: aux_mem }
     }
 
@@ -168,6 +180,21 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// its reader is done with it. The space's owner is not used meanwhile.
     pub(super) unsafe fn view(sp: Space<'a, T>, free: Vec<u32>) -> Self {
         Self { sp, free, _aux_mem: Vec::new() }
+    }
+
+    /// The address of slot `s`'s first key (a prefetch hint).
+    pub(super) fn addr(&self, s: u32) -> *const u8 { self.sp.addr(s) }
+
+    /// Writes by streaming stores (each pass then ends with `fence`); set on
+    /// the owner before the threads' views are made.
+    pub(super) fn set_stream(&mut self, on: bool) { self.sp.stream = on }
+
+    /// Orders this thread's streaming stores before its later stores (the end
+    /// of a pass, before the barrier); nothing if the writes are plain.
+    pub(super) fn fence(&self) {
+        if self.sp.stream {
+            super::stream::fence()
+        }
     }
 
     /// The memory, for the threads' views (borrowed from the owner).

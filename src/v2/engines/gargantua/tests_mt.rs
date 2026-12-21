@@ -14,7 +14,7 @@ use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 12];
 
 /// Variants tested end to end (`Config::parse` names).
-const MT_VARIANTS: [&str; 4] = ["a24", "a234", "u", "u23x"];
+const MT_VARIANTS: [&str; 8] = ["a24", "a234", "u", "u23x", "a24s", "us", "a24p", "a24sp"];
 
 // ---- batches ----
 

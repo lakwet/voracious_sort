@@ -9,8 +9,10 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 12] =
-    ["u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x"];
+const VARIANTS: [&str; 18] = [
+    "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
+    "up", "a24p", "a24sp",
+];
 
 /// The variants as configurations.
 fn variants() -> Vec<Config> { VARIANTS.iter().map(|v| Config::parse(v).unwrap()).collect() }
@@ -539,6 +541,8 @@ fn gargantua_config_parse() {
     assert_eq!(all.workflow, Workflow::Authors);
     assert!(all.pair && all.stagger && all.four_hists);
     assert!(!all.unchecked && a("a2x").unchecked);
+    assert!(!all.stream && a("a24s").stream && a("us").stream && !a("u").stream);
+    assert!(a("a24p").prefetch && a("a24sp").prefetch && !a("a24s").prefetch);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -658,4 +662,66 @@ fn miri_gargantua_u64() {
     let keys: Vec<u64> = (0..77).map(|_| rng.next() >> (rng.next() % 64)).collect();
     check(&keys, 4, 2);
     unscramble_case(18, 3, &[6, 2, 1, 5, 0], unscramble);
+}
+
+// ---- streaming stores ----
+
+/// Miri: the streaming copy's three parts (head, 64-byte loop, 16-byte loop,
+/// tail) on a few misalignments, and a sort with 64-byte flushes (W = 16 u32).
+#[test]
+fn miri_gargantua_stream() {
+    let src: Vec<u8> = (0..160u32).map(|i| i as u8).collect();
+    for (mis, len) in [(0, 0), (3, 13), (0, 64), (5, 100), (12, 150)] {
+        let mut buf = vec![0u8; 192];
+        let at = ((buf.as_ptr() as usize).wrapping_neg() & 15) + mis;
+        // SAFETY: at + len <= 15 + 12 + 150 < 192; src has 160 >= len bytes.
+        unsafe { super::stream::copy(src.as_ptr(), buf.as_mut_ptr().add(at), len) };
+        super::stream::fence();
+        assert_eq!(&buf[at..at + len], &src[..len]);
+    }
+    let mut rng = Rng(29);
+    let keys: Vec<u32> = (0..300).map(|_| rng.next() as u32).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    let mut got = keys;
+    sort_with(&mut got, 64, 16, Config::parse("a24s").unwrap());
+    assert_eq!(got, want);
+}
+
+/// `stream::copy` against a plain copy: every destination misalignment
+/// (0 to 15 bytes, so every head length), lengths 0 to 300 bytes (no
+/// 16-byte block, one, the 64-byte loop and every tail), the bytes around
+/// the range untouched; then `fence` (no effect to check, it must not fault).
+#[test]
+fn gargantua_stream_copy() {
+    let src: Vec<u8> = (0..400u32).map(|i| (i * 7 + 3) as u8).collect();
+    for mis in 0..16 {
+        for len in 0..300 {
+            let mut buf = vec![0xAAu8; 400 + 32];
+            let base = (buf.as_ptr() as usize).wrapping_neg() & 15;
+            let at = base + mis;
+            // SAFETY: src has 400 >= len bytes; buf has 432 bytes and
+            // at + len <= 31 + 299 < 432; distinct allocations.
+            unsafe { super::stream::copy(src.as_ptr().add(5), buf.as_mut_ptr().add(at), len) };
+            super::stream::fence();
+            assert_eq!(&buf[at..at + len], &src[5..5 + len], "mis {} len {}", mis, len);
+            assert!(buf[..at].iter().chain(&buf[at + len..]).all(|&b| b == 0xAA), "{} {}", mis, len);
+        }
+    }
+}
+
+// ---- prefetch across a slot jump ----
+
+/// `prefetch::split_at` keeps the last eighth (rounded down) for after the
+/// hint; `prefetch::lines` never faults, even on addresses not mapped.
+#[test]
+fn gargantua_prefetch_parts() {
+    use super::prefetch::{lines, split_at};
+    for (len, head) in [(0, 0), (1, 1), (7, 7), (8, 7), (4096, 3584), (4095, 3584)] {
+        assert_eq!(split_at(len), head, "{}", len);
+    }
+    lines(std::ptr::null(), 4096);
+    lines(usize::MAX as *const u8, 1024);
+    let v = vec![1u8; 100];
+    lines(v.as_ptr(), 100);
 }

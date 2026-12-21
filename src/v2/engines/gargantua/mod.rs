@@ -12,7 +12,8 @@
 //! un-scramble moves the slices home (`unscramble`, by copies in this
 //! version; page remapping later).
 //!
-//! Plain Rust (no SIMD, no prefetch), unsigned keys (`digits::Key`); single
+//! Plain Rust but the streaming stores and prefetches (`stream`, `prefetch`,
+//! x86-64), unsigned keys (`digits::Key`); single
 //! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). Not compiled for
 //! users (A/B and tests only).
 
@@ -21,9 +22,11 @@ mod count;
 mod digits;
 mod mt;
 mod place;
+mod prefetch;
 mod scatter;
 mod slots;
 mod split;
+mod stream;
 mod unscramble;
 mod unscramble_mt;
 
@@ -99,6 +102,10 @@ pub(crate) struct Config {
     pub(crate) four_hists: bool,
     /// The scatter's buffer writes without bounds checks.
     pub(crate) unchecked: bool,
+    /// The flushes written by streaming stores (`stream`).
+    pub(crate) stream: bool,
+    /// The next input slot requested near the end of each slot (`prefetch`).
+    pub(crate) prefetch: bool,
 }
 
 impl Config {
@@ -109,14 +116,16 @@ impl Config {
         stagger: false,
         four_hists: false,
         unchecked: false,
+        stream: false,
+        prefetch: false,
     };
 
     /// The default of `sort`.
     pub(crate) const DEFAULT: Self = Self::V0;
 
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
-    /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`);
-    /// e.g. `a234`.
+    /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
+    /// `s` (`stream`), `p` (`prefetch`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -124,12 +133,13 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p')) {
             return None;
         }
         let has = |c| rest.contains(c);
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
-        Some(Self { workflow, pair, stagger, four_hists, unchecked })
+        let (stream, prefetch) = (has('s'), has('p'));
+        Some(Self { workflow, pair, stagger, four_hists, unchecked, stream, prefetch })
     }
 }
 
@@ -159,9 +169,13 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     };
     let Some((&last, splits)) = digits.split_last() else { return };
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux_slots(n, k));
+    slots.set_stream(cfg.stream);
     let mut sc = Scatter::new(w.trailing_zeros(), cfg.pair, cfg.stagger);
     if cfg.unchecked {
         sc = sc.unchecked();
+    }
+    if cfg.prefetch {
+        sc = sc.prefetching();
     }
     let (chains, counts) = split_all(splits, &mut sc, &mut slots);
     let pieces = whole(&chains.lists, &counts);

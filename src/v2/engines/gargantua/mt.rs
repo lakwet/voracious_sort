@@ -128,6 +128,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     let aux = aux_mt(n, t);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux);
+    slots.set_stream(cfg.stream);
     let mut global = slots.take_free();
     let a0 = a0(n);
     let locals: Vec<Vec<u32>> = (0..t).map(|_| global.split_off(global.len() - a0)).collect();
@@ -206,6 +207,9 @@ fn thread<T: Key>(sh: &Shared<'_, T>, p: usize, free: Vec<u32>) {
     let mut sc = Scatter::new(sh.w_log, cfg.pair, cfg.stagger);
     if cfg.unchecked {
         sc = sc.unchecked();
+    }
+    if cfg.prefetch {
+        sc = sc.prefetching();
     }
     let mut cur = 0;
     for &b in &sh.splits {
