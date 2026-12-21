@@ -18,9 +18,9 @@ macro_rules! dlsd_stack_parts {
 
         /// The scratch buffer: `stack` when it holds the keys, else `heap`
         /// (grown when needed).
-        struct Scratch<'a> {
-            stack: &'a mut [MaybeUninit<$uint>],
-            heap: &'a mut Vec<MaybeUninit<$uint>>,
+        pub(crate) struct Scratch<'a> {
+            pub(crate) stack: &'a mut [MaybeUninit<$uint>],
+            pub(crate) heap: &'a mut Vec<MaybeUninit<$uint>>,
         }
 
         impl Scratch<'_> {
@@ -198,10 +198,10 @@ macro_rules! dlsd_stack_parts {
             // Ryzen cold, Fields 64 600k-3M 1.04-1.10 with gapped leaves).
             if <$uint>::BITS == 64
                 && RAW
-                && (GAPPED_MIN..=GAPPED_MAX).contains(&keys.len())
+                && keys.len() >= GAPPED_MIN
                 && w::encode_key(1 as $uint) == (1 as $uint) ^ w::encode_key(0 as $uint)
                 // SAFETY: see `passes_and_finish`.
-                && unsafe { sort_gapped::<RAW>(keys, scratch, layout) }
+                && unsafe { sort_gapped::<RAW>(keys, scratch, layout, min) }
             {
                 return;
             }
@@ -225,6 +225,23 @@ macro_rules! dlsd_stack_parts {
                 unsafe { sort_prefix_bytes::<RAW>(keys, scratch, min, base, digits) };
                 return;
             }
+            // 64-bit keys, two digits of 9 to 12 bits: their width and mask
+            // constants in the hot loops, as the two bytes. Cold, Ryzen: u64
+            // random keys
+            // 8192-200k 0.93-0.97, i64 100k-200k 0.94-0.97, nothing lost.
+            if const_width(layout, keys.len()) && !super::FORCED_TOP.with(|f| f.get()) {
+                let base = layout.base;
+                // SAFETY: see `passes_and_finish`.
+                unsafe {
+                    match layout.width {
+                        9 => sort_prefix_const::<RAW, 9>(keys, scratch, min, base, 2),
+                        10 => sort_prefix_const::<RAW, 10>(keys, scratch, min, base, 2),
+                        11 => sort_prefix_const::<RAW, 11>(keys, scratch, min, base, 2),
+                        _ => sort_prefix_const::<RAW, 12>(keys, scratch, min, base, 2),
+                    }
+                }
+                return;
+            }
             let (prep, dig) = (layout.prep(min), layout.dig());
             let (r, digits) = (layout.buckets, layout.digits);
             // Histograms: on the stack when they fit (only the part used is
@@ -239,10 +256,31 @@ macro_rules! dlsd_stack_parts {
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
+        /// Whether an inexact prefix's last pass writes the keys decoded (the
+        /// finish then compares them encoded again): only when the codec is a
+        /// constant XOR (the integers: one instruction to re-encode a key), not
+        /// for the floats (a sign test per key in every comparison of the
+        /// finish). f64 with the decoded finish against the decoding pass, cold,
+        /// 1000-10k: M2 1.04-1.08 slower on 22-25 shapes per size (2 rounds), the
+        /// decoding pass back: 0.93-0.97 there, 102 cells faster, none slower
+        /// (i64 level); f32 level (Surface). 32-bit integers, against the
+        /// decoding pass, cold, u32 / i32 500-100k: level (Snapdragon X 0-2
+        /// cells faster and 0-2 slower per size; Core Ultra 9 185H, 3 rounds,
+        /// 0-5 and 0-8, none in every round).
+        /// 128-bit keys keep the decoding pass (outside the 2.1.13 measures:
+        /// 53-55 cells of 160 moved by 1-4 % in instructions, i5-4690K).
+        #[inline(always)]
+        pub(crate) fn dec_pays() -> bool {
+            let (z, all) = (w::encode_key(0 as $uint), <$uint>::MAX);
+            <$uint>::BITS <= 64
+                && w::encode_key(all) == all ^ z
+                && w::encode_key(1 as $uint) == (1 as $uint) ^ z
+        }
+
         /// Whether the varying bits `var` hold a run of `GAP_BITS` constant
         /// bits or more between their lowest and highest bit.
         #[inline(always)]
-        fn has_gap(var: $uint) -> bool {
+        pub(crate) fn has_gap(var: $uint) -> bool {
             if var == 0 {
                 return false;
             }
@@ -263,7 +301,7 @@ macro_rules! dlsd_stack_parts {
         }
 
         /// Digits placed on the bits that vary (the OR of the XORs of the
-        /// encoded keys), as blazing-radix does: each digit's top on the
+        /// encoded keys): each digit's top on the
         /// highest varying bit not yet covered, the constant runs between
         /// them skipped (bit fields; the plain prefix of `key - min` spends
         /// whole digits there, and the borrows of the subtraction hide the
@@ -280,13 +318,17 @@ macro_rules! dlsd_stack_parts {
             keys: &mut [$uint],
             scratch: &mut Scratch,
             layout: &Layout,
+            min: $uint,
         ) -> bool {
             let n = keys.len();
+            #[cfg(feature = "ab")]
+            let t0 = std::time::Instant::now();
             let first = enc::<RAW>(keys[0]);
             let mut v16 = 0 as $uint;
             for i in 0..16 {
                 v16 |= enc::<RAW>(keys[i * (n - 1) / 15]) ^ first;
             }
+            let range_bits = layout.base + layout.digits as u32 * layout.width;
             if !has_gap(v16) {
                 return false;
             }
@@ -294,37 +336,245 @@ macro_rules! dlsd_stack_parts {
             if !has_gap(var) {
                 return false;
             }
-            let Some((shifts, d, covered)) = gapped_digits(var, layout) else {
+            // The keys minus the part of `min` above the highest constant run:
+            // a range across a power of two no longer varies on every raw bit
+            // above it (an i64 range around zero with an 8-bit run: 2.1-2.6x
+            // slower on raw keys, 0.31-0.57 with `above_run` on the Surface).
+            let (var, m) = above_run(var, min, range_bits);
+            // The highest run squeezed out of the keys when that saves a pass
+            // without adding a finish (`squeeze_pays`; Fields 64 3000-10 000
+            // 0.69-0.78; squeezed in as many passes, the squeeze is paid in
+            // every pass).
+            let (mut lo, mut hi) = highest_run(var);
+            if hi > 0 && !squeeze_pays(var, lo, hi, layout, n) {
+                (lo, hi) = (0, 0);
+            }
+            let low = (1 as $uint).wrapping_shl(lo).wrapping_sub(1);
+            let sq = move |x: $uint| ((x >> hi) << lo) | (x & low);
+            let var = sq(var);
+            let Some((shifts, d, covered, width)) = gapped_digits(var, layout, n) else {
                 return false;
             };
+            if gapped_loses(layout, d, var & !covered != 0) {
+                return false;
+            }
             trace!("dlsd_gapped");
-            let width = layout.width;
-            let mask = (1 as $uint).wrapping_shl(width).wrapping_sub(1);
-            let r = 1usize << width;
+            #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
+            trace!(Box::leak(
+                format!(
+                    "gap_w{}_d{}_lay{}_sh{:?}_var{}_cov{}",
+                    width,
+                    d,
+                    layout.digits,
+                    &shifts[..d],
+                    var.count_ones(),
+                    (var & covered).count_ones()
+                )
+                .into_boxed_str()
+            ));
             let exact = var & !covered == 0;
-            let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
-            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
-            let mut heap: Vec<u32> = Vec::new();
-            let tables = count_by::<RAW>(keys, |k: $uint| k, dig, r, d, &mut stack, &mut heap);
-            let pass = move |t: usize| {
-                let sh = shifts[t];
-                move |k: $uint| ((k >> sh) & mask) as usize
-            };
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, dig, pass, r, d, exact);
-            if !exact && !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| k & covered);
+            let gaps = Gaps { shifts, d, width, covered, exact };
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(0, t0);
+            // The keys read as they are when nothing is squeezed nor
+            // subtracted: the transform costs five operations per key in
+            // every pass (Fields 64 20 000-100 000 0.87-0.89 on the Ryzen,
+            // 30 000-300 000 0.93-0.95 on the Surface without it).
+            let plain = keys_as_they_are(hi, m);
+            if plain {
+                gapped_passes::<RAW, _>(keys, scratch, &gaps, |k: $uint| k);
+            } else {
+                gapped_passes::<RAW, _>(keys, scratch, &gaps, move |k: $uint| {
+                    sq(k.wrapping_sub(m))
+                });
             }
             true
         }
 
+        /// Whether `sort_gapped` reads the keys as they are: no run squeezed
+        /// out (`hi` 0) and nothing subtracted (`m` 0).
+        pub(crate) fn keys_as_they_are(hi: u32, m: $uint) -> bool {
+            hi == 0 && m == 0
+        }
+
+        /// The gapped digits of `sort_gapped`: their shifts (least significant
+        /// first), count, width, the bits they cover, and whether they cover
+        /// every varying bit (no finish).
+        struct Gaps {
+            shifts: [u32; 4],
+            d: usize,
+            width: u32,
+            covered: $uint,
+            exact: bool,
+        }
+
+        /// `sort_gapped`'s count, passes and finish on the keys seen through
+        /// `key` (the squeeze and the subtraction of `min`'s high part, or
+        /// the keys themselves).
+        $(#[target_feature(enable = $tf)])?
+        #[inline]
+        fn gapped_passes<const RAW: bool, K: Fn($uint) -> $uint + Copy>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            g: &Gaps,
+            key: K,
+        ) {
+            let (shifts, d, covered) = (g.shifts, g.d, g.covered);
+            let mask = (1 as $uint).wrapping_shl(g.width).wrapping_sub(1);
+            let r = 1usize << g.width;
+            let dig = move |t: usize, a: $uint| ((a >> shifts[t]) & mask) as usize;
+            let full = move |t: usize, k: $uint| ((key(k) >> shifts[t]) & mask) as usize;
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
+            let tables = count_by::<RAW>(keys, key, dig, r, d, &mut stack, &mut heap);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(1, t1);
+            #[cfg(feature = "ab")]
+            let t2 = std::time::Instant::now();
+            let pass = move |t: usize| {
+                let sh = shifts[t];
+                move |k: $uint| ((key(k) >> sh) & mask) as usize
+            };
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, g.exact);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(2, t2);
+            #[cfg(feature = "ab")]
+            let t3 = std::time::Instant::now();
+            if !g.exact && !finish_by_insertion::<false>(keys) {
+                finish_groups_by::<false>(keys, scratch, |k: $uint| key(k) & covered);
+            }
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(3, t3);
+        }
+
+        /// Whether squeezing the run `[lo, hi)` out of the varying bits `var`
+        /// pays: fewer passes without adding a finish, and fewer than an exact
+        /// plain prefix (two shifts and a mask per key in every pass: squeezed
+        /// in as many passes, Snowflake 20 000-100 000 1.05-1.18 and the 5-bit
+        /// run 1.05-1.25 slower on the Surface).
+        pub(crate) fn squeeze_pays(
+            var: $uint,
+            lo: u32,
+            hi: u32,
+            layout: &Layout,
+            n: usize,
+        ) -> bool {
+            let low = ((1 as $uint) << lo) - 1;
+            let squeezed = ((var >> hi) << lo) | (var & low);
+            // (passes, exact) of each placement.
+            let of = |v: $uint| {
+                gapped_digits(v, layout, n).map_or((usize::MAX, false), |g| (g.1, v & !g.2 == 0))
+            };
+            let ((d_s, e_s), (d_u, e_u)) = (of(squeezed), of(var));
+            d_s < d_u && (e_s || !e_u) && !(layout.exact && d_s >= layout.digits)
+        }
+
+        /// Whether `d` gapped digits (`finish`: bits left to the finish) lose
+        /// to the plain prefix: when its digits cover the range (exact), in as
+        /// many passes or more, or with a finish (a finish costs about a pass;
+        /// EightDup 20 000 / 100 000 1.33-1.49 and the 5-bit run 100 000-200
+        /// 000 1.02-1.10 slower on the Surface before this rule).
+        pub(crate) fn gapped_loses(layout: &Layout, d: usize, finish: bool) -> bool {
+            layout.exact && (d >= layout.digits || finish)
+        }
+
+        /// The bits `[lo, hi)` of the highest run of `GAP_BITS` constant bits
+        /// or more under the top varying bit of `var` (the whole run, not
+        /// touching bit 0); `(0, 0)` without one.
+        pub(crate) fn highest_run(var: $uint) -> (u32, u32) {
+            let top = <$uint>::BITS - var.leading_zeros();
+            let mut b = top;
+            while b > 0 {
+                b -= 1;
+                if (var >> b) & 1 == 0 {
+                    let hi = b + 1;
+                    while b > 0 && (var >> (b - 1)) & 1 == 0 {
+                        b -= 1;
+                    }
+                    if hi - b >= GAP_BITS && b > 0 {
+                        return (b, hi);
+                    }
+                }
+            }
+            (0, 0)
+        }
+
+        /// The varying bits of `key - m`, `m` the part of `min` above the
+        /// highest constant run of `GAP_BITS` in `var`
+        /// (bits from `g` up): below `g` the keys are unchanged (the run
+        /// stays constant, no borrow crosses it), above it they span the
+        /// range only (a range across a power of two no longer varies on
+        /// every raw bit). `(var, 0)` without such a run.
+        pub(crate) fn above_run(var: $uint, min: $uint, range_bits: u32) -> ($uint, $uint) {
+            let bits = <$uint>::BITS;
+            let mask = |b: u32| if b >= bits { <$uint>::MAX } else { ((1 as $uint) << b) - 1 };
+            let top = bits - var.leading_zeros();
+            let (mut run, mut g) = (0, 0);
+            for b in (0..top).rev() {
+                if (var >> b) & 1 == 0 {
+                    run += 1;
+                    if run >= GAP_BITS {
+                        g = b + run;
+                        break;
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if g == 0 {
+                return (var, 0 as $uint);
+            }
+            // The run may go on below: `g` stays its upper end.
+            let m = min & !mask(g);
+            let t = (range_bits.max(g) + 1).min(bits);
+            ((var & mask(g)) | (mask(t) & !mask(g)), m)
+        }
+
         /// The shifts of the gapped digits (least significant first), their
-        /// count and the bits they cover: from the top varying bit down,
-        /// each digit `layout.width` bits wide starting at the highest
-        /// varying bit left, until the layout's prefix bits are covered.
-        /// `None` beyond 4 digits.
-        fn gapped_digits(var: $uint, layout: &Layout) -> Option<([u32; 4], usize, $uint)> {
+        /// count, the bits they cover and their width: from the top varying
+        /// bit down, each digit's top on the highest varying bit left, until
+        /// log2(n) + 3 varying bits are covered (about one key per 8 buckets;
+        /// the bits left go to the finish);
+        /// digits of `layout.width`, widened up to `MAX_DIGIT_BITS` when that
+        /// saves a pass, within about n / 4 counters a digit (log2(n) - 3
+        /// bits), without adding a finish where the narrower digits had none,
+        /// and below the passes of an exact plain prefix (4096 counters for
+        /// 3000 keys lost Fields 64 1.15-1.17). `None` beyond 4 digits.
+        pub(crate) fn gapped_digits(
+            var: $uint,
+            layout: &Layout,
+            n: usize,
+        ) -> Option<([u32; 4], usize, $uint, u32)> {
             let width = layout.width;
-            let want = (layout.digits as u32 * width).min(var.count_ones());
+            let log_n = usize::BITS - n.leading_zeros();
+            let want = (log_n + 3).min(var.count_ones());
+            let (mut shifts, mut d, mut covered) = place_digits(var, width, want)?;
+            let mut best = width;
+            let exact = var & !covered == 0;
+            let cap = log_n.saturating_sub(3).max(width).min(super::MAX_DIGIT_BITS);
+            for w in width + 1..=cap {
+                if let Some((s2, d2, c2)) = place_digits(var, w, want) {
+                    let keeps =
+                        (var & !c2 == 0 || !exact) && !(layout.exact && d2 >= layout.digits);
+                    if d2 < d && keeps {
+                        (shifts, d, covered, best) = (s2, d2, c2, w);
+                    }
+                }
+            }
+            Some((shifts, d, covered, best))
+        }
+
+        /// The shifts of digits `width` bits wide (least significant first),
+        /// their count and the bits they cover: from the top varying bit
+        /// down, each digit's top on the highest varying bit left, until
+        /// `want` varying bits are covered. `None` beyond 4 digits.
+        pub(crate) fn place_digits(
+            var: $uint,
+            width: u32,
+            want: u32,
+        ) -> Option<([u32; 4], usize, $uint)> {
             let low = var.trailing_zeros();
             let mut shifts = [0u32; 4];
             let (mut d, mut covered) = (0, 0 as $uint);
@@ -374,14 +624,60 @@ macro_rules! dlsd_stack_parts {
                 let shift = base + t as u32 * 8;
                 move |k: $uint| ((k.wrapping_sub(min) >> shift) & 0xFF) as usize
             };
-            let exact = base == 0;
-            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, exact);
-            if exact {
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            let dec = base != 0 && dec_pays();
+            let raw_first = base == 0 || dec;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, 256, digits, raw_first);
+            if base == 0 {
                 return;
             }
-            if !finish_by_insertion(keys) {
-                finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base);
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
+        }
+
+        /// Whether `sort_prefix` takes `sort_prefix_const`: 64-bit keys, two
+        /// digits of 9 to 12 bits (`MAX_DIGIT_BITS`), from `BYTES_MIN` keys.
+        pub(crate) fn const_width(layout: &Layout, n: usize) -> bool {
+            <$uint>::BITS == 64
+                && layout.digits == 2
+                && (9..=super::MAX_DIGIT_BITS).contains(&layout.width)
+                && n >= BYTES_MIN
+        }
+
+        /// `sort_prefix_bytes` with digits of `W` bits (width and mask
+        /// constants in the hot loops).
+        #[inline(never)]
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn sort_prefix_const<const RAW: bool, const W: u32>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            min: $uint,
+            base: u32,
+            digits: usize,
+        ) {
+            let mask: $uint = (1 << W) - 1;
+            let prep = move |k: $uint| k.wrapping_sub(min) >> base;
+            let dig = move |t: usize, a: $uint| ((a >> (t as u32 * W)) & mask) as usize;
+            let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
+            let mut heap: Vec<u32> = Vec::new();
+            let r = 1usize << W;
+            let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
+            let full = move |t: usize, k: $uint| {
+                ((k.wrapping_sub(min) >> (base + t as u32 * W)) & mask) as usize
+            };
+            let pass = move |t: usize| {
+                let shift = base + t as u32 * W;
+                move |k: $uint| ((k.wrapping_sub(min) >> shift) & mask) as usize
+            };
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            let dec = base != 0 && dec_pays();
+            let raw_first = base == 0 || dec;
+            scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, raw_first);
+            if base == 0 {
+                return;
             }
+            finish_prefix(keys, scratch, move |k: $uint| k.wrapping_sub(min) >> base, dec, false);
         }
 
         /// The scatter passes of the prefix `layout` (its histograms counted in
@@ -410,8 +706,21 @@ macro_rules! dlsd_stack_parts {
             let t1 = std::time::Instant::now();
             // SAFETY (BMI2 twin, `tf`): this helper is inlined into the twin's
             // functions only, all compiled with the target feature.
+            // An inexact prefix's last pass writes the keys decoded (the finish
+            // compares them encoded: no decoding pass after it), unless the
+            // prefix is forced (its own finish below).
+            let dec = !layout.exact && !skip && dec_pays();
             unsafe {
-                scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, digits, layout.exact)
+                scatter_passes_by::<RAW, _>(
+                    keys,
+                    scratch,
+                    tables,
+                    full,
+                    pass,
+                    r,
+                    digits,
+                    layout.exact || dec,
+                )
             };
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(4, t1);
@@ -421,7 +730,16 @@ macro_rules! dlsd_stack_parts {
             #[cfg(feature = "ab")]
             let t6 = std::time::Instant::now();
             // SAFETY: as above.
-            let done = !skip && unsafe { finish_by_insertion(keys) };
+            if dec {
+                let base = layout.base;
+                // SAFETY: as above.
+                unsafe {
+                    let digit = move |k: $uint| k.wrapping_sub(min) >> base;
+                    finish_prefix(keys, scratch, digit, true, false)
+                };
+                return;
+            }
+            let done = !skip && unsafe { finish_by_insertion::<false>(keys) };
             #[cfg(feature = "ab")]
             crate::v2::pipelines::devour::ab_prof(6, t6);
             #[cfg(feature = "ab")]
@@ -433,8 +751,14 @@ macro_rules! dlsd_stack_parts {
             }
             if !done {
                 let base = layout.base;
+                #[cfg(feature = "ab")]
+                let t7 = std::time::Instant::now();
                 // SAFETY: as above.
-                unsafe { finish_groups_by(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base) };
+                unsafe {
+                    finish_groups_by::<false>(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base)
+                };
+                #[cfg(feature = "ab")]
+                crate::v2::pipelines::devour::ab_prof(7, t7);
             }
         }
 
@@ -742,6 +1066,26 @@ macro_rules! dlsd_stack_parts {
             }
         }
 
+        /// The finish of an inexact prefix (`group_of`: the prefix of an encoded
+        /// key): the insertion sort (unless `skip`), else the groups one by
+        /// one; `dec`: the keys were written decoded by the last pass.
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn finish_prefix(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            group_of: impl Fn($uint) -> $uint,
+            dec: bool,
+            skip: bool,
+        ) {
+            if dec {
+                if skip || !finish_by_insertion::<true>(keys) {
+                    finish_groups_by::<true>(keys, scratch, group_of);
+                }
+            } else if skip || !finish_by_insertion::<false>(keys) {
+                finish_groups_by::<false>(keys, scratch, group_of);
+            }
+        }
+
         /// Finish of an inexact prefix: the keys are sorted up to groups of equal
         /// prefix, mostly single keys or small groups. An insertion sort over the
         /// whole array then mostly takes the well predicted "in place" branch; a
@@ -749,7 +1093,9 @@ macro_rules! dlsd_stack_parts {
         /// Gives up (returns false) beyond `INSERTION_BUDGET` moves per key;
         /// returns true once every key is in place, decoded.
         $(#[target_feature(enable = $tf)])?
-        fn finish_by_insertion(keys: &mut [$uint]) -> bool {
+        pub(crate) fn finish_by_insertion<const DEC: bool>(keys: &mut [$uint]) -> bool {
+            // `DEC`: the keys are decoded already, compared encoded.
+            let e = |k: $uint| if DEC { w::encode_key(k) } else { k };
             let n = keys.len();
             let budget = INSERTION_BUDGET * n;
             let mut moves = 0;
@@ -762,7 +1108,7 @@ macro_rules! dlsd_stack_parts {
                     let block = &keys[i - 1..i + 16];
                     let mut in_order = true;
                     for p in 0..16 {
-                        in_order &= block[p] <= block[p + 1];
+                        in_order &= e(block[p]) <= e(block[p + 1]);
                     }
                     if in_order {
                         i += 16;
@@ -771,9 +1117,9 @@ macro_rules! dlsd_stack_parts {
                     test_at = i + 16;
                 }
                 let v = keys[i];
-                if keys[i - 1] > v {
+                if e(keys[i - 1]) > e(v) {
                     let mut j = i;
-                    while j > 0 && keys[j - 1] > v {
+                    while j > 0 && e(keys[j - 1]) > e(v) {
                         keys[j] = keys[j - 1];
                         j -= 1;
                     }
@@ -785,7 +1131,9 @@ macro_rules! dlsd_stack_parts {
                 }
                 i += 1;
             }
-            decode_all(keys);
+            if !DEC {
+                decode_all(keys);
+            }
             true
         }
 
@@ -793,29 +1141,39 @@ macro_rules! dlsd_stack_parts {
         /// them) finished one by one: insertion sort, or the DLSD again at
         /// the scale of the group (its own min and max).
         $(#[target_feature(enable = $tf)])?
-        fn finish_groups_by(
+        pub(crate) fn finish_groups_by<const DEC: bool>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             group_of: impl Fn($uint) -> $uint,
         ) {
+            let g = |k: $uint| group_of(if DEC { w::encode_key(k) } else { k });
             let n = keys.len();
             let mut i = 0;
             while i < n {
-                let group = group_of(keys[i]);
+                let group = g(keys[i]);
                 let mut j = i + 1;
-                while j < n && group_of(keys[j]) == group {
+                while j < n && g(keys[j]) == group {
                     j += 1;
                 }
-                finish_group(&mut keys[i..j], scratch);
+                finish_group::<DEC>(&mut keys[i..j], scratch);
                 i = j;
             }
         }
 
-        /// One group of keys equal on the prefix (encoded), decoded.
+        /// One group of keys equal on the prefix, sorted and decoded (`DEC`:
+        /// given decoded).
         #[inline(always)]
         #[allow(unused_unsafe)]
-        fn finish_group(g: &mut [$uint], scratch: &mut Scratch) {
-            if g.len() == 1 {
+        pub(crate) fn finish_group<const DEC: bool>(g: &mut [$uint], scratch: &mut Scratch) {
+            if DEC {
+                // Decoded keys: sorted as raw keys.
+                if g.len() <= GROUP_INSERTION {
+                    insertion_by(g, w::encode_key);
+                } else {
+                    // SAFETY: see `passes_and_finish`.
+                    unsafe { dlsd_rec::<true>(g, scratch, None, None) };
+                }
+            } else if g.len() == 1 {
                 g[0] = w::decode_key(g[0]);
             } else if g.len() <= GROUP_INSERTION {
                 insertion(g);
@@ -823,6 +1181,21 @@ macro_rules! dlsd_stack_parts {
             } else {
                 // SAFETY: see `passes_and_finish`.
                 unsafe { dlsd_rec::<false>(g, scratch, None, None) };
+            }
+        }
+
+        /// Insertion sort of `a` by `key` (small groups of decoded keys).
+        #[inline(always)]
+        pub(crate) fn insertion_by(a: &mut [$uint], key: impl Fn($uint) -> $uint) {
+            for i in 1..a.len() {
+                let v = a[i];
+                let kv = key(v);
+                let mut j = i;
+                while j > 0 && key(a[j - 1]) > kv {
+                    a[j] = a[j - 1];
+                    j -= 1;
+                }
+                a[j] = v;
             }
         }
     };

@@ -106,17 +106,24 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// From `GAPPED_MIN` to `GAPPED_MAX` keys, 64-bit integer keys whose varying
-/// bits hold a constant run of `GAP_BITS` bits or more take digits placed
-/// on the varying bits (`sort_gapped`). Cold, Fields 64 against the plain
-/// prefix: Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen
-/// 4096-100k 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k
-/// 0.69-0.96 (500-4096 1.08-1.29); beyond `GAPPED_MAX` the plain prefix
-/// (Surface 200k 1.05, 600k 1.27).
+/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a
+/// constant run of `GAP_BITS` bits or more take digits placed on the
+/// varying bits (`sort_gapped`). Cold, Fields 64 against the plain prefix:
+/// Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen 4096-100k
+/// 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k 0.69-0.96
+/// (500-4096 1.08-1.29). No upper bound since its digits are placed by the
+/// rules of `gapped_digits` (Snowflake 150 000-262 144 0.65-0.70 of the
+/// plain prefix on the Surface, which the fixed `GAPPED_MAX` of 131 072
+/// left to it).
 const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
-const GAPPED_MAX: usize = 1 << 17;
-/// Shortest constant run inside the varying bits that `sort_gapped` skips.
-const GAP_BITS: u32 = 8;
+/// Shortest constant run inside the varying bits that `sort_gapped` skips:
+/// half a byte digit, a size of the digits, not of an input. A skipped run
+/// shortens the digits by its length; from half a digit on it saves at
+/// least half a digit's pass over every key (shorter runs were not measured
+/// as a threshold of their own). A whole digit (8) is too
+/// coarse: it left 5-bit runs to the plain prefix (ids of a millisecond, a
+/// machine and a counter: 2048-10k 0.44-0.70 with 4 on the Surface).
+const GAP_BITS: u32 = 4;
 /// Sample for the prefix length: n / `SAMPLE_DIV` keys, at least
 /// `SAMPLE_MIN` (a sample proportional to n keeps seeing pairs of keys of
 /// the same tight cluster however many clusters there are).
@@ -132,11 +139,14 @@ const INSERTION_BUDGET: usize = 2;
 /// Groups of equal prefix up to this size are finished by insertion sort.
 const GROUP_INSERTION: usize = 16;
 
-/// Floats: the bucket starts are checked for cache aliasing from L2 x 4 / 3
-/// bytes of keys (below, keys and buffer mostly stay in L2, where staging
-/// costs more than it saves).
+/// Floats (the encoded-key DLSDs, tests and dev measures only): the bucket
+/// starts are checked for cache aliasing from L2 x 4 / 3 bytes of keys
+/// (below, keys and buffer mostly stay in L2, where staging costs more than
+/// it saves). The L2 read through the integers' budget: no float chain
+/// takes this engine any more.
+#[cfg(any(test, feature = "ab"))]
 fn alias_min_bytes() -> usize {
-    crate::v2::cache::budget(crate::v2::cache::Budget::AliasFloat) / 3 * 4
+    crate::v2::cache::budget(crate::v2::cache::Budget::AliasInt) / 3 * 4
 }
 
 /// Integers: from L2 / 32 bytes (integer sequences give regular bucket sizes
@@ -228,9 +238,10 @@ macro_rules! dlsd_width {
     };
 }
 
+// The float encoded-key DLSDs: tests (and, f32, dev measures) only (f32 and
+// f64 sort their raw bits through the i32 / i64 engines).
+#[cfg(test)]
 dlsd_width!(u64, w64, d64, alias_min_bytes);
-// The f32 encoded-key DLSD: tests and dev measures only (f32 sorts its raw bits
-// through the i32 engines).
 #[cfg(any(test, feature = "ab"))]
 dlsd_width!(u32, w32, d32, alias_min_bytes);
 dlsd_width!(u64, wu64, du64, alias_min_bytes_int; twin du64_bmi2);

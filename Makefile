@@ -336,8 +336,11 @@ sentinel: export RUSTFLAGS = $(BENCH_RUSTFLAGS) -C target-cpu=native
 sentinel: ## rule under test off / on, on the moved cells and controls (minutes)
 	@cargo test --release --lib $(FEATURES) tests::tools::sentinel -- --ignored --nocapture --test-threads=1
 
+reach: ## instructions per cell, REACH_OLD (default dev) against the working tree (no timing; Linux x86-64 / ARM64 only: Ryzen, Haswell)
+	@bash tools/reach/reach.sh
+
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help
-.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel help
+.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel reach help

@@ -421,3 +421,210 @@ fn char_block_outliers_past_the_32_bit_product() {
     assert_eq!(a.iter().filter(|&&c| c >= 0x1_0000).count(), n / 16);
     assert!((0..64).all(|i| a[spread_position(i, n)] < 0x1_0000));
 }
+
+/// `magnitude_late`: the 64 keys at `i * n / 64` spread over many bit
+/// lengths, every other key with the bit length `width / 2`; within the
+/// width.
+#[test]
+fn magnitude_late_spreads_only_the_read_keys() {
+    for &width in &[16u32, 32, 64, 128] {
+        let n = 6400;
+        let a = magnitude_late(n, width, 5);
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&k| k <= mask(width)));
+        let bits = |k: u128| 128 - k.leading_zeros();
+        let read: std::collections::HashSet<u32> = (0..64).map(|i| bits(a[i * n / 64])).collect();
+        assert!(read.len() >= width as usize / 4, "width {}: {} bit lengths", width, read.len());
+        let others = (0..n).filter(|i| i % (n / 64) != 0).all(|i| bits(a[i]) == width / 2);
+        assert!(others, "width {}: the other keys outside their class", width);
+    }
+    assert_eq!(magnitude_late(10, 64, 1).len(), 10);
+}
+
+/// `few4_late`: 4 values for every key but the last, a fifth value last.
+#[test]
+fn few4_late_has_a_fifth_value_last() {
+    for &width in &[8u32, 16, 32, 64, 128] {
+        let a = few4_late(1000, width, 3);
+        let head = distinct(&a[..999]);
+        assert!(head.len() <= 4, "width {}", width);
+        assert!(!head.contains(&a[999]), "width {}", width);
+        assert!(a.iter().all(|&x| x <= mask(width)));
+    }
+    assert!(few4_late(0, 64, 1).is_empty());
+}
+
+/// `gap_filled`: the run at bits 17-21 is empty for most keys and filled
+/// by one key in 500 (at least one).
+#[test]
+fn gap_filled_fills_the_run_rarely() {
+    for &n in &[10usize, 5000] {
+        let a = gap_filled(n, 64, 7);
+        let run = 31u128 << 17;
+        let filled = a.iter().filter(|&&x| x & run != 0).count();
+        assert!(filled >= 1 && filled <= (n / 500).max(1), "n={} filled={}", n, filled);
+        assert!(a.iter().all(|&x| x < 1 << 64));
+    }
+}
+
+/// `straddle_gap`: keys across 2^40 with the `run` bits below bit 22 empty
+/// before the base is added (their raw bits vary from 22 to 40).
+#[test]
+fn straddle_gap_crosses_2_40() {
+    for &run in &[5u32, 8] {
+        let a = straddle_gap(5000, 64, run, 9);
+        let base = (1u128 << 40) - (1 << 28);
+        assert!(a.iter().any(|&x| x >= 1 << 40) && a.iter().any(|&x| x < 1 << 40));
+        let low = (1u128 << 22) - 1;
+        let free = (1u128 << (22 - run)) - 1;
+        assert!(a.iter().all(|&x| (x - base) & low & !free == 0), "run {}", run);
+    }
+}
+
+/// `dominant_probes`: 0 at the 8 probes `i * n / 8`, few zeros in all (at
+/// most 24), every other key odd.
+#[test]
+fn dominant_probes_plants_the_probes() {
+    for &n in &[1usize, 500, 3000] {
+        let a = dominant_probes(n, 32, 5);
+        assert_eq!(a.len(), n);
+        for i in 0..8 {
+            assert_eq!(a[i * n / 8], 0, "n={}", n);
+        }
+        assert!(a.iter().filter(|&&x| x == 0).count() <= 24);
+        assert!(a.iter().all(|&x| x == 0 || x & 1 == 1));
+    }
+}
+
+/// `span_probes`: the 16 probe keys may be anywhere, the others within n / 4
+/// values of each other (with wrapping).
+#[test]
+fn span_probes_builds_a_narrow_range() {
+    for width in [8u32, 32, 64, 128] {
+        for n in [16usize, 600, 5000] {
+            let (_, a) = &span_probes(n, width, 3)[0];
+            assert_eq!(a.len(), n);
+            let m = mask(width);
+            let probes: Vec<usize> = (0..16).map(|i| i * (n - 1) / 15).collect();
+            let rest: Vec<u128> = (0..n).filter(|i| !probes.contains(i)).map(|i| a[i]).collect();
+            let span = (n as u128 / 4).max(1);
+            if let Some(&r0) = rest.first() {
+                for &x in &rest {
+                    let d = (x.wrapping_sub(r0) & m).min(r0.wrapping_sub(x) & m);
+                    assert!(d < span || width == 8, "width {} n {}", width, n);
+                }
+            }
+        }
+    }
+}
+
+/// `signs_at_spread`: top bit set at 32 of the spread positions only, the
+/// other keys below 16.
+#[test]
+fn signs_at_spread_puts_the_sign_on_the_sample() {
+    for width in [16u32, 32, 64, 128] {
+        let n = 5000;
+        let (_, a) = &signs_at_spread(n, width, 4)[0];
+        let top = 1u128 << (width - 1);
+        let at: Vec<usize> = (0..64).step_by(2).map(|i| spread_position(i, n)).collect();
+        for (i, &x) in a.iter().enumerate() {
+            if at.contains(&i) {
+                assert!(x & top != 0);
+            } else {
+                assert!(x < 16);
+            }
+        }
+    }
+}
+
+/// `balanced_probes`: sorted but 16 swapped probe pairs, the probe pairs
+/// balanced (16 descending; the others ascending unless equal).
+#[test]
+fn balanced_probes_balances_the_probes() {
+    for n in [66usize, 1000, 20_000] {
+        let (_, a) = &balanced_probes(n, 64, 5)[0];
+        let step = (n - 1) / 32;
+        let (mut up, mut down) = (0, 0);
+        for k in 0..32 {
+            let i = k * step;
+            up += (a[i] < a[i + 1]) as usize;
+            down += (a[i] > a[i + 1]) as usize;
+        }
+        assert!(
+            down >= 15 && up >= 15 && 3 * up.min(down) > up.max(down),
+            "n {} {} {}",
+            n,
+            up,
+            down
+        );
+        let disorder = a.windows(2).filter(|w| w[0] > w[1]).count();
+        assert!(disorder <= 16, "n {} disorder {}", n, disorder);
+    }
+}
+
+/// `engine_sample_repeats`: distinct keys but for 4 values planted over the
+/// DLSD's prefix sample (repeated there), none beyond the width's domain.
+#[test]
+fn engine_sample_repeats_plants_the_dlsd_sample() {
+    let cases = [(150usize, 16u32), (1000, 64), (1023, 64), (1024, 64), (3001, 32), (8192, 64)];
+    for (n, width) in cases {
+        let a = &engine_sample_repeats(n, width, 7)[0].1;
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&x| x <= mask(width)));
+        let s = dlsd_sample_size(n);
+        let pos: std::collections::BTreeSet<usize> =
+            (0..s).map(|i| spread_position(i, n)).collect();
+        let sample: Vec<u128> = (0..s).map(|i| a[spread_position(i, n)]).collect();
+        assert_eq!(distinct(&sample).len(), 4, "n {}", n);
+        assert!(s - 4 >= 4, "at least 4 repeats in the sample");
+        // Off the sample, every key distinct and none of the planted values.
+        let rest: Vec<u128> = (0..n).filter(|i| !pos.contains(i)).map(|i| a[i]).collect();
+        assert_eq!(distinct(&rest).len(), rest.len());
+        assert!(rest.iter().all(|x| !sample.contains(x)));
+    }
+    assert_eq!(dlsd_sample_size(1000), 16);
+    assert_eq!(dlsd_sample_size(8192), 32);
+    assert!(engine_sample_repeats(63, 64, 7).is_empty());
+    assert!(engine_sample_repeats(70_000, 16, 7).is_empty());
+    assert!(engine_sample_repeats(1000, 8, 7).is_empty());
+}
+
+/// The floats' order plant: ascending floats across zero at the order
+/// test's 64 positions (f32 and f64 bits), random bits elsewhere; nothing
+/// for other widths or under 64 keys.
+#[test]
+fn float_order_plant_holds_the_sample() {
+    for n in [64usize, 65, 1000, 4097] {
+        let a = &float_order_plant(n, 64, 7)[0].1;
+        let s: Vec<f64> = (0..64).map(|i| f64::from_bits(a[i * (n / 64)] as u64)).collect();
+        assert!(s.windows(2).all(|w| w[0] < w[1]) && s[0] < 0.0 && s[63] > 0.0, "n={}", n);
+        let a = &float_order_plant(n, 32, 7)[0].1;
+        let s: Vec<f32> = (0..64).map(|i| f32::from_bits(a[i * (n / 64)] as u32)).collect();
+        assert!(s.windows(2).all(|w| w[0] < w[1]) && s[0] < 0.0 && s[63] > 0.0, "n={}", n);
+        assert!(a.iter().all(|&x| x <= u32::MAX as u128));
+    }
+    assert!(float_order_plant(1000, 16, 7).is_empty());
+    assert!(float_order_plant(63, 64, 7).is_empty());
+}
+
+/// The half prefix: ascending in the floats' order across zero over
+/// `n / 2 - 1` keys exactly (the next key below the last of them), f32 and
+/// f64 bits; nothing for other widths or under 4 keys.
+#[test]
+fn float_half_prefix_stops_short_of_half() {
+    for n in [4usize, 5, 64, 65, 1000, 4097] {
+        let p = n / 2 - 1;
+        let a = &float_half_prefix(n, 64, 7)[0].1;
+        let f: Vec<f64> = a.iter().map(|&x| f64::from_bits(x as u64)).collect();
+        let run = (1..n).find(|&i| f[i - 1].total_cmp(&f[i]).is_gt()).unwrap_or(n);
+        assert_eq!(run, p.max(1), "f64 n={}", n);
+        assert!(f[0].is_sign_negative(), "n={}", n);
+        let a = &float_half_prefix(n, 32, 7)[0].1;
+        let f: Vec<f32> = a.iter().map(|&x| f32::from_bits(x as u32)).collect();
+        let run = (1..n).find(|&i| f[i - 1].total_cmp(&f[i]).is_gt()).unwrap_or(n);
+        assert_eq!(run, p.max(1), "f32 n={}", n);
+        assert!(a.iter().all(|&x| x <= u32::MAX as u128));
+    }
+    assert!(float_half_prefix(1000, 16, 7).is_empty());
+    assert!(float_half_prefix(3, 64, 7).is_empty());
+}

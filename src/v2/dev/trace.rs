@@ -23,8 +23,13 @@ thread_local! {
 #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
 pub(crate) fn note(step: &'static str) { STEPS.with(|s| s.borrow_mut().push(step)); }
 
-/// The labels noted since the last call, each once, in order of first note.
-#[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
+/// The labels noted since the last call, each once, in order of first note
+/// (read by the trace tool, a test built with `voracious_multithread`, and by
+/// the A/B examples).
+#[cfg(all(
+    any(all(test, feature = "voracious_multithread"), feature = "ab"),
+    feature = "v2_trace"
+))]
 pub(crate) fn take() -> Vec<&'static str> {
     let steps = STEPS.with(|s| std::mem::take(&mut *s.borrow_mut()));
     let mut seen = Vec::new();

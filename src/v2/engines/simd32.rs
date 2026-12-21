@@ -13,8 +13,8 @@
 //!   two-register bitonic merge kept, the next 8 keys loaded from the run
 //!   with the smaller head.
 //!
-//! Idea of turbosort (MIT, register networks then merges for its small
-//! arrays); the code is ours.
+//! Idea: networks on the register columns, a transpose, then bitonic merges
+//! (Chhugani et al., VLDB 2008).
 
 /// Largest array of the hooks below the sort_unstable size and in
 /// `short32`.

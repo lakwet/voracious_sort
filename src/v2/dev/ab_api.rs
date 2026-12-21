@@ -143,7 +143,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         // Upper bound of a buffer that costs nothing: one scratch kept per
         // thread (measure only, never in the library).
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
-        // rollercoaster2 (Axelle's MSD by cache-sized pieces, prototype).
+        // rollercoaster2 (an MSD by cache-sized pieces, prototype).
         "roller2" => roller2(keys),
         // First passes alone, `bits`-bit digit: `p_flag<bits>` the current
         // rollercoaster's (key by key), `p_r2a<bits>` / `p_r2s<bits>`
@@ -304,7 +304,7 @@ pub fn ab_f32_engine(name: &str, keys: &mut [f32]) {
     }
 }
 
-/// Dev only (feature `ab`): rollercoaster2, Axelle's MSD by cache-sized
+/// Dev only (feature `ab`): rollercoaster2, an MSD by cache-sized
 /// pieces (first prototype, u32): the global histogram of the first digit
 /// (8 bits or more, so that each bucket fits the largest cache); the bucket
 /// regions handled in order: the unplaced keys at the head of the current
@@ -394,7 +394,8 @@ fn roller2(keys: &mut [u32]) {
 }
 
 /// Dev only (feature `ab`): one digit partition in place, as the loop of
-/// ska_sort's in-place MSD (the idea, written our own way): for every bucket
+/// American flag sort's in-place MSD (McIlroy, Bostic & McIlroy 1993) with
+/// ska_sort's swap loop (Skarupke, 2016): for every bucket
 /// not yet complete, each key of its remaining zone swapped to its digit's
 /// head; repeated over the buckets left incomplete. `starts`: the exclusive
 /// prefix sums of the digit over `a` (length nb + 1).
@@ -508,8 +509,7 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
 }
 
 /// Dev only (feature `ab`): rollercoaster2's first pass by fixed blocks
-/// (Axelle's cache-sized pieces, every move a whole block; the block
-/// idea of the in-place block sorts, IPS²Ra). (1) The keys are read in order
+/// (every move a whole block). (1) The keys are read in order
 /// and dealt to one buffer of `b` keys per bucket (all buffers within half
 /// the largest cache); a full buffer is written as a whole block behind the
 /// read front (non-temporal with `nt`). (2) The full blocks are grouped by
@@ -517,6 +517,8 @@ fn first_pass_flag(keys: &mut [u32], bits: u32) {
 /// bucket's group is moved to its exact start, from the last bucket down,
 /// and its buffer's rest appended (prototype: one move pass more than
 /// buckets aligned on blocks would need).
+/// Idea: in-place distribution by blocks (IPS4o / IPS²Ra, Axtmann et al.,
+/// ESA 2017 / TOPC 2022).
 fn first_pass_blocks(keys: &mut [u32], bits: u32, nt: bool) {
     let n = keys.len();
     let (lo, hi) = keys.iter().fold((u32::MAX, 0u32), |(l, h), &k| (l.min(k), h.max(k)));
@@ -807,8 +809,8 @@ fn roller2_w(keys: &mut [u32], no_copy: bool, wide: bool, split: bool, in_place:
 /// Dev only (feature `ab`): keys of the light LSD on the stack.
 const LIGHT_LSD_KEYS: usize = 4096;
 
-/// Dev only (feature `ab`): a light LSD for small arrays (as blazing's
-/// kernel: no digit planning): the 4 bytes of every key counted in one read
+/// Dev only (feature `ab`): a light LSD for small arrays (no digit
+/// planning): the 4 bytes of every key counted in one read
 /// (tables on the stack), the constant bytes skipped, then straight passes
 /// between the keys and a buffer on the stack. `flip` is xored into the sort
 /// key only (0 for u32, the sign bit for i32), the stored values unchanged.
@@ -951,6 +953,30 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         },
         ("dlsd", false) => dlsd::du64::dlsd(bits),
         ("dlsd", true) => dlsd::di64::dlsd(bits),
+        // The separate small sort's engine with its phases timed (m0 sample,
+        // m1 min / max, m2 two bytes; printed every 20000 calls).
+        ("smprof", _) => {
+            use std::sync::atomic::AtomicU64;
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::pipelines::devour::AB_PROF.store(true, Relaxed);
+            ab_bits64_engine("sm", bits, signed);
+            v2::pipelines::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
+                eprintln!("PROF n {}{}", bits.len(), v2::pipelines::devour::ab_prof_dump());
+            }
+        },
+        // The DLSD with its phases timed (marks summed, printed every 20000
+        // calls): measure only.
+        ("dlsdprof", _) => {
+            use std::sync::atomic::AtomicU64;
+            static CALLS: AtomicU64 = AtomicU64::new(0);
+            v2::pipelines::devour::AB_PROF.store(true, Relaxed);
+            ab_bits64_engine("dlsd", bits, signed);
+            v2::pipelines::devour::AB_PROF.store(false, Relaxed);
+            if CALLS.fetch_add(1, Relaxed) % 20000 == 19999 {
+                eprintln!("PROF n {}{}", bits.len(), v2::pipelines::devour::ab_prof_dump());
+            }
+        },
         // The 32-bit chain's DLSD (its measured decisions) on 64-bit keys.
         ("dlsd32p", false) => dlsd::s64u::dlsd(bits),
         ("dlsd32p", true) => dlsd::s64i::dlsd(bits),
@@ -998,6 +1024,22 @@ pub fn ab_set_l2(bytes: usize) {
 #[doc(hidden)]
 pub fn ab_set_mid(m: u32) {
     v2::pipelines::devour::chain64::AB_MID.store(m, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the profiling marks on (`ab_prof`) or off.
+#[doc(hidden)]
+pub fn ab_set_prof(on: bool) {
+    v2::pipelines::devour::AB_PROF.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Dev only (feature `ab`): the profiling marks' means since the last call.
+#[doc(hidden)]
+pub fn ab_prof_report() -> String { v2::pipelines::devour::ab_prof_dump() }
+
+/// Dev only (feature `ab`): the DLSD's finish trial mode (0: the library's).
+#[doc(hidden)]
+pub fn ab_set_finish(m: u32) {
+    v2::pipelines::devour::AB_FINISH.store(m, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Dev only (feature `ab`): the 64-bit separate small sort's trial mode.

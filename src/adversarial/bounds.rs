@@ -192,3 +192,42 @@ pub fn dense_plant(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u1
     }
     vec![("dense plant", a)]
 }
+
+/// Keys within `n / 4` values of each other (a range the count paths take),
+/// but the 16 keys at `i * (n - 1) / 15` spread over the whole domain.
+/// Attacks the 64-bit chain's `detectors_skipped` (16 such keys spanning n
+/// values or more skip the detectors).
+pub fn span_probes(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 16 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let base = r.below(m) & m;
+    let span = (n as u128 / 4).max(1);
+    let mut a: Vec<u128> = (0..n).map(|_| base.wrapping_add(r.below(span)) & m).collect();
+    for i in 0..16 {
+        a[i * (n - 1) / 15] = r.below(m) & m;
+    }
+    vec![("span probes", a)]
+}
+
+/// Keys of one sign (top bit clear), few distinct values, except at the 64
+/// spread positions: distinct keys with the top bit set. Attacks the f64
+/// flip's gate (`flip_worth`: both signs and half the sample distinct) and
+/// any sign test read on the spread sample.
+pub fn signs_at_spread(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 128 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let top = 1u128 << (width - 1);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(16)).collect();
+    for i in 0..64 {
+        if i % 2 == 0 {
+            a[spread_position(i, n)] = (top | r.below(top)) & m;
+        }
+    }
+    vec![("signs at spread", a)]
+}

@@ -216,3 +216,34 @@ fn presorted_by_agrees_with_presorted() {
         }
     }
 }
+
+/// `repair_nearly_sorted_clear`: random keys of two values (probes about as
+/// often up as down) are left untouched, not repaired; a sorted array with
+/// two keys swapped, ascending or descending, is repaired, as by
+/// `repair_nearly_sorted`; below 64 keys nothing is done.
+#[test]
+fn repair_only_with_a_clear_direction() {
+    let mut r = Rng(31);
+    let n = 10_000;
+    let binary: Vec<u64> = (0..n).map(|_| r.next() & 1).collect();
+    let mut got = binary.clone();
+    let (sorted, equal) = repair_nearly_sorted_clear(&mut got, Unsorted::default());
+    assert!(!sorted && got == binary, "random binary keys: no repair, untouched");
+    assert_eq!(equal, probe_pairs(&binary).equal());
+    for desc in [false, true] {
+        let mut a: Vec<u64> = (0..n as u64).collect();
+        a.swap(100, 5000);
+        if desc {
+            a.reverse();
+        }
+        let mut want = a.clone();
+        let (want_sorted, _) = repair_nearly_sorted(&mut want, Unsorted::default());
+        let (sorted, _) = repair_nearly_sorted_clear(&mut a, Unsorted::default());
+        assert_eq!(sorted, want_sorted, "desc={}", desc);
+        assert!(sorted && a.windows(2).all(|w| w[0] <= w[1]), "desc={}", desc);
+    }
+    let mut short: Vec<u64> = (0..63).rev().collect();
+    let copy = short.clone();
+    assert_eq!(repair_nearly_sorted_clear(&mut short, Unsorted::default()), (false, 0));
+    assert!(short == copy);
+}

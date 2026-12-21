@@ -3,8 +3,8 @@
 // `F`, `enc16`) and the other parts.
 
 /// Short arrays (`MERGE_MAX` to `SHORT_SORT_MAX` keys): the chain's
-/// questions, those that mostly fail made cheap or dropped (ideas:
-/// blazing-radix `prepare`). One order scan (`run_win`); below `TINY_MAX`
+/// questions, those that mostly fail made cheap or dropped. One order
+/// scan (`run_win`); below `TINY_MAX`
 /// probes on 18 keys, beyond them the sample's detectors; then the LSD,
 /// through the path only after a sorted head of half the array (Pipe
 /// organ): no near-sorted repair, no Verge. Against blazing-radix from 300
@@ -30,6 +30,9 @@ fn short_sort(arr: &mut [u16]) {
     }
     if ord(arr[0]) > ord(arr[n - 1]) && desc_reversed(arr) {
         trace!("presorted");
+        return;
+    }
+    if short_tail16(arr, p) {
         return;
     }
     let done = if n >= TINY_MAX {
@@ -84,10 +87,26 @@ fn light_chain(arr: &mut [u16]) {
     if known.ascending_prefix == 0 {
         known.ascending_prefix = scan16::<false>(arr);
     }
+    if short_tail16(arr, known.ascending_prefix) {
+        return;
+    }
     if light_detectors(arr) {
         return;
     }
     path(arr, known, &|_: &mut [u16], _: usize| false, &|c: &mut [u16]| light_lsd(c));
+}
+
+/// A sorted prefix of `p` keys with a short tail (`merge::short_tail`: one
+/// key out of place, Front / Middle): the tail inserted
+/// (`merge::insert_tail`) before the detectors and the engine, which read
+/// every key. False (keys unchanged) otherwise.
+fn short_tail16(arr: &mut [u16], p: usize) -> bool {
+    if !merge::short_tail(arr.len(), p) {
+        return false;
+    }
+    trace!("short_tail");
+    merge::insert_tail(keys_of(arr), p);
+    true
 }
 
 /// The engine of the short sort and the light chain: on ARM the chunk LSD
@@ -113,8 +132,7 @@ fn light_lsd(arr: &mut [u16]) {
 const SHORT_FEW_MIN: usize = 1024;
 
 /// Below this size, the short preparation (`tiny`) in front of the
-/// whole path. Idea: blazing-radix `prepare` (cheap probes on a few keys,
-/// each giving up at once).
+/// whole path (cheap probes on a few keys, each giving up at once).
 const TINY_MAX: usize = 1100;
 
 /// Per architecture, where the CPUs disagree (the code each one runs best,
@@ -130,7 +148,7 @@ fn blocks16_scan() -> bool { cfg!(target_arch = "aarch64") }
 #[inline(always)]
 fn narrow_counters() -> bool { cfg!(target_arch = "aarch64") }
 
-/// The high pass of the LSD one key at a time (blazing-style): x86 (Zen 2
+/// The high pass of the LSD one key at a time: x86 (Zen 2
 /// 1-2 %, Haswell 2-6 % faster); ARM keeps the branch-free positions
 /// (Surface: 1-3 % faster).
 #[inline(always)]

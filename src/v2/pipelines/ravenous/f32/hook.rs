@@ -1,8 +1,9 @@
-//! The float steps of the f32 chain, right after its order steps: signed
-//! zeros set aside, integer-valued keys, the split by sign. Each leaves the
+//! The float steps of the f32 chain, right after its order steps: keys of
+//! both signs nearly ordered in the floats' order flipped (`ordered_flip`),
+//! signed zeros set aside, integer-valued keys, the split by sign. Each leaves the
 //! keys in the float order when it sorts them.
 
-use super::{as_u32, integers, is_top, sort_bits, sorted_in_float_order, split};
+use super::{as_u32, integers, is_top, ordered_flip, sort_bits, sorted_in_float_order, split};
 
 /// Below this many keys the signed zeros are set aside (from 4096 the
 /// chain's heavy path does better: Zeros +- 10k 1.09, Sparse 90 % 1.31).
@@ -19,7 +20,7 @@ pub(super) fn float_steps(a: &mut [i32]) -> bool {
         return false;
     }
     let u = as_u32(a);
-    let sorted = zeros_aside(u) || integers::sort(u) || split::sort(u);
+    let sorted = ordered_flip(u) || zeros_aside(u) || integers::sort(u) || split::sort(u);
     if sorted {
         sorted_in_float_order();
     }

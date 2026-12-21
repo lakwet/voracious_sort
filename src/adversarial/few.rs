@@ -1,4 +1,4 @@
-//! Against the few-values detectors (`special/few.rs`, the float `few64`,
+//! Against the few-values detectors (`special/few.rs`,
 //! the 128-bit `few`, the records' `few_keys` / `few_keys_wide`): a sample
 //! that shows few values, then more past the limit; values whose hashes
 //! collide in the counting table; few values whose spread sample is all
@@ -118,4 +118,51 @@ pub fn singletons_alone(n: usize, width: u32, seed: u64) -> Vec<(&'static str, V
         a[super::spread_position(i, n)] = values[8 + j];
     }
     vec![("few, 4 singletons", a)]
+}
+
+/// Against the few-values count of 4 values (`few4_k`, x86 gate: at most 4
+/// values in the sample, each seen twice): 4 values everywhere and a fifth
+/// as the very last key, so the sample sees 4 and the count meets the fifth
+/// at its last key (its keys set aside, or the count refused untouched).
+pub fn few4_late(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let values: [u128; 4] = std::array::from_fn(|_| (r.next() as u128) & m);
+    let mut a: Vec<u128> = (0..n).map(|_| values[r.next() as usize % 4]).collect();
+    if let Some(last) = a.last_mut() {
+        let mut v = (r.next() as u128) & m;
+        while values.contains(&v) {
+            v = v.wrapping_add(1) & m;
+        }
+        *last = v;
+    }
+    a
+}
+
+/// The DLSD's prefix sample of `n` keys (`engines/dlsd`: n / 256 keys, at
+/// least 16).
+pub fn dlsd_sample_size(n: usize) -> usize { (n / 256).max(16).min(n) }
+
+/// Distinct keys, with 4 values repeated over the positions of the DLSD's
+/// prefix sample (`dlsd_sample_size`, `spread_position`): the sample shows
+/// many repeats on an array of distinct keys. Attacks the decline of the
+/// separate small sort for repeated keys (f64 profile, `repeats_declined`):
+/// the declined array must still come out sorted (the standard sort, or the
+/// few-values detectors giving up and the engine).
+pub fn engine_sample_repeats(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let m = mask(width);
+    if n < 64 || width < 16 || n as u128 + 4 > m {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    // i * G + c modulo 2^width (G odd): distinct for i < 2^width; the 4
+    // planted values are the next 4, found nowhere else.
+    let c = r.next() as u128;
+    let key = |i: usize| (i as u128).wrapping_mul(HASH_G as u128).wrapping_add(c) & m;
+    let mut a: Vec<u128> = (0..n).map(key).collect();
+    let planted = [key(n), key(n + 1), key(n + 2), key(n + 3)];
+    for i in 0..dlsd_sample_size(n) {
+        a[super::spread_position(i, n)] = planted[i % 4];
+    }
+    vec![("engine sample repeats", a)]
 }

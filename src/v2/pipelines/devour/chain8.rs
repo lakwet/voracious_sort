@@ -52,13 +52,22 @@ fn sort_large(arr: &mut [Key]) {
         "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec8, codec8) };
     }
     // Beyond the small merge: the order check that writes nothing unless
-    // reversed, then the byte counting sort (`engines::bytes`, u32 counters).
+    // reversed; a sorted prefix with a short tail (`merge::short_tail`: one
+    // key out of place, Front / Middle): the tail inserted; else the byte
+    // counting sort (`engines::bytes`, u32 counters), which reads every key.
     if n <= u32::MAX as usize {
-        if bytes::sorted_or_reversed(arr) {
-            trace!("presorted");
-        } else {
-            trace!("count8");
-            bytes::count::<FLIP8>(bits_of(arr));
+        match bytes::sorted_or_prefix(arr) {
+            Ok(()) => {
+                trace!("presorted");
+            },
+            Err(p) if merge::short_tail(n, p) => {
+                trace!("short_tail");
+                merge::insert_tail(arr, p);
+            },
+            Err(_) => {
+                trace!("count8");
+                bytes::count::<FLIP8>(bits_of(arr));
+            },
         }
         return;
     }

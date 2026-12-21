@@ -4,6 +4,7 @@ mod bidir;
 mod classic;
 mod gallop;
 mod gap;
+pub(crate) use gap::merge_asc_desc;
 mod kway;
 mod predictable;
 pub(crate) mod simd;
@@ -52,17 +53,14 @@ fn simd_flip<T: 'static>() -> Option<(u32, u8)> {
 /// once left it mixed. To measure on x86 before removing it.
 pub(crate) const SIMD_F64: bool = false;
 
-/// The smallest array of 64-bit keys whose unpredictable merges are merged
-/// by vector blocks: below, the radix sort in the cache wins. Measured
-/// experimentally on ARM only: to measure on x86 and the M2 with the f64 /
-/// 64-bit integers work (`SIMD_F64`).
-pub(crate) const SIMD_MIN_ARRAY_SIZE: usize = 1 << 16;
-
 /// Whether unpredictable merges of `n` keys of type `T` are merged by
-/// vector blocks instead of sorted by radix: 32-bit keys at
-/// every size, 64-bit keys from `SIMD_MIN_ARRAY_SIZE`.
+/// vector blocks instead of sorted by radix: 32-bit keys at every size,
+/// 64-bit keys from the size whose radix buffer comes as fresh pages
+/// (`FRESH_BUFFER`; below, the radix sort in the cache wins). Ryzen 9 3950X,
+/// cold, two loop alignments: Runs 8 17 000-50 000 keys 0.36-0.58 of the
+/// time (from 2^16 keys before).
 pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
-    let min64 = SIMD_MIN_ARRAY_SIZE;
+    let min64 = crate::v2::cache::FRESH_BUFFER / 8;
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
 
@@ -106,7 +104,7 @@ fn merge_balanced<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T
 
 use bidir::merge_bidir;
 use gallop::GALLOP_MIN;
-use two_way::merge_in_place;
+use two_way::{merge_in_place, INSERT_MAX};
 
 /// Merges the sorted segments delimited by `separators` (stable), pairs of
 /// neighbours per round. From 3 segments, in the cache, the rounds alternate
@@ -164,9 +162,55 @@ pub(crate) fn merge_runs<T: Copy + PartialOrd + 'static>(
     }
 }
 
-/// Unpredictable merges of u32 runs by SIMD blocks (instead of the radix
-/// sort): ping-pong rounds at every size (the block merges stream through
-/// memory).
+/// `merge_runs` of the two runs `arr[..m]` and `arr[m..]` without a vector
+/// of separators (a heap allocation per call: a fifth of a 500-key sort with
+/// one key out of place); the k-way merge beyond the cache as there.
+pub(crate) fn merge_two<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize) {
+    let n = arr.len();
+    if m == 0 || m >= n {
+        return;
+    }
+    let in_cache = std::mem::size_of_val(arr)
+        <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2;
+    if !in_cache {
+        kway::hybrid(arr, &[0, m, n], &mut Vec::new());
+        return;
+    }
+    merge_in_place(arr, &mut Vec::new(), 0, m, n, true);
+}
+
+/// Whether the `n - p` keys after a sorted prefix of `p` keys are few
+/// enough for the merge's insertion path (at most `INSERT_MAX`): sorted and
+/// inserted (`insert_tail`), they cost less than any pass that reads every
+/// key (a count, a radix pass, a detector).
+#[inline(always)]
+pub(crate) fn short_tail(n: usize, p: usize) -> bool { p < n && n - p <= INSERT_MAX }
+
+/// The short tail `arr[p..]` (`short_tail`) after the sorted prefix
+/// `arr[..p]`: sorted, then inserted by the merge's insertion path (binary
+/// searches and block moves, each key of the prefix moved at most once) at
+/// every size (`merge_two` takes the k-way merge beyond the cache).
+pub(crate) fn insert_tail<T: Copy + Ord + 'static>(arr: &mut [T], p: usize) {
+    debug_assert!(short_tail(arr.len(), p));
+    arr[p..].sort_unstable();
+    merge_in_place(arr, &mut Vec::new(), 0, p, arr.len(), true);
+}
+
+/// The sorted runs `arr[..m]` and `arr[m..]` merged: a short right run
+/// (`short_tail`) inserted at every size, else `merge_two`.
+pub(crate) fn merge_tail<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize) {
+    if short_tail(arr.len(), m) {
+        merge_in_place(arr, &mut Vec::new(), 0, m, arr.len(), true);
+    } else {
+        merge_two(arr, m);
+    }
+}
+
+/// Unpredictable merges of runs by SIMD blocks (instead of the radix sort):
+/// 32-bit keys by ping-pong rounds at every size (the block merges stream
+/// through memory, buffer n); 64-bit keys by the k-way merge (buffer n / 2:
+/// they reach this from `FRESH_BUFFER` bytes, where every page of the
+/// buffer faults).
 pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
     arr: &mut [T],
     separators: &mut Vec<usize>,
@@ -198,6 +242,13 @@ pub(crate) fn merge_runs_simd<T: Copy + PartialOrd + 'static>(
             return;
         },
         _ => {},
+    }
+    if std::mem::size_of::<T>() == 8 {
+        kway::hybrid(arr, separators, &mut Vec::new());
+        let n = arr.len();
+        separators.clear();
+        separators.extend([0, n]);
+        return;
     }
     pingpong(arr, separators);
 }

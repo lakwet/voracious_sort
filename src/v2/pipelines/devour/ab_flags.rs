@@ -36,6 +36,10 @@ pub fn ab_prof_dump() -> String {
     out
 }
 
+/// Dev only (feature `ab`): the trial bits of the A/B columns `finN_<sort>`
+/// (0: the library; no trial reads it today).
+pub(crate) static AB_FINISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// Dev only (feature `ab`): the DLSD's sample of 32-bit keys sorted by the
 /// sorting network (as the 64-bit keys) when it has at most 32 keys.
 pub(crate) static AB_NET_SAMPLE: std::sync::atomic::AtomicBool =

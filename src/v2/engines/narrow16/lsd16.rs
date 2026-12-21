@@ -97,7 +97,7 @@ macro_rules! narrow16_lsd16 {
                     // Smooth keys (`smooth_high`): 8 keys sharing their high byte add
                     // 8 to its counter at once (the same counter otherwise waits on
                     // its own previous store; Depth 5k-10k: Surface 25-28 %, Zen 2
-                    // 9 % faster). Idea: blazing-radix.
+                    // 9 % faster).
                     let (oct, rest) = keys.as_chunks::<8>();
                     for o in oct {
                         for i in 0..4 {
@@ -168,8 +168,8 @@ macro_rules! narrow16_lsd16 {
                         scatter16::<C, 0, true>(keys, dst, &mut lo);
                         let mid = std::slice::from_raw_parts(dst as *const u16, n);
                         // The high pass one key at a time too, a block of 4
-                        // sharing its byte in one update (idea: blazing-radix's
-                        // scatter): fewer instructions than the branch-free positions,
+                        // sharing its byte in one update: fewer instructions than
+                        // the branch-free positions,
                         // the branch predictable on varied keys (Unif 1k: 1.11 to 1.04
                         // of blazing on Zen 2, 1.11 to 0.96 on Haswell; 31
                         // distributions 1-2 % faster on Zen 2, 2-6 % on Haswell).

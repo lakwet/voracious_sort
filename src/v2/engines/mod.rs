@@ -22,6 +22,7 @@ pub(crate) mod counter;
 pub(crate) mod counting;
 pub(crate) mod dlsd;
 pub(crate) mod lsd;
+pub(crate) mod magnitude;
 pub(crate) mod merge;
 pub(crate) mod msd;
 #[macro_use]

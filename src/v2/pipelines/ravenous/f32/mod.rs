@@ -9,10 +9,15 @@
 //! -0.0, +0.0, ..., +inf, +NaN.
 //!
 //! 1. all keys equal: nothing to do (`all_equal`); sorted or reversed across
-//!    zero (`across_zero`: the chain's order steps, in the i32 order, see a
-//!    descent then a rise there);
-//! 2. the chain's order steps, then the float steps (`hook`): signed zeros
-//!    set aside, integer-valued keys sorted as integers (`integers`), the
+//!    zero, or sorted negatives (`across_zero`: the chain's order steps, in
+//!    the i32 order, see a descent then a rise there, or a reversed array it
+//!    would reverse twice); a first key negative: a prefix of half the array
+//!    or more ascending in the floats' order, its tail sorted then merged in
+//!    that order (`order::tail_first`);
+//! 2. the chain's order steps, then the float steps (`hook`): keys of both
+//!    signs nearly ordered in the floats' order (`order::ordered_across`),
+//!    flipped, sorted by the chain without its float steps, flipped back;
+//!    signed zeros set aside, integer-valued keys sorted as integers (`integers`), the
 //!    split by sign (`split`);
 //! 3. the chain, with the float choices of `profile`: the byte LSD for
 //!    signed keys of few exponents (`lsd_gate`), the nearly sorted repair
@@ -25,8 +30,13 @@ pub(crate) mod profile;
 mod split;
 #[cfg(test)] mod tests;
 
+use crate::v2::detectors::verge::scan::{explore_forward_asc, explore_forward_desc};
+use crate::v2::engines::merge::merge_tail;
 use crate::v2::pipelines::devour::chain32::cf32;
 use crate::v2::pipelines::ravenous::f32_bits;
+use crate::v2::pipelines::ravenous::order::{
+    as_total32, ordered_across, sample_at, tail_first, ORDER_SAMPLE,
+};
 use std::cell::Cell;
 
 thread_local! {
@@ -70,10 +80,56 @@ pub(super) fn sort_bits(b: &mut [u32]) {
 struct Scope((usize, usize), bool);
 
 impl Scope {
-    fn enter(s: &[i32]) -> Self {
-        let top = TOP.with(|t| t.replace((s.as_ptr() as usize, s.len())));
-        Scope(top, FLOAT_ORDER.with(|f| f.replace(false)))
+    fn enter(s: &[i32]) -> Self { Self::with_top((s.as_ptr() as usize, s.len())) }
+
+    /// No slice of raw bits: the float steps do not run (flipped keys).
+    fn enter_flipped() -> Self { Self::with_top((0, 0)) }
+
+    fn with_top(top: (usize, usize)) -> Self {
+        Scope(TOP.with(|t| t.replace(top)), FLOAT_ORDER.with(|f| f.replace(false)))
     }
+}
+
+/// Beyond `cf32::LIGHT_MAX` keys, a negative key at an end (an order
+/// across zero starts or ends there; arrays of positives leave at once),
+/// keys of both signs nearly ordered in the floats' order
+/// (`ordered_across_zero`): flipped, sorted by the chain without its float
+/// steps, flipped back (`sort_flipped`). False (keys unchanged) otherwise.
+/// The bound: the sample costs up to 0.12 us (cold, Ryzen 9 3950X), 2-3 %
+/// of a 1000-key sort, under 1 % beyond the light chain's range; below it,
+/// the chain already beats the rivals on these shapes.
+fn ordered_flip(b: &mut [u32]) -> bool {
+    let n = b.len();
+    if n <= cf32::LIGHT_MAX || (b[0] | b[n - 1]) >> 31 == 0 || !ordered_across_zero(b) {
+        return false;
+    }
+    trace!("f32_flip_ordered");
+    sort_flipped(as_i32(b));
+    true
+}
+
+/// Keys of both signs nearly ordered in the floats' order, read on
+/// `ORDER_SAMPLE` keys in index order (`order::ordered_across`).
+fn ordered_across_zero(b: &[u32]) -> bool {
+    let n = b.len();
+    let raw: [i32; ORDER_SAMPLE] = std::array::from_fn(|i| b[sample_at(i, n)] as i32);
+    let float = raw.map(flip_key);
+    ordered_across(&raw, &float)
+}
+
+/// A key's bits under the sign flipped when it is negative (its own
+/// inverse): as i32, the floats' total order.
+#[inline(always)]
+fn flip_key(x: i32) -> i32 { x ^ ((x >> 31) as u32 >> 1) as i32 }
+
+/// The keys flipped (`flip_key`), sorted by the chain without its float
+/// steps (the keys are no longer raw bits), flipped back: the float order.
+fn sort_flipped(s: &mut [i32]) {
+    let scope = Scope::enter_flipped();
+    s.iter_mut().for_each(|x| *x = flip_key(*x));
+    cf32::sort(s);
+    s.iter_mut().for_each(|x| *x = flip_key(*x));
+    drop(scope);
 }
 
 impl Drop for Scope {
@@ -122,53 +178,105 @@ fn all_equal(b: &[u32]) -> bool {
 }
 
 /// Keys of both signs at the ends, sorted in the float order (first key
-/// negative) or reversed (first key positive; then reversed here): in the
-/// i32 order the negatives run the other way, so the chain's order steps
-/// see neither (1k: the DLSD, 4.5 ns per key against 0.1 sorted; 10k-1M
-/// reversed: the runs merge, 0.95-1.17). Pairs compared in blocks of 64,
-/// one exit per block: random keys leave at the first block.
+/// negative) or reversed (first key positive; then reversed here), or
+/// negatives only sorted in the float order: in the i32 order the negatives
+/// run the other way, so the chain's order steps see neither (1k: the DLSD,
+/// 4.5 ns per key against 0.1 sorted; 10k-1M reversed: the runs merge,
+/// 0.95-1.17). A first key negative and a prefix of half the array or more
+/// in the float order (`order::tail_first`): the tail sorted, then merged
+/// in that order. Pairs compared in blocks of 64, one exit per block: random
+/// keys leave at the first block.
 pub(super) fn across_zero(b: &mut [u32]) -> bool {
     let n = b.len();
-    if n < 2 || (b[0] ^ b[n - 1]) >> 31 == 0 {
+    if n < 2 {
         return false;
     }
-    let up = b[0] >> 31 == 1;
-    if !(if up { float_ordered::<true>(b) } else { float_ordered::<false>(b) }) {
+    if b[0] >> 31 == 1 {
+        let p = float_prefix(b);
+        if p == n {
+            trace!("f32_across_zero");
+            return true;
+        }
+        if !tail_first(n, p) {
+            return false;
+        }
+        trace!("f32_tail_first");
+        sort_tail_first(b, p);
+        return true;
+    }
+    if b[n - 1] >> 31 == 0 || float_run::<false>(b) < n {
         return false;
     }
-    if !up {
-        b.reverse();
-    }
+    b.reverse();
     trace!("f32_across_zero");
     true
 }
 
-/// Neighbours in the float order (`UP`) or its reverse: blocks of 64 keys,
-/// their order keys computed once, the 63 pairs inside and the one to the
-/// next block compared without an exit (so it vectorises), an exit per
-/// block.
+/// A prefix `b[..p]` ascending in the floats' order, of half the array
+/// or more (`order::tail_first`): the tail sorted (`sort_bits`; kept when
+/// ascending already), then merged in the floats' order (`merge_tail`). A
+/// descending tail (a pipe organ) merged without its reversal
+/// (`merge_asc_desc`) was slower: Snapdragon X, f32 Organ +- 10k-30k, 1.13
+/// against 0.80 ns per key.
+fn sort_tail_first(b: &mut [u32], p: usize) {
+    let t = b.len() - p;
+    if float_run::<true>(&b[p..]) < t {
+        sort_bits(&mut b[p..]);
+    }
+    merge_tail(as_total32(b), p);
+}
+
+/// The prefix of `b` (first key negative) ascending in the floats' order:
+/// the negatives descending as i32, then the non-negatives ascending as i32
+/// from the first of them; two vectorised run scans of `verge` stopped at
+/// the first break (as `f64::float_order`; the block scan of `float_run`
+/// encodes every key: Ryzen 9 3950X, 100k-1M keys sorted but one, 0.24-0.26
+/// ns per key against 0.20 for the chain).
+fn float_prefix(b: &[u32]) -> usize {
+    // SAFETY: u32 and i32 have the same size and alignment, every bit
+    // pattern is valid for both, and the borrow is shared.
+    let s = unsafe { std::slice::from_raw_parts(b.as_ptr().cast::<i32>(), b.len()) };
+    let n = s.len();
+    let e = explore_forward_desc(s, 0);
+    if e < n && s[e] >= 0 {
+        explore_forward_asc(s, e)
+    } else {
+        e
+    }
+}
+
+/// The length of the prefix of `b` in the float order (`UP`) or its
+/// reverse: blocks of 64 keys, their order keys computed once, the 63 pairs
+/// inside and the one to the next block compared without an exit (so it
+/// vectorises), an exit per block; then the pairs of the block that broke
+/// (or of the last keys) one by one (`run_end`).
 #[inline(always)]
-fn float_ordered<const UP: bool>(b: &[u32]) -> bool {
+fn float_run<const UP: bool>(b: &[u32]) -> usize {
     let pair = |x: u32, y: u32| if UP { x <= y } else { x >= y };
-    let (blocks, rest) = b.as_chunks::<64>();
+    let (blocks, _) = b.as_chunks::<64>();
     let mut prev = total_order_key(b[0]);
-    for block in blocks {
+    for (i, block) in blocks.iter().enumerate() {
         let k: [u32; 64] = std::array::from_fn(|j| total_order_key(block[j]));
         let mut all = pair(prev, k[0]);
         for j in 0..63 {
             all &= pair(k[j], k[j + 1]);
         }
         if !all {
-            return false;
+            return run_end::<UP>(b, i * 64);
         }
         prev = k[63];
     }
-    rest.iter().all(|&x| {
-        let k = total_order_key(x);
-        let ok = pair(prev, k);
-        prev = k;
-        ok
-    })
+    run_end::<UP>(b, blocks.len() * 64)
+}
+
+/// The end of the run of `b` in the float order (`UP`) or its reverse, the
+/// keys before `from` known in that order: the first key out of order from
+/// `from` on, one pair at a time; `b.len()` when none.
+fn run_end<const UP: bool>(b: &[u32], from: usize) -> usize {
+    let pair = |x: u32, y: u32| if UP { x <= y } else { x >= y };
+    (from.max(1)..b.len())
+        .find(|&j| !pair(total_order_key(b[j - 1]), total_order_key(b[j])))
+        .unwrap_or(b.len())
 }
 
 /// The raw bits as i32 (the chain's key type).

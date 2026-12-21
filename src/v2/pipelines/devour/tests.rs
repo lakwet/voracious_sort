@@ -155,6 +155,36 @@ fn miri_domain_count16() {
     }
 }
 
+/// The domain count on small-L2 x86 cores: one load per key there
+/// (`keys_by_loads16` with a small L2 forced on x86-64 only, not with a large
+/// one), and the count right on narrow spans (the 32-bit table) of every size,
+/// u16 and i16.
+#[test]
+fn domain_count16_small_l2() {
+    use crate::v2::pipelines::devour::narrow16::{ni16, nu16};
+    {
+        let _small = ForcedCache::new(256 << 10);
+        assert_eq!(nu16::keys_by_loads16(), cfg!(target_arch = "x86_64"));
+        let mut r = Rng(11);
+        for &n in [2usize, 3, 4, 5, 300, 5000, 70_000].iter() {
+            // A span of 1024 values: narrow, the 32-bit table.
+            let a: Vec<u16> = (0..n).map(|_| 30_000 + (r.next() % 1024) as u16).collect();
+            let mut got = a.clone();
+            nu16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable();
+            assert!(got == want, "u16 n={}", n);
+            let mut got = a.clone();
+            ni16::domain_count16(&mut got);
+            let mut want = a.clone();
+            want.sort_unstable_by_key(|&x| x as i16);
+            assert!(got == want, "i16 n={}", n);
+        }
+    }
+    let _large = ForcedCache::new(2 << 20);
+    assert!(!nu16::keys_by_loads16());
+}
+
 /// The 16-bit chain's route to `count_all16` (beyond `u32::MAX` keys in the
 /// library), its limit lowered for this thread: arrays above it (the chain
 /// itself starts above 65 536 keys) counted by that path (its calls
@@ -962,4 +992,492 @@ fn narrowing_puts_back_the_mark_it_found() {
         panic!("unwinding through a mark");
     });
     assert!(unwound.is_err() && !narrowed());
+}
+
+/// `few_values_seen_twice` (64-bit chain; x86 counts by comparisons only
+/// then): up to 4 values each seen twice pass; a fifth value, or a value seen
+/// once, does not; a constant sample passes.
+#[test]
+fn few_values_seen_twice_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::few_values_seen_twice as twice;
+    let s = |v: &[u64]| v.to_vec();
+    assert!(twice(&s(&[7, 7, 7, 7])));
+    assert!(twice(&s(&[1, 2, 3, 4, 1, 2, 3, 4])));
+    assert!(!twice(&s(&[1, 2, 3, 4, 5, 1, 2, 3, 4, 5])), "five values");
+    assert!(!twice(&s(&[0, 0, 0, 0, 0, 9])), "a value seen once (a tail)");
+    assert!(!twice(&s(&[9, 0, 0, 0, 0, 0])), "seen once, first");
+    assert!(twice(&s(&[2, 1, 2, 1])));
+}
+
+/// `count_equal_sse2` (x86): the counts of each value against a plain
+/// count, at lengths around the pairs of a register, with keys equal to a
+/// value in one 32-bit half only (the other half differs: not counted).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn count_equal_sse2_matches_the_plain_count() {
+    use crate::v2::pipelines::devour::chain64::cu64::count_equal_sse2;
+    let mut r = Rng(29);
+    let reps: [u64; 4] = [5, 1 << 40, u64::MAX, (3 << 32) | 7];
+    for n in [0usize, 1, 2, 3, 4, 5, 63, 64, 65, 1000] {
+        let keys: Vec<u64> = (0..n)
+            .map(|_| match r.next() % 6 {
+                0..=3 => reps[(r.next() % 4) as usize],
+                4 => (r.next() << 32) | 7, // low half of reps[3], high half random
+                _ => r.next(),
+            })
+            .collect();
+        let plain = |k: usize| -> [usize; 4] {
+            std::array::from_fn(|j| {
+                if j < k {
+                    keys.iter().filter(|&&x| x == reps[j]).count()
+                } else {
+                    0
+                }
+            })
+        };
+        let c4 = count_equal_sse2::<4>(&keys, &reps);
+        assert_eq!(c4, plain(4), "n={}", n);
+        let c2 = count_equal_sse2::<2>(&keys, &reps);
+        assert_eq!(c2[..], plain(2)[..2], "n={}", n);
+    }
+}
+
+/// `global_trend` (64-bit chain; also the gate of `range_whole`): 17 keys at
+/// even positions, 12 of their 16 pairs one way: ascending or descending
+/// arrays with a few keys moved pass; random keys, a saw of short teeth and
+/// 11 pairs one way do not.
+#[test]
+fn global_trend_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::global_trend;
+    let n = 1700;
+    let mut r = Rng(53);
+    let mut asc: Vec<u64> = (0..n as u64).collect();
+    for _ in 0..5 {
+        let (i, j) = ((r.next() % n as u64) as usize, (r.next() % n as u64) as usize);
+        asc.swap(i, j);
+    }
+    assert!(global_trend(&asc));
+    let desc: Vec<u64> = (0..n as u64).rev().collect();
+    assert!(global_trend(&desc));
+    let random: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    assert!(!global_trend(&random));
+    let saw: Vec<u64> = (0..n as u64).map(|i| i % 37).collect();
+    assert!(!global_trend(&saw));
+    // The 17 positions read: 11 pairs up, 5 down.
+    let mut eleven = vec![0u64; n];
+    let at = |i: usize| i * n / 17;
+    for i in 0..17 {
+        eleven[at(i)] = if i <= 11 { i as u64 * 10 } else { 100 - i as u64 };
+    }
+    assert!(!global_trend(&eleven));
+    eleven[at(12)] = 500;
+    assert!(global_trend(&eleven), "12 pairs up");
+}
+
+/// `few4_k` (64-bit chain): the keys of 4 values counted; keys of other
+/// values set aside when at most one in 64 (below, between and above the
+/// values, one as the last key), sorted with the runs; more, refused with
+/// nothing written; u64 and i64 around zero.
+#[test]
+fn few4_k_sets_aside_the_missed_keys() {
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    let mut r = Rng(59);
+    let n = 6400;
+    let reps: [u64; 4] = [10, 20, 30, 40];
+    for misses in [0usize, 1, 3, n / 64] {
+        let mut a: Vec<u64> = (0..n).map(|_| reps[(r.next() % 4) as usize]).collect();
+        let others = [5u64, 25, 99, u64::MAX];
+        for k in 0..misses {
+            let at = if k == 0 { n - 1 } else { (r.next() % n as u64) as usize };
+            a[at] = others[k % 4];
+        }
+        let mut got = a.clone();
+        assert!(cu64::few4_k::<4>(&mut got, &reps), "misses={}", misses);
+        let mut want = a.clone();
+        want.sort_unstable();
+        assert!(got == want, "misses={}", misses);
+    }
+    // One in 63: refused, untouched.
+    let mut a: Vec<u64> = (0..n).map(|_| reps[(r.next() % 4) as usize]).collect();
+    for k in 0..n / 63 + 1 {
+        a[k * 63] = 1000 + k as u64;
+    }
+    let mut got = a.clone();
+    assert!(!cu64::few4_k::<4>(&mut got, &reps) && got == a);
+    // i64 around zero, two values, a miss below both.
+    let sreps: [i64; 4] = [-5, 7, 7, 7];
+    let mut s: Vec<i64> = (0..1000).map(|i| if i % 3 == 0 { -5 } else { 7 }).collect();
+    s[999] = i64::MIN;
+    let mut got = s.clone();
+    assert!(ci64::few4_k::<2>(&mut got, &sreps));
+    let mut want = s.clone();
+    want.sort_unstable();
+    assert!(got == want);
+}
+
+/// `detectors_skipped` (64-bit path): up to `SEPARATE_MAX` keys whose 16
+/// spread keys span n or more; a narrower span (a count's) or more keys keep
+/// the detectors.
+#[test]
+fn detectors_skipped_rule() {
+    use crate::v2::pipelines::devour::chain64::cu64::{detectors_skipped, SEPARATE_MAX};
+    let mut r = Rng(67);
+    let n = SEPARATE_MAX;
+    let mut wide: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    assert!(detectors_skipped(&mut wide));
+    let mut narrow: Vec<u64> = (0..n as u64).map(|i| i % 37).collect();
+    assert!(!detectors_skipped(&mut narrow));
+    let mut exact: Vec<u64> = (0..n as u64).map(|i| i * n as u64 / (n as u64 - 1)).collect();
+    exact[n - 1] = 0;
+    exact[0] = n as u64;
+    assert!(detectors_skipped(&mut exact), "a span of n");
+    let mut long: Vec<u64> = (0..n + 1).map(|_| r.next()).collect();
+    assert!(!detectors_skipped(&mut long));
+}
+
+/// The rollercoaster thresholds of the 64-bit chains: integers alike, the
+/// raw bits of f64 keys earlier on ARM with 4 KiB pages, the same as i64
+/// elsewhere.
+#[test]
+fn roller_from_per_instance() {
+    use super::chain64::{cf64, ci64, cu64};
+    assert_eq!(ci64::roller_from(), cu64::roller_from());
+    if cfg!(target_arch = "aarch64") {
+        assert_eq!(cu64::roller_from(), 5 << 16);
+        let large = crate::v2::cache::large_pages();
+        assert_eq!(cf64::roller_from(), if large { 5 << 16 } else { 1 << 17 });
+    } else {
+        assert_eq!(cf64::roller_from(), ci64::roller_from());
+        let _small = ForcedCache::new(256 << 10);
+        assert_eq!(cf64::roller_from(), 1 << 18);
+    }
+}
+
+/// A sorted prefix of n / 2 keys rounded down, then a descending tail one
+/// key longer (odd n): the 64-bit path's asc / desc merge takes only a tail
+/// at most as long as the prefix (it panicked there: its run longer than the
+/// prefix), so this one goes through the tail path and a merge. u64, i64
+/// (around zero) and f64 (positive: no float step takes it), with an L2
+/// large enough for the merge's band and with the machine's own.
+#[test]
+fn asc_desc_tail_longer_than_prefix() {
+    use crate::RadixSort;
+    for big_l2 in [true, false] {
+        let _cache = big_l2.then(|| ForcedCache::new(4 << 20));
+        for n in [16_385usize, 16_386, 20_001, 32_767] {
+            let p = n / 2;
+            let shape = |i: usize| -> u64 {
+                // The tail starts just below the prefix's last key, then descends
+                // through the prefix's values.
+                if i < p {
+                    10 + 2 * i as u64
+                } else {
+                    (2 * p + 7 - (i - p)) as u64
+                }
+            };
+            let mut a: Vec<u64> = (0..n).map(shape).collect();
+            let mut want = a.clone();
+            want.sort_unstable();
+            a.voracious_sort();
+            assert_eq!(a, want, "u64 n={} big_l2={}", n, big_l2);
+            let mut b: Vec<i64> = (0..n).map(|i| shape(i) as i64 - n as i64).collect();
+            let mut want = b.clone();
+            want.sort_unstable();
+            b.voracious_sort();
+            assert_eq!(b, want, "i64 n={} big_l2={}", n, big_l2);
+            let mut c: Vec<f64> = (0..n).map(|i| shape(i) as f64 * 0.5).collect();
+            let mut want = c.clone();
+            want.sort_by(|x, y| x.total_cmp(y));
+            c.voracious_sort();
+            assert!(c.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits()), "f64 n={}", n);
+        }
+    }
+}
+
+/// The integers' 64-bit profile changes nothing: no hook, the ARM
+/// rollercoaster threshold of the integers.
+#[test]
+fn profile64_int64_is_neutral() {
+    use super::profile64::int64;
+    let mut a = [3u64, 1, 2];
+    assert!(!int64::hook(&mut a));
+    assert_eq!(a, [3, 1, 2]);
+    assert_eq!(int64::roller_from_arm(), 5 << 16);
+}
+
+/// The separate small sort's mode per instance: the f64 raw bits decline
+/// repeated keys (`REPEATS` on, the declines' sort_unstable bit off), the
+/// integers keep the library's mode. `repeated_values`: sorts a few values
+/// (16 values, 1000 keys) and a dominant value, refuses spread keys with the
+/// array untouched.
+#[test]
+fn separate_mode_and_repeated_values() {
+    use super::chain64::{cf64, ci64, cu64};
+    let (f, u, i) = (cf64::sep_mode(), cu64::sep_mode(), ci64::sep_mode());
+    assert_eq!(f & cf64::REPEATS, cf64::REPEATS);
+    assert_eq!(f & 16384, 0);
+    assert_eq!(u & cu64::REPEATS, 0);
+    assert_eq!(u, i);
+    assert_eq!(u, f & !cf64::REPEATS | 16384);
+    let mut r = Rng(41);
+    let values: Vec<i64> = (0..16).map(|_| r.next() as i64).collect();
+    let few: Vec<i64> = (0..1000).map(|_| values[(r.next() % 16) as usize]).collect();
+    let dominant: Vec<i64> =
+        (0..1000).map(|j| if j % 8 == 0 { r.next() as i64 } else { 7 }).collect();
+    for a in [few, dominant] {
+        let mut got = a.clone();
+        assert!(cf64::repeated_values(&mut got));
+        let mut want = a;
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
+    let spread: Vec<i64> = (0..1000).map(|_| r.next() as i64).collect();
+    let mut got = spread.clone();
+    assert!(!cf64::repeated_values(&mut got));
+    assert_eq!(got, spread);
+}
+
+/// The 64-bit separate small sort's prefix refusal stops at 1024 keys,
+/// except with a small L2 (the whole band, as ARM).
+#[test]
+fn prefix_refusal_capped_by_l2() {
+    use super::chain64::prefix_refusal_capped;
+    {
+        let _small = ForcedCache::new(256 << 10);
+        assert!(!prefix_refusal_capped(1024));
+        assert!(!prefix_refusal_capped(1025));
+        assert!(!prefix_refusal_capped(3000));
+    }
+    let _large = ForcedCache::new(2 << 20);
+    assert!(!prefix_refusal_capped(1024));
+    assert!(prefix_refusal_capped(1025));
+    assert!(prefix_refusal_capped(3000));
+}
+
+/// `count_block` (private, reached through `few4_k`, its only caller; on
+/// x86-64 its SSE2 kernel, elsewhere its scalar loop): u64 and i64, 1 to 4
+/// values, at the block limits of the count (`FEW_BLOCK` 1024: 1023, 1024,
+/// 1025, 2047, 2048, 2049 keys) and at odd lengths (a key left out of the
+/// SSE2 pairs). Keys of other values, some equal to a value in one 32-bit
+/// half only, placed at a block's first or last key or as the last key:
+/// `n / 64` of them set aside and sorted (as `sort_unstable`), one more
+/// refused with nothing written; none, the runs written.
+#[test]
+fn few4_k_counts_at_block_limits() {
+    use crate::v2::pipelines::devour::chain64::{ci64, cu64};
+    let mut r = Rng(61);
+    let vals: [u64; 4] = [7, 1 << 32, (1 << 32) | 7, u64::MAX - 1];
+    // Other values: one half of a value each, and values between and above.
+    let others: [u64; 5] = [(9 << 32) | 7, 1 << 33, 8, u64::MAX, (1 << 32) | 6];
+    for n in [1usize, 2, 3, 63, 64, 65, 1023, 1024, 1025, 2047, 2048, 2049, 6401] {
+        let edges = [0, 1023, 1024, 1025, 2047, 2048, n - 1];
+        for kn in 1..=4usize {
+            for misses in [0, n / 64, n / 64 + 1] {
+                let mut a: Vec<u64> =
+                    (0..n).map(|_| vals[(r.next() % kn as u64) as usize]).collect();
+                let mut spots: Vec<usize> = edges.iter().copied().filter(|&e| e < n).collect();
+                spots.dedup();
+                while spots.len() < misses {
+                    spots.push((r.next() % n as u64) as usize);
+                    spots.sort_unstable();
+                    spots.dedup();
+                }
+                for (m, &at) in spots.iter().rev().take(misses).enumerate() {
+                    a[at] = others[m % others.len()];
+                }
+                let missed = a.iter().filter(|x| !vals[..kn].contains(x)).count();
+                let refuse = missed > n / 64;
+                let what = format!("n={} kn={} missed={}", n, kn, missed);
+                let mut got = a.clone();
+                let ok = match kn {
+                    1 => cu64::few4_k::<1>(&mut got, &vals),
+                    2 => cu64::few4_k::<2>(&mut got, &vals),
+                    3 => cu64::few4_k::<3>(&mut got, &vals),
+                    _ => cu64::few4_k::<4>(&mut got, &vals),
+                };
+                let mut want = a.clone();
+                want.sort_unstable();
+                assert_eq!(ok, !refuse, "u64 {}", what);
+                assert!(got == if refuse { a.clone() } else { want }, "u64 {}", what);
+                // i64: the same bits, the values in the i64 order.
+                let s: Vec<i64> = a.iter().map(|&x| x as i64).collect();
+                let mut sv: [i64; 4] = std::array::from_fn(|j| vals[j] as i64);
+                sv[..kn].sort_unstable();
+                let mut got = s.clone();
+                let ok = match kn {
+                    1 => ci64::few4_k::<1>(&mut got, &sv),
+                    2 => ci64::few4_k::<2>(&mut got, &sv),
+                    3 => ci64::few4_k::<3>(&mut got, &sv),
+                    _ => ci64::few4_k::<4>(&mut got, &sv),
+                };
+                let mut want = s.clone();
+                want.sort_unstable();
+                let refuse = s.iter().filter(|x| !sv[..kn].contains(x)).count() > n / 64;
+                assert_eq!(ok, !refuse, "i64 {}", what);
+                assert!(got == if refuse { s.clone() } else { want }, "i64 {}", what);
+            }
+        }
+    }
+}
+
+/// The 64-bit path's asc / desc merge guards (`path`, private: through the
+/// chain's `sort`), an L2 forced large enough for the merge's band: a sorted
+/// prefix of p keys then a descending tail of t keys, t = p - 1, p, p + 1
+/// (the guard `n - p <= p`: one key longer, the tail path and a merge), at
+/// n = 16 383 / 16 384 / 16 385 (`FRESH_BUFFER` bytes), and t = n / 4 - 1 /
+/// n / 4 (the quarter). u64 and i64 against `sort_unstable`; with
+/// `v2_trace`, the merge taken exactly where every guard holds.
+#[test]
+fn asc_desc_merge_guard_at_its_limit() {
+    use super::chain64::{ci64, cu64};
+    use crate::v2::cache::{budget, Budget, FRESH_BUFFER};
+    let _cache = ForcedCache::new(4 << 20);
+    let fresh = FRESH_BUFFER / 8;
+    let mut cases = Vec::new();
+    for p in [fresh / 2, 10_000] {
+        cases.extend([(p, p - 1), (p, p), (p, p + 1)]);
+    }
+    cases.extend([(15_001, 5000), (15_000, 5000), (3 * fresh / 4, fresh / 4)]);
+    for (p, t) in cases {
+        let n = p + t;
+        let shape = |i: usize| -> u64 {
+            if i < p {
+                10 + 2 * i as u64
+            } else {
+                (2 * p + 7 - (i - p)) as u64
+            }
+        };
+        let a: Vec<u64> = (0..n).map(shape).collect();
+        let mut got = a.clone();
+        let steps = steps_of(|| cu64::sort(&mut got));
+        let mut want = a.clone();
+        want.sort_unstable();
+        assert!(got == want, "u64 p={} t={}", p, t);
+        let s: Vec<i64> = a.iter().map(|&k| k as i64 - n as i64).collect();
+        let mut got = s.clone();
+        ci64::sort(&mut got);
+        let mut want = s.clone();
+        want.sort_unstable();
+        assert!(got == want, "i64 p={} t={}", p, t);
+        let bytes = 8 * n;
+        let merge = t <= p
+            && 4 * t >= n
+            && bytes >= FRESH_BUFFER
+            && bytes <= budget(Budget::MergeTwoWay) / 2;
+        if let Some(steps) = steps {
+            assert_eq!(steps.contains(&"asc_desc_merge"), merge, "p={} t={}", p, t);
+        }
+    }
+}
+
+/// Log-uniform keys: a random bit length from 1 to 64, random bits below.
+fn log_uniform64(r: &mut Rng, n: usize) -> Vec<u64> {
+    (0..n)
+        .map(|_| {
+            let low = 1u64 << (r.next() % 64);
+            low | (r.next() & (low - 1))
+        })
+        .collect()
+}
+
+/// `sort_chunk`'s magnitude branches (private: through the chain's `sort`),
+/// u64 and i64 (halved, from -2^62 on) against `sort_unstable`: log-uniform
+/// keys at `roller_from() - 1`, `roller_from()` and `+ 1` (the first branch
+/// from there), at `DENSE_MIN - 1`, `DENSE_MIN`, `+ 1` and 10 000 (the
+/// clustered sample's branch from `DENSE_MIN`), the gate's adversary
+/// (`magnitude_late`), uniform keys at the rollercoaster's size and tight
+/// clusters (not by magnitude: the whole-key LSD). With `v2_trace`: the
+/// magnitude classes on log-uniform keys from 10 000 keys and on the
+/// adversary from `roller_from()` on, none below `DENSE_MIN`, none on
+/// uniform keys or the clusters; the clusters' LSD from `DENSE_MIN` to
+/// 10 000; the rollercoaster on uniform keys.
+#[test]
+fn sort_chunk_magnitude_branches() {
+    use super::chain64::{ci64, cu64};
+    use crate::v2::detectors::special::DENSE_MIN;
+    let mut r = Rng(71);
+    let roller = cu64::roller_from();
+    let sizes = [DENSE_MIN - 1, DENSE_MIN, DENSE_MIN + 1, 10_000, roller - 1, roller, roller + 1];
+    for n in sizes {
+        let log = log_uniform64(&mut r, n);
+        let late: Vec<u64> =
+            crate::adversarial::magnitude_late(n, 64, n as u64).iter().map(|&k| k as u64).collect();
+        let uniform: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let centers: Vec<u64> = (0..64).map(|_| r.next()).collect();
+        let clusters: Vec<u64> =
+            (0..n).map(|_| centers[(r.next() % 64) as usize] ^ (r.next() & 0xFFF)).collect();
+        let cases =
+            [("log", &log), ("late", &late), ("uniform", &uniform), ("clusters", &clusters)];
+        for &(what, keys) in cases.iter() {
+            let mut got = keys.clone();
+            let steps = steps_of(|| cu64::sort(&mut got));
+            let mut want = keys.clone();
+            want.sort_unstable();
+            assert!(got == want, "u64 {} n={}", what, n);
+            // i64 across zero, `key - min` unchanged (the classes too).
+            let s: Vec<i64> = keys.iter().map(|&k| (k >> 1) as i64 + i64::MIN / 2).collect();
+            let mut got = s.clone();
+            let steps_i = steps_of(|| ci64::sort(&mut got));
+            let mut want = s.clone();
+            want.sort_unstable();
+            assert!(got == want, "i64 {} n={}", what, n);
+            let (Some(steps), Some(steps_i)) = (steps, steps_i) else { continue };
+            let magnitude = steps.contains(&"magnitude");
+            assert_eq!(magnitude, steps_i.contains(&"magnitude"), "u64 / i64 {} n={}", what, n);
+            match what {
+                // The first branch from `roller_from()`; the clustered
+                // sample's from 10 000 keys (at 4096-4097 the sample is not
+                // clustered: the DLSD), none below `DENSE_MIN`.
+                "log" | "late" if n >= roller => assert!(magnitude, "{} n={}", what, n),
+                "log" if n >= 10_000 => assert!(magnitude, "n={}: {:?}", n, steps),
+                "uniform" | "clusters" => assert!(!magnitude, "{} n={}", what, n),
+                _ if n < DENSE_MIN => assert!(!magnitude, "{} n={}", what, n),
+                _ => {},
+            }
+            // Clustered, not by magnitude: the whole-key LSD from `DENSE_MIN`.
+            let lsd = steps.contains(&"lsd_clustered");
+            if what == "clusters" && n <= 10_000 {
+                assert_eq!(lsd, n >= DENSE_MIN, "n={}: {:?}", n, steps);
+            }
+            if what == "uniform" && n >= roller {
+                assert!(steps.contains(&"roller"), "n={}: {:?}", n, steps);
+            }
+        }
+    }
+}
+
+/// The short-tail step of the 8- and 16-bit chains: sorted keys
+/// of the whole domain (both signs for i8 / i16) with 1, `INSERT_MAX` and
+/// one more keys after them (Front: the smallest key; Middle: the median;
+/// random), at the sizes of each part of the chains (short sort, light
+/// chain, chain, block scan); the std order.
+#[test]
+fn short_tail_8_16_bits() {
+    let mut r = Rng(83);
+    macro_rules! check {
+        ($($t:ident),*) => {$(
+            for n in [65usize, 300, 600, 601, 1000, 4096, 5000, 8193, 70_000] {
+                let mut s: Vec<$t> = (0..n).map(|_| r.next() as $t).collect();
+                s.sort_unstable();
+                for t in [1usize, 16, 17] {
+                    for kind in 0..3 {
+                        let mut a = s.clone();
+                        for i in n - t..n {
+                            a[i] = match kind {
+                                0 => s[0],
+                                1 => s[n / 2],
+                                _ => r.next() as $t,
+                            };
+                        }
+                        let mut want = a.clone();
+                        want.sort_unstable();
+                        let mut got = a.clone();
+                        super::$t::sort(&mut got);
+                        assert!(got == want, "{} n={} t={} kind={}", stringify!($t), n, t, kind);
+                    }
+                }
+            }
+        )*};
+    }
+    check!(u8, i8, u16, i16);
 }

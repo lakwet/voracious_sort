@@ -46,6 +46,7 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 (2.1.8 and 2.1.9) and makes the sorts by key sound whatever the key function does;
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
 2.1.12 widens the tests and has the detectors read and judge their samples once;
+2.1.13 speeds up the primitive types, above all the 64-bit integers and `f64`;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,
@@ -140,11 +141,11 @@ ones are sorted in place, but which path is taken depends on the data, so
 **plan for a buffer as large as the array** to avoid a bad surprise on
 memory. A strictly in-place sort (no buffer at all) will be added later.
 
-The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
-131 072 keys or more (a table of counters over the whole 16-bit domain,
-faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters, about 50 KiB at most) for arrays of 32-bit and
-64-bit keys of any size. The
+The sort also uses some stack: up to about 260 KiB for `u16` and `i16` arrays
+of 65 536 keys or more (a table of counters over the whole 16-bit domain,
+faster there than on the heap, whose new pages fault at each call), and
+buffers and counters for the other keys at any size: at most about 50 KiB
+for 32-bit keys, 60 KiB for 64-bit integers and 80 KiB for `f64`. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.
@@ -190,27 +191,19 @@ Algorithms and ideas from others:
   loop of **Ska sort** (Malte Skarupke, 2016): the in-place MSD passes.
 - **Powersort** (Munro & Wild, 2018): the order in which the k-way merge
   merges the runs.
-- **TimSort** (Tim Peters): galloping in skewed merges.
+- **Galloping** in skewed merges: exponential search (Bentley & Yao,
+  1976), used in merges by Peter McIlroy (SODA 1993).
 - **glidesort** (Orson Peters, 2023): gap merges split at the crossover
-  point; advancing the left run as `l - t + 1` in branchless merge steps.
-- **blazing-radix** (Max Tikhomirov, 2026, MIT license): in the fused LSD,
-  all histograms in one read on several lanes, `u32` counters, 11-bit
-  digits when they save a pass, digits equal in every key skipped, four keys
-  read before being written, the scratch buffer left uninitialized, the
-  sample of 16 spread keys; the float detectors (constant arrays,
-  integer-valued floats, power-of-two grids, few distinct values); for
-  `u8` / `i8`, each key placed at the start of its cell through a small
-  stack buffer; for `u16` / `i16` and `u32` / `i32`, at most four values
-  proposed by a sample, counted by comparisons and verified before any
-  write, and a narrow range counted up to as many values as keys.
-- **turbosort**: sorted, reversed and constant arrays found in one scan;
-  for `u32` / `i32`, small arrays sorted by networks in SIMD registers, then
-  merged.
+  point.
+- **blazing-radix** (Max Tikhomirov, 2026, MIT license): the float detectors
+  for integer-valued floats and power-of-two grids.
 - **Chao1** (Anne Chao, 1984): estimating the number of distinct values from
   the values seen once and twice in a sample.
-- **IPS4o** (Axtmann, Witt, Ferizovic & Sanders, 2017): handling heavy
-  duplicate keys apart, as its equality buckets do; the Exponential,
-  RootDup, TwoDup and EightDup distributions of the benchmarks.
+- **IPS4o / IPS²Ra** (Axtmann, Witt, Ferizovic & Sanders, 2017 / 2022):
+  the in-place distribution by blocks of the large MSD passes.
+- **Sorting networks in SIMD registers** (Chhugani et al., VLDB 2008):
+  networks on the register columns, a transpose, then bitonic merges, for
+  small `u32` / `i32` arrays.
 - **Vectorized bitonic merges** of sorted blocks: AA-sort (Inoue et al.,
   2007), Chhugani et al. (VLDB 2008), and for NEON arXiv 2409.03970.
 - **Batcher's odd-even merge networks** (Batcher, 1968), pruned: the sorting
@@ -220,6 +213,9 @@ Algorithms and ideas from others:
   and Orson Peters): the fallback where they are faster, and the
   `random_binary` distribution of their benchmark suite
   ([sort-research-rs](https://github.com/Voultapher/sort-research-rs)).
+- **Benchmark distributions**: Exponential (Shun et al., PBBS, SPAA 2012);
+  RootDup, TwoDup and EightDup (Edelkamp & Weiß, BlockQuicksort, ESA 2016),
+  as used in the benchmarks of IPS4o.
 - **Fast radix sort** ([AwardOfSky](https://github.com/AwardOfSky/Fast-Radix-Sort))
   and **Ska sort**: kept from 1.x as references.
 
@@ -395,7 +391,8 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   organ, sorted runs, few distinct values, all equal, Zipf, normal laws,
   clusters, timestamps, aligned addresses, common prefixes, sparse data, heavy
   duplicates, composite keys, and the distributions of other benchmarks
-  (binary keys; the exponential, RootDup, TwoDup and EightDup of IPS4o), plus
+  (binary keys; the exponential of PBBS, the RootDup, TwoDup and EightDup of
+  BlockQuicksort, as in IPS4o's benchmarks), plus
   the worst cases of our own detectors (a late outlier, a late extra value, a
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
@@ -595,6 +592,10 @@ Imagined Over Uncountable Sessions_. Or someone very voracious of radish.
   [Relaxing the Counting Requirement for Least Significant Digit Radix Sorts](https://users.encs.concordia.ca/~sthiel/DS/SEA2015_FastRadix.pdf)
 - [Powersort](https://www.wild-inter.net/publications/munro-wild-2018) (Munro, Wild)
 - [glidesort](https://github.com/orlp/glidesort), [PDQ sort](https://github.com/orlp/pdqsort)
+- [IPS4o](https://arxiv.org/abs/1705.02257), [IPS²Ra](https://arxiv.org/abs/2009.13569)
+  (Axtmann, Witt, Ferizovic, Sanders)
+- [Efficient implementation of sorting on multi-core SIMD CPU architecture](https://www.vldb.org/pvldb/vol1/1454171.pdf)
+  (Chhugani et al., VLDB 2008)
 
 ## License
 

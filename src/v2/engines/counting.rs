@@ -454,6 +454,58 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     debug_assert_eq!(start, n);
 }
 
+/// `exact_count` with its tables on the stack (`STACK_BUDGET` bytes, `None`
+/// beyond: nothing done), only the counters used zeroed: the small 64-bit
+/// engine's count (a heap table zeroed and freed every call; Surface, cold,
+/// 500-3000 keys: counted shapes 0.92-0.97). (The runs by stores of 16
+/// copies without a branch per count, fixed-size fills, were tried:
+/// TwoDup / EightDup 500-1000 keys 1.4-1.8x slower, most counters empty,
+/// each a store of 128 bytes.)
+pub(crate) fn exact_count_stack<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
+    keys: &mut [U],
+    base: U,
+    width: usize,
+    encode: E,
+    decode: D,
+) -> Option<()> {
+    const STACK: usize = crate::v2::engines::STACK_BUDGET / 4;
+    let n = keys.len();
+    let base = base.to_u64();
+    let size = width.next_power_of_two();
+    let lanes = if 4 * size <= STACK && 2 * width <= n { 4 } else { 1 };
+    if size * lanes > STACK {
+        return None;
+    }
+    // Only the counters used are zeroed (the whole budget costs more than
+    // the count at 500 keys).
+    let mut table = [std::mem::MaybeUninit::<u32>::uninit(); STACK];
+    for c in &mut table[..size * lanes] {
+        c.write(0);
+    }
+    // SAFETY: the first `size * lanes` counters were just written.
+    let counts: &mut [u32] = unsafe {
+        &mut *(&mut table[..size * lanes] as *mut [std::mem::MaybeUninit<u32>] as *mut [u32])
+    };
+    count_masked(keys, encode, base, size, lanes, counts);
+    if lanes == 4 {
+        let (c0, rest) = counts.split_at_mut(size);
+        for l in 0..3 {
+            for (a, b) in c0[..width].iter_mut().zip(&rest[l * size..l * size + width]) {
+                *a += *b;
+            }
+        }
+    }
+    let mut start = 0;
+    for (d, &c) in counts[..width].iter().enumerate() {
+        if c != 0 {
+            fill_run(keys, start, c as usize, decode(U::from_u64(base + d as u64)));
+            start += c as usize;
+        }
+    }
+    debug_assert_eq!(start, n);
+    Some(())
+}
+
 /// Counts `keys`, all within `base..base + size` (`size` a power of two),
 /// in `lanes` tables of `size` counters: offsets masked, no bound check.
 #[inline(always)]

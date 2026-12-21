@@ -92,7 +92,7 @@ macro_rules! chain32 {
             const SHORT32_MAX: usize = 600;
 
             /// The light chain up to this many keys.
-            const LIGHT_MAX: usize = 8192;
+            pub(crate) const LIGHT_MAX: usize = 8192;
 
             /// Up to this many keys `short32` ends with the short radix sort on
             /// x86 (it beats the DLSD on 22-28 cells at 170-300 keys, loses

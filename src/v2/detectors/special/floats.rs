@@ -1,20 +1,17 @@
-//! Float detectors, ideas from blazing-radix (MIT License, Copyright (c)
-//! 2026 Max Tikhomirov):
+//! Float detectors:
 //!
 //! - constant array;
 //! - integer-valued floats spanning at most 256 integers;
-//! - power-of-two grids (`low + i * 2^e`) spanning at most 256 points;
-//! - few distinct values (at most `FEW_MAX`, counted in a hash table).
+//! - power-of-two grids (`low + i * 2^e`) spanning at most 256 points.
 //!
 //! A small sample only proposes a case; every value is verified before
 //! anything is written, so a failed detection leaves the array untouched.
-
-use super::SAMPLE;
+//!
+//! Idea: integer-valued floats and power-of-two grids counted (blazing-radix
+//! `float_range` / `float_grid`, Max Tikhomirov, crate 0.1.0, 2026).
 
 /// From this size the detectors are tried.
 pub(crate) const DETECT_MIN: usize = 129;
-#[allow(unused_imports)]
-use crate::v2::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
 /// Validation blocks: a short head rejects misleading samples early, then
 /// larger blocks amortize the checks.
@@ -41,15 +38,8 @@ fn flush(counts: &mut [[u32; 256]; 4], totals: &mut [usize; 256]) {
 macro_rules! float_detect {
     (
         $float:ty, $uint:ty, $sint:ty, $mant:expr, $bias:expr,
-        $range:ident, $grid:ident, $few:ident, $constant:ident, $detect:ident
+        $range:ident, $grid:ident, $constant:ident, $detect:ident
     ) => {
-        /// Monotone key of the float bits (total order).
-        #[inline(always)]
-        fn key(bits: $uint) -> $uint {
-            const SIGN: $uint = 1 << (<$uint>::BITS - 1);
-            bits ^ ((((bits as $sint) >> (<$uint>::BITS - 1)) as $uint) | SIGN)
-        }
-
         /// Integer-valued floats spanning at most 256 integers: counted by
         /// their low byte, then rewritten. Else the grid detector.
         fn $range(values: &mut [$float]) -> bool {
@@ -208,102 +198,7 @@ macro_rules! float_detect {
                     .all(|block| block.iter().fold(0, |d, v| d | (v.to_bits() ^ first)) == 0)
         }
 
-        /// Few distinct values (at most `FEW_MAX`): the sample rule of the
-        /// family (`few_sample`); one pass counts every value in a small
-        /// open-addressing hash table (4 lanes of counters), giving up beyond
-        /// `FEW_MAX` values; the array is rewritten from the sorted values.
-        /// `spread`: the shared spread sample when already read (its keys
-        /// are the first of this sample).
-        pub(crate) fn $few(values: &mut [$float], spread: Option<&[$float; SAMPLE]>) -> bool {
-            let n = values.len();
-            if n < DETECT_MIN {
-                return false;
-            }
-            let hash = |b: $uint| {
-                (((b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> (64 - FEW_TABLE_BITS)) as usize
-            };
-            // The sample rule of the family (`few_sample`).
-            let sampled = |i: usize| match spread {
-                Some(sp) if i < SAMPLE => sp[i].to_bits(),
-                _ => values[crate::v2::detectors::special::spread_at(i, n)].to_bits(),
-            };
-            if crate::v2::detectors::special::few_sample(n, sampled, hash).is_none() {
-                return false;
-            }
-            few_count(values)
-        }
-
-        /// The counting pass of `few`: exact counts of every key in a table
-        /// of `FEW_TABLE` slots, then the rewrite; nothing written when it
-        /// gives up (more than `FEW_MAX` values, colliding hashes).
-        // Its own function, never inlined: the hot loop of the count keeps
-        // its code whatever the sample before it becomes (2.1.12's sample
-        // rule moved it: Few 16 and FakeZipf 4 to 13 % slower on the Ryzen,
-        // same path).
-        #[inline(never)]
-        pub(crate) fn few_count(values: &mut [$float]) -> bool {
-            let n = values.len();
-            let hash = |b: $uint| {
-                (((b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> (64 - FEW_TABLE_BITS)) as usize
-            };
-            let mut keys = [0 as $uint; FEW_TABLE];
-            let mut used = [false; FEW_TABLE];
-            let mut counts = [[0usize; FEW_TABLE]; 4];
-            let mut distinct = 0;
-            let mut quads = values.chunks_exact(4);
-            let mut probes = crate::v2::detectors::special::few_probe_budget(n, FEW_TABLE);
-            let mut find = |b: $uint, distinct: &mut usize| -> Option<usize> {
-                let mut h = hash(b);
-                while used[h] && keys[h] != b {
-                    // Colliding hashes: give up past the budget.
-                    if probes == 0 {
-                        return None;
-                    }
-                    probes -= 1;
-                    h = (h + 1) & (FEW_TABLE - 1);
-                }
-                if !used[h] {
-                    if *distinct == FEW_MAX {
-                        return None;
-                    }
-                    used[h] = true;
-                    keys[h] = b;
-                    *distinct += 1;
-                }
-                Some(h)
-            };
-            for q in &mut quads {
-                for lane in 0..4 {
-                    match find(q[lane].to_bits(), &mut distinct) {
-                        Some(h) => counts[lane][h] += 1,
-                        None => return false,
-                    }
-                }
-            }
-            for v in quads.remainder() {
-                match find(v.to_bits(), &mut distinct) {
-                    Some(h) => counts[0][h] += 1,
-                    None => return false,
-                }
-            }
-            // Distinct values in total order, then the rewrite.
-            let mut found: Vec<($uint, usize)> = (0..FEW_TABLE)
-                .filter(|&h| used[h])
-                .map(|h| (keys[h], counts[0][h] + counts[1][h] + counts[2][h] + counts[3][h]))
-                .collect();
-            found.sort_unstable_by_key(|&(b, _)| key(b));
-            let mut start = 0;
-            for (b, c) in found {
-                values[start..start + c].fill(<$float>::from_bits(b));
-                start += c;
-            }
-            debug_assert_eq!(start, n);
-            true
-        }
-
         /// Constant, integer range or grid; whether the array is now sorted.
-        /// (`few` runs later, in the radix path, after the repair of nearly
-        /// sorted arrays: sorted arrays never pay for its sample.)
         pub(crate) fn $detect(values: &mut [$float]) -> bool {
             values.len() >= DETECT_MIN && ($constant(values) || $range(values))
         }
@@ -312,8 +207,7 @@ macro_rules! float_detect {
 
 mod w64 {
     use super::*;
-    float_detect!(f64, u64, i64, 52, 1023, range, grid, few, constant, detect);
+    float_detect!(f64, u64, i64, 52, 1023, range, grid, constant, detect);
 }
 
-#[cfg(test)] pub(crate) use w64::few_count as few_count64;
-pub(crate) use w64::{detect as detect64, few as few64};
+pub(crate) use w64::detect as detect64;

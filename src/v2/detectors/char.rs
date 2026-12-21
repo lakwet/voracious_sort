@@ -28,8 +28,8 @@ macro_rules! char_detectors {
         /// beats `presorted`'s equality test: ARM (Surface: Equal 500
         /// 0.79-0.81, 1k-200k 0.57-0.76 with 16 accumulators); x86 from
         /// `EQUAL_LONG_MIN` keys, a first block of 128 keys then blocks
-        /// of 4096 (idea of blazing-radix: long loops without an exit;
-        /// Ryzen / Haswell Equal 10M 0.92-0.94). Below it on x86, the XOR
+        /// of 4096 (long loops without an exit; Ryzen / Haswell Equal 10M
+        /// 0.92-0.94). Below it on x86, the XOR
         /// scans lost to `presorted` (2k-20k 1.14-1.21, 100-100k 1.1-2x).
         #[inline(always)]
         fn constant(arr: &mut [Key]) -> bool {

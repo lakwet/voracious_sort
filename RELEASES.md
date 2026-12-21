@@ -1,3 +1,72 @@
+# Version **2.1.13** (December 22<sup>nd</sup> 2026)
+
+A performance release for the primitive types (all but 128-bit keys), above
+all the 64-bit integers and `f64`. No API change. New benchmark results for
+every primitive type but `bool` and the 128-bit keys (generic build, cold,
+fresh pages): Ryzen 9 3950X, Core Ultra 9 185H, Snapdragon X, Apple M2.
+
+- **`f64` on its raw bits.** The floats go through the 64-bit integer chain
+  on their bits read as `i64` (no encoding pass): the non-negative keys are
+  already in the float order there, the negative block is reversed after
+  (on ARM with 4 KiB pages, from 2^17 keys, the bits under the sign are
+  flipped on the negatives instead, before and after the chain). The
+  rollercoaster of `f64` takes digits up to 18 bits (the sign and exponent
+  gather the keys on a few top values).
+- **`f64` float steps, as `f32`.** Right after the order checks: signed
+  zeros of both signs set aside below 4096 keys; integer-valued keys and
+  power-of-two grids counted; from 2^16 keys, keys of both signs split by
+  sign when each side spans at most 16 bits; few values among 150 to 3000
+  keys (2048 on ARM; the small sort declines the arrays whose sample repeats
+  keys).
+- **64-bit keys with constant bits inside** (identifiers such as Snowflake
+  ids, bit fields): the digits are placed on the varying bits only, the
+  keys read as they are; the highest constant run squeezed out when that
+  saves a pass. Keys over many orders of magnitude are sorted by magnitude
+  first. Two digits of 9 to 12 bits get their width as a constant in the
+  hot loops.
+- **64-bit small and mid-size arrays:** a short span counted from the
+  stack; few values (at most 4) counted by comparisons, on x86 too (SSE2);
+  the separate small sort hands its repeated-key and long-prefix arrays to
+  the standard sort where that is faster; the nearly sorted repair only
+  when the probes show a clear direction; the sorted head and tail merged
+  without an allocation.
+- **The decoded finish** (keys up to 64 bits, `f32` and `f64` included):
+  an inexact prefix's last pass writes the keys decoded, the finish compares
+  them encoded (no decoding pass after it); 128-bit keys keep the decoding
+  pass.
+- **Merges from fresh pages:** the balanced merge of two runs and the run
+  merges of 64-bit keys use the gap merge / k-way merge from 128 KiB of keys
+  (half a buffer instead of a whole one).
+- **Older Intel cores** (L2 under 512 KiB: Haswell to Comet Lake): 8-bit
+  counts by byte loads, 16-bit domain counts by one load per key.
+- **Floats ordered across zero** (`f32`, `f64`): read as integers, the raw
+  bits of the negatives run backwards, so a series of both signs sorted but
+  for a few keys, a pipe organ or saw teeth looked unordered to the integer
+  chain. Before the chain, when the first key is negative, the prefix
+  ascending in the floats' order is read (it stops at the first break): from
+  half the array, its tail is sorted and merged in that order (sorted but
+  the last key, a median appended, a pipe organ, a sorted series with a
+  random tail). In the float steps, beyond 8192 keys with a negative end, a
+  sample of 64 keys tells nearly ordered arrays of both signs apart (a few
+  keys swapped, few saw teeth): their negatives are flipped below the sign,
+  the chain's repair and runs take them, and the keys are flipped back.
+  Negatives only, sorted, are recognised at once. The `f64` official
+  benches were run before this change: the decision trace shows none of
+  their cells takes another path.
+- **8- and 16-bit integers, a sorted series with a short tail** (`u8`,
+  `i8`, `u16`, `i16`): up to 16 keys after a sorted prefix (one key
+  appended, as a median or the smallest) are sorted and inserted, instead
+  of a count of every key.
+- **New benchmark distributions of both signs**: for the floats (Front,
+  Middle, Almost, Almost desc, Organ, Saw, Asc tail +-, negatives sorted, a
+  tight bimodal) and the signed integers (the same, plus Asc / Desc +-, keys
+  over the whole domain).
+- **CI:** ThreadSanitizer on ARM64 runs (no address space randomisation),
+  reports inside rayon's work-stealing deque suppressed.
+- **Credits:** the credits of ideas reviewed: standard techniques no longer
+  credited, earlier origins credited (galloping, SIMD sorting networks, the
+  benchmark distributions), README "Credits" and "References" updated.
+
 # Version **2.1.12** (December 16<sup>th</sup> 2026)
 
 A release of tests and of work on the detectors (the steps that recognise

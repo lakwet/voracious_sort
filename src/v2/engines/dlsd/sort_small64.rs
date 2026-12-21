@@ -19,7 +19,18 @@
 //!   counted (one pass checks every key, else the DLSD goes on): Binary /
 //!   Few 4 / TwoDup / EightDup / Alt16 0.24-0.48;
 //! - 32: one histogram lane per byte (x86: half the counters to zero,
-//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10).
+//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10);
+//! - 128: the few values of `16` from a sample that saw one of them once
+//!   (16 keys: one of 4 values missed or seen once a fifth of the time), the
+//!   count learning the values the sample missed (`few_count_learning`):
+//!   Few 4 500-3000 0.57-0.88 (Surface, Ryzen), its adversary (a fifth
+//!   value last) 1.04-1.05;
+//! - 256: the count of a short span (mode 8) with its tables on the stack
+//!   (`exact_count_stack`: the heap table was zeroed and freed every call):
+//!   counted shapes 0.92-0.97 on the Surface, level on the Ryzen;
+//! - 64: two byte digits placed on the varying bits across a constant run of
+//!   `GAP_MIN` bits or more (`gapped_bytes`, the small sizes' gapped digits:
+//!   Snowflake 500-1000 0.58-0.83 on the Surface, two lanes of counters).
 
 macro_rules! dlsd_sort_small {
     ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
@@ -28,15 +39,16 @@ macro_rules! dlsd_sort_small {
         dlsd_stack_parts!($uint, $alias_min, true $(; tf $tf)?);
 
         /// The choices of the library (see the file's head): x86 1, 2, 8,
-        /// 16, 32, and 4 on older Intel cores; ARM 1, 2, 4, 8, 16.
+        /// 16, 32, 64, 128, 256, and 4 on older Intel cores; ARM 1, 2, 4,
+        /// 8, 16, 64, 128, 256.
         #[inline(always)]
         fn library_mode() -> u32 {
             if cfg!(target_arch = "aarch64") {
-                31
+                479
             } else if crate::v2::cache::small_l2() {
-                63
+                511
             } else {
-                59
+                507
             }
         }
 
@@ -44,11 +56,134 @@ macro_rules! dlsd_sort_small {
         #[inline(always)]
         fn mode() -> u32 { library_mode() }
 
+        /// The shortest constant run worth skipping between the two bytes:
+        /// half a byte digit (the DLSD's `GAP_BITS`).
+        const GAP_MIN: u32 = super::GAP_BITS;
+
+        /// The two bytes of the varying bits of the encoded keys, read on
+        /// every key (`var`: the OR of each key XOR the first): the high byte
+        /// ends at the top varying bit, the low byte at the next varying bit
+        /// below it. `Some((lo, hi))`, their shifts, when a constant run of
+        /// `GAP_MIN` bits or more separates them; bits outside the two bytes
+        /// and the run below `lo` excepted, every bit from `lo` up is then
+        /// constant: sorting on the two bytes sorts on the bits from `lo`.
+        /// `range_bits`: the bits of max - min. Only when the raw keys vary on
+        /// fewer bits: a range across a power of two (i64 around zero,
+        /// encoded across 2^63) varies on every bit below it in the raw keys,
+        /// where `key - min` keeps only the span's bits.
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn gapped_bytes(var: $uint, range_bits: u32) -> Option<(u32, u32)> {
+            if var.count_ones() >= range_bits {
+                return None;
+            }
+            let top = <$uint>::BITS - var.leading_zeros();
+            if top <= 16 {
+                return None;
+            }
+            let hi = top - 8;
+            let below = var & ((1 as $uint) << hi).wrapping_sub(1);
+            if below == 0 {
+                return None;
+            }
+            let g = <$uint>::BITS - below.leading_zeros();
+            (hi - g >= GAP_MIN).then(|| (g.saturating_sub(8), hi))
+        }
+
+        /// The varying bits of the encoded keys (the OR of each XOR the
+        /// first), every key read.
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn varying_bits(keys: &[$uint]) -> $uint {
+            let first = w::encode_key(keys[0]);
+            keys.iter().fold(0 as $uint, |v, &k| v | (w::encode_key(k) ^ first))
+        }
+
+        /// The keys sorted on the bytes at `lo` and `hi` of the encoded keys
+        /// (`gapped_bytes`), then finished when `lo > 0`.
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn two_bytes_gapped<C: SmallCounter>(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            lo: u32,
+            hi: u32,
+        ) {
+            let n = keys.len();
+            let mut h = [[C::ZERO; 256]; 2];
+            {
+                // Two lanes, summed (as `count_two`).
+                let mut g = [[C::ZERO; 256]; 2];
+                let [a0, a1] = &mut h;
+                let [b0, b1] = &mut g;
+                let mut pairs = keys.chunks_exact(2);
+                for p in &mut pairs {
+                    let (x, y) = (w::encode_key(p[0]), w::encode_key(p[1]));
+                    a0[(x >> lo) as u8 as usize].inc();
+                    a1[(x >> hi) as u8 as usize].inc();
+                    b0[(y >> lo) as u8 as usize].inc();
+                    b1[(y >> hi) as u8 as usize].inc();
+                }
+                for &v in pairs.remainder() {
+                    let k = w::encode_key(v);
+                    a0[(k >> lo) as u8 as usize].inc();
+                    a1[(k >> hi) as u8 as usize].inc();
+                }
+                for i in 0..256 {
+                    a0[i] = a0[i].add(b0[i]);
+                    a1[i] = a1[i].add(b1[i]);
+                }
+            }
+            let first = w::encode_key(keys[0]);
+            let p0 = h[0][(first >> lo) as u8 as usize].get() != n;
+            let p1 = h[1][(first >> hi) as u8 as usize].get() != n;
+            let [h0, h1] = &mut h;
+            exclusive_sums(h0);
+            exclusive_sums(h1);
+            let exact = lo == 0;
+            let buf = scratch.slots(n);
+            // SAFETY: as `sort_on_bytes` (one pass per array, heads the
+            // exclusive sums of its digit over the same keys).
+            unsafe {
+                let bslice = || std::slice::from_raw_parts(buf, n);
+                match (p0, p1, exact) {
+                    (true, true, true) => {
+                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
+                        pass::<false, true, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                    },
+                    (true, true, false) => {
+                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
+                        pass::<false, false, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                    },
+                    (true, false, e) | (false, true, e) => {
+                        let (heads, shift) = if p0 { (h0, lo) } else { (h1, hi) };
+                        if e {
+                            pass::<true, true, false, C>(keys, buf, heads, 0, shift);
+                        } else {
+                            pass::<true, false, false, C>(keys, buf, heads, 0, shift);
+                        }
+                        keys.copy_from_slice(bslice());
+                    },
+                    (false, false, _) => keys.iter_mut().for_each(|k| *k = w::encode_key(*k)),
+                }
+            }
+            if exact && (p0 || p1) {
+                return;
+            }
+            // SAFETY: in a twin compiled with a target feature (BMI2), the
+            // finishes carry it too and this body is inlined into its
+            // callers, which carry it as well (reached only on a CPU that
+            // has it); elsewhere the block is a plain call.
+            #[allow(unused_unsafe)]
+            unsafe {
+                if !finish_by_insertion::<false>(keys) {
+                    finish_groups_by::<false>(keys, scratch, |k: $uint| k >> lo);
+                }
+            }
+        }
+
         /// Dev only (`dlsd_unless_dups`): the duplicate gate after the span
         /// count.
         pub(crate) const DUPS_LATE: usize = 1 << 16;
 
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
+        /// `dlsd_unless_dups`: also declined, the arrays whose
         /// generic prefix takes `d` digits or more, `d` in these bits (`d <<
         /// 17`; skewed keys: Clusters, Exponential, Bimodal take 7-8 at 500
         /// keys, a whole-key LSD, 1.5-1.9x `sort_unstable`; Unif 3).
@@ -58,7 +193,7 @@ macro_rules! dlsd_sort_small {
         /// sorted sample alone, before the min / max pass.
         pub(crate) const PREFIX_EARLY: usize = 1 << 21;
 
-        /// Dev only (`dlsd_unless_dups`): also declined, the arrays whose
+        /// `dlsd_unless_dups`: also declined, the arrays whose
         /// sorted sample has one value on 1 / `k` of its keys or more, `k` in
         /// these bits (`k << 22`).
         pub(crate) const DECLINE_DOMINANT: usize = 1 << 22;
@@ -152,6 +287,8 @@ macro_rules! dlsd_sort_small {
             // checking every key, before the min / max pass (Surface cold,
             // Few 4 / Binary 2000-3000 keys: 1.55-2.0x the best rival with
             // the count after min / max).
+            #[cfg(feature = "ab")]
+            let t0 = std::time::Instant::now();
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
             let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -159,7 +296,9 @@ macro_rules! dlsd_sort_small {
                 *slot = w::encode_key(keys[spread_position(i, n)]);
             }
             sort_sample(sample);
-            if mode & 16 != 0 && few_values(keys, sample) {
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(0, t0);
+            if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
                 return true;
             }
             // `dups` with `DUPS_LATE`: the gate after the span count (arrays
@@ -178,7 +317,16 @@ macro_rules! dlsd_sort_small {
             if early && prefix_out != 0 && sample_digits(sample, n) >= prefix_out {
                 return false;
             }
+            // The sample's varying bits show a constant run first; only then
+            // are all keys read for it (a sample that saw a run the keys do
+            // not have costs that read, nothing else: the plain path follows).
+            let sample_var = sample.iter().fold(0 as $uint, |v, &k| v | (k ^ sample[0]));
+            let hint = mode & 64 != 0 && gapped_bytes(sample_var, <$uint>::BITS + 1).is_some();
+            #[cfg(feature = "ab")]
+            let t1 = std::time::Instant::now();
             let (min, max) = min_max::<true>(keys);
+            #[cfg(feature = "ab")]
+            crate::v2::pipelines::devour::ab_prof(1, t1);
             let range = max - min;
             if range == 0 {
                 return true;
@@ -187,6 +335,21 @@ macro_rules! dlsd_sort_small {
             // max: counted (Surface cold: Int 0..n counted at 2000-3000 keys
             // 1.36-1.53x the DLSD, as the light chain measured).
             let span_max = if n <= 1024 { n } else { n / 2 };
+            // Mode 256: the count's tables on the stack when they fit.
+            if mode & 8 != 0
+                && mode & 256 != 0
+                && range < span_max as $uint
+                && crate::v2::engines::counting::exact_count_stack(
+                    keys,
+                    min,
+                    range as usize + 1,
+                    w::encode_key,
+                    w::decode_key,
+                )
+                .is_some()
+            {
+                return true;
+            }
             if mode & 8 != 0 && range < span_max as $uint {
                 crate::v2::engines::counting::exact_count(
                     keys,
@@ -226,38 +389,56 @@ macro_rules! dlsd_sort_small {
                 w::lsd(keys);
                 return true;
             }
-            let gapped = (GAPPED_MIN..=GAPPED_MAX).contains(&n);
+            let gapped = n >= GAPPED_MIN;
+            if hint && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
+                if let Some((lo, hi)) = gapped_bytes(varying_bits(keys), top) {
+                    trace!("two_bytes_gapped");
+                    if mode & 4 != 0 {
+                        two_bytes_gapped::<u16>(keys, scratch, lo, hi);
+                    } else {
+                        two_bytes_gapped::<u32>(keys, scratch, lo, hi);
+                    }
+                    return true;
+                }
+            }
             if mode & 1 != 0 && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
                 let ptop = layout.base + 2 * layout.width;
                 let base = ptop.saturating_sub(16);
                 let hi = base + 16;
                 let raw = mode & 2 != 0 && (hi >= <$uint>::BITS || (min ^ max) >> hi == 0);
                 let one = mode & 32 != 0;
+                #[cfg(feature = "ab")]
+                let t2 = std::time::Instant::now();
                 match (raw, mode & 4 != 0) {
                     (false, false) => two_bytes::<true, u32>(keys, scratch, min, base, one),
                     (false, true) => two_bytes::<true, u16>(keys, scratch, min, base, one),
                     (true, false) => two_bytes::<false, u32>(keys, scratch, min, base, one),
                     (true, true) => two_bytes::<false, u16>(keys, scratch, min, base, one),
                 }
+                #[cfg(feature = "ab")]
+                crate::v2::pipelines::devour::ab_prof(2, t2);
                 return true;
             }
             sort_prefix::<true>(keys, scratch, min, &layout);
             true
         }
 
-        /// Raw keys taking at most 4 values, all in the sorted sample
-        /// (encoded): counted and written as runs; `false` (nothing done)
-        /// when the sample shows more or a key is none of them.
+        /// Raw keys taking at most 4 values in the sorted sample (encoded),
+        /// each seen twice: counted and written as runs, `false` (nothing
+        /// done) when a key is none of them. With `learn` (mode 128), one of
+        /// them may be seen once (the
+        /// values seen once estimate the share of the values the sample
+        /// missed: two or more, a tail of other values), counted in one pass
+        /// that learns the values the sample missed, up to 4, and gives up at
+        /// the first fifth value, nothing written.
         $(#[target_feature(enable = $tf)])?
-        fn few_values(keys: &mut [$uint], sample: &[$uint]) -> bool {
+        pub(crate) fn few_learned(keys: &mut [$uint], sample: &[$uint], learn: bool) -> bool {
             let mut reps = [sample[0]; 4];
-            let mut k = 1;
-            // Every value seen at least twice (a value seen once: a tail of
-            // other values, FakeZipf / Sparse: the check would fail).
-            let mut run = 1;
+            let (mut k, mut run, mut once) = (1, 1, 0);
             for &v in &sample[1..] {
                 if v != reps[k - 1] {
-                    if k == 4 || run < 2 {
+                    once += (run == 1) as usize;
+                    if k == 4 || once > 1 {
                         return false;
                     }
                     reps[k] = v;
@@ -267,18 +448,97 @@ macro_rules! dlsd_sort_small {
                     run += 1;
                 }
             }
-            if run < 2 {
-                return false;
-            }
-            match k {
-                1 => few_k::<1>(keys, &reps),
-                2 => few_k::<2>(keys, &reps),
-                3 => few_k::<3>(keys, &reps),
-                _ => few_k::<4>(keys, &reps),
+            once += (run == 1) as usize;
+            // Every value seen twice: the library's count of those values.
+            match (once, k) {
+                (0, 1) => few_k::<1>(keys, &reps),
+                (0, 2) => few_k::<2>(keys, &reps),
+                (0, 3) => few_k::<3>(keys, &reps),
+                (0, _) => few_k::<4>(keys, &reps),
+                (1, _) if learn => few_count_learning(keys, reps, k),
+                _ => false,
             }
         }
 
-        /// `few_values` for `K` values (`reps`, sorted, encoded).
+        /// The keys of `block` equal to each of `reps[..K]` (encoded), by
+        /// comparisons alone (vectorised).
+        #[inline(always)]
+        fn count_known<const K: usize>(block: &[$uint], reps: &[$uint; 4]) -> [usize; 4] {
+            let mut cb = [0usize; 4];
+            for &x in block {
+                let e = w::encode_key(x);
+                for j in 0..K {
+                    cb[j] += (e == reps[j]) as usize;
+                }
+            }
+            cb
+        }
+
+        /// First block of `few_count_learning`: a head that misses the
+        /// known values ends the count after 64 keys.
+        const LEARN_HEAD: usize = 64;
+
+        /// Its next blocks: 8 KiB of 64-bit keys, within every L1 data cache
+        /// (32 KiB and more), read again when a key takes a new value.
+        const LEARN_BLOCK: usize = 1024;
+
+        /// Counts the keys of at most 4 values, `reps[..k]` known first
+        /// (encoded), by blocks (`LEARN_HEAD` keys, then `LEARN_BLOCK`): a
+        /// block whose keys all take a known value is counted by comparisons
+        /// alone; a block with another value ends the count when the 4 slots
+        /// are taken (`false`, nothing written), else is counted again key by
+        /// key, a new value taking a free slot. Then the keys written as runs
+        /// in order.
+        $(#[target_feature(enable = $tf)])?
+        pub(crate) fn few_count_learning(
+            keys: &mut [$uint],
+            mut reps: [$uint; 4],
+            mut k: usize,
+        ) -> bool {
+            let mut c = [0usize; 4];
+            let (head, tail) = keys.split_at(keys.len().min(LEARN_HEAD));
+            for block in std::iter::once(head).chain(tail.chunks(LEARN_BLOCK)) {
+                let cb = match k {
+                    1 => count_known::<1>(block, &reps),
+                    2 => count_known::<2>(block, &reps),
+                    3 => count_known::<3>(block, &reps),
+                    _ => count_known::<4>(block, &reps),
+                };
+                if cb[..k].iter().sum::<usize>() == block.len() {
+                    for j in 0..k {
+                        c[j] += cb[j];
+                    }
+                    continue;
+                }
+                if k == 4 {
+                    return false;
+                }
+                // Another value in the block: key by key.
+                for &x in block {
+                    let e = w::encode_key(x);
+                    match reps[..k].iter().position(|&r| r == e) {
+                        Some(j) => c[j] += 1,
+                        None if k == 4 => return false,
+                        None => {
+                            reps[k] = e;
+                            c[k] = 1;
+                            k += 1;
+                        },
+                    }
+                }
+            }
+            let mut order = [0usize, 1, 2, 3];
+            order[..k].sort_unstable_by_key(|&j| reps[j]);
+            let mut at = 0;
+            for &j in &order[..k] {
+                keys[at..at + c[j]].fill(w::decode_key(reps[j]));
+                at += c[j];
+            }
+            debug_assert_eq!(at, keys.len());
+            true
+        }
+
+        /// `few_learned` for `K` values (`reps`, sorted, encoded).
         $(#[target_feature(enable = $tf)])?
         fn few_k<const K: usize>(keys: &mut [$uint], reps: &[$uint; 4]) -> bool {
             let mut c = [0usize; K];
@@ -310,7 +570,7 @@ macro_rules! dlsd_sort_small {
         /// (`SUB`) or of the encoded key, then finished when `base > 0`.
         /// Counters and heads of type `C` (u16 below 65536 keys).
         $(#[target_feature(enable = $tf)])?
-        fn two_bytes<const SUB: bool, C: SmallCounter>(
+        pub(crate) fn two_bytes<const SUB: bool, C: SmallCounter>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             min: $uint,
@@ -393,37 +653,30 @@ macro_rules! dlsd_sort_small {
             exclusive_sums(h0);
             exclusive_sums(h1);
             let exact = base == 0;
+            // The last pass writes the keys decoded: sorted when the prefix is
+            // exact, else the finish compares them encoded.
+            let dec = !exact;
             let buf = scratch.slots(n);
             // SAFETY: each pass reads `n` keys of one array and writes the
             // `n` slots of the other once (heads: the exclusive sums of its
             // digit over the same keys); `keys` and `buf` do not overlap.
             unsafe {
                 let bslice = || std::slice::from_raw_parts(buf, n);
-                match (p0, p1, exact) {
-                    (true, true, true) => {
+                match (p0, p1) {
+                    (true, true) => {
                         pass::<true, false, SUB, C>(keys, buf, h0, min, base);
                         pass::<false, true, SUB, C>(bslice(), keys.as_mut_ptr(), h1, min, base + 8);
                     },
-                    (true, true, false) => {
-                        pass::<true, false, SUB, C>(keys, buf, h0, min, base);
-                        pass::<false, false, SUB, C>(
-                            bslice(),
-                            keys.as_mut_ptr(),
-                            h1,
-                            min,
-                            base + 8,
-                        );
-                    },
-                    (true, false, e) | (false, true, e) => {
+                    (true, false) | (false, true) => {
                         let (heads, shift) = if p0 { (h0, base) } else { (h1, base + 8) };
-                        if e {
-                            pass::<true, true, SUB, C>(keys, buf, heads, min, shift);
-                        } else {
-                            pass::<true, false, SUB, C>(keys, buf, heads, min, shift);
-                        }
+                        pass::<true, true, SUB, C>(keys, buf, heads, min, shift);
                         keys.copy_from_slice(bslice());
                     },
-                    (false, false, _) => keys.iter_mut().for_each(|k| *k = w::encode_key(*k)),
+                    (false, false) => {
+                        if !dec {
+                            keys.iter_mut().for_each(|k| *k = w::encode_key(*k))
+                        }
+                    },
                 }
             }
             if exact && (p0 || p1) {
@@ -435,9 +688,8 @@ macro_rules! dlsd_sort_small {
             // has it); elsewhere the block is a plain call.
             #[allow(unused_unsafe)]
             unsafe {
-                if !finish_by_insertion(keys) {
-                    finish_groups_by(keys, scratch, |k: $uint| above::<SUB>(k, min, base));
-                }
+                let digit = move |k: $uint| above::<SUB>(k, min, base);
+                finish_prefix(keys, scratch, digit, dec, false);
             }
         }
 

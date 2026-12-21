@@ -209,7 +209,7 @@ macro_rules! lsd_passes {
             }
         }
 
-        /// The bits varying among 16 spread encoded keys (blazing's sample).
+        /// The bits varying among 16 spread encoded keys.
         fn variation(bits: &[$uint]) -> $uint {
             // Also used on encoded keys: `encode` then flips either all
             // bits or the top one only, so the count barely changes.
