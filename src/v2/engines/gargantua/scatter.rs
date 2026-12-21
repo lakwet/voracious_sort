@@ -19,6 +19,13 @@ use crate::v2::cache::{line_bytes, page_bytes};
 pub(super) trait Target<T> {
     /// Writes `keys`, the positions from `start` of bucket `d`.
     fn write(&mut self, slots: &mut Slots<'_, T>, d: usize, start: usize, keys: &[T]);
+
+    /// Where position `start` of bucket `d` lives (a slot popped if `write`
+    /// would pop one there), for the lean mode's direct flushes; `None`: no
+    /// memory behind this target (the lean mode then calls `write`).
+    fn dest(&mut self, _slots: &mut Slots<'_, T>, _d: usize, _start: usize) -> Option<*mut T> {
+        None
+    }
 }
 
 /// The write-combining buffers.
@@ -31,6 +38,9 @@ pub(super) struct Wc<T> {
     pub(super) stag: Hist,
     /// log2 of W.
     w_log: u32,
+    /// Index of the first buffer's first key in `buf` (0, or the offset that
+    /// aligns the buffers on their size in the lean mode).
+    skew: usize,
 }
 
 /// The buffers, the buckets' write positions and the per-key loop to use.
@@ -52,6 +62,28 @@ pub(super) struct Scatter<T> {
     /// CPU, where a shift by a register count takes three on x86 without
     /// BMI2; pair mode without stagger only.
     const_shift: bool,
+    /// The lean mode (`lean`): one pointer per bucket into its buffer.
+    pub(super) lean: Option<Lean<T>>,
+}
+
+/// The lean mode's state (as Typhoon's splitter): each bucket's write
+/// pointer into its buffer, the buffers aligned on their size so that a
+/// pointer reaching an aligned address means a full buffer; `run`: the
+/// position of the buffer's first slot (a multiple of W). A key costs a load
+/// of the pointer, a store, an increment, a test of its low bits and a store
+/// of the pointer; the positions are only computed at a flush and at the end
+/// of the pass.
+pub(super) struct Lean<T> {
+    /// A fixed-size array: the digit's mask bounds the index, so no bounds
+    /// check (a `Vec` here cost one per key).
+    ptr: [*mut T; BUCKETS],
+    run: Hist,
+    /// The first buffer's first key (from `Vec::as_mut_ptr`, the only base
+    /// the pointers are derived from).
+    base: *mut T,
+    /// Each bucket's next flush destination inside its current slot (null:
+    /// to ask the target, `Target::dest`).
+    dst: [*mut T; BUCKETS],
 }
 
 /// A per-key loop over one input slot.
@@ -69,9 +101,9 @@ impl<T: Key> Scatter<T> {
         } else {
             [0; BUCKETS]
         };
-        let wc = Wc { buf, off: [0; BUCKETS], stag, w_log };
+        let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0 };
         let (unchecked, prefetch, const_shift) = (false, false, false);
-        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift }
+        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None }
     }
 
     /// The buffer writes of the per-key loop without bounds checks.
@@ -93,14 +125,55 @@ impl<T: Key> Scatter<T> {
         self
     }
 
+    /// The lean mode (pair mode without stagger; otherwise no effect): the
+    /// buffers reallocated W keys longer, so that they can start on an
+    /// address aligned on their size.
+    pub(super) fn lean(mut self) -> Self {
+        if !self.pair || self.staggered {
+            return self;
+        }
+        let w = 1usize << self.wc.w_log;
+        self.wc.buf = vec![T::default(); (BUCKETS << self.wc.w_log) + w];
+        let align = w * size_of::<T>();
+        let addr = self.wc.buf.as_ptr() as usize;
+        self.wc.skew = (addr.next_multiple_of(align) - addr) / size_of::<T>();
+        let base = self.wc.buf.as_mut_ptr().wrapping_add(self.wc.skew);
+        self.lean = Some(Lean {
+            ptr: [std::ptr::null_mut(); BUCKETS],
+            run: [0; BUCKETS],
+            base,
+            dst: [std::ptr::null_mut(); BUCKETS],
+        });
+        self
+    }
+
     /// Starts a pass whose buckets begin at `off`.
     pub(super) fn start(&mut self, off: &Hist) {
         self.wc.off = *off;
         self.pos = *off;
+        if let Some(l) = &mut self.lean {
+            let (w_log, mask) = (self.wc.w_log, (1usize << self.wc.w_log) - 1);
+            for d in 0..BUCKETS {
+                l.run[d] = off[d] & !mask;
+                l.ptr[d] = l.base.wrapping_add((d << w_log) + (off[d] & mask));
+                l.dst[d] = std::ptr::null_mut();
+            }
+        }
+    }
+
+    /// The lean mode's positions back into `pos` (end of a pass).
+    fn lean_positions(&mut self) {
+        if let Some(l) = &self.lean {
+            for d in 0..BUCKETS {
+                let start = l.base.wrapping_add(d << self.wc.w_log) as usize;
+                self.pos[d] = l.run[d] + (l.ptr[d] as usize - start) / size_of::<T>();
+            }
+        }
     }
 
     /// Flushes the buffers holding keys at the end of a pass.
-    pub(super) fn drain<G: Target<T>>(&self, slots: &mut Slots<'_, T>, tg: &mut G) {
+    pub(super) fn drain<G: Target<T>>(&mut self, slots: &mut Slots<'_, T>, tg: &mut G) {
+        self.lean_positions();
         let mask = (1 << self.wc.w_log) - 1;
         for d in 0..BUCKETS {
             let end = self.pos[d];
@@ -113,6 +186,19 @@ impl<T: Key> Scatter<T> {
 
     /// The per-key loop of this scatter's mode for the digit at `shift`.
     fn per_key<G: Target<T>>(&self, shift: u32) -> Loop<T, G> {
+        if self.lean.is_some() {
+            return match shift {
+                0 => scatter2l::<T, G, 0>,
+                8 => scatter2l::<T, G, 8>,
+                16 => scatter2l::<T, G, 16>,
+                24 => scatter2l::<T, G, 24>,
+                32 => scatter2l::<T, G, 32>,
+                40 => scatter2l::<T, G, 40>,
+                48 => scatter2l::<T, G, 48>,
+                56 => scatter2l::<T, G, 56>,
+                _ => panic!("gargantua: shift {}", shift),
+            };
+        }
         if self.const_shift && self.pair && !self.staggered {
             return match (shift, self.unchecked) {
                 (0, false) => scatter2c::<T, G, 0, false>,
@@ -186,7 +272,7 @@ impl<T: Copy> Wc<T> {
         let w = 1 << self.w_log;
         let run = (end - 1) & !(w - 1);
         let start = run.max(self.off[d]);
-        let base = d << self.w_log;
+        let base = self.skew + (d << self.w_log);
         let at = (start + self.stag[d]) & (w - 1);
         let len = end - start;
         let first = len.min(w - at);
@@ -271,6 +357,92 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
         let d = k.digit(shift);
         pos[d] = put::<T, G, STAG, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
     }
+}
+
+/// The lean mode's loop (`Lean`): two keys per step, both buckets' pointers
+/// read before any store, the second taken from the first's new one when
+/// they share a bucket; a pointer reaching the end of its buffer flushes it
+/// (`flush_lean`). The digit's shift a constant (`SHIFT`).
+#[inline(never)]
+fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32>(
+    input: &[T],
+    _shift: u32,
+    sc: &mut Scatter<T>,
+    slots: &mut Slots<'_, T>,
+    tg: &mut G,
+) {
+    let Scatter { wc, lean, .. } = sc;
+    let l = lean.as_mut().expect("gargantua: lean mode");
+    let full = (size_of::<T>() << wc.w_log) - 1;
+    let (pairs, rest) = input.as_chunks::<2>();
+    for &[k0, k1] in pairs {
+        let (d0, d1) = (k0.digit(SHIFT), k1.digit(SHIFT));
+        let (p0, p1) = (l.ptr[d0], l.ptr[d1]);
+        // SAFETY (both stores): a pointer lies in its bucket's buffer, below
+        // its end (a pointer reaching the end is reset by `flush_lean`), so
+        // within `wc.buf` (`Scatter::lean`, `start`).
+        unsafe { p0.write(k0) };
+        let mut n0 = p0.wrapping_add(1);
+        if n0 as usize & full == 0 {
+            n0 = flush_lean(wc, l, d0, slots, tg);
+        }
+        l.ptr[d0] = n0;
+        let p1 = if d0 == d1 { n0 } else { p1 };
+        unsafe { p1.write(k1) };
+        let mut n1 = p1.wrapping_add(1);
+        if n1 as usize & full == 0 {
+            n1 = flush_lean(wc, l, d1, slots, tg);
+        }
+        l.ptr[d1] = n1;
+    }
+    for &k in rest {
+        let d = k.digit(SHIFT);
+        let p = l.ptr[d];
+        // SAFETY: as above.
+        unsafe { p.write(k) };
+        let mut n = p.wrapping_add(1);
+        if n as usize & full == 0 {
+            n = flush_lean(wc, l, d, slots, tg);
+        }
+        l.ptr[d] = n;
+    }
+}
+
+/// Bucket `d`'s full buffer written out (its run ending at `run[d] + W`), the
+/// run advanced; returns the pointer to the buffer's start. A whole run goes
+/// straight to its destination (W keys copied, the destination advanced;
+/// asked to the target only at a slot start or after a partial run); the
+/// bucket's first run when it starts inside the run (the last pass) through
+/// `Wc::emit`.
+#[inline(never)]
+fn flush_lean<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
+                                    slots: &mut Slots<'_, T>, tg: &mut G) -> *mut T {
+    let w = 1usize << wc.w_log;
+    let run = l.run[d];
+    let buffer = l.base.wrapping_add(d << wc.w_log);
+    let mut sent = false;
+    if run >= wc.off[d] {
+        let mut p = l.dst[d];
+        if p.is_null() || run & (slots.slot_keys() - 1) == 0 {
+            p = tg.dest(slots, d, run).unwrap_or(std::ptr::null_mut());
+        }
+        if !p.is_null() {
+            // SAFETY: `buffer` holds the bucket's W keys (a full buffer);
+            // `p` is position `run` of the bucket in its slot (`dest`, or the
+            // previous run's end in the same slot: W divides K and `run` is
+            // not a slot start), so W keys from there stay in the slot,
+            // written by this thread only (the slot was popped for it).
+            unsafe { slots.put_run(p, std::slice::from_raw_parts(buffer, w)) };
+            l.dst[d] = p.wrapping_add(w);
+            sent = true;
+        }
+    }
+    if !sent {
+        wc.emit(d, run + w, slots, tg);
+        l.dst[d] = std::ptr::null_mut();
+    }
+    l.run[d] += w;
+    buffer
 }
 
 /// As `scatter2` without stagger, the digit's shift a constant (`SHIFT`, the

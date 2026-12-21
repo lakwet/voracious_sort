@@ -9,10 +9,10 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 31] = [
+const VARIANTS: [&str; 36] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
-    "a234c", "ud", "a24d", "a24scd",
+    "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l",
 ];
 
 /// The variants as configurations.
@@ -587,6 +587,7 @@ fn gargantua_config_parse() {
     assert!(a("a24f").fixed && !a("a24").fixed && a("a24hf").wc_lines == 2);
     assert!(a("a24c").const_shift && a("a24sc").const_shift && !a("a24").const_shift);
     assert!(a("a24scd").divert && a("ud").divert && !a("a24sc").divert);
+    assert!(a("a24sl").lean && a("u2l").lean && !a("a24s").lean);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -870,4 +871,36 @@ fn gargantua_par_finish() {
             }
         }
     }
+}
+
+// ---- lean loop ----
+
+/// The lean loop writes the same keys at the same positions as the pair
+/// loop and leaves the same final positions: random keys on every u32 digit,
+/// buffers of 1 to 8 keys, buckets starting at 0 (split passes) or at random
+/// offsets (the last pass: first runs partial).
+#[test]
+fn gargantua_scatter_lean_matches_pair() {
+    let mut rng = Rng(47);
+    for n in [0, 1, 2, 3, 5, 64, 257, 1001] {
+        for shift in [0u32, 8, 24] {
+            let input: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            for zero in [true, false] {
+                let mut off: Hist = [0; BUCKETS];
+                if !zero {
+                    off.iter_mut().for_each(|o| *o = (rng.next() % 100) as usize);
+                }
+                for w_log in [0, 1, 2, 3] {
+                    let plain = trace_shift(&input, &off, Scatter::<u32>::new(w_log, true, false), shift);
+                    let lean = Scatter::<u32>::new(w_log, true, false).lean();
+                    assert!(lean.lean.is_some());
+                    let got = trace_shift(&input, &off, lean, shift);
+                    assert_eq!(plain, got, "n {} shift {} w_log {} zero {}", n, shift, w_log, zero);
+                }
+            }
+        }
+    }
+    // Not taken with one key per step or with stagger.
+    assert!(Scatter::<u32>::new(2, false, false).lean().lean.is_none());
+    assert!(Scatter::<u32>::new(2, true, true).lean().lean.is_none());
 }

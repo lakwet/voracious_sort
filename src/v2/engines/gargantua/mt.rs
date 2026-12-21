@@ -220,6 +220,9 @@ fn thread<T: Key>(sh: &Shared<'_, T>, p: usize, free: Vec<u32>) {
     if cfg.const_shift {
         sc = sc.const_shift();
     }
+    if cfg.lean {
+        sc = sc.lean();
+    }
     let mut cur = 0;
     for &b in &sh.splits {
         split_level(sh, p, cur, 8 * b as u32, &mut sc, &mut slots);

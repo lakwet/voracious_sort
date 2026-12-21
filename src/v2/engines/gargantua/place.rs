@@ -23,6 +23,16 @@ impl<T: Copy> Target<T> for Places {
         }
         slots.write(self.out[j], start & (slots.slot_keys() - 1), keys);
     }
+
+    /// As `write`, the destination only.
+    #[inline]
+    fn dest(&mut self, slots: &mut Slots<'_, T>, _d: usize, start: usize) -> Option<*mut T> {
+        let j = start >> slots.k_log();
+        if self.out[j] == NONE {
+            self.out[j] = slots.pop();
+        }
+        Some(slots.key_ptr(self.out[j], start & (slots.slot_keys() - 1)))
+    }
 }
 
 /// The output slices' slots of a multithread sort, shared by the threads:
@@ -47,6 +57,18 @@ impl<T: Copy> Target<T> for SharedPlaces<'_> {
             self.out[j].store(s, Relaxed);
         }
         slots.write(s, start & (slots.slot_keys() - 1), keys);
+    }
+
+    /// As `write`, the destination only.
+    #[inline]
+    fn dest(&mut self, slots: &mut Slots<'_, T>, _d: usize, start: usize) -> Option<*mut T> {
+        let j = start >> slots.k_log();
+        let mut s = self.out[j].load(Relaxed);
+        if s == NONE {
+            s = slots.pop();
+            self.out[j].store(s, Relaxed);
+        }
+        Some(slots.key_ptr(s, start & (slots.slot_keys() - 1)))
     }
 }
 

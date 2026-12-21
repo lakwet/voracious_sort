@@ -34,6 +34,18 @@ impl<T: Copy> Target<T> for Chains {
         let s = *chain.last().expect("gargantua: a run past a slot start");
         slots.write(s, at, keys);
     }
+
+    /// As `write`, the destination only (a slot pushed at a slot start).
+    #[inline]
+    fn dest(&mut self, slots: &mut Slots<'_, T>, d: usize, start: usize) -> Option<*mut T> {
+        let at = start & (slots.slot_keys() - 1);
+        let chain = &mut self.lists[d];
+        if at == 0 {
+            chain.push(slots.pop());
+        }
+        let s = *chain.last().expect("gargantua: a run past a slot start");
+        Some(slots.key_ptr(s, at))
+    }
 }
 
 /// One split pass on the digit at `shift`: reads the pieces `input` in

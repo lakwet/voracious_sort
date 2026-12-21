@@ -127,6 +127,9 @@ pub(crate) struct Config {
     /// Diverting mode (`finish`): the passes on the top digits only (log2 n
     /// + 3 bits), then one pass finishes the groups sharing that prefix.
     pub(crate) divert: bool,
+    /// The lean per-key loop (`scatter::Lean`): one pointer per bucket into
+    /// its buffer (pair mode without stagger; the shift a constant).
+    pub(crate) lean: bool,
 }
 
 impl Config {
@@ -143,6 +146,7 @@ impl Config {
         fixed: false,
         const_shift: false,
         divert: false,
+        lean: false,
     };
 
     /// The default of `sort`.
@@ -151,8 +155,8 @@ impl Config {
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
-    /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`); e.g.
-    /// `a234`.
+    /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
+    /// (`lean`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -160,17 +164,17 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l')) {
             return None;
         }
         let has = |c| rest.contains(c);
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
         let (stream, prefetch) = (has('s'), has('p'));
         let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
-        let (fixed, const_shift, divert) = (has('f'), has('c'), has('d'));
+        let (fixed, const_shift, divert, lean) = (has('f'), has('c'), has('d'), has('l'));
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
-            const_shift, divert,
+            const_shift, divert, lean,
         })
     }
 }
@@ -213,6 +217,9 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     }
     if cfg.const_shift {
         sc = sc.const_shift();
+    }
+    if cfg.lean {
+        sc = sc.lean();
     }
     let (chains, counts) = split_all(splits, &mut sc, &mut slots);
     let pieces = whole(&chains.lists, &counts);

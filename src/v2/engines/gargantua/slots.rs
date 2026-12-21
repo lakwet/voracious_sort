@@ -84,6 +84,32 @@ impl<T: Copy> Space<'_, T> {
     /// dereferenced through this).
     pub(super) fn addr(&self, s: u32) -> *const u8 { self.ptr(s).cast_const().cast() }
 
+    /// Key `at` of slot `s` (a destination of the lean mode's flushes).
+    pub(super) fn key_ptr(&self, s: u32, at: usize) -> *mut T {
+        assert!(at < self.slot_keys());
+        self.ptr(s).wrapping_add(at)
+    }
+
+    /// Writes `keys` from `dst`, as `write` does (streaming, fixed-size or
+    /// plain copies).
+    ///
+    /// # Safety
+    /// `dst` and the `keys.len()` keys after it lie in one slot that no other
+    /// thread reads or writes meanwhile; `keys` is not within that range.
+    #[inline]
+    pub(super) unsafe fn put(&self, dst: *mut T, keys: &[T]) {
+        // SAFETY (all arms): the contract, in bytes or keys.
+        unsafe {
+            if self.stream {
+                super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
+            } else if self.fixed {
+                copy_fixed(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
+            } else {
+                std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len())
+            }
+        }
+    }
+
     /// The first `len` keys of slot `s`.
     ///
     /// # Safety
@@ -190,6 +216,19 @@ impl<'a, T: Copy> Slots<'a, T> {
 
     /// The address of slot `s`'s first key (a prefetch hint).
     pub(super) fn addr(&self, s: u32) -> *const u8 { self.sp.addr(s) }
+
+    /// Key `at` of slot `s` (`Space::key_ptr`).
+    pub(super) fn key_ptr(&self, s: u32, at: usize) -> *mut T { self.sp.key_ptr(s, at) }
+
+    /// `Space::put` on this view's space.
+    ///
+    /// # Safety
+    /// As `Space::put`.
+    #[inline]
+    pub(super) unsafe fn put_run(&self, dst: *mut T, keys: &[T]) {
+        // SAFETY: the contract.
+        unsafe { self.sp.put(dst, keys) }
+    }
 
     /// Writes by streaming stores (each pass then ends with `fence`); set on
     /// the owner before the threads' views are made.
