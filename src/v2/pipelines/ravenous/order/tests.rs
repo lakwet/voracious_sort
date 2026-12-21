@@ -20,7 +20,7 @@ fn ramp(n: usize, lo: f64, hi: f64) -> Vec<i64> {
 
 #[test]
 fn sample_positions_in_order_and_in_range() {
-    for n in [64usize, 65, 127, 128, 1000, 68_174_085, 1 << 40] {
+    for n in [64usize, 65, 127, 128, 1000, 68_174_085, usize::MAX / 2] {
         let p: Vec<usize> = (0..ORDER_SAMPLE).map(|i| sample_at(i, n)).collect();
         assert!(p.windows(2).all(|w| w[0] < w[1]), "n={}", n);
         assert!(p.iter().all(|&x| x < n), "n={}", n);
