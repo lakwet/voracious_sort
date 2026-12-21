@@ -174,8 +174,10 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         }
     });
     drop(slots);
-    if let Some(at) = finish_at {
-        super::finish::par_finish(keys, at, t);
+    match finish_at {
+        Some(super::Finish::Prefix(at)) => super::finish::par_finish(keys, at, t),
+        Some(super::Finish::Buckets(at)) => super::leaves::sort_buckets(keys, at, t),
+        None => {}
     }
     audit
 }

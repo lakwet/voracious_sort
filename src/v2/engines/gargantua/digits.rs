@@ -17,6 +17,9 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord {
     fn digit(self, shift: u32) -> usize;
     /// The key's bits from `shift` up (`shift` below the key's width).
     fn high(self, shift: u32) -> u64;
+    /// Sorts `keys` with the crate's single-thread sort (the partition
+    /// mode's buckets).
+    fn leaf_sort(keys: &mut [Self]);
 }
 
 macro_rules! key_impl {
@@ -27,6 +30,9 @@ macro_rules! key_impl {
             fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
             #[inline(always)]
             fn high(self, shift: u32) -> u64 { (self >> shift) as u64 }
+            fn leaf_sort(keys: &mut [Self]) {
+                crate::v2::pipelines::devour::devour_sort(keys)
+            }
         }
     )*};
 }

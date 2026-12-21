@@ -9,10 +9,11 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 36] = [
+const VARIANTS: [&str; 39] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
-    "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l",
+    "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l", "um", "a24slm",
+    "a24m",
 ];
 
 /// The variants as configurations.
@@ -588,6 +589,7 @@ fn gargantua_config_parse() {
     assert!(a("a24c").const_shift && a("a24sc").const_shift && !a("a24").const_shift);
     assert!(a("a24scd").divert && a("ud").divert && !a("a24sc").divert);
     assert!(a("a24sl").lean && a("u2l").lean && !a("a24s").lean);
+    assert!(a("a24slm").partition && a("um").partition && !a("a24sl").partition);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -903,4 +905,35 @@ fn gargantua_scatter_lean_matches_pair() {
     // Not taken with one key per step or with stagger.
     assert!(Scatter::<u32>::new(2, false, false).lean().lean.is_none());
     assert!(Scatter::<u32>::new(2, true, true).lean().lean.is_none());
+}
+
+// ---- partition mode (leaves.rs) ----
+
+/// Bucket ends on the top digit, and the sort of each bucket on 1 to 5
+/// threads, against `sort_unstable`: keys sorted on their top byte only,
+/// with every bucket, a few, or one.
+#[test]
+fn gargantua_sort_buckets() {
+    use super::leaves::{bucket_ends, sort_buckets};
+    let mut rng = Rng(53);
+    for n in [0usize, 1, 2, 7, 300, 5000] {
+        for spread in [u32::MAX, 0x03FF_FFFF, 0x00FF_FFFF] {
+            let mut keys: Vec<u32> = (0..n).map(|_| rng.next() as u32 % spread.max(1)).collect();
+            keys.sort_by_key(|&k| k >> 24);
+            let ends = bucket_ends(&keys, 24);
+            assert_eq!(ends.len(), BUCKETS);
+            assert_eq!(*ends.last().unwrap(), n);
+            for d in 0..BUCKETS {
+                let start = if d == 0 { 0 } else { ends[d - 1] };
+                assert!(keys[start..ends[d]].iter().all(|&k| (k >> 24) as usize == d));
+            }
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for t in 1..=5 {
+                let mut got = keys.clone();
+                sort_buckets(&mut got, 24, t);
+                assert_eq!(got, want, "n {} spread {:x} t {}", n, spread, t);
+            }
+        }
+    }
 }

@@ -21,6 +21,7 @@ mod batch;
 mod count;
 mod digits;
 mod finish;
+mod leaves;
 mod mt;
 mod place;
 mod prefetch;
@@ -130,6 +131,9 @@ pub(crate) struct Config {
     /// The lean per-key loop (`scatter::Lean`): one pointer per bucket into
     /// its buffer (pair mode without stagger; the shift a constant).
     pub(crate) lean: bool,
+    /// Partition mode (`leaves`): one pass on the top digit, then each bucket
+    /// sorted by the crate's single-thread sort (overrides `divert`).
+    pub(crate) partition: bool,
 }
 
 impl Config {
@@ -147,6 +151,7 @@ impl Config {
         const_shift: false,
         divert: false,
         lean: false,
+        partition: false,
     };
 
     /// The default of `sort`.
@@ -156,7 +161,7 @@ impl Config {
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
     /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
-    /// (`lean`); e.g. `a234`.
+    /// (`lean`), `m` (`partition`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -164,7 +169,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l' | b'm')) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -172,9 +177,10 @@ impl Config {
         let (stream, prefetch) = (has('s'), has('p'));
         let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
         let (fixed, const_shift, divert, lean) = (has('f'), has('c'), has('d'), has('l'));
+        let partition = has('m');
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
-            const_shift, divert, lean,
+            const_shift, divert, lean, partition,
         })
     }
 }
@@ -231,21 +237,41 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     let mut src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
     timed_unscramble(|| unscramble::unscramble(&mut slots, &mut src));
     drop(slots);
-    if let Some(at) = finish_at {
-        finish::finish(keys, at);
+    match finish_at {
+        Some(Finish::Prefix(at)) => finish::finish(keys, at),
+        Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, 1),
+        None => {}
     }
 }
 
-/// The digits the passes sort (least significant first) and, in the
-/// diverting mode when they leave digits out, the shift of the prefix the
-/// finish groups by.
-fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<u32>) {
+/// What follows the passes: the diverting mode's finish of the groups
+/// sharing a prefix (its shift), or the partition mode's sort of each bucket
+/// of the top digit (its shift).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Finish {
+    Prefix(u32),
+    Buckets(u32),
+}
+
+/// The digits the passes sort (least significant first) and what follows
+/// them: in the partition mode the top digit alone, then its buckets sorted;
+/// in the diverting mode, when it leaves digits out, the top digits then the
+/// finish of the groups sharing them.
+fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<Finish>) {
+    if cfg.partition {
+        return match digits.last() {
+            Some(&top) if digits.len() > 1 => (vec![top], Some(Finish::Buckets(8 * top as u32))),
+            _ => (digits, None),
+        };
+    }
     if !cfg.divert {
         return (digits, None);
     }
     let top = finish::prefix_digits(&digits, n);
     match top.first() {
-        Some(&low) if top.len() < digits.len() => (top.to_vec(), Some(8 * low as u32)),
+        Some(&low) if top.len() < digits.len() => {
+            (top.to_vec(), Some(Finish::Prefix(8 * low as u32)))
+        }
         _ => (digits, None),
     }
 }
