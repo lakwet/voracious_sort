@@ -72,3 +72,41 @@ pub(super) fn sort_groups<T: Key + Ord>(keys: &mut [T], shift: u32) {
         i = j;
     }
 }
+
+/// The finish on `t` threads: `keys` cut into about t parts at prefix
+/// changes (the keys are sorted on the prefix, so each cut moves forward to
+/// the first key of a larger prefix, found by a binary search), each part
+/// finished on its own thread (a group never spans two parts).
+pub(super) fn par_finish<T: Key + Ord>(keys: &mut [T], shift: u32, t: usize) {
+    let cuts = cuts(keys, shift, t);
+    std::thread::scope(|s| {
+        let mut rest = keys;
+        let mut at = 0;
+        for &c in &cuts {
+            let (part, tail) = rest.split_at_mut(c - at);
+            rest = tail;
+            at = c;
+            s.spawn(move || finish(part, shift));
+        }
+        finish(rest, shift);
+    });
+}
+
+/// The cut positions of `par_finish` (increasing, inside the array, each at a
+/// prefix change), at most t - 1 of them.
+pub(super) fn cuts<T: Key>(keys: &[T], shift: u32, t: usize) -> Vec<usize> {
+    let n = keys.len();
+    let mut out: Vec<usize> = Vec::new();
+    for p in 1..t.max(1) {
+        let nominal = n * p / t;
+        if nominal == 0 || nominal >= n {
+            continue;
+        }
+        let g = keys[nominal - 1].high(shift);
+        let c = nominal + keys[nominal..].partition_point(|k| k.high(shift) == g);
+        if c < n && out.last().is_none_or(|&l| c > l) {
+            out.push(c);
+        }
+    }
+    out
+}

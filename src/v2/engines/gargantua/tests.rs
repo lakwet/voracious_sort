@@ -843,3 +843,31 @@ fn gargantua_finish_paths() {
         assert_eq!(one, want, "one group n {}", n);
     }
 }
+
+/// The parallel finish: cuts at prefix changes only (each cut starts a new
+/// prefix, the key before it has a smaller one), increasing, at most t - 1;
+/// the result equal to `sort_unstable` for 1 to 7 threads, with few prefixes
+/// (one group spanning every nominal cut) and many.
+#[test]
+fn gargantua_par_finish() {
+    use super::finish::{cuts, par_finish};
+    let mut rng = Rng(43);
+    for n in [0usize, 1, 2, 5, 100, 3000] {
+        for (shift, spread) in [(8u32, u64::MAX), (40, 3 << 40), (40, 1 << 40)] {
+            let mut keys: Vec<u64> = (0..n).map(|_| rng.next() % spread.max(1)).collect();
+            keys.sort_by_key(|&k| k >> shift);
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for t in 1..=7 {
+                let c = cuts(&keys, shift, t);
+                assert!(c.len() < t.max(1) && c.windows(2).all(|w| w[0] < w[1]));
+                for &x in &c {
+                    assert!(x > 0 && x < n && keys[x - 1] >> shift < keys[x] >> shift);
+                }
+                let mut got = keys.clone();
+                par_finish(&mut got, shift, t);
+                assert_eq!(got, want, "n {} shift {} t {}", n, shift, t);
+            }
+        }
+    }
+}

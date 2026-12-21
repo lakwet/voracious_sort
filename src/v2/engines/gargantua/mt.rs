@@ -174,10 +174,8 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         }
     });
     drop(slots);
-    // The finish on one thread for now (a parallel finish cuts the array at
-    // prefix changes: to come).
     if let Some(at) = finish_at {
-        super::finish::finish(keys, at);
+        super::finish::par_finish(keys, at, t);
     }
     audit
 }
