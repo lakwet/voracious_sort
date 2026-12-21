@@ -14,9 +14,10 @@ use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 12];
 
 /// Variants tested end to end (`Config::parse` names).
-const MT_VARIANTS: [&str; 19] = [
+const MT_VARIANTS: [&str; 23] = [
     "a24", "a234", "u", "u23x", "a24s", "us", "a24p", "a24sp", "a24f", "a24c", "a24sxc", "ud", "a24scd",
-    "a24sl", "a24sld", "um", "a24slm", "ur", "a24slr",
+    "a24sl", "a24sld", "um", "a24slm", "ur", "a24slr", "umg",
+    "a24slmg", "umgb", "a24slmgb",
 ];
 
 // ---- batches ----
@@ -323,4 +324,113 @@ fn miri_gargantua_mt() {
         assert_eq!(got, want);
     }
     unscramble_case(18, 3, &[6, 2, 1, 5, 0], un_mt(2));
+}
+
+// ---- un-scramble merged with the bucket sorts (gather.rs) ----
+
+/// Ranges of random keys, each range above the one before, written into
+/// random slots (the tail's slice anywhere), come home sorted: few and many
+/// ranges, empty ones, ranges sharing a slice, a tail or not, 1 to 6
+/// threads, one auxiliary slot more than the ranges and the tail.
+#[test]
+fn gargantua_gather_random_maps() {
+    use super::gather::sort_home;
+    let mut rng = Rng(61);
+    for round in 0..300 {
+        let n = 1 + (rng.next() % 200) as usize;
+        let ranges = 1 + (rng.next() % 12) as usize;
+        let mut ends: Vec<usize> = (1..ranges).map(|_| (rng.next() % (n as u64 + 1)) as usize).collect();
+        ends.push(n);
+        ends.sort_unstable();
+        let mut placed: Vec<u32> = Vec::new();
+        for (d, &e) in ends.iter().enumerate() {
+            while placed.len() < e {
+                placed.push((d as u32) << 16 | (rng.next() as u32 & 0xFFFF));
+            }
+        }
+        let mut want = placed.clone();
+        want.sort_unstable();
+        let aux = ranges + 2;
+        for t in [1, 2, 3, 6] {
+            let mut keys = vec![u32::MAX; n];
+            {
+                let mut slots = Slots::new(&mut keys, 2, aux);
+                let mut ids: Vec<u32> = (0..slots.total() as u32).collect();
+                for i in (1..ids.len()).rev() {
+                    ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+                }
+                let src = &ids[..slots.out_slots()];
+                for (&s, slice) in src.iter().zip(placed.chunks(4)) {
+                    slots.write(s, 0, slice);
+                }
+                let below = [None, Some(16)][round % 2];
+                sort_home(slots.space(), src, &ends, t, below, |k| k.sort_unstable());
+            }
+            assert_eq!(keys, want, "round {} n {} ends {:?} t {}", round, n, ends, t);
+        }
+    }
+}
+
+/// `gather::fits`: even buckets do, one bucket past four even shares does
+/// not, small arrays do up to a slot.
+#[test]
+fn gargantua_gather_fits() {
+    use super::gather::fits;
+    let even: Vec<usize> = (1..=256).map(|d| 100 * d).collect();
+    assert!(fits(&even, 64));
+    let skewed = |big: usize| vec![big, 25_600];
+    assert!(!fits(&skewed(0), 64) && !fits(&skewed(401), 64) && !fits(&[25_199, 25_600], 64));
+    let mut four = even.clone();
+    four.iter_mut().skip(1).take(3).for_each(|e| *e = 100);
+    assert!(fits(&four, 64), "four even shares: 100 to 500");
+    four[4] = 100;
+    assert!(!fits(&four, 64), "five even shares: 100 to 600");
+    assert!(fits(&[64], 64) && !fits(&[65], 64) && fits(&[], 64));
+}
+
+/// A bucket larger than `SPLIT_BYTES` split on its way to the buffer: the
+/// sorts get groups of the split only (the largest far below the bucket),
+/// and the array ends sorted; random keys, all keys in one group, one key
+/// value; u32 and u64, a bucket's top digit at 24 and 56.
+#[test]
+fn gargantua_gather_split() {
+    use super::gather::{sort_home, split_bits};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, shift: u32, name: &str) -> usize {
+        let mut rng = Rng(67);
+        let n = 100_000;
+        let mut keys: Vec<T> = (0..2 * n).map(|i| from((i / n) as u64 | rng.next() << 8)).collect();
+        let mut want = keys.clone();
+        want.sort_unstable();
+        let largest = AtomicUsize::new(0);
+        {
+            let slots = Slots::new(&mut keys, 10, 4);
+            // The input's own chain as the placement's output: each slice home.
+            let src = slots.first_chain();
+            sort_home(slots.space(), &src, &[n, 2 * n], 2, Some(shift), |k| {
+                largest.fetch_max(k.len(), Relaxed);
+                k.sort_unstable()
+            });
+        }
+        assert_eq!(keys, want, "{}", name);
+        assert!(split_bits(n * size_of::<T>()) > 0);
+        largest.into_inner()
+    }
+    // Key: the bucket (0 or 1) in the top byte, random bits below.
+    let g = case(|x| ((x & 1) << 24 | x >> 8 & 0xFF_FFFF) as u32, 24, "u32");
+    assert!(g < 15_000, "8 groups of about 12 500: {}", g);
+    let g = case(|x| (x & 1) << 56 | x >> 8, 56, "u64");
+    assert!(g < 8_000, "16 groups of about 6 250: {}", g);
+    assert_eq!(case(|x| ((x & 1) << 24 | x >> 8 & 0xFFFF) as u32, 24, "one group"), 100_000);
+    assert_eq!(case(|x| ((x & 1) << 24) as u32, 24, "one value"), 100_000);
+}
+
+/// `gather::split_bits`: none up to `SPLIT_BYTES`, then the fewest bits that
+/// bring the groups under it, 8 at most.
+#[test]
+fn gargantua_split_bits() {
+    use super::gather::{split_bits, SPLIT_BYTES};
+    let got: Vec<u32> = [0, 1, SPLIT_BYTES, SPLIT_BYTES + 1, 2 * SPLIT_BYTES, 2 * SPLIT_BYTES + 1,
+        256 * SPLIT_BYTES, 1000 * SPLIT_BYTES].iter().map(|&b| split_bits(b)).collect();
+    assert_eq!(got, [0, 0, 0, 1, 1, 2, 8, 8]);
 }

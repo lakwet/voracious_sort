@@ -5,6 +5,7 @@
 //! `sort_unstable` on each group when the prefix leaves large groups.
 
 use super::digits::Key;
+use super::share::{share, split_at};
 
 /// Bits of prefix beyond log2(n): with 2^(log2 n + 3) prefix values for n
 /// keys, a group of uniform keys holds an eighth of a key on average, so
@@ -73,32 +74,22 @@ pub(super) fn sort_groups<T: Key + Ord>(keys: &mut [T], shift: u32) {
     }
 }
 
-/// The finish on `t` threads: `keys` cut into about t parts at prefix
+/// The finish on `t` threads: `keys` cut into about `parts` parts at prefix
 /// changes (the keys are sorted on the prefix, so each cut moves forward to
-/// the first key of a larger prefix, found by a binary search), each part
-/// finished on its own thread (a group never spans two parts).
-pub(super) fn par_finish<T: Key + Ord>(keys: &mut [T], shift: u32, t: usize) {
-    let cuts = cuts(keys, shift, t);
-    std::thread::scope(|s| {
-        let mut rest = keys;
-        let mut at = 0;
-        for &c in &cuts {
-            let (part, tail) = rest.split_at_mut(c - at);
-            rest = tail;
-            at = c;
-            s.spawn(move || finish(part, shift));
-        }
-        finish(rest, shift);
-    });
+/// the first key of a larger prefix, found by a binary search: a group never
+/// spans two parts), the threads taking the parts one at a time (`share`).
+pub(super) fn par_finish<T: Key + Ord>(keys: &mut [T], shift: u32, t: usize, parts: usize) {
+    let cuts = cuts(keys, shift, parts);
+    share(split_at(keys, &cuts), t, |part| finish(part, shift));
 }
 
 /// The cut positions of `par_finish` (increasing, inside the array, each at a
-/// prefix change), at most t - 1 of them.
-pub(super) fn cuts<T: Key>(keys: &[T], shift: u32, t: usize) -> Vec<usize> {
+/// prefix change), at most parts - 1 of them.
+pub(super) fn cuts<T: Key>(keys: &[T], shift: u32, parts: usize) -> Vec<usize> {
     let n = keys.len();
     let mut out: Vec<usize> = Vec::new();
-    for p in 1..t.max(1) {
-        let nominal = n * p / t;
+    for p in 1..parts.max(1) {
+        let nominal = n * p / parts;
         if nominal == 0 || nominal >= n {
             continue;
         }

@@ -146,7 +146,9 @@ impl<T: Copy> Space<'_, T> {
         }
     }
 
-    /// Copies the whole slot `from` into slot `to`.
+    /// Copies the whole slot `from` into slot `to`. Plain copies: by
+    /// streaming stores the un-scramble was no faster (Ryzen 3950X, Core
+    /// Ultra 185H, 8 to 32 threads).
     ///
     /// # Safety
     /// `from` holds K written keys; no other thread writes `from` or reads
@@ -156,6 +158,19 @@ impl<T: Copy> Space<'_, T> {
         // SAFETY: two distinct slots, each of K keys within its allocation,
         // never overlap; unaliased by the contract.
         unsafe { std::ptr::copy_nonoverlapping(self.ptr(from), self.ptr(to), self.slot_keys()) }
+    }
+
+    /// Writes `keys` into the array's tail from its key `at`.
+    ///
+    /// # Safety
+    /// No other thread reads or writes keys `at..at + keys.len()` of the tail
+    /// meanwhile, and `keys` is not within that range.
+    pub(super) unsafe fn write_tail(&self, at: usize, keys: &[T]) {
+        assert!(at + keys.len() <= self.tail);
+        let dst = self.arr.wrapping_add((self.full << self.k_log) + at);
+        // SAFETY: the tail lies past every array slot, within the array; the
+        // range is within it (asserted), unaliased by the contract.
+        unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len()) }
     }
 
     /// Copies the tail's keys from slot `s` back to the array's tail.
@@ -196,7 +211,8 @@ impl<'a, T: Copy> Slots<'a, T> {
         let free = (first_free..full + aux_n).rev().map(|s| s as u32).collect();
         let aux = aux_mem.as_mut_ptr() as *mut T;
         let arr = keys.as_mut_ptr();
-        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, fixed: false, _keys: PhantomData };
+        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, fixed: false,
+                         _keys: PhantomData };
         Self { sp, free, _aux_mem: aux_mem }
     }
 

@@ -137,7 +137,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     let mut input = Some(Rows::one(slots.first_chain(), n));
     let set0 = (0..t).map(|_| RwLock::new(input.take().unwrap_or(Rows::one(Vec::new(), 0))));
     let set1 = (0..t).map(|_| RwLock::new(Rows::one(Vec::new(), 0)));
-    let (mut src, audit) = {
+    let (mut src, hists, audit) = {
         let sh = Shared {
             sp: slots.space(),
             t,
@@ -164,8 +164,13 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
             thread(&sh, 0, first);
         });
         let src: Vec<u32> = sh.out.into_iter().map(AtomicU32::into_inner).collect();
-        (src, sh.audit)
+        let hists: Vec<Hist> =
+            sh.hists.into_iter().map(|h| h.into_inner().expect("gargantua: lock")).collect();
+        (src, hists, sh.audit)
     };
+    if super::gathered(cfg, finish_at, &slots, &src, &hists, t) {
+        return audit;
+    }
     timed_unscramble(|| {
         if par_un {
             unscramble_mt(&mut slots, &src, t)
@@ -174,10 +179,11 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         }
     });
     drop(slots);
+    let parts = t * super::share::PARTS_PER_THREAD;
     match finish_at {
-        Some(super::Finish::Prefix(at)) => super::finish::par_finish(keys, at, t),
+        Some(super::Finish::Prefix(at)) => super::finish::par_finish(keys, at, t, parts),
         Some(super::Finish::Buckets(at)) => super::leaves::sort_buckets(keys, at, t),
-        Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, t),
+        Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, t, parts),
         None => {}
     }
     audit

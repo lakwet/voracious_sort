@@ -9,11 +9,11 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 41] = [
+const VARIANTS: [&str; 45] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
     "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l", "um", "a24slm",
-    "a24m", "ur", "a24slr",
+    "a24m", "ur", "a24slr", "umg", "a24slmg", "umgb", "a24slmgb",
 ];
 
 /// The variants as configurations.
@@ -591,10 +591,12 @@ fn gargantua_config_parse() {
     assert!(a("a24sl").lean && a("u2l").lean && !a("a24s").lean);
     assert!(a("a24slm").partition && a("um").partition && !a("a24sl").partition);
     assert!(a("a24slr").by_size && a("ur").by_size && !a("a24slm").by_size);
+    assert!(a("a24slmg").gather && a("umg").gather && !a("a24slm").gather);
+    assert!(a("a24slmgb").split && a("umgb").split && !a("a24slmg").split);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
-    for bad in ["", "x", "a5", "ua", "a2b"] {
+    for bad in ["", "x", "a5", "ua", "a2z"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }
@@ -770,7 +772,7 @@ fn gargantua_prefetch_parts() {
     }
     lines(std::ptr::null(), 4096);
     lines(usize::MAX as *const u8, 1024);
-    let v = vec![1u8; 100];
+    let v = [1u8; 100];
     lines(v.as_ptr(), 100);
 }
 
@@ -869,8 +871,11 @@ fn gargantua_par_finish() {
                     assert!(x > 0 && x < n && keys[x - 1] >> shift < keys[x] >> shift);
                 }
                 let mut got = keys.clone();
-                par_finish(&mut got, shift, t);
+                par_finish(&mut got, shift, t, t);
                 assert_eq!(got, want, "n {} shift {} t {}", n, shift, t);
+                let mut got = keys.clone();
+                par_finish(&mut got, shift, t, 8 * t);
+                assert_eq!(got, want, "n {} shift {} t {} in 8 t parts", n, shift, t);
             }
         }
     }
@@ -961,9 +966,33 @@ fn gargantua_depth_and_groups() {
         let mut want = keys.clone();
         want.sort_unstable();
         for t in 1..=5 {
-            let mut got = keys.clone();
-            sort_groups(&mut got, 16, t);
-            assert_eq!(got, want, "n {} t {}", n, t);
+            for parts in [t, 8 * t] {
+                let mut got = keys.clone();
+                sort_groups(&mut got, 16, t, parts);
+                assert_eq!(got, want, "n {} t {} parts {}", n, t, parts);
+            }
         }
     }
+}
+
+/// The parts of `split_at` are the array in order, one more than the cuts;
+/// `share` works on each part exactly once, with fewer, as many and more
+/// threads than parts, empty parts and no part at all.
+#[test]
+fn gargantua_share() {
+    use super::share::{share, split_at};
+    let mut keys: Vec<u32> = (0..100).collect();
+    for cuts in [vec![], vec![0], vec![100], vec![1, 1, 40, 99], (1..100).collect::<Vec<_>>()] {
+        let parts = split_at(&mut keys, &cuts);
+        assert_eq!(parts.len(), cuts.len() + 1);
+        assert_eq!(parts.concat(), (0..100).collect::<Vec<u32>>());
+        let lens: Vec<usize> = parts.iter().map(|p| p.len()).collect();
+        assert_eq!(lens[0], cuts.first().copied().unwrap_or(100));
+        for t in [0, 1, 2, 5, 200] {
+            let mut got = keys.clone();
+            share(split_at(&mut got, &cuts), t, |p| p.iter_mut().for_each(|k| *k += 1000));
+            assert!(got.iter().zip(&keys).all(|(g, k)| *g == k + 1000), "t {} {:?}", t, cuts);
+        }
+    }
+    share(Vec::<&mut [u32]>::new(), 3, |_| panic!("no part to work on"));
 }

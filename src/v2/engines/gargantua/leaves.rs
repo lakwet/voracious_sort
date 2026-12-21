@@ -6,9 +6,8 @@
 //! first, so that no thread is left with a big one at the end). Two passes
 //! over memory instead of one per digit.
 
-use std::sync::Mutex;
-
 use super::digits::{Key, BUCKETS};
+use super::share::{share, split_at};
 
 /// The buckets of `keys` on the digit at `shift` (the keys sorted on it):
 /// their ends, found by binary search (the digit does not decrease).
@@ -20,35 +19,10 @@ pub(super) fn bucket_ends<T: Key>(keys: &[T], shift: u32) -> Vec<usize> {
 /// threads, the buckets taken from a shared list, largest first.
 pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, t: usize) {
     let ends = bucket_ends(keys, shift);
-    let mut parts: Vec<&mut [T]> = Vec::with_capacity(BUCKETS);
-    let mut rest = keys;
-    let mut at = 0;
-    for &e in &ends {
-        let (part, tail) = rest.split_at_mut(e - at);
-        rest = tail;
-        at = e;
-        if part.len() > 1 {
-            parts.push(part);
-        }
-    }
+    let mut parts = split_at(keys, &ends[..BUCKETS - 1]);
+    parts.retain(|p| p.len() > 1);
     parts.sort_by_key(|p| p.len());
-    let queue = Mutex::new(parts);
-    // The guard dropped before the sort: a `while let` on the lock would keep
-    // it for the whole body (its temporary lives to the end of the
-    // iteration), so the threads would sort one bucket at a time.
-    let work = || loop {
-        let next = queue.lock().expect("gargantua: lock").pop();
-        match next {
-            Some(p) => T::leaf_sort(p),
-            None => break,
-        }
-    };
-    std::thread::scope(|s| {
-        for _ in 1..t.max(1) {
-            s.spawn(work);
-        }
-        work();
-    });
+    share(parts, t, T::leaf_sort);
 }
 
 /// The partition depth for `n` keys (the rollercoaster's rule): the fewest
@@ -69,21 +43,11 @@ pub(super) fn depth(n: usize, digits: usize) -> Option<usize> {
 
 /// Sorts each group of keys equal on their bits from `shift` up (the keys
 /// sorted on them) on `t` threads: the array cut at group changes into
-/// about t parts (`finish::cuts`), each part's groups sorted one by one by
-/// the crate's single-thread sort.
-pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, t: usize) {
-    let cuts = super::finish::cuts(keys, shift, t);
-    std::thread::scope(|s| {
-        let mut rest = keys;
-        let mut at = 0;
-        for &c in &cuts {
-            let (part, tail) = rest.split_at_mut(c - at);
-            rest = tail;
-            at = c;
-            s.spawn(move || sort_groups_one(part, shift));
-        }
-        sort_groups_one(rest, shift);
-    });
+/// about `parts` parts (`finish::cuts`) taken one at a time by the threads,
+/// each part's groups sorted one by one by the crate's single-thread sort.
+pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, t: usize, parts: usize) {
+    let cuts = super::finish::cuts(keys, shift, parts);
+    share(split_at(keys, &cuts), t, |part| sort_groups_one(part, shift));
 }
 
 /// The groups of `keys` (equal on their bits from `shift` up), each sorted

@@ -21,11 +21,13 @@ mod batch;
 mod count;
 mod digits;
 mod finish;
+mod gather;
 mod leaves;
 mod mt;
 mod place;
 mod prefetch;
 mod scatter;
+mod share;
 mod slots;
 mod split;
 mod stream;
@@ -139,6 +141,14 @@ pub(crate) struct Config {
     /// each group sorted by the crate's single-thread sort (overrides
     /// `partition` and `divert`).
     pub(crate) by_size: bool,
+    /// The partition mode's un-scramble merged with its bucket sorts
+    /// (`gather`): each bucket gathered from its slots into a private
+    /// buffer, sorted there, written home.
+    pub(crate) gather: bool,
+    /// The gathered buckets split on the bits below the top digit on their
+    /// way to the private buffer, so that what is left to sort fits in L2
+    /// (`gather::split_bits`).
+    pub(crate) split: bool,
 }
 
 impl Config {
@@ -158,6 +168,8 @@ impl Config {
         lean: false,
         partition: false,
         by_size: false,
+        gather: false,
+        split: false,
     };
 
     /// The default of `sort`.
@@ -167,7 +179,8 @@ impl Config {
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
     /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
-    /// (`lean`), `m` (`partition`), `r` (`by_size`); e.g. `a234`.
+    /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
+    /// (`split`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -175,7 +188,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l' | b'm' | b'r')) {
+        if !rest.bytes().all(|c| b"234xsphqfcdlmrgb".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -187,6 +200,7 @@ impl Config {
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
             const_shift, divert, lean, partition, by_size,
+            gather: has('g'), split: has('b'),
         })
     }
 }
@@ -241,14 +255,36 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         None => count::count_chains(&pieces, shift, &slots, cfg.four_hists),
     };
     let mut src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
+    if gathered(cfg, finish_at, &slots, &src, &[hist], 1) {
+        return;
+    }
     timed_unscramble(|| unscramble::unscramble(&mut slots, &mut src));
     drop(slots);
     match finish_at {
         Some(Finish::Prefix(at)) => finish::finish(keys, at),
         Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, 1),
-        Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, 1),
+        Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, 1, 1),
         None => {}
     }
+}
+
+/// The un-scramble and the bucket sorts in one (`Config::gather`, the
+/// partition mode, buckets small enough), on `t` threads: whether it was
+/// done. `hists`: the last digit's counts, one histogram per thread.
+fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>, src: &[u32],
+                    hists: &[Hist], t: usize) -> bool {
+    let Some(Finish::Buckets(at)) = finish_at.filter(|_| cfg.gather) else { return false };
+    let mut sum = 0;
+    let ends: Vec<usize> = (0..BUCKETS)
+        .map(|d| { sum += hists.iter().map(|h| h[d]).sum::<usize>(); sum })
+        .collect();
+    let ok = gather::fits(&ends, slots.slot_keys());
+    if ok {
+        timed_unscramble(|| ());
+        let below = cfg.split.then_some(at);
+        gather::sort_home(slots.space(), src, &ends, t, below, T::leaf_sort);
+    }
+    ok
 }
 
 /// What follows the passes: the diverting mode's finish of the groups

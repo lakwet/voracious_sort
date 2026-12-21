@@ -7,8 +7,11 @@
 //! the other stores, so the next pass, on this thread or another one after
 //! the barrier, would otherwise not be sure to see them.
 //!
-//! x86-64: 16-byte `MOVNTDQ` (SSE2, on every x86-64 CPU), `SFENCE`. Other
-//! targets: ordinary copies (ARM's `STNP` to come).
+//! x86-64: 16-byte `MOVNTDQ` (SSE2, on every x86-64 CPU), `SFENCE`. ARM64:
+//! `STNP` of two 16-byte registers (NEON, on every ARM64 target with std), a
+//! hint only: the CPU may still allocate the line; ordered as plain stores
+//! by the barriers, no fence of its own. Other targets, and ARM64 under
+//! Miri: ordinary copies.
 
 /// Copies `bytes` bytes from `src` to `dst`: the 16-byte aligned middle of
 /// `dst` by streaming stores, the unaligned head and tail by plain copies.
@@ -48,12 +51,43 @@ pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
     unsafe { std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), bytes - i) };
 }
 
+/// Copies `bytes` bytes from `src` to `dst`: whole 64-byte blocks by
+/// non-temporal store pairs, the tail by a plain copy.
+///
+/// # Safety
+/// Both ranges are valid for `bytes` bytes and do not overlap.
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+#[inline]
+pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
+    let mut i = 0;
+    while i + 64 <= bytes {
+        // SAFETY: the 64 bytes at i lie within both ranges (i + 64 <= bytes);
+        // these loads and stores need no alignment on normal memory; only
+        // the four named vector registers and the 64 bytes of `dst` change.
+        unsafe {
+            core::arch::asm!(
+                "ldp {a:q}, {b:q}, [{s}]",
+                "ldp {c:q}, {d:q}, [{s}, #32]",
+                "stnp {a:q}, {b:q}, [{o}]",
+                "stnp {c:q}, {d:q}, [{o}, #32]",
+                s = in(reg) src.add(i),
+                o = in(reg) dst.add(i),
+                a = out(vreg) _, b = out(vreg) _, c = out(vreg) _, d = out(vreg) _,
+                options(nostack, preserves_flags),
+            );
+        }
+        i += 64;
+    }
+    // SAFETY: the rest of both ranges (i <= bytes).
+    unsafe { std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), bytes - i) };
+}
+
 /// Copies `bytes` bytes from `src` to `dst` (no streaming store on this
 /// target).
 ///
 /// # Safety
 /// Both ranges are valid for `bytes` bytes and do not overlap.
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(miri)))))]
 #[inline]
 pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
     // SAFETY: by the contract.
