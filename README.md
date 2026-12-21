@@ -141,11 +141,11 @@ ones are sorted in place, but which path is taken depends on the data, so
 **plan for a buffer as large as the array** to avoid a bad surprise on
 memory. A strictly in-place sort (no buffer at all) will be added later.
 
-The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
-131 072 keys or more (a table of counters over the whole 16-bit domain,
-faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters, about 50 KiB at most) for arrays of 32-bit and
-64-bit keys of any size. The
+The sort also uses some stack: up to about 260 KiB for `u16` and `i16` arrays
+of 65 536 keys or more (a table of counters over the whole 16-bit domain,
+faster there than on the heap, whose new pages fault at each call), and
+buffers and counters for the other keys at any size: at most about 50 KiB
+for 32-bit keys, 60 KiB for 64-bit integers and 80 KiB for `f64`. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.
