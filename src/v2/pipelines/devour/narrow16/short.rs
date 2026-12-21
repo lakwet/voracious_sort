@@ -32,6 +32,9 @@ fn short_sort(arr: &mut [u16]) {
         trace!("presorted");
         return;
     }
+    if short_tail16(arr, p) {
+        return;
+    }
     let done = if n >= TINY_MAX {
         light_detectors(arr)
     } else if cfg!(target_arch = "aarch64") {
@@ -84,10 +87,26 @@ fn light_chain(arr: &mut [u16]) {
     if known.ascending_prefix == 0 {
         known.ascending_prefix = scan16::<false>(arr);
     }
+    if short_tail16(arr, known.ascending_prefix) {
+        return;
+    }
     if light_detectors(arr) {
         return;
     }
     path(arr, known, &|_: &mut [u16], _: usize| false, &|c: &mut [u16]| light_lsd(c));
+}
+
+/// A sorted prefix of `p` keys with a short tail (`merge::short_tail`: one
+/// key out of place, Front / Middle): the tail inserted
+/// (`merge::insert_tail`) before the detectors and the engine, which read
+/// every key. False (keys unchanged) otherwise.
+fn short_tail16(arr: &mut [u16], p: usize) -> bool {
+    if !merge::short_tail(arr.len(), p) {
+        return false;
+    }
+    trace!("short_tail");
+    merge::insert_tail(keys_of(arr), p);
+    true
 }
 
 /// The engine of the short sort and the light chain: on ARM the chunk LSD

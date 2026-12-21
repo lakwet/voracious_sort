@@ -201,6 +201,95 @@ macro_rules! float_extra {
                 v
             }
 
+            // Ordered series of both signs disturbed as the ordered
+            // generators of the integers are: the raw bits read as signed
+            // integers run the other way on the negatives, so each of these
+            // is a descent then a rise there.
+
+            // Sorted across zero, then the smallest key written again last.
+            pub fn front_signed(size: usize) -> Vec<$t> {
+                let mut v = asc_signed(size);
+                if size > 1 {
+                    v[size - 1] = v[0];
+                }
+                v
+            }
+
+            // Sorted across zero, then the median key written again last.
+            pub fn middle_signed(size: usize) -> Vec<$t> {
+                let mut v = asc_signed(size);
+                if size > 1 {
+                    v[size - 1] = v[size / 2];
+                }
+                v
+            }
+
+            /// `v` with log2(n) random pairs swapped (as Almost Asc).
+            fn swapped(mut v: Vec<$t>) -> Vec<$t> {
+                let n = v.len();
+                let mut rng = crate::generators::rng();
+                for _ in 0..(n.max(1).ilog2() as usize) {
+                    v.swap(rng.random_range(0..n), rng.random_range(0..n));
+                }
+                v
+            }
+
+            // Sorted across zero, log2(n) pairs swapped.
+            pub fn almost_signed(size: usize) -> Vec<$t> { swapped(asc_signed(size)) }
+
+            // Reversed across zero, log2(n) pairs swapped.
+            pub fn almost_desc_signed(size: usize) -> Vec<$t> { swapped(desc_signed(size)) }
+
+            // Pipe organ across zero (twice): the even ranks rising, then the
+            // odd ranks falling.
+            pub fn organ_signed(size: usize) -> Vec<$t> {
+                let s = asc_signed(size);
+                let mut v: Vec<$t> = s.iter().step_by(2).copied().collect();
+                v.extend(s.iter().skip(1).step_by(2).rev());
+                v
+            }
+
+            // Saw teeth of n / (0.9 log2 n) keys (as Asc Saw), each tooth
+            // sorted across zero.
+            pub fn saw_signed(size: usize) -> Vec<$t> {
+                let mut v = unif_signed(size);
+                let tooth = (size as f64 / ((size.max(2) as f64).log2() * 0.9)).max(1.0);
+                v.chunks_mut(tooth as usize).for_each(|c| c.sort_by(|a, b| a.total_cmp(b)));
+                v
+            }
+
+            // Sorted across zero for 90 %, then random keys of both signs.
+            pub fn asc_tail_signed(size: usize) -> Vec<$t> {
+                let mut v = asc_signed(size * 9 / 10);
+                v.extend(unif_signed(size - v.len()));
+                v
+            }
+
+            // Negatives only, sorted (a series below zero: losses, depths).
+            pub fn asc_negative(size: usize) -> Vec<$t> {
+                let mut v: Vec<$t> =
+                    unif_signed(size).iter().map(|x| -x.abs().max(<$t>::MIN_POSITIVE)).collect();
+                v.sort_by(|a, b| a.total_cmp(b));
+                v
+            }
+
+            // Two values of opposite signs, each spread over its 1000
+            // nearest floats (bits + 0..1000), in random order: two tight
+            // clusters, at both ends of the raw bits read as integers.
+            pub fn bimodal_tight(size: usize) -> Vec<$t> {
+                let mut rng = crate::generators::rng();
+                let a = -(rng.random_range(1.0..1e6) as $t);
+                let b = rng.random_range(1.0..1e6) as $t;
+                (0..size)
+                    .into_par_iter()
+                    .map(|_| {
+                        let mut r = crate::generators::rng();
+                        let base = if r.random::<bool>() { a } else { b };
+                        <$t>::from_bits(base.to_bits() + r.random_range(0..1000) as $bits)
+                    })
+                    .collect()
+            }
+
             pub fn generators() -> Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> {
                 let mut v: Vec<(&'static dyn Fn(usize) -> Vec<$t>, &'static str)> = Vec::new();
                 // The full Pareto set where the type's own list lacks it.
@@ -223,6 +312,15 @@ macro_rules! float_extra {
                     (&unif_signed, "-- Unif +-    :"),
                     (&asc_signed, "-- Asc +-     :"),
                     (&desc_signed, "-- Desc +-    :"),
+                    (&front_signed, "-- Front +-   :"),
+                    (&middle_signed, "-- Middle +-  :"),
+                    (&almost_signed, "-- Almost +-  :"),
+                    (&almost_desc_signed, "-- AlmDesc +- :"),
+                    (&organ_signed, "-- Organ +-   :"),
+                    (&saw_signed, "-- Saw +-     :"),
+                    (&asc_tail_signed, "-- AscTail +- :"),
+                    (&asc_negative, "-- Asc -      :"),
+                    (&bimodal_tight, "-- Bimod tight:"),
                     (&edges, "-- Inf subn   :"),
                 ]);
                 v

@@ -128,7 +128,7 @@ pub fn helper_random_array_audio_i16(size: usize) -> Vec<i16> {
 }
 
 pub fn generators_i16() -> Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str)> {
-    vec![
+    let mut v: Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str)> = vec![
         (&helper_random_array_uniform_i16, "-- Unif       :"),
         (&helper_random_array_small_i16, "-- Small      :"),
         (&helper_random_array_asc_sawtooth_i16, "-- Asc Saw    :"),
@@ -143,7 +143,9 @@ pub fn generators_i16() -> Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str
         (&helper_random_array_normal13_i16, "-- Normal 13  :"),
         (&helper_random_array_rootdup_i16, "-- RootDup    :"),
         (&helper_random_array_audio_i16, "-- Audio      :"),
-    ]
+    ];
+    v.extend(super::signed_cross::cross_i16::generators());
+    v
 }
 
 #[cfg(target_pointer_width = "16")]

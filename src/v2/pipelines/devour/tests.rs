@@ -1445,3 +1445,39 @@ fn sort_chunk_magnitude_branches() {
         }
     }
 }
+
+/// The short-tail step of the 8- and 16-bit chains: sorted keys
+/// of the whole domain (both signs for i8 / i16) with 1, `INSERT_MAX` and
+/// one more keys after them (Front: the smallest key; Middle: the median;
+/// random), at the sizes of each part of the chains (short sort, light
+/// chain, chain, block scan); the std order.
+#[test]
+fn short_tail_8_16_bits() {
+    let mut r = Rng(83);
+    macro_rules! check {
+        ($($t:ident),*) => {$(
+            for n in [65usize, 300, 600, 601, 1000, 4096, 5000, 8193, 70_000] {
+                let mut s: Vec<$t> = (0..n).map(|_| r.next() as $t).collect();
+                s.sort_unstable();
+                for t in [1usize, 16, 17] {
+                    for kind in 0..3 {
+                        let mut a = s.clone();
+                        for i in n - t..n {
+                            a[i] = match kind {
+                                0 => s[0],
+                                1 => s[n / 2],
+                                _ => r.next() as $t,
+                            };
+                        }
+                        let mut want = a.clone();
+                        want.sort_unstable();
+                        let mut got = a.clone();
+                        super::$t::sort(&mut got);
+                        assert!(got == want, "{} n={} t={} kind={}", stringify!($t), n, t, kind);
+                    }
+                }
+            }
+        )*};
+    }
+    check!(u8, i8, u16, i16);
+}

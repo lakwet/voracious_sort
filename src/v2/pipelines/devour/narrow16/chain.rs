@@ -31,6 +31,9 @@ fn chain2(arr: &mut [u16]) {
     if known.ascending_prefix == 0 {
         known.ascending_prefix = scan16::<false>(arr);
     }
+    if short_tail16(arr, known.ascending_prefix) {
+        return;
+    }
     if n < TINY_MAX {
         if tiny_probe(arr) {
             return;

@@ -48,34 +48,33 @@ fn all_equal<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
     block(head) && tail.chunks(EQ_BLOCK).all(block)
 }
 
-/// Whether `arr` is sorted, reversed (then reversed in place) or constant;
-/// nothing written otherwise.
+/// `Ok` when `arr` is sorted, reversed (then reversed in place) or
+/// constant; else `Err` with its ascending prefix (exact; a second scan
+/// when the first key is above the last: the descending one failed),
+/// nothing written.
 #[inline]
-pub(crate) fn sorted_or_reversed<T: Copy + PartialOrd>(arr: &mut [T]) -> bool {
+pub(crate) fn sorted_or_prefix<T: Copy + PartialOrd>(arr: &mut [T]) -> Result<(), usize> {
     let n = arr.len();
     let (first, last) = (arr[0], arr[n - 1]);
     if first == last && first == arr[n / 2] && all_equal(arr, first) {
-        return true;
+        return Ok(());
     }
     // From `ORDER_MIN` keys, the scan by large blocks.
-    if n >= ORDER_MIN {
-        if first <= last {
-            return ordered_prefix::<T, false>(arr) == n;
-        }
-        if ordered_prefix::<T, true>(arr) == n {
-            arr.reverse();
-            return true;
-        }
-        return false;
-    }
+    let scan = |a: &[T], desc: bool| match (n >= ORDER_MIN, desc) {
+        (true, false) => ordered_prefix::<T, false>(a),
+        (true, true) => ordered_prefix::<T, true>(a),
+        (false, false) => explore_forward_asc(a, 0),
+        (false, true) => explore_forward_desc(a, 0),
+    };
     if first <= last {
-        return explore_forward_asc(arr, 0) == n;
+        let p = scan(arr, false);
+        return if p == n { Ok(()) } else { Err(p) };
     }
-    if explore_forward_desc(arr, 0) == n {
+    if scan(arr, true) == n {
         arr.reverse();
-        return true;
+        return Ok(());
     }
-    false
+    Err(scan(arr, false))
 }
 
 /// Keys the order scan reads one by one before its blocks: most unsorted
