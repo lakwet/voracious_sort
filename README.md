@@ -46,6 +46,7 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 (2.1.8 and 2.1.9) and makes the sorts by key sound whatever the key function does;
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
 2.1.12 widens the tests and has the detectors read and judge their samples once;
+2.1.13 speeds up the primitive types, above all the 64-bit integers and `f64`;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,
