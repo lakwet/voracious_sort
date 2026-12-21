@@ -134,6 +134,11 @@ pub(crate) struct Config {
     /// Partition mode (`leaves`): one pass on the top digit, then each bucket
     /// sorted by the crate's single-thread sort (overrides `divert`).
     pub(crate) partition: bool,
+    /// Partition by size (`leaves::depth`, the rollercoaster's rule): the
+    /// passes on the fewest top digits that leave cache-sized groups, then
+    /// each group sorted by the crate's single-thread sort (overrides
+    /// `partition` and `divert`).
+    pub(crate) by_size: bool,
 }
 
 impl Config {
@@ -152,6 +157,7 @@ impl Config {
         divert: false,
         lean: false,
         partition: false,
+        by_size: false,
     };
 
     /// The default of `sort`.
@@ -161,7 +167,7 @@ impl Config {
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
     /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
-    /// (`lean`), `m` (`partition`); e.g. `a234`.
+    /// (`lean`), `m` (`partition`), `r` (`by_size`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -169,7 +175,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l' | b'm')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd' | b'l' | b'm' | b'r')) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -177,10 +183,10 @@ impl Config {
         let (stream, prefetch) = (has('s'), has('p'));
         let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
         let (fixed, const_shift, divert, lean) = (has('f'), has('c'), has('d'), has('l'));
-        let partition = has('m');
+        let (partition, by_size) = (has('m'), has('r'));
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
-            const_shift, divert, lean, partition,
+            const_shift, divert, lean, partition, by_size,
         })
     }
 }
@@ -240,6 +246,7 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     match finish_at {
         Some(Finish::Prefix(at)) => finish::finish(keys, at),
         Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, 1),
+        Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, 1),
         None => {}
     }
 }
@@ -251,6 +258,7 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
 pub(super) enum Finish {
     Prefix(u32),
     Buckets(u32),
+    Groups(u32),
 }
 
 /// The digits the passes sort (least significant first) and what follows
@@ -258,6 +266,16 @@ pub(super) enum Finish {
 /// in the diverting mode, when it leaves digits out, the top digits then the
 /// finish of the groups sharing them.
 fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<Finish>) {
+    if cfg.by_size {
+        return match leaves::depth(n, digits.len()) {
+            Some(p) => {
+                let top = digits[digits.len() - p..].to_vec();
+                let at = 8 * top[0] as u32;
+                (top, Some(Finish::Groups(at)))
+            }
+            None => (digits, None),
+        };
+    }
     if cfg.partition {
         return match digits.last() {
             Some(&top) if digits.len() > 1 => (vec![top], Some(Finish::Buckets(8 * top as u32))),

@@ -177,6 +177,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     match finish_at {
         Some(super::Finish::Prefix(at)) => super::finish::par_finish(keys, at, t),
         Some(super::Finish::Buckets(at)) => super::leaves::sort_buckets(keys, at, t),
+        Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, t),
         None => {}
     }
     audit

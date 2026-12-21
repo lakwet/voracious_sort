@@ -50,3 +50,52 @@ pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, t: usize) {
         work();
     });
 }
+
+/// The partition depth for `n` keys (the rollercoaster's rule): the fewest
+/// top digits that leave groups of at most `LEAF_SLACK x LEAF_KEYS` keys on
+/// uniform keys (n / 256^p), at least one; `None` when that takes every one
+/// of the `digits` (the plain LSD then).
+pub(super) fn depth(n: usize, digits: usize) -> Option<usize> {
+    use crate::v2::engines::roller::{LEAF_KEYS, LEAF_SLACK};
+    let leaf = LEAF_SLACK * LEAF_KEYS;
+    let mut p = 1;
+    let mut groups = BUCKETS;
+    while n.div_ceil(groups) > leaf && p < digits {
+        p += 1;
+        groups = groups.saturating_mul(BUCKETS);
+    }
+    (p < digits).then_some(p)
+}
+
+/// Sorts each group of keys equal on their bits from `shift` up (the keys
+/// sorted on them) on `t` threads: the array cut at group changes into
+/// about t parts (`finish::cuts`), each part's groups sorted one by one by
+/// the crate's single-thread sort.
+pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, t: usize) {
+    let cuts = super::finish::cuts(keys, shift, t);
+    std::thread::scope(|s| {
+        let mut rest = keys;
+        let mut at = 0;
+        for &c in &cuts {
+            let (part, tail) = rest.split_at_mut(c - at);
+            rest = tail;
+            at = c;
+            s.spawn(move || sort_groups_one(part, shift));
+        }
+        sort_groups_one(rest, shift);
+    });
+}
+
+/// The groups of `keys` (equal on their bits from `shift` up), each sorted
+/// by the crate's single-thread sort.
+fn sort_groups_one<T: Key>(keys: &mut [T], shift: u32) {
+    let mut i = 0;
+    while i < keys.len() {
+        let g = keys[i].high(shift);
+        let j = i + keys[i..].partition_point(|k| k.high(shift) == g);
+        if j - i > 1 {
+            T::leaf_sort(&mut keys[i..j]);
+        }
+        i = j;
+    }
+}

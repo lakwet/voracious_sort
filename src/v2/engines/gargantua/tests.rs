@@ -9,11 +9,11 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 39] = [
+const VARIANTS: [&str; 41] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
     "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l", "um", "a24slm",
-    "a24m",
+    "a24m", "ur", "a24slr",
 ];
 
 /// The variants as configurations.
@@ -590,6 +590,7 @@ fn gargantua_config_parse() {
     assert!(a("a24scd").divert && a("ud").divert && !a("a24sc").divert);
     assert!(a("a24sl").lean && a("u2l").lean && !a("a24s").lean);
     assert!(a("a24slm").partition && a("um").partition && !a("a24sl").partition);
+    assert!(a("a24slr").by_size && a("ur").by_size && !a("a24slm").by_size);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -934,6 +935,35 @@ fn gargantua_sort_buckets() {
                 sort_buckets(&mut got, 24, t);
                 assert_eq!(got, want, "n {} spread {:x} t {}", n, spread, t);
             }
+        }
+    }
+}
+
+/// The depth rule: one digit while n / 256 keys fit a leaf group
+/// (LEAF_SLACK x LEAF_KEYS = 131 072), two up to 256 times that, none
+/// (the plain LSD) when it would take every digit; and the groups sorted on
+/// 1 to 5 threads against `sort_unstable` (keys sorted on their top 16 bits).
+#[test]
+fn gargantua_depth_and_groups() {
+    use super::leaves::{depth, sort_groups};
+    let leaf = 131_072usize;
+    assert_eq!(depth(0, 4), Some(1));
+    assert_eq!(depth(256 * leaf, 4), Some(1));
+    assert_eq!(depth(256 * leaf + 1, 4), Some(2));
+    assert_eq!(depth(100_000_000, 4), Some(2));
+    assert_eq!(depth(256 * 256 * leaf + 1, 4), Some(3));
+    assert_eq!(depth(100_000_000, 2), None);
+    assert_eq!(depth(1000, 1), None);
+    let mut rng = Rng(59);
+    for n in [0usize, 1, 3, 500, 20_000] {
+        let mut keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        keys.sort_by_key(|&k| k >> 16);
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for t in 1..=5 {
+            let mut got = keys.clone();
+            sort_groups(&mut got, 16, t);
+            assert_eq!(got, want, "n {} t {}", n, t);
         }
     }
 }

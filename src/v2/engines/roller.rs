@@ -8,10 +8,10 @@
 
 /// Target bucket size (keys) for the leaves: their DLSD prefix then fits in
 /// 2 passes of 12 bits.
-const LEAF_KEYS: usize = 1 << 15;
+pub(crate) const LEAF_KEYS: usize = 1 << 15;
 /// A bucket up to this many times `LEAF_KEYS` still goes to a leaf sort
 /// (cheaper than one more MSD pass over it).
-const LEAF_SLACK: usize = 4;
+pub(crate) const LEAF_SLACK: usize = 4;
 /// Most buckets made by one MSD pass (more write streams slow the in-place
 /// permutation down).
 const MAX_BUCKETS: usize = 1024;
