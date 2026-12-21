@@ -268,7 +268,7 @@ macro_rules! chain64_detectors {
             // runs (the count's pass kept: a fifth value as the last key
             // cost the count and the radix path after it, 1.5-1.7x on the
             // Ryzen); more, refused with nothing written.
-            if (n - found) * FEW_MISSES_PER > n {
+            if crate::v2::detectors::shared::too_many_misses(n - found, n, FEW_MISSES_PER) {
                 return false;
             }
             let mut misses: Vec<Key> = Vec::with_capacity(n - found);

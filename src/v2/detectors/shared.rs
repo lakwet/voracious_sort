@@ -236,3 +236,14 @@ macro_rules! detectors_32_64 {
         }
     };
 }
+
+/// Whether `missed` keys out of `n` are more than one in `per`, written without
+/// the product `missed * per` (it overflows a 32-bit usize from 2^26 keys
+/// missed with `per` = 64): `missed * per > n` exactly when
+/// `missed > n / per` (rounded down).
+#[inline(always)]
+pub(crate) fn too_many_misses(missed: usize, n: usize, per: usize) -> bool { missed > n / per }
+
+#[cfg(test)]
+#[path = "shared_tests.rs"]
+mod tests;

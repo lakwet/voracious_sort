@@ -27,7 +27,7 @@ pub(crate) mod inspect;
 #[macro_use]
 mod narrow16;
 #[macro_use]
-mod shared;
+pub(crate) mod shared;
 pub(crate) mod records;
 pub(crate) mod shape;
 #[macro_use]

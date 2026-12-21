@@ -144,3 +144,26 @@ fn miri_magnitude_sort() {
         sorted_by_magnitude(&log_uniform(n, 64, 12), flip);
     }
 }
+
+/// `pays` reads its sample at `spread(i, SAMPLE, n)`: the positions of the
+/// former `i * n / SAMPLE` wherever that product fits (the answer unchanged
+/// on 64-bit targets), and no overflow past 68 million keys on 32-bit ones.
+#[test]
+fn pays_sample_positions() {
+    for n in [SAMPLE, SAMPLE + 1, 1000, 65_537, 1 << 20] {
+        for i in 0..SAMPLE {
+            assert_eq!(spread(i, SAMPLE, n), i * n / SAMPLE);
+        }
+    }
+    let n = 68_174_085usize;
+    let last = (SAMPLE as u64 - 1) * n as u64 / SAMPLE as u64;
+    assert_eq!(spread(SAMPLE - 1, SAMPLE, n), last as usize);
+    for seed in 1..6u64 {
+        let keys = log_uniform(10_000, 40, seed);
+        let old: [u64; SAMPLE] = std::array::from_fn(|i| keys[i * keys.len() / SAMPLE]);
+        let min = old.iter().fold(u64::MAX, |m, &e| m.min(e));
+        let mut counts = [0usize; CLASSES];
+        old.iter().for_each(|&e| counts[class(e, min)] += 1);
+        assert_eq!(pays(&keys, |k| k), counts.iter().all(|&c| 8 * c <= SAMPLE));
+    }
+}
