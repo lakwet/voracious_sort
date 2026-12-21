@@ -420,3 +420,61 @@ fn repeats_declined_routes_sort() {
         }
     }
 }
+
+/// The hook's `integers` (private, reached through `float_steps` on the top
+/// slice; below the split's 65 536 keys, without both signs of zero and off
+/// ARM's flip sizes, the only float step that can fire): from `DETECT_MIN`
+/// (128 refused, 129 and 130 taken) and around the validation blocks (64,
+/// then 1024: 1087, 1088, 1089), integer-valued keys over 256 integers
+/// (across zero) and power-of-two grids over 256 points are sorted in the
+/// total order, bit for bit, as is a constant array (-0.0 or 3.5); one key
+/// breaking the case (a 257th integer or grid point, a half, -0.0, a NaN)
+/// at a sampled position, a block's first or last key or the last key
+/// refuses, with the keys untouched.
+#[test]
+fn integers_through_float_steps() {
+    use super::hook::float_steps;
+    let mut r = Rng(43);
+    let run = |v: &[f64]| -> (bool, Vec<u64>) {
+        let mut s: Vec<i64> = v.iter().map(|x| x.to_bits() as i64).collect();
+        let _scope = Scope::enter(Some(&s[..]));
+        let ok = float_steps(&mut s);
+        (ok, s.iter().map(|&x| x as u64).collect())
+    };
+    let check = |v: &[f64], take: bool, what: &str| {
+        let (bits, want) = bits_and_sorted(v);
+        let (ok, got) = run(v);
+        assert_eq!(ok, take, "{} n={}", what, v.len());
+        assert!(got == if ok { want } else { bits }, "{} n={}", what, v.len());
+    };
+    for n in [128usize, 129, 130, 1000, 1087, 1088, 1089, 5000, 65_535] {
+        let detect = n >= 129;
+        let span = |r: &mut Rng, lo: f64, step: f64| -> Vec<f64> {
+            let mut v: Vec<f64> = (0..n).map(|_| lo + (r.next() % 256) as f64 * step).collect();
+            v[n / 3] = lo;
+            v[2 * n / 3] = lo + 255.0 * step;
+            v
+        };
+        let ints = span(&mut r, -100.0, 1.0);
+        let grid = span(&mut r, -3.0, 0.25);
+        check(&ints, detect, "integers");
+        check(&grid, detect, "grid");
+        check(&vec![-0.0; n], detect, "constant -0.0");
+        check(&vec![3.5; n], detect, "constant 3.5");
+        let spots = [0, 15, 63, 64, 1087, 1088, n / 2, n - 1];
+        let breakers = [
+            (&ints, 156.0, "257th integer"),
+            (&ints, 0.5, "a half"),
+            (&ints, -0.0, "-0.0"),
+            (&ints, f64::NAN, "NaN"),
+            (&grid, 61.0, "257th point"),
+        ];
+        for &at in spots.iter().filter(|&&at| at < n) {
+            for &(base, x, what) in breakers.iter() {
+                let mut v = base.clone();
+                v[at] = x;
+                check(&v, false, &format!("{} at {}", what, at));
+            }
+        }
+    }
+}
