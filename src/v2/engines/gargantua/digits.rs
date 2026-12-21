@@ -9,12 +9,14 @@ pub(super) type Hist = [usize; BUCKETS];
 
 /// Unsigned keys sorted by gargantua: digit b is byte b, from the least
 /// significant (`shift` = 8 b).
-pub(crate) trait Key: Copy + Default + Send + Sync {
+pub(crate) trait Key: Copy + Default + Send + Sync + Ord {
     /// Bytes (digits) of a key.
     const BYTES: usize;
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
     /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
+    /// The key's bits from `shift` up (`shift` below the key's width).
+    fn high(self, shift: u32) -> u64;
 }
 
 macro_rules! key_impl {
@@ -23,6 +25,8 @@ macro_rules! key_impl {
             const BYTES: usize = size_of::<$t>();
             #[inline(always)]
             fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
+            #[inline(always)]
+            fn high(self, shift: u32) -> u64 { (self >> shift) as u64 }
         }
     )*};
 }

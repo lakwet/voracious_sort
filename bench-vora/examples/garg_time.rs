@@ -2,7 +2,8 @@
 //! part the page remapping is meant to remove), next to the crate's LSD, `voracious_sort` and
 //! `sort_unstable`. Cold: a fresh copy of the input for each sort (outside the timer), the
 //! columns interleaved within each round, median of `REPS` rounds (default 3). Each result
-//! checked against `sort_unstable`. Stops before the next cell if a file `STOP_GARG` exists in
+//! checked against `sort_unstable` (`CHECK=order`: only its order, for smoke tests). Stops
+//! before the next cell if a file `STOP_GARG` exists in
 //! the working directory.
 //!
 //! Env: `SIZES` (keys, comma-separated, default 10M,100M for u32 and 10M,50M for u64), `T` (u32,
@@ -67,8 +68,15 @@ type Column<'a, T> = (String, Box<dyn Fn(&mut [T]) + 'a>, bool);
 /// Times every column on fresh copies of `input`, interleaved within each of `reps` rounds,
 /// checks each result; prints the median ns per key (and without the un-scramble).
 fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_, T>]) {
-    let mut want = input.to_vec();
-    want.sort_unstable();
+    // `CHECK=full` (default): each result against `sort_unstable`; `order`: only the order of
+    // successive keys (smoke tests: no reference sort per cell; the full check in the batch
+    // measure).
+    let full = env("CHECK", "full") == "full";
+    let mut want = Vec::new();
+    if full {
+        want = input.to_vec();
+        want.sort_unstable();
+    }
     let n = input.len() as f64;
     let mut all = vec![Vec::new(); cols.len()];
     let mut core = vec![Vec::new(); cols.len()];
@@ -78,7 +86,11 @@ fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_,
             let t = Instant::now();
             f(&mut a);
             let ns = t.elapsed().as_nanos() as f64;
-            assert!(a == want, "wrong result: {label} {}", cols[c].0);
+            if full {
+                assert!(a == want, "wrong result: {label} {}", cols[c].0);
+            } else {
+                assert!(a.is_sorted(), "unsorted result: {label} {}", cols[c].0);
+            }
             let un = voracious_radix_sort::ab_gargantua_unscramble_ns() as f64;
             let un = if *garg { un } else { 0.0 };
             all[c].push(ns / n);

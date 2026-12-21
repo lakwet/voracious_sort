@@ -124,6 +124,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         Workflow::Upfront => active_digits(&par_histograms(keys, t), n),
         Workflow::Authors => (0..T::BYTES).collect(),
     };
+    let (digits, finish_at) = super::diverted(digits, n, cfg);
     let Some((&last, splits)) = digits.split_last() else { return audit };
     let aux = aux_mt(n, t);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
@@ -172,6 +173,12 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
             unscramble(&mut slots, &mut src)
         }
     });
+    drop(slots);
+    // The finish on one thread for now (a parallel finish cuts the array at
+    // prefix changes: to come).
+    if let Some(at) = finish_at {
+        super::finish::finish(keys, at);
+    }
     audit
 }
 

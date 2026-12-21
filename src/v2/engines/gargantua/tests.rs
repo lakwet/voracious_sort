@@ -9,10 +9,10 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 28] = [
+const VARIANTS: [&str; 31] = [
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
-    "a234c",
+    "a234c", "ud", "a24d", "a24scd",
 ];
 
 /// The variants as configurations.
@@ -586,6 +586,7 @@ fn gargantua_config_parse() {
     assert_eq!(super::wc_keys_cfg::<u32>(a("a24")), super::wc_keys::<u32>());
     assert!(a("a24f").fixed && !a("a24").fixed && a("a24hf").wc_lines == 2);
     assert!(a("a24c").const_shift && a("a24sc").const_shift && !a("a24").const_shift);
+    assert!(a("a24scd").divert && a("ud").divert && !a("a24sc").divert);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
@@ -785,5 +786,60 @@ fn gargantua_copy_fixed() {
             assert_eq!(&buf[md..md + len], &src[ms..ms + len], "len {} {} {}", len, ms, md);
             assert!(buf[..md].iter().chain(&buf[md + len..]).all(|&b| b == 0x55), "len {}", len);
         }
+    }
+}
+
+// ---- diverting mode (finish.rs) ----
+
+/// The prefix digits: ceil((log2 n + 3) / 8) of the most significant ones,
+/// all of them when fewer.
+#[test]
+fn gargantua_prefix_digits() {
+    use super::finish::prefix_digits;
+    let all: Vec<usize> = (0..8).collect();
+    assert_eq!(prefix_digits(&all, 50_000_000), &[4, 5, 6, 7]); // 26 + 3 bits
+    assert_eq!(prefix_digits(&all, 1 << 21), &[5, 6, 7]); // 21 + 3 = 24 bits
+    assert_eq!(prefix_digits(&all, (1 << 21) + 1), &[4, 5, 6, 7]); // 22 + 3
+    assert_eq!(prefix_digits(&all, 1000), &[6, 7]); // 10 + 3
+    assert_eq!(prefix_digits(&all, 2), &[7]);
+    assert_eq!(prefix_digits(&[1, 3], 50_000_000), &[1, 3]);
+    assert_eq!(prefix_digits(&[], 1000), &[] as &[usize]);
+}
+
+/// The finish against `sort_unstable`: keys sorted on their prefix only
+/// (random low bits: the insertion path), one prefix for every key with the
+/// low bits reversed (the budget runs out: the groups path), and both
+/// helpers alone (a stopped insertion leaves a permutation sorted on the
+/// prefix; the groups sort each run).
+#[test]
+fn gargantua_finish_paths() {
+    use super::finish::{finish, insertion_within, sort_groups};
+    let mut rng = Rng(41);
+    for n in [0usize, 1, 2, 3, 17, 1000, 5000] {
+        for shift in [8u32, 16, 32] {
+            let mut keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+            keys.sort_by_key(|&k| k >> shift);
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            finish(&mut got, shift);
+            assert_eq!(got, want, "n {} shift {}", n, shift);
+            let mut groups = keys.clone();
+            sort_groups(&mut groups, shift);
+            assert_eq!(groups, want, "groups n {} shift {}", n, shift);
+        }
+        // One prefix, low bits descending: insertion needs ~n^2 / 2 moves.
+        let mut one: Vec<u64> = (0..n as u64).rev().map(|i| (7 << 40) | i).collect();
+        let mut want = one.clone();
+        want.sort_unstable();
+        let mut stopped = one.clone();
+        if n > 3 {
+            assert!(!insertion_within(&mut stopped, 2 * n));
+            let mut s = stopped.clone();
+            s.sort_unstable();
+            assert_eq!(s, want, "a stopped insertion keeps the keys");
+        }
+        finish(&mut one, 40);
+        assert_eq!(one, want, "one group n {}", n);
     }
 }

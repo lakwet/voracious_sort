@@ -20,6 +20,7 @@
 mod batch;
 mod count;
 mod digits;
+mod finish;
 mod mt;
 mod place;
 mod prefetch;
@@ -123,6 +124,9 @@ pub(crate) struct Config {
     pub(crate) fixed: bool,
     /// The digit's shift a constant of the per-key loop (`Scatter::const_shift`).
     pub(crate) const_shift: bool,
+    /// Diverting mode (`finish`): the passes on the top digits only (log2 n
+    /// + 3 bits), then one pass finishes the groups sharing that prefix.
+    pub(crate) divert: bool,
 }
 
 impl Config {
@@ -138,6 +142,7 @@ impl Config {
         wc_lines: 0,
         fixed: false,
         const_shift: false,
+        divert: false,
     };
 
     /// The default of `sort`.
@@ -146,7 +151,8 @@ impl Config {
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
-    /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`); e.g. `a234`.
+    /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`); e.g.
+    /// `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -154,17 +160,17 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c')) {
+        if !rest.bytes().all(|c| matches!(c, b'2'..=b'4' | b'x' | b's' | b'p' | b'h' | b'q' | b'f' | b'c' | b'd')) {
             return None;
         }
         let has = |c| rest.contains(c);
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
         let (stream, prefetch) = (has('s'), has('p'));
         let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
-        let (fixed, const_shift) = (has('f'), has('c'));
+        let (fixed, const_shift, divert) = (has('f'), has('c'), has('d'));
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
-            const_shift,
+            const_shift, divert,
         })
     }
 }
@@ -193,6 +199,7 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         }
         Workflow::Authors => ((0..T::BYTES).collect(), None),
     };
+    let (digits, finish_at) = diverted(digits, n, cfg);
     let Some((&last, splits)) = digits.split_last() else { return };
     let mut slots = Slots::new(keys, k.trailing_zeros(), aux_slots(n, k));
     slots.set_stream(cfg.stream);
@@ -216,6 +223,24 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     };
     let mut src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
     timed_unscramble(|| unscramble::unscramble(&mut slots, &mut src));
+    drop(slots);
+    if let Some(at) = finish_at {
+        finish::finish(keys, at);
+    }
+}
+
+/// The digits the passes sort (least significant first) and, in the
+/// diverting mode when they leave digits out, the shift of the prefix the
+/// finish groups by.
+fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<u32>) {
+    if !cfg.divert {
+        return (digits, None);
+    }
+    let top = finish::prefix_digits(&digits, n);
+    match top.first() {
+        Some(&low) if top.len() < digits.len() => (top.to_vec(), Some(8 * low as u32)),
+        _ => (digits, None),
+    }
 }
 
 /// Runs the un-scramble `f`, its time kept in `UNSCRAMBLE_NS` (feature `ab`).
