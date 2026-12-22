@@ -4,6 +4,7 @@
 //! the others waiting for it.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::crew::Crew;
@@ -50,5 +51,37 @@ pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&m
             Some(p) => work(p),
             None => break,
         }
+    });
+}
+
+/// Runs `work` on each of `parts` and its companion in `with`, taken in order by
+/// the threads of `crew`.
+pub(super) fn share_with<T: Send, C: Send>(parts: Vec<&mut [T]>, with: Vec<C>, crew: &Crew,
+                                work: impl Fn(&mut [T], &C) + Sync) {
+    let list = Mutex::new(parts.into_iter().zip(with));
+    let tasks = list.lock().expect("gargantua: lock").len();
+    crew.run(crew.threads().min(tasks), &|_| loop {
+        let next = list.lock().expect("gargantua: lock").next();
+        let Some((part, with)) = next else { break };
+        work(part, &with);
+    });
+}
+
+/// Runs `read` on ranges that cover the `n` positions, each thread of `crew`
+/// taking the next one when it is done with one.
+pub(super) fn each_range(n: usize, crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
+    each_range_by(n, crew, |_, range| read(range));
+}
+
+/// `each_range`, `read` told the thread's number, below `crew.threads()`.
+pub(super) fn each_range_by(n: usize, crew: &Crew, read: impl Fn(usize, Range<usize>) + Sync) {
+    let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
+    let (taken, parts) = (AtomicUsize::new(0), n.div_ceil(part));
+    crew.run(crew.threads().min(parts), &|thread| loop {
+        let i = taken.fetch_add(1, Relaxed);
+        if i >= parts {
+            break;
+        }
+        read(thread, i * part..n.min((i + 1) * part));
     });
 }

@@ -9,7 +9,7 @@ pub(super) type Hist = [usize; BUCKETS];
 
 /// Unsigned keys sorted by gargantua: digit b is byte b, from the least
 /// significant (`shift` = 8 b).
-pub(crate) trait Key: Copy + Default + Send + Sync + Ord {
+pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Bytes (digits) of a key.
     const BYTES: usize;
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
@@ -17,8 +17,10 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord {
     fn digit(self, shift: u32) -> usize;
     /// The key's bits from `shift` up (`shift` below the key's width).
     fn high(self, shift: u32) -> u64;
-    /// The bits that are not those of `self` in some key of `keys`.
-    fn differ(self, keys: &[Self]) -> u64;
+    /// The key whose bits are `bits` (`high(0)`).
+    fn from_bits(bits: u64) -> Self;
+    /// The smallest and the largest of `keys`; `None` if there are none.
+    fn extremes(keys: &[Self]) -> Option<(Self, Self)>;
     /// Sorts `keys` with the crate's single-thread sort (the partition
     /// mode's buckets).
     fn leaf_sort(keys: &mut [Self]);
@@ -32,9 +34,12 @@ macro_rules! key_impl {
             fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
             #[inline(always)]
             fn high(self, shift: u32) -> u64 { (self >> shift) as u64 }
+            #[inline(always)]
+            fn from_bits(bits: u64) -> Self { bits as $t }
             #[inline(never)]
-            fn differ(self, keys: &[Self]) -> u64 {
-                keys.iter().fold(0, |v, &k| v | (k ^ self)) as u64
+            fn extremes(keys: &[Self]) -> Option<(Self, Self)> {
+                let first = *keys.first()?;
+                Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
             }
             fn leaf_sort(keys: &mut [Self]) {
                 crate::v2::pipelines::devour::devour_sort(keys)
@@ -60,6 +65,12 @@ pub(super) fn histograms<T: Key>(keys: &[T]) -> Vec<Hist> {
 /// keys do not all share one value.
 pub(super) fn active_digits(hist: &[Hist], n: usize) -> Vec<usize> {
     (0..hist.len()).filter(|&b| !hist[b].contains(&n)).collect()
+}
+
+/// The buckets in the keys' order when `first` holds the smallest ones
+/// (`top::Digit`).
+pub(super) fn from_first(first: usize) -> impl Iterator<Item = usize> {
+    (first..first + BUCKETS).map(|d| d % BUCKETS)
 }
 
 /// Each bucket's first position in the sorted output (exclusive prefix sums).

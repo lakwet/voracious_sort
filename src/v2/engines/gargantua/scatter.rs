@@ -70,6 +70,10 @@ pub(super) struct Scatter<T> {
     ahead: Option<(u32, Box<Hists>)>,
     /// The count of that pass.
     counted: Option<Hist>,
+    /// The values counted instead of moved (`count_values`), and how many
+    /// keys of each bucket had its own.
+    values: Option<Box<[T; BUCKETS]>>,
+    pub(super) with_value: Hist,
 }
 
 /// The lean mode's state (as Typhoon's splitter): each bucket's write
@@ -139,7 +143,7 @@ impl<T: Key> Scatter<T> {
         let (unchecked, prefetch, const_shift) = (false, false, false);
         Self {
             pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None,
-            ahead: None, counted: None,
+            ahead: None, counted: None, values: None, with_value: [0; BUCKETS],
         }
     }
 
@@ -191,6 +195,12 @@ impl<T: Key> Scatter<T> {
         self.ahead = Some((shift, Box::new([0; size_of::<Hists>() / size_of::<usize>()])));
     }
 
+    /// The passes count the keys equal to their bucket's value of `values`
+    /// instead of moving them (the lean mode only: the others move them).
+    pub(super) fn count_values(&mut self, values: [T; BUCKETS]) {
+        self.values = self.lean.is_some().then(|| Box::new(values));
+    }
+
     /// Whether the digit to count is counted in a loop of its own.
     fn counts_apart(&self) -> bool {
         let top = 8 * (T::BYTES as u32 - 1);
@@ -204,6 +214,7 @@ impl<T: Key> Scatter<T> {
     pub(super) fn start(&mut self, off: &Hist) {
         self.wc.off = *off;
         self.pos = *off;
+        self.with_value = [0; BUCKETS];
         if let Some(l) = &mut self.lean {
             let (w_log, mask) = (self.wc.w_log, (1usize << self.wc.w_log) - 1);
             for d in 0..BUCKETS {
@@ -241,19 +252,26 @@ impl<T: Key> Scatter<T> {
         if self.lean.is_some() {
             let count = self.ahead.is_some() && !self.counts_apart();
             let wide = slots.wide_lines() && size_of::<T>() << self.wc.w_log >= 64;
+            if self.values.is_some() {
+                return if wide {
+                    scatter2l::<T, G, ANY, false, true, true>
+                } else {
+                    scatter2l::<T, G, ANY, false, false, true>
+                };
+            }
             macro_rules! by_shift {
                 ($($s:literal)*) => {
                     match (shift, count, wide) {
                         $(
-                            ($s, false, false) => scatter2l::<T, G, $s, false, false>,
-                            ($s, true, false) => scatter2l::<T, G, $s, true, false>,
-                            ($s, false, true) => scatter2l::<T, G, $s, false, true>,
-                            ($s, true, true) => scatter2l::<T, G, $s, true, true>,
+                            ($s, false, false) => scatter2l::<T, G, $s, false, false, false>,
+                            ($s, true, false) => scatter2l::<T, G, $s, true, false, false>,
+                            ($s, false, true) => scatter2l::<T, G, $s, false, true, false>,
+                            ($s, true, true) => scatter2l::<T, G, $s, true, true, false>,
                         )*
-                        (_, false, false) => scatter2l::<T, G, ANY, false, false>,
-                        (_, true, false) => scatter2l::<T, G, ANY, true, false>,
-                        (_, false, true) => scatter2l::<T, G, ANY, false, true>,
-                        (_, true, true) => scatter2l::<T, G, ANY, true, true>,
+                        (_, false, false) => scatter2l::<T, G, ANY, false, false, false>,
+                        (_, true, false) => scatter2l::<T, G, ANY, true, false, false>,
+                        (_, false, true) => scatter2l::<T, G, ANY, false, true, false>,
+                        (_, true, true) => scatter2l::<T, G, ANY, true, true, false>,
                     }
                 };
             }
@@ -430,9 +448,14 @@ const ANY: u32 = u32::MAX;
 /// top digit of the keys counted too (`Scatter::ahead`), the first and the
 /// second key of a pair in histograms of their own: a run of equal keys then
 /// does not wait on one counter. `WIDE`: the flushes by `flush_wide`
-/// (`Slots::wide_lines`, buffers of whole lines).
+/// (`Slots::wide_lines`, buffers of whole lines). With `VALUES`, a key equal to
+/// its bucket's value (`Scatter::count_values`) is counted and not kept: written
+/// all the same, the pointer left where it is (no branch on it).
 #[inline(never)]
-fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WIDE: bool>(
+fn scatter2l<
+    T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WIDE: bool,
+    const VALUES: bool,
+>(
     input: &[T],
     shift: u32,
     sc: &mut Scatter<T>,
@@ -440,7 +463,7 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
     tg: &mut G,
 ) {
     let shift = if SHIFT == ANY { shift } else { SHIFT };
-    let Scatter { wc, lean, ahead, .. } = sc;
+    let Scatter { wc, lean, ahead, values, with_value, .. } = sc;
     let l = lean.as_mut().expect("gargantua: lean mode");
     let mut none = ([0; BUCKETS + 1], [0; BUCKETS + 1]);
     let (h0, h1) = match ahead {
@@ -457,6 +480,22 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
         flush_lean(wc, l, d, slots, tg)
     };
     let full = (size_of::<T>() << wc.w_log) - 1;
+    // One key further, unless `k` is bucket d's value; whether the buffer is
+    // full. From the offset `p` had and the step, not from the comparison, which
+    // the compiler then turns into a branch, taken at random.
+    // The table's address read once: the stores of keys could alias it.
+    let unused = [T::default(); BUCKETS];
+    let values: &[T; BUCKETS] = values.as_deref().unwrap_or(&unused);
+    let mut next = |p: *mut T, d: usize, k: T| {
+        if !VALUES {
+            let n = p.wrapping_add(1);
+            return (n, n as usize & full == 0);
+        }
+        let kept = usize::from(k != values[d]);
+        with_value[d] += 1 - kept;
+        let step = kept * size_of::<T>();
+        (p.wrapping_byte_add(step), (p as usize & full) + step > full)
+    };
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
         let (d0, d1) = (k0.digit(shift), k1.digit(shift));
@@ -469,15 +508,15 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
         // its end (a pointer reaching the end is reset by `flush_lean`), so
         // within `wc.buf` (`Scatter::lean`, `start`).
         unsafe { p0.write(k0) };
-        let mut n0 = p0.wrapping_add(1);
-        if n0 as usize & full == 0 {
+        let (mut n0, is_full) = next(p0, d0, k0);
+        if is_full {
             n0 = flush(l, d0, slots, tg);
         }
         l.ptr[d0] = n0;
         let p1 = if d0 == d1 { n0 } else { p1 };
         unsafe { p1.write(k1) };
-        let mut n1 = p1.wrapping_add(1);
-        if n1 as usize & full == 0 {
+        let (mut n1, is_full) = next(p1, d1, k1);
+        if is_full {
             n1 = flush(l, d1, slots, tg);
         }
         l.ptr[d1] = n1;
@@ -490,8 +529,8 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
         let p = l.ptr[d];
         // SAFETY: as above.
         unsafe { p.write(k) };
-        let mut n = p.wrapping_add(1);
-        if n as usize & full == 0 {
+        let (mut n, is_full) = next(p, d, k);
+        if is_full {
             n = flush(l, d, slots, tg);
         }
         l.ptr[d] = n;

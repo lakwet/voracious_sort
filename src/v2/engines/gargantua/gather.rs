@@ -26,8 +26,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::Mutex;
 
+use super::apart::Bucket;
 use super::crew::Crew;
-use super::digits::{Key, BUCKETS};
+use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
 use super::known::{room, TwoPasses};
 use super::prefetch;
@@ -124,6 +125,24 @@ pub(super) struct Part {
     from: Vec<(u32, Range<usize>)>,
     /// Whether to sort them, or only write them home (`Source::chained`).
     sort: bool,
+    /// The bucket it is, in the order of `sort_home`'s, if some of its keys
+    /// were counted.
+    bucket: Option<usize>,
+}
+
+/// Copies of the keys of an array out of its slots of `k` keys, before the
+/// first and after the last (`Slots::new`).
+pub(super) struct Ends<T> {
+    head: Vec<T>,
+    tail: Vec<T>,
+}
+
+impl<T: Copy> Ends<T> {
+    pub(super) fn of(keys: &[T], k: usize) -> Self {
+        let head = super::line_head(keys, k);
+        let tail = head + (keys.len() - head) / k * k;
+        Self { head: keys[..head].to_vec(), tail: keys[tail..].to_vec() }
+    }
 }
 
 /// The passes' output: the slot of each slice (an output slice, or a slot of
@@ -142,23 +161,24 @@ impl Source {
         let parts = ranges(ends).into_iter().map(|(a, b)| {
             let (home, len, mut from) = (a + sp.first(), b - a, Vec::new());
             pieces(home, len, sp.slot_keys(), |j, at, r| from.push((j as u32, at..at + r.len())));
-            Part { home, len, from, sort: true }
+            Part { home, len, from, sort: true, bucket: None }
         });
         let spans = (0..src.len()).map(|j| sp.slice(j)).collect();
         Self { slots: src.to_vec(), spans, parts: parts.collect() }
     }
 
-    /// After a split pass on the most significant digit: a part per bucket,
-    /// the slots of its chain in every row (`rows[i]`: a row's chains and
-    /// their keys). A bucket of more than `most` keys is not to be sorted, but
-    /// written home by several threads: in parts of an even share of the
-    /// array (n / 256), so at most as many more parts as there are buckets.
-    pub(super) fn chained<T: Copy>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
-                                   most: usize) -> Self {
+    /// After a split pass on the most significant digit: a part for each of
+    /// `buckets`, the slots of its chain in every row (`rows[i]`: a row's
+    /// chains and their keys). A bucket of more than `most` keys is not to be
+    /// sorted, but written home by several threads: in parts of an even share of
+    /// the array (n / 256), so at most as many more parts as there are buckets.
+    /// The first of `buckets` is that of the digit's value `first`, the next
+    /// ones follow modulo 256.
+    pub(super) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
+                                  buckets: &[Bucket<T>], first: usize, most: usize) -> Self {
         let share = sp.len().div_ceil(BUCKETS);
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
-        let mut home = sp.first();
-        for d in 0..BUCKETS {
+        for (i, (d, bucket)) in from_first(first).zip(buckets).enumerate() {
             let mut from = Vec::new();
             for (chain, count) in rows.iter().map(|(c, n)| (&c[d], n[d])) {
                 for (i, &s) in chain.iter().enumerate() {
@@ -168,16 +188,52 @@ impl Source {
                     out.spans.push(keys);
                 }
             }
-            let len = rows.iter().map(|(_, n)| n[d]).sum();
+            let (home, len) = (sp.first() + bucket.home, bucket.moved);
             if len > most {
                 out.push_unsorted(home, from, share);
             } else if len > 0 {
-                out.parts.push(Part { home, len, from, sort: true });
+                let bucket = (bucket.counted > 0).then_some(i);
+                out.parts.push(Part { home, len, from, sort: true, bucket });
             }
-            home += len;
         }
         out.parts.sort_by_key(|p| p.len);
         out
+    }
+
+    /// The array as it is, before any pass: each of `parts` is made of the ranges
+    /// of the array listed with its first position in the output. The parts are
+    /// taken in this order.
+    pub(super) fn laid<T: Copy>(sp: &Space<'_, T>, ends: &Ends<T>,
+                                parts: impl Iterator<Item = (usize, Vec<Range<usize>>)>)
+    -> Self {
+        let (heads, full, k) = (sp.heads(), sp.full(), sp.slot_keys());
+        let slots: Vec<u32> = (0..sp.out_slots()).map(|j| match j.checked_sub(heads) {
+            None => full as u32,
+            Some(s) if s < full => s as u32,
+            Some(_) => full as u32 + 1,
+        }).collect();
+        let spans: Vec<_> = (0..slots.len()).map(|j| sp.slice(j)).collect();
+        // SAFETY (both): auxiliary slots (their number checked), which nobody
+        // else touches yet: the space was just made, its loose keys, that
+        // these slots may hold, are read from their copies.
+        assert!(sp.total() >= full + 2, "gargantua: no slots for the ends");
+        unsafe {
+            sp.write(full as u32, k - ends.head.len(), &ends.head);
+            sp.write(full as u32 + 1, 0, &ends.tail);
+        }
+        let mut parts: Vec<Part> = parts.map(|(home, ranges)| {
+            let mut from = Vec::new();
+            for r in &ranges {
+                pieces(r.start + sp.first(), r.len(), k, |j, at, r| {
+                    from.push((j as u32, at..at + r.len()));
+                });
+            }
+            let len = ranges.iter().map(|r| r.len()).sum();
+            Part { home: home + sp.first(), len, from, sort: true, bucket: None }
+        }).filter(|p| p.len > 0).collect();
+        // Taken from the end.
+        parts.reverse();
+        Self { slots, spans, parts }
     }
 
     /// The slices `from`, whose home starts at `home`, in parts of `share`
@@ -189,7 +245,8 @@ impl Source {
             len += slice.1.len();
             part.push(slice);
             if len >= share || i + 1 == left {
-                self.parts.push(Part { home, len, from: std::mem::take(&mut part), sort: false });
+                self.parts.push(Part { home, len, from: std::mem::take(&mut part), sort: false,
+                                       bucket: None });
                 home += std::mem::take(&mut len);
             }
         }
@@ -225,9 +282,10 @@ struct Homes<'a, T> {
 /// Sorts the parts of `source` with `work` and writes them home, on the
 /// threads of `crew`. `work` gets a part or, if `below.split`, each group of
 /// a large one; with `below.known`, only those `known`'s two passes do not
-/// take.
-pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
-                                below: Below, work: impl Fn(&mut [T]) + Sync) {
+/// take. In the `buckets` some keys of which were counted, a gap is left for
+/// them (`apart::fill`).
+pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
+                                crew: &Crew, below: Below, work: impl Fn(&mut [T]) + Sync) {
     if source.parts.is_empty() {
         return;
     }
@@ -254,10 +312,11 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
     crew.run(threads, &|i| {
         let mut buf = bufs[i].lock().expect("gargantua: lock");
         let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
-                              group: Vec::new(), scratch: Vec::new() };
+                              group: Vec::new(), scratch: Vec::new(), bucket: None };
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
+            hand.bucket = part.bucket.map(|b| &buckets[b]);
             match bits(part.len) {
                 _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
                 0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
@@ -275,16 +334,18 @@ struct Hand<'h, T> {
     /// A group sorted, on its way home.
     group: Vec<T>,
     scratch: Vec<T>,
+    /// The bucket its part is, if a gap is to be left in it.
+    bucket: Option<&'h Bucket<T>>,
 }
 
 /// Sorts into `out` the keys, equal from bit `bit` up, that `read` hands out
 /// piece by piece, in the same order each time (its argument: whether this
-/// is the last time): by `known`'s two passes, the first one straight from
-/// the pieces, if asked and if they take these keys, else copied and given
-/// to `work`.
+/// is the last time): by `known`'s two passes, the first one straight from the pieces, if asked
+/// and if they take these keys; else copied and given to `work`.
 pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T])),
-                                  out: &mut [T], bit: u32, known: bool, scratch: &mut Vec<T>,
+                                  out: &mut [T], below: Below, scratch: &mut Vec<T>,
                                   work: &impl Fn(&mut [T])) {
+    let Below { bit, known, .. } = below;
     if let Some(mut passes) = known.then(|| TwoPasses::new(out.len(), bit)).flatten() {
         read(false, &mut |piece| passes.count(piece));
         if passes.start() {
@@ -306,16 +367,16 @@ pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T]
 impl<'a, T: Key> Homes<'a, T> {
     fn new(sp: Space<'a, T>, source: &Source, threads: usize) -> Self {
         let src = &source.slots;
-        let held: Vec<_> = (0..sp.total()).map(|_| AtomicU32::new(NONE)).collect();
-        for (j, &s) in src.iter().enumerate() {
-            held[s as usize].store(j as u32, Relaxed);
-        }
-        let vacant = (0..sp.total() as u32).filter(|&s| held[s as usize].load(Relaxed) == NONE);
-        let vacant = Vacant::new(vacant, sp.full(), threads);
         let unread: Vec<_> = src.iter().map(|_| AtomicU32::new(0)).collect();
         for (j, _) in source.parts.iter().flat_map(|p| &p.from) {
             unread[*j as usize].fetch_add(1, Relaxed);
         }
+        let held: Vec<_> = (0..sp.total()).map(|_| AtomicU32::new(NONE)).collect();
+        // A slice of no part holds nothing: its slot is vacant.
+        let read = src.iter().enumerate().filter(|(j, _)| unread[*j].load(Relaxed) > 0);
+        read.for_each(|(j, &s)| held[s as usize].store(j as u32, Relaxed));
+        let vacant = (0..sp.total() as u32).filter(|&s| held[s as usize].load(Relaxed) == NONE);
+        let vacant = Vacant::new(vacant, sp.full(), threads);
         Self {
             sp,
             at: src.iter().map(|&s| AtomicU32::new(s)).collect(),
@@ -340,14 +401,14 @@ impl<'a, T: Key> Homes<'a, T> {
     /// Sorts a part into `keys`, then writes it home.
     fn sort_part(&self, part: &Part, keys: &mut [T], hand: &mut Hand<'_, T>, below: Below,
                  work: &impl Fn(&mut [T])) {
-        let Hand { stock, scratch, .. } = hand;
+        let Hand { stock, scratch, bucket, .. } = hand;
         let mut first = true;
         let read = |last: bool, f: &mut dyn FnMut(&[T])| {
             self.read(last.then_some(&mut *stock), &part.from, first, f);
             first = false;
         };
-        sort_pieces(read, keys, below.bit, below.known, scratch, work);
-        self.store(stock, part.home, keys);
+        sort_pieces(read, keys, below, scratch, work);
+        self.store_sorted(stock, part.home, keys, *bucket);
     }
 
     /// Writes a part home as it comes, slice by slice through `buf` (a slot).
@@ -370,7 +431,7 @@ impl<'a, T: Key> Homes<'a, T> {
     /// once.
     fn sort_split(&self, part: &Part, buf: &mut [T], bits: u32, hand: &mut Hand<'_, T>,
                   below: Below, work: &impl Fn(&mut [T])) {
-        let Hand { stock, groups, group, scratch } = hand;
+        let Hand { stock, groups, group, scratch, bucket } = hand;
         let bit = below.bit - bits;
         groups.start::<T>(bit, bits);
         self.read(Some(stock), &part.from, true, &mut |piece| groups.add(piece, buf));
@@ -379,15 +440,15 @@ impl<'a, T: Key> Homes<'a, T> {
             let out = room(group, groups.len::<T>(g));
             if !out.is_empty() {
                 let read = |_, f: &mut dyn FnMut(&[T])| groups.read(g, buf, f);
-                sort_pieces(read, out, bit, below.known, scratch, work);
-                self.store(stock, home, out);
+                sort_pieces(read, out, Below { bit, ..below }, scratch, work);
+                self.store_sorted(stock, home, out, *bucket);
                 home += out.len();
             }
         }
     }
 
-    /// Calls `f` on a part's keys `from`, piece by piece. With `first`, they come from RAM: the next slice is
-    /// requested while one is read (if the space's `ahead` is set). With a
+    /// Calls `f` on a part's keys `from`, piece by piece. With `first`, they
+    /// come from RAM: the next slice is requested while one is read (if the space's `ahead` is set). With a
     /// `stock`, the part is done with them: the slots read for the last time
     /// are left vacant, in it.
     fn read(&self, mut stock: Option<&mut Stock<'_>>, from: &[(u32, Range<usize>)], first: bool,
@@ -434,6 +495,14 @@ impl<'a, T: Key> Homes<'a, T> {
             // Moved in between.
             self.unlock(s);
         }
+    }
+
+    /// Writes sorted `keys` home, from position `a`, the gap of their `bucket` left
+    /// between those under its value and the others.
+    fn store_sorted(&self, stock: &mut Stock, a: usize, keys: &[T], bucket: Option<&Bucket<T>>) {
+        let (under, gap) = bucket.map_or((keys.len(), 0), |b| (b.cut(keys), b.counted));
+        self.store(stock, a, &keys[..under]);
+        self.store(stock, a + under + gap, &keys[under..]);
     }
 
     /// Writes `keys` home, to the output's positions from `a`.

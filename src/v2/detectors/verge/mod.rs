@@ -7,10 +7,9 @@
 mod growth;
 pub(crate) mod scan;
 
-pub(crate) use scan::{explore_forward_asc, explore_forward_desc};
+pub(crate) use scan::{explore_forward_asc, explore_forward_desc, explore_forward_plateau};
 
 use growth::*;
-use scan::*;
 
 /// Shortest run kept: n / log2(n).
 #[inline]

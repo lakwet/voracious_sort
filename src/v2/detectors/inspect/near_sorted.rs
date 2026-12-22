@@ -119,8 +119,25 @@ pub fn repair_ascending_from_with<T: Copy + PartialOrd, const LOCAL: bool>(
     arr: &mut [T],
     sorted: usize,
 ) -> bool {
-    let n = arr.len();
     let mut aside: Vec<T> = Vec::new();
+    let Some(kept) = set_aside::<T, LOCAL>(arr, sorted, &mut aside) else { return false };
+    if !aside.is_empty() {
+        aside.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
+        insert_from_end(arr, kept, &aside);
+    }
+    true
+}
+
+/// The pass of `repair_ascending_from_with`: the misplaced elements of `arr`
+/// in `aside` (empty at the call), the others ascending at its front: how many;
+/// `None` when it gave up (`arr` is then a permutation of the input).
+#[inline(always)]
+pub(crate) fn set_aside<T: Copy + PartialOrd, const LOCAL: bool>(
+    arr: &mut [T],
+    sorted: usize,
+    aside: &mut Vec<T>,
+) -> Option<usize> {
+    let n = arr.len();
     // The sorted prefix is found by the fast (vectorizable) scan: nothing is
     // written there.
     let mut kept = explore_forward_asc(arr, sorted.saturating_sub(1));
@@ -168,11 +185,13 @@ pub fn repair_ascending_from_with<T: Copy + PartialOrd, const LOCAL: bool>(
             recent[recent_count % 8] = i;
             recent_count = aside.len();
             if recent_count >= 8 && i - recent[recent_count % 8] < 64 {
-                return give_up(arr, kept, &aside);
+                give_up(arr, kept, aside);
+                return None;
             }
         }
         if aside.len() > 8 + (i + 1) / 32 {
-            return give_up(arr, kept, &aside);
+            give_up(arr, kept, aside);
+            return None;
         }
         i += 1;
         if keep && i < n {
@@ -187,11 +206,7 @@ pub fn repair_ascending_from_with<T: Copy + PartialOrd, const LOCAL: bool>(
             }
         }
     }
-    if !aside.is_empty() {
-        aside.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-        insert_from_end(arr, kept, &aside);
-    }
-    true
+    Some(kept)
 }
 
 /// Keys after a key below the last kept one that tell a far outlier from
@@ -230,15 +245,14 @@ fn local_slot<T: Copy + PartialOrd>(arr: &[T], kept: usize, i: usize, x: T) -> O
 /// The repair gives up: the elements set aside go back behind the kept ones
 /// (the array is a permutation of the input, to be sorted as usual).
 #[cold]
-fn give_up<T: Copy>(arr: &mut [T], kept: usize, aside: &[T]) -> bool {
+fn give_up<T: Copy>(arr: &mut [T], kept: usize, aside: &[T]) {
     arr[kept..kept + aside.len()].copy_from_slice(aside);
-    false
 }
 
 /// Inserts the sorted `aside` into the sorted `arr[..kept]` (the array has
 /// room for them after it), from the end: each element set aside goes after
 /// the kept elements <= it, the kept elements above it move once.
-fn insert_from_end<T: Copy + PartialOrd>(arr: &mut [T], kept: usize, aside: &[T]) {
+pub(crate) fn insert_from_end<T: Copy + PartialOrd>(arr: &mut [T], kept: usize, aside: &[T]) {
     let (mut end, mut write) = (kept, arr.len());
     for &x in aside.iter().rev() {
         let p = arr[..end].partition_point(|y| *y <= x);

@@ -17,9 +17,11 @@
 //! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). Not compiled for
 //! users (A/B and tests only).
 
+mod apart;
 mod batch;
 mod count;
 mod crew;
+mod dense;
 mod digits;
 mod finish;
 mod gather;
@@ -28,8 +30,10 @@ mod huge;
 mod known;
 mod leaves;
 mod mt;
+mod near;
 mod place;
 mod prefetch;
+mod runs;
 mod scatter;
 mod share;
 mod slots;
@@ -228,13 +232,13 @@ pub(crate) struct Config {
     /// The threads of the caller's rayon pool instead of new ones
     /// (`crew::with_pool`; the multithread version).
     pub(crate) pool: bool,
-    /// The gather mode's pass on the 8 most significant bits that vary
-    /// (`top`), not on the most significant byte (the multithread version).
-    pub(crate) top: bool,
-    /// The gather mode's buckets too large for a private buffer
-    /// (`gather::alone`) written home unsorted, then sorted there: by one
-    /// thread each or, the largest (`mt::by_all`), as an array of their own by
-    /// all the threads (the multithread version, with `top`).
+    /// Whatever the keys' distribution (the multithread version, gather mode
+    /// without a count): arrays in order, nearly, or made of few runs are settled
+    /// after one look (`runs`), keys of a narrow span counted (`dense`). Else
+    /// the split pass is on the digit that covers the keys (`top`), not on the
+    /// most significant byte, it counts the frequent values (`apart`), and the
+    /// buckets too large for one part, first written home as they are, are
+    /// sorted there: each by one thread, or by all the threads.
     pub(crate) again: bool,
 }
 
@@ -264,7 +268,6 @@ impl Config {
         slot_shr: 0,
         fitted: 0,
         pool: false,
-        top: false,
         again: false,
     };
 
@@ -278,7 +281,7 @@ impl Config {
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
-    /// (one part, a quarter, `fitted`), `R` (`pool`), `z` (`top`), `A` (`again`); e.g. `a234`.
+    /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -286,7 +289,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRzA".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRA".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -299,11 +302,11 @@ impl Config {
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
             const_shift, divert, lean, partition, by_size,
-            wide: has('v'), gather: has('g'), split: has('b'), known: has('n'), huge: has('y'), early: has('e'),
+            wide: has('v'), gather: has('g'), split: has('b'), known: has('n'),
+            huge: has('y'), early: has('e'),
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
             fitted: if has('w') { 4 } else { has('t') as usize },
             pool: has('R'),
-            top: has('z') || has('A'),
             again: has('A'),
         })
     }
@@ -394,20 +397,20 @@ fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>
         .collect();
     let ok = gather::fits(&ends, slots.slot_keys());
     if ok {
-        gather_home(cfg, slots.space(), at, crew, || gather::Source::placed(&slots.space(), src, &ends));
+        let source = || gather::Source::placed(&slots.space(), src, &ends);
+        gather_home(cfg, slots.space(), at, &[], crew, source);
     }
     ok
 }
 
 /// The gather's sorts and copies home (`gather::sort_home`) of the parts of
 /// `source`, whose keys are equal from bit `at` up.
-fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32, crew: &crew::Crew,
+fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
+                       buckets: &[apart::Bucket<T>], crew: &crew::Crew,
                        source: impl FnOnce() -> gather::Source) {
     let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
     timed_unscramble(|| {
-        gather::sort_home(sp, source(), crew, below, |keys| {
-            T::leaf_sort(keys)
-        })
+        gather::sort_home(sp, source(), buckets, crew, below, T::leaf_sort)
     });
 }
 

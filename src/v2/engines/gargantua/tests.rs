@@ -726,7 +726,7 @@ fn gargantua_two_lanes() {
 /// and the finish's; the buffer kept between calls.
 #[test]
 fn gargantua_known_sorts() {
-    use super::gather::sort_pieces;
+    use super::gather::{sort_pieces, Below};
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, belows: &[u32]) {
         let mut rng = Rng(73);
         let mut scratch = Vec::new();
@@ -752,7 +752,8 @@ fn gargantua_known_sorts() {
                         [a, &b[..b.len() / 5], &b[b.len() / 5..]].iter().for_each(|p| f(p))
                     };
                     let work = |keys: &mut [T]| keys.sort_unstable();
-                    sort_pieces(read, &mut out, below, true, &mut scratch, &work);
+                    let left = Below { bit: below, split: false, huge: false, known: true };
+                    sort_pieces(read, &mut out, left, &mut scratch, &work);
                     assert_eq!(out, want, "{} keys below {} shape {}", n, below, shape);
                 }
             }

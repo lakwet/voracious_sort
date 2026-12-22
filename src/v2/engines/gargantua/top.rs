@@ -1,17 +1,20 @@
-//! The gather mode's digit (`Config::top`): the 8 most significant bits that
-//! vary, instead of the most significant byte. Keys of a narrow range share
-//! their first bits; split on a whole byte they fall in a few buckets, or in
-//! one, too large to be gathered.
+//! The gather mode's digit (`Config::again`): the lowest one whose 256 values
+//! cover the keys, smallest to largest, instead of the most significant byte.
+//! Keys of a narrow range share their first bits; split on a whole byte they
+//! fall in a few buckets, or in one, too large to be gathered. The values the
+//! digit takes follow each other modulo 256, so each bucket still holds one
+//! value of the keys' high bits, and only the buckets' order starts elsewhere
+//! than at 0 (keys around 2^31 vary on 32 bits however close they are).
 //!
-//! No bet: a sample only says whether a read of the array is worth it. If
-//! the most significant bit varies in it the digit is the top byte, exactly;
-//! else every key is read, by all the threads.
+//! No bet: a sample only says whether a read of the array is worth it. If it
+//! takes more than half of the first digit's values, no lower digit covers the
+//! keys; else every key is read, by all the threads.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
-use super::share::PARTS_PER_THREAD;
+use super::share::each_range;
 use crate::v2::detectors::records::spread;
 
 /// Keys of the sample: as many as a pass has buckets, a few cache misses per
@@ -19,27 +22,49 @@ use crate::v2::detectors::records::spread;
 /// 10^7 arrays, and a miss costs one read of the array, nothing else.
 const SAMPLE: usize = BUCKETS;
 
-/// The shift of the 8-bit digit holding the most significant bit that is not
-/// the same in every key of `keys`, known to be equal from `bit` (1 or more)
-/// up; 0 when that bit is among the last 8, `None` when all the keys are equal.
-pub(super) fn shift<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<u32> {
-    let first = *keys.first()?;
-    let sample: Vec<T> = (0..SAMPLE).map(|i| keys[spread(i, SAMPLE, keys.len())]).collect();
-    let seen = first.differ(&sample);
-    let varying = if seen >> (bit - 1) != 0 { seen } else { varying(keys, first, crew) };
-    let top = 64 - varying.leading_zeros();
-    (top > 0).then(|| top.saturating_sub(BUCKETS.trailing_zeros()))
+/// The gather mode's digit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Digit {
+    pub(super) shift: u32,
+    /// The value the keys' order starts from, modulo `BUCKETS`: that of the
+    /// smallest keys, or one before it that no key takes.
+    pub(super) first: usize,
 }
 
-/// The bits that differ from `first` in some key, read by the threads of
-/// `crew`, each taking the next part when it is done with one.
-fn varying<T: Key>(keys: &[T], first: T, crew: &Crew) -> u64 {
-    let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
-    let (taken, seen) = (AtomicUsize::new(0), AtomicU64::new(0));
-    crew.run(crew.threads(), &|_| {
-        while let Some(keys) = keys.chunks(part).nth(taken.fetch_add(1, Relaxed)) {
-            seen.fetch_or(first.differ(keys), Relaxed);
-        }
+impl Digit {
+    /// The lowest digit whose values cover `lo` to `hi`, `None` if equal.
+    pub(super) fn of_span(lo: u64, hi: u64) -> Option<Self> {
+        let bits = 64 - (hi - lo).leading_zeros();
+        let shift = bits.saturating_sub(BUCKETS.trailing_zeros());
+        // One bit more when the keys start inside a value of the digit and
+        // end inside another.
+        let shift = shift + u32::from((hi >> shift) - (lo >> shift) >= BUCKETS as u64);
+        (hi > lo).then_some(Self { shift, first: (lo >> shift) as usize % BUCKETS })
+    }
+}
+
+/// The bits of the smallest and of the largest of `keys`, equal from `bit` (1
+/// or more) up, or bounds of them: those of the keys that share the bits from
+/// `bit` up, when the sample already takes more than half of the values of the
+/// first digit under it. `None` without keys.
+pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u64)> {
+    let shift = bit.saturating_sub(BUCKETS.trailing_zeros());
+    let (lo, hi) = T::extremes(&sample(keys))?;
+    if hi.high(shift) - lo.high(shift) > BUCKETS as u64 / 2 {
+        let low = u64::MAX >> (64 - bit);
+        return Some((lo.high(0) & !low, lo.high(0) | low));
+    }
+    let all = Mutex::new((lo, hi));
+    each_range(keys.len(), crew, |r| if let Some((lo, hi)) = T::extremes(&keys[r]) {
+        let mut all = all.lock().expect("gargantua: lock");
+        *all = (all.0.min(lo), all.1.max(hi));
     });
-    seen.into_inner()
+    let (lo, hi) = all.into_inner().expect("gargantua: lock");
+    Some((lo.high(0), hi.high(0)))
+}
+
+/// `SAMPLE` keys spread over `keys` (not empty), or none.
+pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> {
+    let n = if keys.is_empty() { 0 } else { SAMPLE };
+    (0..n).map(|i| keys[spread(i, SAMPLE, keys.len())]).collect()
 }
