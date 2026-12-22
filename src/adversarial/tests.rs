@@ -628,3 +628,26 @@ fn float_half_prefix_stops_short_of_half() {
     assert!(float_half_prefix(1000, 16, 7).is_empty());
     assert!(float_half_prefix(3, 64, 7).is_empty());
 }
+
+/// `tight_sampled`: the keys at the sample's positions and the others are of
+/// opposite kinds: in groups sharing their bits from `low` up, or far apart.
+#[test]
+fn tight_sampled_deceives_the_sample() {
+    let (n, low, step) = (6400, 10, 100);
+    for &crowd in &[false, true] {
+        let a = tight_sampled(n, 64, low, step, crowd, 5);
+        assert!(a.len() == n && a.iter().all(|&k| k <= mask(64)));
+        let prefixes = |sampled: bool| {
+            let of = (0..n).filter(|i| (i % step == step / 2) == sampled);
+            let of: Vec<u128> = of.map(|i| a[i] >> low).collect();
+            (of.len(), distinct(&of).len())
+        };
+        let ((read, read_groups), (rest, rest_groups)) = (prefixes(true), prefixes(false));
+        assert_eq!((read, rest), (n / step, n - n / step));
+        if crowd {
+            assert_eq!((read_groups, rest_groups), (1, rest));
+        } else {
+            assert!(read_groups == read && rest_groups <= n / 200);
+        }
+    }
+}

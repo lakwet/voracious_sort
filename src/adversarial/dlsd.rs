@@ -80,3 +80,26 @@ pub fn straddle_gap(n: usize, width: u32, run: u32, seed: u64) -> Vec<u128> {
     let base = (1u128 << 40) - (1 << 28);
     (0..n).map(|_| base + ((r.below(128) << 22) | r.below(1 << (22 - run)))).collect()
 }
+
+/// Keys in groups of near ones (the same bits from `low` up, random
+/// under them) or far apart (random), `n` of them, the ones at positions
+/// `step / 2 + i * step` of the other kind: against a sample taken at a
+/// regular step that tells tight groups (`engines::gargantua::tight`). With
+/// `crowd` the sample alone is in groups (called crowded for nothing), else
+/// it alone is spread (the groups missed).
+pub fn tight_sampled(n: usize, width: u32, low: u32, step: usize, crowd: bool, seed: u64)
+-> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let (m, under) = (mask(width), (1u128 << low) - 1);
+    let centres: Vec<u128> =
+        (0..(n / 200).max(1)).map(|_| (r.next() as u128) << 64 | r.next() as u128).collect();
+    (0..n)
+        .map(|i| {
+            let sampled = i % step == step / 2;
+            let any = (r.next() as u128) << 64 | r.next() as u128;
+            // The sample alone in groups: around one centre, to be seen.
+            let centre = if crowd { centres[0] } else { centres[any as usize % centres.len()] };
+            (if sampled == crowd { centre & !under | any >> 64 & under } else { any }) & m
+        })
+        .collect()
+}

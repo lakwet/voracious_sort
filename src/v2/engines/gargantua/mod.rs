@@ -40,6 +40,7 @@ mod share;
 mod slots;
 mod split;
 mod stream;
+mod tight;
 mod top;
 mod unscramble;
 mod unscramble_mt;

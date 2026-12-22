@@ -17,7 +17,7 @@ const PREFIX_EXTRA: u32 = 3;
 /// the groups one by one: the DLSD's budget (a few neighbours out of order
 /// per key; beyond, the groups are large and an n log n sort of each is
 /// cheaper than quadratic insertion).
-const INSERTION_BUDGET: usize = 2;
+pub(super) const INSERTION_BUDGET: usize = 2;
 
 /// The digits the passes sort in the diverting mode: the most significant of
 /// `digits` (least significant first), as many as ceil((log2 n + 3) / 8);

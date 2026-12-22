@@ -793,6 +793,109 @@ fn gargantua_known_loops() {
     }
 }
 
+/// The sample of `tight`: its size and its keys whatever the pieces, and
+/// what it calls crowded: groups of 200 keys, not uniform keys, nor equal
+/// ones.
+#[test]
+fn gargantua_tight_sample() {
+    use super::tight::Sample;
+    let mut rng = Rng(97);
+    let crowded = |keys: &[u64], low: u32| {
+        let mut verdicts = Vec::new();
+        for piece in [keys.len().max(1), 1000, 7] {
+            let mut sample = Sample::new(keys.len());
+            keys.chunks(piece).for_each(|p| sample.take(p));
+            verdicts.push(sample.crowded(low));
+        }
+        assert!(verdicts.iter().all(|&v| v == verdicts[0]), "pieces of {} keys", keys.len());
+        verdicts[0]
+    };
+    for n in [0, 1, 2, 3, 4, 255, 256, 257, 5000, 1 << 18, (1 << 18) + 1, 300_000] {
+        let uniform: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+        assert!(!crowded(&uniform, 40), "uniform {}", n);
+        assert!(!crowded(&vec![7; n], 40), "one value {}", n);
+        let centres: Vec<u64> = (0..n / 200 + 1).map(|_| rng.next()).collect();
+        let tight = |i: usize, r: u64| (centres[i % centres.len()] & !1023) | (r % 1024);
+        let mut keys: Vec<u64> = (0..n).map(|i| tight(i, rng.next())).collect();
+        for i in (1..n).rev() {
+            keys.swap(i, rng.next() as usize % (i + 1));
+        }
+        assert!(crowded(&keys, 10) || n < 5000, "groups {}", n);
+    }
+}
+
+/// `sort_tight` on keys sorted on their prefix, and `two_tight` alone: it
+/// sorts the group, or says no and leaves it as it was; sizes around its
+/// minimum and a power of two, spans that two digits hold or not, one value,
+/// digits with a single value.
+#[test]
+fn gargantua_tight_groups() {
+    use super::known::MAX_WIDTH;
+    use super::tight::{sort_tight, two_tight};
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T) {
+        let mut rng = Rng(101);
+        let mut heads = [[7; 1 << MAX_WIDTH]; 2]; // left by another use
+        let mut taken = 0;
+        for n in [0, 1, 2, 31, 32, 33, 200, 1023, 1024, 5000] {
+            for under in [0u32, 1, 2, 10, 11, 20, 22, 23, 30] {
+                for step in [1, 1 << (under / 2)] {
+                    let top = 0x5A5A_5A5Au64 >> under << under;
+                    let key = |r: u64| from(top | ((r % (1 << under)) / step * step));
+                    let keys: Vec<T> = (0..n).map(|_| key(rng.next())).collect();
+                    let mut want = keys.clone();
+                    want.sort_unstable();
+                    let (mut got, mut buf) = (keys.clone(), vec![T::default(); n]);
+                    let yes = two_tight(&mut got, &mut buf, &mut heads);
+                    assert_eq!(got, if yes { want } else { keys }, "{} keys, {} bits", n, under);
+                    assert!(!yes || n >= 32 && under > 1);
+                    taken += yes as usize;
+                }
+            }
+        }
+        assert!(taken > 10, "two passes taken {} times", taken);
+        // Groups of 1 to 300 keys, one after the other.
+        for low in [1, 10, 20] {
+            let mut keys: Vec<T> = Vec::new();
+            for g in 0..100u64 {
+                let size = 1 + rng.next() % if g % 7 == 0 { 300 } else { 4 };
+                keys.extend((0..size).map(|_| from((g << low) | (rng.next() % (1 << low)))));
+            }
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut buf = vec![T::default(); keys.len()];
+            sort_tight(&mut keys, &mut buf, low, &mut heads);
+            assert_eq!(keys, want, "groups under bit {}", low);
+        }
+    }
+    case(|x| x as u32);
+    case(|x| x);
+}
+
+/// The two passes when their sample is deceived either way
+/// (`adversarial::tight_sampled`, at the sample's own step), and on groups
+/// it sees: sorted all the same.
+#[test]
+fn gargantua_tight_adversaries() {
+    use super::gather::{sort_pieces, Below};
+    let mut scratch = Vec::new();
+    for n in [256usize, 1000, 1 << 14, 100_000] {
+        let step = n.div_ceil((n / 4).isqrt());
+        for (below, low) in [(56, 10), (56, 30), (40, 4)] {
+            for crowd in [false, true] {
+                let keys = crate::adversarial::tight_sampled(n, below, low, step, crowd, 11);
+                let keys: Vec<u64> = keys.iter().map(|&k| k as u64).collect();
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let mut out = vec![0; n];
+                let left = Below { bit: below, split: false, huge: false, known: true };
+                let read = |_, f: &mut dyn FnMut(&[u64])| keys.chunks(333).for_each(f);
+                sort_pieces(read, &mut out, left, &mut scratch, &|k: &mut [u64]| k.sort_unstable());
+                assert!(out == want, "{} keys below {}, crowd {}", n, below, crowd);
+            }
+        }
+    }
+}
+
 #[test]
 fn gargantua_known_layout() {
     use super::known::layout;

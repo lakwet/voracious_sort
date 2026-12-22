@@ -3,11 +3,13 @@
 //! two passes on the bits right under it, as many as tell most keys apart
 //! (the diverting mode's prefix, at the group's scale), then its finish.
 //! Keys whose bits there do not vary go to the crate's sort instead: seen on
-//! the counts, before any key moves.
+//! the counts, before any key moves. Keys in tight groups, equal on the
+//! passes' bits too: seen on a sample or by the finish, sorted by `tight`.
 
 use super::digits::Key;
-use super::finish::finish;
+use super::finish::{insertion_within, INSERTION_BUDGET};
 use super::pairs;
+use super::tight::{sort_tight, Sample};
 
 /// Passes over a group: two, so that the keys come back where they were.
 const PASSES: u32 = 2;
@@ -16,6 +18,9 @@ const PASSES: u32 = 2;
 /// crate's LSD's wide digits). The groups aimed at (`gather::SPLIT_BYTES`: 2^14 keys
 /// of 4 bytes) need 9 bits per pass.
 pub(super) const MAX_WIDTH: u32 = 11;
+
+/// The counters of both digits.
+pub(super) type Heads = [[u32; 1 << MAX_WIDTH]; PASSES as usize];
 
 /// Bits of prefix beyond log2(n): 1 key in 64 then follows a larger one of
 /// its group (uniform keys), so most blocks of 16 keys pass the finish's
@@ -44,7 +49,10 @@ pub(super) struct TwoPasses {
     low: u32,
     w0: u32,
     w1: u32,
-    heads: [[u32; 1 << MAX_WIDTH]; PASSES as usize],
+    sample: Sample,
+    /// Whether the sample shows tight groups (`start`).
+    crowded: bool,
+    heads: Heads,
 }
 
 impl TwoPasses {
@@ -56,17 +64,22 @@ impl TwoPasses {
         if !fit {
             return None; // before the counters are zeroed
         }
-        Some(Self { n, low, w0, w1, heads: [[0; 1 << MAX_WIDTH]; PASSES as usize] })
+        let heads = [[0; 1 << MAX_WIDTH]; PASSES as usize];
+        Some(Self { n, low, w0, w1, sample: Sample::new(n), crowded: false, heads })
     }
 
     /// Counts the keys of `piece`, both digits in one read.
     pub(super) fn count<T: Key>(&mut self, piece: &[T]) {
-        count_two(piece, self.low, self.w0, self.w1, &mut self.heads)
+        count_two(piece, self.low, self.w0, self.w1, &mut self.heads);
+        if self.low > 0 {
+            self.sample.take(piece);
+        }
     }
 
     /// Once every key is counted: whether both digits vary (else the passes
     /// are not to be run).
     pub(super) fn start(&mut self) -> bool {
+        self.crowded = self.low > 0 && self.sample.crowded(self.low);
         let [h0, h1] = &mut self.heads;
         starts(&mut h0[..1 << self.w0], self.n) && starts(&mut h1[..1 << self.w1], self.n)
     }
@@ -77,12 +90,18 @@ impl TwoPasses {
     }
 
     /// The second pass, `buf` to `keys`, and the finish: `keys` sorted.
-    pub(super) fn second<T: Key>(&mut self, buf: &[T], keys: &mut [T]) {
+    pub(super) fn second<T: Key>(&mut self, buf: &mut [T], keys: &mut [T]) {
         scatter(buf, keys, self.low + self.w0, self.w1, &mut self.heads[1]);
-        if self.low > 0 {
-            pairs::settle(keys);
-            finish(keys, self.low);
+        if self.low == 0 {
+            return;
         }
+        if !self.crowded {
+            pairs::settle(keys);
+            if insertion_within(keys, INSERTION_BUDGET * keys.len()) {
+                return;
+            }
+        }
+        sort_tight(keys, buf, self.low, &mut self.heads);
     }
 }
 
@@ -102,8 +121,7 @@ fn mask(w: u32) -> usize { ((1 << w) - 1) & ((1 << MAX_WIDTH) - 1) }
 
 /// Counts both digits in one read, four keys per step.
 #[inline(never)]
-pub(super) fn count_two<T: Key>(keys: &[T], low: u32, w0: u32, w1: u32,
-                                h: &mut [[u32; 1 << MAX_WIDTH]; 2]) {
+pub(super) fn count_two<T: Key>(keys: &[T], low: u32, w0: u32, w1: u32, h: &mut Heads) {
     let (m0, m1, up) = (mask(w0), mask(w1), low + w0);
     let [h0, h1] = h;
     let mut add = |k: T| {
