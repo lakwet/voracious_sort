@@ -1830,3 +1830,70 @@ fn miri_gargantua_again() {
     assert_eq!(keys[21..40], (20..39).rev().collect::<Vec<u32>>());
     assert_eq!(keys[40..], of(0..20));
 }
+
+/// `plateaus`: long ones listed and sorted, in any order, up, down or all
+/// equal; short ones and random keys refused, untouched; lengths around the
+/// blocks and the least; sizes around the smallest looked at.
+#[test]
+fn gargantua_plateaus() {
+    use super::plateaus::{find, probed, settled};
+    let mut rng = Rng(127);
+    let smallest = 64 * 32;
+    let made = |n: usize, len: usize, key: &mut dyn FnMut(usize) -> u64| -> Vec<u64> {
+        let mut keys = Vec::with_capacity(n);
+        while keys.len() < n {
+            let k = key(keys.len() / len);
+            keys.resize(n.min(keys.len() + len), k);
+        }
+        keys
+    };
+    for t in [1, 4] {
+        for n in [0, 1, smallest - 1, smallest, smallest + 1, 100_000] {
+            for len in [1, 15, 16, 17, 64, 65, 1000, 200_000] {
+                for way in 0..4 {
+                    let keys = made(n, len, &mut |i| match way {
+                        0 => rng.next(),
+                        1 => i as u64,
+                        2 => (n - i) as u64,
+                        _ => i as u64 % 3,
+                    });
+                    let mut want = keys.clone();
+                    want.sort_unstable();
+                    let mut got = keys.clone();
+                    let done = with(t, |crew| settled(&mut got, crew));
+                    let case = format!("{} keys, plateaus of {}, way {}, {} threads",
+                                       n, len, way, t);
+                    assert!(got == if done { want } else { keys }, "{}", case);
+                    // The threads' parts cut plateaus: only long ones for sure.
+                    assert!(done || n < smallest || len < 1000, "refused: {}", case);
+                    assert!(!done || n >= smallest && len >= 16, "taken: {}", case);
+                }
+            }
+        }
+        let keys = made(100_000, 1000, &mut |i| i as u64 * 7 % 50);
+        assert!(probed(&keys) && !probed(&keys[..100]));
+        let list = with(t, |crew| find(&keys, crew)).expect("long plateaus");
+        let again: Vec<u64> = list.iter().flat_map(|&(k, len)| vec![k; len]).collect();
+        assert!(again == keys, "the list holds the keys, in order");
+    }
+}
+
+/// The adversary of the search for plateaus: refused late or at once, sorted
+/// all the same.
+#[test]
+fn gargantua_plateaus_adversary() {
+    for n in [2048, 5000, 100_000, 1_000_000] {
+        for (name, keys) in crate::adversarial::plateau_probes(n, 32, 5) {
+            let keys: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+            assert!(super::plateaus::probed(&keys), "{} n {}: not deceived", name, n);
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            let done = with(4, |crew| super::plateaus::settled(&mut got, crew));
+            assert!(got == if done { want.clone() } else { keys }, "{} n {}", name, n);
+            assert!(!done || n < 100_000, "{} n {}: short plateaus taken", name, n);
+            sort_mt_cfg(&mut got, 4, Config::parse("a24slmgbonewA").unwrap(), true);
+            assert!(got == want, "{} n {}", name, n);
+        }
+    }
+}

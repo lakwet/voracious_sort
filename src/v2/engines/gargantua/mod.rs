@@ -33,6 +33,7 @@ mod mt;
 mod near;
 mod pairs;
 mod place;
+mod plateaus;
 mod prefetch;
 mod runs;
 mod scatter;

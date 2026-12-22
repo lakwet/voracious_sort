@@ -651,3 +651,22 @@ fn tight_sampled_deceives_the_sample() {
         }
     }
 }
+
+/// `plateau_probes`: plateaus of 100 keys until the last tenth, of 2 there;
+/// or 16 plateaus of 16 keys at most, among random keys.
+#[test]
+fn plateau_probes_hold_what_they_say() {
+    let n = 100_000;
+    let changes = |a: &[u128]| a.windows(2).filter(|w| w[0] != w[1]).count();
+    for (name, a) in plateau_probes(n, 64, 9) {
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&k| k <= mask(64)));
+        let (head, tail) = (changes(&a[..n - n / 10]), changes(&a[n - n / 10..]));
+        if name == "plateaus short at the end" {
+            assert!(head <= n / 100 && tail >= n / 20 - 100, "{} {}", head, tail);
+        } else {
+            let same = n - 1 - head - tail;
+            assert!((200..=241).contains(&same), "{} equal neighbours", same);
+        }
+    }
+}

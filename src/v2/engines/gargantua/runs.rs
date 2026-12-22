@@ -6,7 +6,8 @@
 //! sorted as an array of its own. The merge is the gather of `gather.rs`: the
 //! sorted output is cut in parts that fit in the cache, each thread copies
 //! what every run holds of the part it takes, merges it there and writes it
-//! home, over slots already read.
+//! home, over slots already read. Long plateaus, in any order, first
+//! (`plateaus`): to the look they are runs, too many to merge.
 //!
 //! The runs are looked for in parts of the array; a part with many of them is
 //! in disorder, seen after a few dozen keys, and the search stops for every
@@ -83,6 +84,9 @@ pub(super) type Run = (Range<usize>, Way);
 pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
                               sort: impl FnOnce(&mut [T], Vec<Range<usize>>)) -> bool {
     if goes_down(keys) && turned(keys, crew) {
+        return true;
+    }
+    if super::plateaus::settled(keys, crew) {
         return true;
     }
     let Some(mut runs) = look(keys, crew) else { return false };
