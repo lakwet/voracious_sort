@@ -190,6 +190,17 @@ fn gargantua_mt_pool_bound() {
 /// Sorts `keys` on t threads with every pass's slots checked (one check
 /// per digit sorted, no error), then the result.
 fn audited<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str) {
+    let digits = match name.as_bytes()[0] {
+        b'u' if keys.len() > 1 => active_digits(&histograms(keys), keys.len()).len(),
+        b'a' if keys.len() > 1 => T::BYTES,
+        _ => 0,
+    };
+    audited_passes(keys, t, name, digits);
+}
+
+/// As `audited`, for a variant that makes `passes` passes.
+fn audited_passes<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str,
+                                                  passes: usize) {
     // The array anywhere on its line: with and without a head.
     let at = t % 8;
     let mut buf = keys.repeat(2);
@@ -197,15 +208,27 @@ fn audited<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str) {
     let got = &mut buf[at..];
     let (checks, errors) = sort_mt_audited(got, 16, 4, t, Config::parse(name).unwrap());
     assert!(errors.is_empty(), "t {} {}: {:?}", t, name, errors);
-    let digits = match name.as_bytes()[0] {
-        b'u' if keys.len() > 1 => active_digits(&histograms(keys), keys.len()).len(),
-        b'a' if keys.len() > 1 => T::BYTES,
-        _ => 0,
-    };
-    assert_eq!(checks, digits, "t {} {}", t, name);
+    assert_eq!(checks, passes, "t {} {}", t, name);
     let mut want = keys.to_vec();
     want.sort_unstable();
     assert!(got == &want[..], "t {} {}", t, name);
+}
+
+/// The gather mode's pass, whose lots take their batches as they go
+/// (`Shared::taken`): no slot lost nor held twice, whatever share each lot
+/// took; then its buckets gathered, or placed by a second pass on that digit
+/// when one is too large.
+#[test]
+fn gargantua_mt_batches_taken() {
+    let mut rng = Rng(83);
+    for t in THREADS {
+        for n in [2, 1000, 20_000, 70_001] {
+            let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            let large: Vec<u32> = keys.iter().map(|k| if k % 8 > 0 { k >> 8 } else { *k }).collect();
+            audited_passes(&keys, t, "a24slmgbe", 1);
+            audited_passes(&large, t, "a24slmgbe", if n < 1000 { 1 } else { 2 });
+        }
+    }
 }
 
 #[test]
@@ -485,10 +508,16 @@ fn miri_gargantua_mt() {
 /// to 6 threads, one auxiliary slot more than the ranges, the head and the
 /// tail.
 #[test]
-fn gargantua_gather_random_maps() {
+fn gargantua_gather_random_maps() { check_gather(300, &[1, 2, 3, 6]) }
+
+/// The same under Miri: the locks, the slices moved, the homes written.
+#[test]
+fn miri_gargantua_gather() { check_gather(6, &[1, 3]) }
+
+fn check_gather(rounds: usize, threads: &[usize]) {
     use super::gather::{sort_home, Below, Source};
     let mut rng = Rng(61);
-    for round in 0..300 {
+    for round in 0..rounds {
         let n = 1 + (rng.next() % 200) as usize;
         let ranges = 1 + (rng.next() % 12) as usize;
         let mut ends: Vec<usize> = (1..ranges).map(|_| (rng.next() % (n as u64 + 1)) as usize).collect();
@@ -504,7 +533,7 @@ fn gargantua_gather_random_maps() {
         want.sort_unstable();
         let aux = ranges + 3;
         let head = (rng.next() as usize % 4).min(n);
-        for t in [1, 2, 3, 6] {
+        for &t in threads {
             let mut keys = vec![u32::MAX; n];
             {
                 let mut slots = Slots::new(&mut keys, head, 2, aux);
@@ -649,7 +678,12 @@ fn gargantua_vacant_shared() {
 
 /// Threads taking and putting at once: no slot lost, none held twice.
 #[test]
-fn gargantua_vacant_threads() {
+fn gargantua_vacant_threads() { check_vacant_threads(20_000) }
+
+#[test]
+fn miri_gargantua_vacant() { check_vacant_threads(60) }
+
+fn check_vacant_threads(turns: usize) {
     use super::vacant::Vacant;
     use std::sync::atomic::{AtomicBool, Ordering::*};
     let all = Vacant::new(0..64, 20, 4);
@@ -658,7 +692,7 @@ fn gargantua_vacant_threads() {
         let (all, held) = (&all, &held);
         scope.spawn(move || {
             let (mut stock, mut mine) = (all.stock(), Vec::new());
-            for i in 0..20_000 {
+            for i in 0..turns {
                 if (i / 7 + me) % 2 == 0 {
                     let Some(s) = stock.take() else { continue };
                     assert!(!held[s as usize].swap(true, AcqRel), "slot {} twice", s);

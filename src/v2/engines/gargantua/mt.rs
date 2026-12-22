@@ -29,7 +29,7 @@
 //! `short_slots`): T (3 256 + 1) for large n, the single thread bound `AUX_MAX`
 //! for T = 1. During a pass a thread only uses its own stack.
 
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, RwLock, RwLockReadGuard};
 
 use super::batch::batch;
@@ -38,6 +38,7 @@ use super::crew::{self, Crew};
 use super::digits::{active_digits, histograms, Hist, Key, BUCKETS};
 use super::place::SharedPlaces;
 use super::scatter::{read_chains, Piece, Scatter};
+use super::share::PARTS_PER_THREAD;
 use super::slots::{Slots, Space, NONE};
 use super::split::{split_pass, Chains};
 use super::unscramble::unscramble;
@@ -79,6 +80,11 @@ struct Shared<'a, T> {
     lots: Vec<Mutex<Lot<'a, T>>>,
     /// Each lot's buckets: one set read by a pass, the other written.
     sets: [Vec<RwLock<Rows>>; 2],
+    /// The batches of the first pass begun, when the lots take them as they
+    /// go (the gather mode): a thread that starts late or runs on a slower
+    /// core reads fewer, and nobody waits for it. The keys of a bucket are
+    /// then in no order; the sort by whole keys that follows does not tell.
+    taken: Option<AtomicUsize>,
     /// Each lot's buckets' first positions in the output.
     offs: Vec<Hist>,
     /// The slot of each output slice (`NONE` until touched).
@@ -159,6 +165,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     }
     let (mut sh, mut global) = Shared::new(&mut slots, lots, cfg, w, last);
     sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
+    sh.taken = chained.then(Default::default);
     let cur = split_passes(&mut sh, crew, splits, &mut global, audit);
     if chained && gather_fits(&sh, cur) {
         let rows: Vec<_> = read_set(&sh, cur);
@@ -179,7 +186,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         }
     });
     drop(slots);
-    let parts = t * super::share::PARTS_PER_THREAD;
+    let parts = t * PARTS_PER_THREAD;
     match finish_at {
         Some(super::Finish::Prefix(at)) => super::finish::par_finish(keys, at, crew, parts),
         Some(super::Finish::Buckets(at)) => super::leaves::sort_buckets(keys, at, crew),
@@ -231,7 +238,7 @@ impl<'a, T: Key> Shared<'a, T> {
         let set1 = (0..t).map(|_| RwLock::new(Rows::one(Vec::new(), 0)));
         let out = (0..slots.out_slots()).map(|_| AtomicU32::new(NONE)).collect();
         let sh = Self { sp, t, a0, cfg, w_log: w.trailing_zeros(), last, ahead: false, lots,
-                        sets: [set0.collect(), set1.collect()], offs: Vec::new(), out };
+                        sets: [set0.collect(), set1.collect()], taken: None, offs: Vec::new(), out };
         (sh, global)
     }
 
@@ -288,7 +295,7 @@ fn last_pass<T: Key>(mut sh: Shared<'_, T>, crew: &Crew, cur: usize, global: &mu
     let shift = 8 * sh.last as u32;
     sh.each_lot(crew, |p, sc, slots, hist| {
         let src = read_set(&sh, cur);
-        let count = || count_chains(&my_batch(&sh, &src, p), shift, slots, sh.cfg.four_hists);
+        let count = || count_chains(&my_batch(&sh, &src, sh.t, p), shift, slots, sh.cfg.four_hists);
         *hist = sc.counted().unwrap_or_else(count);
     });
     let hists: Vec<Hist> =
@@ -302,7 +309,7 @@ fn last_pass<T: Key>(mut sh: Shared<'_, T>, crew: &Crew, cur: usize, global: &mu
         let src = read_set(&sh, cur);
         sc.start(&sh.offs[p]);
         let mut tg = SharedPlaces { out: &sh.out };
-        read_chains(&my_batch(&sh, &src, p), shift, sc, slots, &mut tg);
+        read_chains(&my_batch(&sh, &src, sh.t, p), shift, sc, slots, &mut tg);
         sc.drain(slots, &mut tg);
     });
     check_slots(&mut sh, None, global, audit);
@@ -324,22 +331,29 @@ fn read_set<'s, T>(sh: &'s Shared<'_, T>, cur: usize) -> Vec<RwLockReadGuard<'s,
     sh.sets[cur].iter().map(|r| r.read().expect("gargantua: lock")).collect()
 }
 
-/// Lot p's batch of the matrix `src`.
-fn my_batch<'c, T: Copy>(sh: &Shared<'_, T>, src: &'c [RwLockReadGuard<'_, Rows>], p: usize)
--> Vec<Piece<'c>> {
+/// Batch p of the t batches of the matrix `src`.
+fn my_batch<'c, T: Copy>(sh: &Shared<'_, T>, src: &'c [RwLockReadGuard<'_, Rows>], t: usize,
+                         p: usize) -> Vec<Piece<'c>> {
     let chains: Vec<&[Vec<u32>]> = src.iter().map(|r| r.chains.lists.as_slice()).collect();
     let counts: Vec<&[usize]> = src.iter().map(|r| r.counts.as_slice()).collect();
-    batch(&chains, &counts, sh.t, p, sh.sp.k_log())
+    batch(&chains, &counts, t, p, sh.sp.k_log())
 }
 
-/// A split pass of lot p on the digit at `shift`: its batch of set `cur`,
-/// its buckets into set `cur ^ 1`.
+/// A split pass of lot p on the digit at `shift`: its batch of set `cur` (or
+/// those it takes, `Shared::taken`), its buckets into set `cur ^ 1`.
 fn split_level<T: Key>(sh: &Shared<'_, T>, p: usize, cur: usize, shift: u32, sc: &mut Scatter<T>,
                        slots: &mut Slots<'_, T>) {
     let src = read_set(sh, cur);
-    let pieces = my_batch(sh, &src, p);
     let mut rows = sh.sets[cur ^ 1][p].write().expect("gargantua: lock");
-    split_pass(&pieces, shift, sc, slots, &mut rows.chains);
+    if let Some(taken) = &sh.taken {
+        let all = sh.t * PARTS_PER_THREAD;
+        let batches = std::iter::from_fn(|| Some(taken.fetch_add(1, Relaxed)).filter(|&i| i < all))
+            .map(|i| my_batch(sh, &src, all, i));
+        split_pass(batches, shift, sc, slots, &mut rows.chains);
+    } else {
+        let mine = std::iter::once(my_batch(sh, &src, sh.t, p));
+        split_pass(mine, shift, sc, slots, &mut rows.chains);
+    }
     rows.counts.clear();
     rows.counts.extend_from_slice(&sc.pos);
 }

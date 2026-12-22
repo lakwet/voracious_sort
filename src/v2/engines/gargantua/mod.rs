@@ -453,7 +453,7 @@ fn split_all<T: Key>(splits: &[usize], sc: &mut Scatter<T>, slots: &mut Slots<'_
     let mut counts = vec![slots.len()];
     let mut next = Chains::new();
     for &b in splits {
-        split::split_pass(&whole(&cur.lists, &counts), 8 * b as u32, sc, slots, &mut next);
+        split::split_pass(Some(whole(&cur.lists, &counts)), 8 * b as u32, sc, slots, &mut next);
         std::mem::swap(&mut cur, &mut next);
         counts = sc.pos.to_vec();
     }

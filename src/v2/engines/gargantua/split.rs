@@ -48,10 +48,10 @@ impl<T: Copy> Target<T> for Chains {
     }
 }
 
-/// One split pass on the digit at `shift`: reads the pieces `input` in
-/// order, leaves the buckets in `out`.
-pub(super) fn split_pass<T: Key>(
-    input: &[Piece<'_>],
+/// One split pass on the digit at `shift`: reads the lists of pieces of
+/// `input` in order, leaves the buckets in `out`.
+pub(super) fn split_pass<'c, T: Key>(
+    input: impl IntoIterator<Item = Vec<Piece<'c>>>,
     shift: u32,
     sc: &mut Scatter<T>,
     slots: &mut Slots<'_, T>,
@@ -59,6 +59,8 @@ pub(super) fn split_pass<T: Key>(
 ) {
     out.reset();
     sc.start(&[0; BUCKETS]);
-    read_chains(input, shift, sc, slots, out);
+    for pieces in input {
+        read_chains(&pieces, shift, sc, slots, out);
+    }
     sc.drain(slots, out);
 }

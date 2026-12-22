@@ -497,7 +497,7 @@ fn gargantua_split_pass_stable_chains() {
         }
         let mut out = Chains::new();
         let first = vec![slots.first_chain()];
-        split_pass(&whole(&first, &[37]), 0, &mut sc, &mut slots, &mut out);
+        split_pass(Some(whole(&first, &[37])), 0, &mut sc, &mut slots, &mut out);
         let mut used = 0;
         for (d, &c) in h[0].iter().enumerate() {
             let want: Vec<u32> = orig.iter().copied().filter(|k| k.digit(0) == d).collect();
@@ -574,7 +574,7 @@ fn gargantua_count_chains_both_ways() {
     let mut sc = Scatter::new(1, false, false);
     let mut out = Chains::new();
     let first = vec![slots.first_chain()];
-    split_pass(&whole(&first, &[203]), 0, &mut sc, &mut slots, &mut out);
+    split_pass(Some(whole(&first, &[203])), 0, &mut sc, &mut slots, &mut out);
     let counts = sc.pos.to_vec();
     let want = histograms(&orig)[3];
     for four in [false, true] {
@@ -697,10 +697,10 @@ fn gargantua_count_ahead() {
         assert_eq!(sc.counted(), None);
         let (mut out, mut out2) = (Chains::new(), Chains::new());
         let input = slots.first_chain();
-        split_pass(&[(&input, orig.len())], 0, &mut sc, &mut slots, &mut out);
+        split_pass(Some(vec![(&input[..], orig.len())]), 0, &mut sc, &mut slots, &mut out);
         assert_eq!(sc.counted(), Some(histograms(&orig)[3]), "{}", name);
         let counts = sc.pos.to_vec();
-        split_pass(&whole(&out.lists, &counts), 8, &mut sc, &mut slots, &mut out2);
+        split_pass(Some(whole(&out.lists, &counts)), 8, &mut sc, &mut slots, &mut out2);
         assert_eq!(sc.counted(), Some(histograms(&orig)[3]), "{}: counted once", name);
     }
 }
