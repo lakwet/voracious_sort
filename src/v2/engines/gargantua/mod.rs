@@ -22,6 +22,8 @@ mod count;
 mod digits;
 mod finish;
 mod gather;
+mod huge;
+mod known;
 mod leaves;
 mod mt;
 mod place;
@@ -69,6 +71,9 @@ const AUX_MAX: usize = 3 * BUCKETS + 1;
 /// Keys of a slot for key type `T` (a power of two for the primitive keys).
 fn slot_keys<T>() -> usize { SLOT_BYTES / size_of::<T>() }
 
+/// Keys of a slot for key type `T` in variant `cfg` (`Config::slot_shr`).
+fn slot_keys_cfg<T>(cfg: Config) -> usize { slot_keys::<T>() >> cfg.slot_shr }
+
 /// Keys of a bucket's write-combining buffer for key type `T`.
 fn wc_keys<T>() -> usize { WC_BYTES / size_of::<T>() }
 
@@ -85,6 +90,21 @@ fn wc_keys_cfg<T>(cfg: Config) -> usize {
 /// arrays: every slot in use holds a key (but the one being read), so
 /// n + 1 slots in all always suffice.
 fn aux_slots(n: usize, k: usize) -> usize { AUX_MAX.min(n + 1 - n / k) }
+
+/// The keys before the array's first slot, for slots of `k` keys: those up
+/// to the next line boundary (`slots::to_line`), so that every flush of a
+/// buffer of whole lines writes whole lines. An allocator rarely gives an
+/// array on a line boundary (glibc: 16 bytes past a page for a large one);
+/// without this, each flush ends on two partial lines (one thread, u32: 8 %
+/// of the sort on the i5-4690K, 4 threads 20 %).
+fn line_head<T>(keys: &[T], k: usize) -> usize {
+    let head = slots::to_line(keys.as_ptr());
+    if head < k.min(keys.len()) { head } else { 0 }
+}
+
+/// The full slots an array of n keys loses to its head (0 or 1), given back
+/// as auxiliary ones: the bounds above count floor(n / k) array slots.
+fn short_slots(n: usize, head: usize, k: usize) -> usize { n / k - (n - head) / k }
 
 /// How the digits are counted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -117,8 +137,11 @@ pub(crate) struct Config {
     pub(crate) unchecked: bool,
     /// The flushes written by streaming stores (`stream`).
     pub(crate) stream: bool,
-    /// The next input slot requested near the end of each slot (`prefetch`).
+    /// The next input slot requested while each slot is read (`prefetch`).
     pub(crate) prefetch: bool,
+    /// The streaming stores by 32-byte registers where the CPU has AVX2
+    /// (`stream::copy_wide`).
+    pub(crate) wide: bool,
     /// Lines of a bucket's write-combining buffer (0: `WC_BYTES`): 256
     /// buffers of 2 lines (128 bytes) fill 32 KiB, an L1 of Haswell to
     /// Skylake (Typhoon tunes this per CPU and picks 128 bytes there).
@@ -149,6 +172,20 @@ pub(crate) struct Config {
     /// way to the private buffer, so that what is left to sort fits in L2
     /// (`gather::split_bits`).
     pub(crate) split: bool,
+    /// Those groups sorted by two passes on the bits right under the known
+    /// ones and a finish (`known`), not by the crate's sort.
+    pub(crate) known: bool,
+    /// Large pages asked for the auxiliary slots and the gather's buffers
+    /// (`huge`).
+    pub(crate) huge: bool,
+    /// No read of the array for the last digit's count: counted during the
+    /// first split pass (one thread), or not at all in the gather mode, whose
+    /// buckets are gathered from the chains of a split pass.
+    pub(crate) early: bool,
+    /// Slots of `SLOT_BYTES` / 2^`slot_shr`: every thread touches a few
+    /// auxiliary slots per bucket, new pages the system maps and zeroes at
+    /// each sort, so smaller slots cost fewer page faults.
+    pub(crate) slot_shr: u32,
 }
 
 impl Config {
@@ -161,6 +198,7 @@ impl Config {
         unchecked: false,
         stream: false,
         prefetch: false,
+        wide: false,
         wc_lines: 0,
         fixed: false,
         const_shift: false,
@@ -170,6 +208,10 @@ impl Config {
         by_size: false,
         gather: false,
         split: false,
+        known: false,
+        huge: false,
+        early: false,
+        slot_shr: 0,
     };
 
     /// The default of `sort`.
@@ -177,10 +219,11 @@ impl Config {
 
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
-    /// `s` (`stream`), `p` (`prefetch`), `h` / `q` (buffers of 2 / 1 lines,
+    /// `s` (`stream`), `p` (`prefetch`), `q` / `h` / `o` / `i` (buffers of 1 / 2 / 8 / 16 lines,
     /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
-    /// (`split`); e.g. `a234`.
+    /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
+    /// (`wide`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -188,19 +231,21 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqfcdlmrgb".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnye".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
         let (stream, prefetch) = (has('s'), has('p'));
-        let wc_lines = if has('q') { 1 } else if has('h') { 2 } else { 0 };
+        let wc_lines = [(b'q', 1), (b'h', 2), (b'o', 8), (b'i', 16)];
+        let wc_lines = wc_lines.iter().find(|(c, _)| has(*c as char)).map_or(0, |&(_, l)| l);
         let (fixed, const_shift, divert, lean) = (has('f'), has('c'), has('d'), has('l'));
         let (partition, by_size) = (has('m'), has('r'));
         Some(Self {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
             const_shift, divert, lean, partition, by_size,
-            gather: has('g'), split: has('b'),
+            wide: has('v'), gather: has('g'), split: has('b'), known: has('n'), huge: has('y'), early: has('e'),
+            slot_shr: if has('k') { 2 } else { has('j') as u32 },
         })
     }
 }
@@ -210,7 +255,7 @@ pub(crate) fn sort<T: Key>(keys: &mut [T]) { sort_cfg(keys, Config::DEFAULT) }
 
 /// Sorts `keys` with variant `cfg` (default slot and buffer sizes).
 pub(crate) fn sort_cfg<T: Key>(keys: &mut [T], cfg: Config) {
-    sort_with(keys, slot_keys::<T>(), wc_keys_cfg::<T>(cfg), cfg)
+    sort_with(keys, slot_keys_cfg::<T>(cfg), wc_keys_cfg::<T>(cfg), cfg)
 }
 
 /// Sorts `keys` with slots of `k` keys and buffers of `w` keys (powers of
@@ -231,9 +276,16 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     };
     let (digits, finish_at) = diverted(digits, n, cfg);
     let Some((&last, splits)) = digits.split_last() else { return };
-    let mut slots = Slots::new(keys, k.trailing_zeros(), aux_slots(n, k));
+    let head = line_head(keys, k);
+    let aux = aux_slots(n, k) + short_slots(n, head, k);
+    let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
     slots.set_stream(cfg.stream);
+    slots.set_wide(cfg.wide);
+    slots.set_ahead(cfg.prefetch);
     slots.set_fixed(cfg.fixed);
+    if cfg.huge {
+        slots.ask_huge();
+    }
     let mut sc = Scatter::new(w.trailing_zeros(), cfg.pair, cfg.stagger);
     if cfg.unchecked {
         sc = sc.unchecked();
@@ -247,18 +299,21 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     if cfg.lean {
         sc = sc.lean();
     }
+    if cfg.early && !splits.is_empty() {
+        sc.count_ahead(8 * last as u32);
+    }
     let (chains, counts) = split_all(splits, &mut sc, &mut slots);
     let pieces = whole(&chains.lists, &counts);
     let shift = 8 * last as u32;
-    let hist: Hist = match upfront {
-        Some(h) => h[last],
+    let hist: Hist = match upfront.map(|h| h[last]).or_else(|| sc.counted()) {
+        Some(h) => h,
         None => count::count_chains(&pieces, shift, &slots, cfg.four_hists),
     };
-    let mut src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
+    let src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
     if gathered(cfg, finish_at, &slots, &src, &[hist], 1) {
         return;
     }
-    timed_unscramble(|| unscramble::unscramble(&mut slots, &mut src));
+    timed_unscramble(|| unscramble::unscramble(&mut slots, &src));
     drop(slots);
     match finish_at {
         Some(Finish::Prefix(at)) => finish::finish(keys, at),
@@ -280,11 +335,21 @@ fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>
         .collect();
     let ok = gather::fits(&ends, slots.slot_keys());
     if ok {
-        timed_unscramble(|| ());
-        let below = cfg.split.then_some(at);
-        gather::sort_home(slots.space(), src, &ends, t, below, T::leaf_sort);
+        gather_home(cfg, slots.space(), at, t, || gather::Source::placed(&slots.space(), src, &ends));
     }
     ok
+}
+
+/// The gather's sorts and copies home (`gather::sort_home`) of the parts of
+/// `source`, whose keys are equal from bit `at` up.
+fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32, t: usize,
+                       source: impl FnOnce() -> gather::Source) {
+    let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge };
+    timed_unscramble(|| {
+        gather::sort_home(sp, source(), t, below, |keys, bit, scratch| {
+            if cfg.known { known::sort_known(keys, bit, scratch) } else { T::leaf_sort(keys) }
+        })
+    });
 }
 
 /// What follows the passes: the diverting mode's finish of the groups
@@ -330,7 +395,7 @@ fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<Fi
     }
 }
 
-/// Runs the un-scramble `f`, its time kept in `UNSCRAMBLE_NS` (feature `ab`).
+/// Runs the un-scramble (or the gather) `f`, its time kept in `UNSCRAMBLE_NS` (feature `ab`).
 fn timed_unscramble(f: impl FnOnce()) {
     #[cfg(feature = "ab")]
     let t = std::time::Instant::now();

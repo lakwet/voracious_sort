@@ -5,7 +5,7 @@ use super::batch::{batch, batch_start, locate, At};
 use super::digits::{active_digits, histograms, Hist, Key, BUCKETS};
 use super::slots::Slots;
 use super::mt::{a0, aux_mt, matrix_offsets, shared_slices, sort_mt_audited, sort_mt_with};
-use super::tests::{shapes, unscramble_case, Rng};
+use super::tests::{shapes, unscramble_case, unscramble_head, Rng};
 use super::unscramble::unscramble;
 use super::unscramble_mt::{paths, plan, unscramble_mt, Path, Segment};
 use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
@@ -14,10 +14,11 @@ use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 12];
 
 /// Variants tested end to end (`Config::parse` names).
-const MT_VARIANTS: [&str; 23] = [
+const MT_VARIANTS: [&str; 35] = [
     "a24", "a234", "u", "u23x", "a24s", "us", "a24p", "a24sp", "a24f", "a24c", "a24sxc", "ud", "a24scd",
     "a24sl", "a24sld", "um", "a24slm", "ur", "a24slr", "umg",
-    "a24slmg", "umgb", "a24slmgb",
+    "a24slmg", "umgb", "a24slmgb", "a24slpv", "a24slmgbpv", "a24slo", "a24slmgbi", "umgn", "a24slmgbn", "uy", "a24slmgbny",
+    "a24e", "a24slde", "umge", "a24slmgbe",
 ];
 
 // ---- batches ----
@@ -102,8 +103,12 @@ fn gargantua_mt_pool_bound() {
 /// Sorts `keys` on t threads with every pass's slots checked (one check
 /// per digit sorted, no error), then the result.
 fn audited<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str) {
-    let mut got = keys.to_vec();
-    let (checks, errors) = sort_mt_audited(&mut got, 16, 4, t, Config::parse(name).unwrap());
+    // The array anywhere on its line: with and without a head.
+    let at = t % 8;
+    let mut buf = keys.repeat(2);
+    buf.splice(..keys.len(), std::iter::repeat_n(T::default(), at));
+    let got = &mut buf[at..];
+    let (checks, errors) = sort_mt_audited(got, 16, 4, t, Config::parse(name).unwrap());
     assert!(errors.is_empty(), "t {} {}: {:?}", t, name, errors);
     let digits = match name.as_bytes()[0] {
         b'u' if keys.len() > 1 => active_digits(&histograms(keys), keys.len()).len(),
@@ -113,7 +118,7 @@ fn audited<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str) {
     assert_eq!(checks, digits, "t {} {}", t, name);
     let mut want = keys.to_vec();
     want.sort_unstable();
-    assert!(got == want, "t {} {}", t, name);
+    assert!(got == &want[..], "t {} {}", t, name);
 }
 
 #[test]
@@ -136,9 +141,9 @@ fn gargantua_mt_slots_balanced_each_pass() {
 
 /// The output slices of slots of k keys touched by two sub-buckets or more,
 /// by brute force.
-fn shared_brute(hists: &[Hist], k: usize) -> Vec<usize> {
-    let offs = matrix_offsets(hists);
-    let n: usize = hists.iter().flatten().sum();
+fn shared_brute(hists: &[Hist], first: usize, k: usize) -> Vec<usize> {
+    let offs = matrix_offsets(hists, first);
+    let n: usize = first + hists.iter().flatten().sum::<usize>();
     let mut owners: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n.div_ceil(k)];
     for d in 0..BUCKETS {
         for (p, h) in hists.iter().enumerate() {
@@ -149,7 +154,7 @@ fn shared_brute(hists: &[Hist], k: usize) -> Vec<usize> {
             }
         }
     }
-    (0..owners.len()).filter(|&j| owners[j].len() > 1).collect()
+    (0..owners.len()).filter(|&j| owners[j].len() > 1 || j == 0 && first > 0 && n > first).collect()
 }
 
 #[test]
@@ -157,10 +162,11 @@ fn gargantua_mt_offsets_and_shared_slices() {
     // Bucket 0: 3 keys of thread 0, 2 of thread 1; bucket 5: 6 of thread 1.
     let (mut h0, mut h1): (Hist, Hist) = ([0; BUCKETS], [0; BUCKETS]);
     (h0[0], h1[0], h1[5]) = (3, 2, 6);
-    let offs = matrix_offsets(&[h0, h1]);
+    let offs = matrix_offsets(&[h0, h1], 0);
+    assert_eq!(matrix_offsets(&[h0, h1], 3)[1][5], 8);
     assert_eq!((offs[0][0], offs[1][0], offs[0][5], offs[1][5], offs[0][6]), (0, 3, 5, 5, 11));
     // Ranges [0, 3), [3, 5), [5, 11) in slots of 4: slices 0 and 1 shared.
-    assert_eq!(shared_slices(&[h0, h1], 2), vec![0, 1]);
+    assert_eq!(shared_slices(&[h0, h1], 0, 2), vec![0, 1]);
     let mut rng = Rng(47);
     for _ in 0..300 {
         let t = 1 + (rng.next() % 4) as usize;
@@ -171,7 +177,9 @@ fn gargantua_mt_offsets_and_shared_slices() {
             }
         }
         for k_log in [0, 1, 2, 3] {
-            assert_eq!(shared_slices(&hists, k_log), shared_brute(&hists, 1 << k_log));
+            let first = (rng.next() % (1 << k_log)) as usize;
+            let want = shared_brute(&hists, first, 1 << k_log);
+            assert_eq!(shared_slices(&hists, first, k_log), want);
         }
     }
 }
@@ -234,9 +242,11 @@ fn gargantua_unscramble_mt_random_maps() {
     for _ in 0..300 {
         let full = (rng.next() % 40) as usize;
         let tail = (rng.next() % 4) as usize;
-        let aux = 1 + (rng.next() % 8) as usize + (tail > 0) as usize;
-        let n = 4 * full + tail;
-        let outs = full + (tail > 0) as usize;
+        let head = (rng.next() % 4) as usize;
+        let ends = (tail > 0) as usize + (head > 0) as usize;
+        let aux = 1 + (rng.next() % 8) as usize + ends;
+        let n = head + 4 * full + tail;
+        let outs = full + ends;
         let mut ids: Vec<u32> = (0..(full + aux) as u32).collect();
         for i in (1..ids.len()).rev() {
             ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
@@ -244,9 +254,9 @@ fn gargantua_unscramble_mt_random_maps() {
         if n == 0 {
             continue;
         }
-        unscramble_case(n, aux, &ids[..outs], unscramble);
+        unscramble_head(head, n, aux, &ids[..outs], |s, src| unscramble(s, src));
         for t in [1, 2, 3, 5, 8] {
-            unscramble_case(n, aux, &ids[..outs], un_mt(t));
+            unscramble_head(head, n, aux, &ids[..outs], un_mt(t));
         }
     }
 }
@@ -330,11 +340,12 @@ fn miri_gargantua_mt() {
 
 /// Ranges of random keys, each range above the one before, written into
 /// random slots (the tail's slice anywhere), come home sorted: few and many
-/// ranges, empty ones, ranges sharing a slice, a tail or not, 1 to 6
-/// threads, one auxiliary slot more than the ranges and the tail.
+/// ranges, empty ones, ranges sharing a slice, a head and a tail or not, 1
+/// to 6 threads, one auxiliary slot more than the ranges, the head and the
+/// tail.
 #[test]
 fn gargantua_gather_random_maps() {
-    use super::gather::sort_home;
+    use super::gather::{sort_home, Below, Source};
     let mut rng = Rng(61);
     for round in 0..300 {
         let n = 1 + (rng.next() % 200) as usize;
@@ -350,23 +361,82 @@ fn gargantua_gather_random_maps() {
         }
         let mut want = placed.clone();
         want.sort_unstable();
-        let aux = ranges + 2;
+        let aux = ranges + 3;
+        let head = (rng.next() as usize % 4).min(n);
         for t in [1, 2, 3, 6] {
             let mut keys = vec![u32::MAX; n];
             {
-                let mut slots = Slots::new(&mut keys, 2, aux);
+                let mut slots = Slots::new(&mut keys, head, 2, aux);
                 let mut ids: Vec<u32> = (0..slots.total() as u32).collect();
                 for i in (1..ids.len()).rev() {
                     ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
                 }
                 let src = &ids[..slots.out_slots()];
-                for (&s, slice) in src.iter().zip(placed.chunks(4)) {
-                    slots.write(s, 0, slice);
+                let mut left = placed.as_slice();
+                for (j, &s) in src.iter().enumerate() {
+                    let r = slots.space().slice(j);
+                    let (slice, rest) = left.split_at(r.len());
+                    slots.write(s, r.start, slice);
+                    left = rest;
                 }
-                let below = [None, Some(16)][round % 2];
-                sort_home(slots.space(), src, &ends, t, below, |k| k.sort_unstable());
+                let below = Below { bit: 16, split: round % 2 > 0, huge: round % 3 > 0 };
+                let source = Source::placed(&slots.space(), src, &ends);
+                sort_home(slots.space(), source, t, below, |k, _, _| k.sort_unstable());
             }
             assert_eq!(keys, want, "round {} n {} ends {:?} t {}", round, n, ends, t);
+        }
+    }
+}
+
+/// The buckets of a split pass's chains (random sizes, some empty, 1 to 4
+/// rows, slots anywhere, the last one of each chain partial) come home
+/// sorted; a head and a tail or not.
+#[test]
+fn gargantua_gather_chained() {
+    use super::gather::{sort_home, Below, Source};
+    let mut rng = Rng(79);
+    for round in 0..300 {
+        let rows = 1 + round % 4;
+        let used = 1 + (rng.next() % 40) as u32;
+        let mut buckets: Vec<Vec<Vec<u32>>> = (0..rows).map(|_| {
+            (0..BUCKETS as u32).map(|d| {
+                let len = if d % 7 < used % 8 && d < 8 * used { rng.next() % 11 } else { 0 };
+                (0..len).map(|_| d << 24 | (rng.next() as u32 & 0xFF_FFFF)).collect()
+            }).collect()
+        }).collect();
+        buckets[0][0].push(5);
+        let mut want: Vec<u32> = buckets.iter().flatten().flatten().copied().collect();
+        want.sort_unstable();
+        let n = want.len();
+        let head = (rng.next() as usize % 4).min(n);
+        for t in [1, 3] {
+            let mut keys = vec![u32::MAX; n];
+            {
+                let mut slots = Slots::new(&mut keys, head, 2, n + BUCKETS + 8);
+                let mut ids: Vec<u32> = (0..slots.total() as u32).collect();
+                for i in (1..ids.len()).rev() {
+                    ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+                }
+                let mut chains: Vec<(Vec<Vec<u32>>, Vec<usize>)> = Vec::new();
+                for row in &buckets {
+                    let mut lists = Vec::new();
+                    for keys in row {
+                        let chain: Vec<u32> = keys.chunks(4).map(|c| {
+                            let s = ids.pop().unwrap();
+                            slots.write(s, 0, c);
+                            s
+                        }).collect();
+                        lists.push(chain);
+                    }
+                    chains.push((lists, row.iter().map(Vec::len).collect()));
+                }
+                let rows: Vec<_> =
+                    chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
+                let source = Source::chained(&slots.space(), &rows);
+                let below = Below { bit: 24, split: false, huge: false };
+                sort_home(slots.space(), source, t, below, |k, _, _| k.sort_unstable());
+            }
+            assert_eq!(keys, want, "round {} n {} t {}", round, n, t);
         }
     }
 }
@@ -394,7 +464,7 @@ fn gargantua_gather_fits() {
 /// value; u32 and u64, a bucket's top digit at 24 and 56.
 #[test]
 fn gargantua_gather_split() {
-    use super::gather::{sort_home, split_bits};
+    use super::gather::{sort_home, split_bits, Below, Source};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, shift: u32, name: &str) -> usize {
         let mut rng = Rng(67);
@@ -404,10 +474,11 @@ fn gargantua_gather_split() {
         want.sort_unstable();
         let largest = AtomicUsize::new(0);
         {
-            let slots = Slots::new(&mut keys, 10, 4);
+            let slots = Slots::new(&mut keys, 0, 10, 4);
             // The input's own chain as the placement's output: each slice home.
             let src = slots.first_chain();
-            sort_home(slots.space(), &src, &[n, 2 * n], 2, Some(shift), |k| {
+            let source = Source::placed(&slots.space(), &src, &[n, 2 * n]);
+            sort_home(slots.space(), source, 2, Below { bit: shift, split: true, huge: true }, |k, _, _| {
                 largest.fetch_max(k.len(), Relaxed);
                 k.sort_unstable()
             });

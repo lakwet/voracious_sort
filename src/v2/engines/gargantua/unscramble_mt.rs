@@ -130,10 +130,7 @@ fn cut(len: usize, t: usize, cap: usize, th: &mut usize, room: &mut usize)
 /// left as it was).
 pub(super) fn unscramble_mt<T: Copy + Send>(slots: &mut Slots<'_, T>, src: &[u32], t: usize) {
     let full = slots.full();
-    if slots.tail_len() > 0 {
-        slots.store_tail(src[full]);
-    }
-    let src = &src[..full];
+    let src = slots.store_ends(src);
     let (chains, cycles) = paths(src);
     let total = slots.total();
     let used = sources_aux(src, full, total);

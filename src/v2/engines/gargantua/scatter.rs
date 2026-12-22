@@ -10,6 +10,7 @@
 //! (p + stag[d]) mod W of its buffer: a rotation, so a flush may come out of
 //! the buffer in two pieces but lands in RAM unchanged.
 
+use super::count::{count4, fold, two_lanes, Hists};
 use super::digits::{Hist, Key, BUCKETS};
 use super::prefetch;
 use super::slots::Slots;
@@ -54,8 +55,8 @@ pub(super) struct Scatter<T> {
     staggered: bool,
     /// Buffer writes without a bounds check (`put`).
     unchecked: bool,
-    /// The next input slot's first lines requested near the end of each
-    /// slot (`read_chains`, `prefetch`).
+    /// The next input slot requested while each slot is read (`read_chains`,
+    /// `prefetch`).
     prefetch: bool,
     /// The digit's shift as a constant of the per-key loop (one loop per
     /// digit, `scatter2c`): an immediate shift, one micro-op on every x86-64
@@ -64,6 +65,11 @@ pub(super) struct Scatter<T> {
     const_shift: bool,
     /// The lean mode (`lean`): one pointer per bucket into its buffer.
     pub(super) lean: Option<Lean<T>>,
+    /// The digit counted while the next pass reads the keys
+    /// (`count_ahead`): its shift, its interleaved counts.
+    ahead: Option<(u32, Box<Hists>)>,
+    /// The count of that pass.
+    counted: Option<Hist>,
 }
 
 /// The lean mode's state (as Typhoon's splitter): each bucket's write
@@ -103,7 +109,10 @@ impl<T: Key> Scatter<T> {
         };
         let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0 };
         let (unchecked, prefetch, const_shift) = (false, false, false);
-        Self { pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None }
+        Self {
+            pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None,
+            ahead: None, counted: None,
+        }
     }
 
     /// The buffer writes of the per-key loop without bounds checks.
@@ -112,7 +121,7 @@ impl<T: Key> Scatter<T> {
         self
     }
 
-    /// The next input slot requested near the end of each slot.
+    /// The next input slot requested while each slot is read.
     pub(super) fn prefetching(mut self) -> Self {
         self.prefetch = true;
         self
@@ -146,6 +155,23 @@ impl<T: Key> Scatter<T> {
         });
         self
     }
+
+    /// The next pass also counts the digit at `shift` of the keys it reads,
+    /// whose count then costs no read of its own from RAM: in the per-key
+    /// loop in the lean mode if it is the top digit, else `COUNT_BYTES` at a
+    /// time just before those keys are scattered.
+    pub(super) fn count_ahead(&mut self, shift: u32) {
+        self.ahead = Some((shift, Box::new([0; size_of::<Hists>() / size_of::<usize>()])));
+    }
+
+    /// Whether the digit to count is counted in a loop of its own.
+    fn counts_apart(&self) -> bool {
+        let top = 8 * (T::BYTES as u32 - 1);
+        self.ahead.as_ref().is_some_and(|&(s, _)| self.lean.is_none() || s != top)
+    }
+
+    /// The count of the pass that followed `count_ahead`.
+    pub(super) fn counted(&self) -> Option<Hist> { self.counted }
 
     /// Starts a pass whose buckets begin at `off`.
     pub(super) fn start(&mut self, off: &Hist) {
@@ -187,17 +213,18 @@ impl<T: Key> Scatter<T> {
     /// The per-key loop of this scatter's mode for the digit at `shift`.
     fn per_key<G: Target<T>>(&self, shift: u32) -> Loop<T, G> {
         if self.lean.is_some() {
-            return match shift {
-                0 => scatter2l::<T, G, 0>,
-                8 => scatter2l::<T, G, 8>,
-                16 => scatter2l::<T, G, 16>,
-                24 => scatter2l::<T, G, 24>,
-                32 => scatter2l::<T, G, 32>,
-                40 => scatter2l::<T, G, 40>,
-                48 => scatter2l::<T, G, 48>,
-                56 => scatter2l::<T, G, 56>,
-                _ => panic!("gargantua: shift {}", shift),
-            };
+            macro_rules! by_shift {
+                ($($s:literal)*) => {
+                    match (shift, self.ahead.is_some() && !self.counts_apart()) {
+                        $(
+                            ($s, false) => scatter2l::<T, G, $s, false>,
+                            ($s, true) => scatter2l::<T, G, $s, true>,
+                        )*
+                        _ => panic!("gargantua: shift {}", shift),
+                    }
+                };
+            }
+            return by_shift!(0 8 16 24 32 40 48 56);
         }
         if self.const_shift && self.pair && !self.staggered {
             return match (shift, self.unchecked) {
@@ -362,21 +389,34 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 /// The lean mode's loop (`Lean`): two keys per step, both buckets' pointers
 /// read before any store, the second taken from the first's new one when
 /// they share a bucket; a pointer reaching the end of its buffer flushes it
-/// (`flush_lean`). The digit's shift a constant (`SHIFT`).
+/// (`flush_lean`). The digit's shift a constant (`SHIFT`). With `COUNT`, the
+/// top digit of the keys counted too (`Scatter::ahead`), the first and the
+/// second key of a pair in histograms of their own: a run of equal keys then
+/// does not wait on one counter.
 #[inline(never)]
-fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32>(
+fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool>(
     input: &[T],
     _shift: u32,
     sc: &mut Scatter<T>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
-    let Scatter { wc, lean, .. } = sc;
+    let Scatter { wc, lean, ahead, .. } = sc;
     let l = lean.as_mut().expect("gargantua: lean mode");
+    let mut none = ([0; BUCKETS + 1], [0; BUCKETS + 1]);
+    let (h0, h1) = match ahead {
+        Some((_, lanes)) if COUNT => two_lanes(lanes),
+        _ => (&mut none.0, &mut none.1),
+    };
+    let top = 8 * (T::BYTES as u32 - 1);
     let full = (size_of::<T>() << wc.w_log) - 1;
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
         let (d0, d1) = (k0.digit(SHIFT), k1.digit(SHIFT));
+        if COUNT {
+            h0[k0.digit(top)] += 1;
+            h1[k1.digit(top)] += 1;
+        }
         let (p0, p1) = (l.ptr[d0], l.ptr[d1]);
         // SAFETY (both stores): a pointer lies in its bucket's buffer, below
         // its end (a pointer reaching the end is reset by `flush_lean`), so
@@ -397,6 +437,9 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32>(
     }
     for &k in rest {
         let d = k.digit(SHIFT);
+        if COUNT {
+            h0[k.digit(top)] += 1;
+        }
         let p = l.ptr[d];
         // SAFETY: as above.
         unsafe { p.write(k) };
@@ -492,10 +535,15 @@ pub(super) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'
     chains.iter().zip(counts).map(|(c, &n)| (c.as_slice(), n)).collect()
 }
 
+/// Keys counted at a time before they are scattered (`count_ahead`): a page,
+/// within which the hardware prefetches, an eighth of the smallest L1 aimed
+/// at.
+const COUNT_BYTES: usize = 4096;
+
 /// Reads the pieces of the previous pass's chains in order (each piece's
 /// slots in order) through the per-key loop, each slot freed once read; if
-/// `sc` prefetches, the next slot's first lines are requested before the
-/// last eighth of each slot (`prefetch`).
+/// `sc` prefetches, the next slot is requested at the pace of the reading
+/// (`prefetch`).
 pub(super) fn read_chains<T: Key, G: Target<T>>(
     pieces: &[Piece<'_>],
     shift: u32,
@@ -518,14 +566,27 @@ pub(super) fn read_chains<T: Key, G: Target<T>>(
         // slot it did not pop, so nothing writes it while `input` lives.
         let input = unsafe { slots.input(s, len) };
         match seq.peek() {
-            Some(&(next, _)) if sc.prefetch => {
-                let (head, tail) = input.split_at(prefetch::split_at(len));
-                per_key(head, shift, sc, slots, tg);
-                prefetch::lines(slots.addr(next), prefetch::PREFETCH_BYTES);
-                per_key(tail, shift, sc, slots, tg);
+            Some(&(next, _)) if sc.prefetch && sc.ahead.is_none() => {
+                let mut ahead = slots.addr(next);
+                for step in input.chunks(prefetch::STEP_BYTES / size_of::<T>()) {
+                    prefetch::lines(ahead, size_of_val(step));
+                    ahead = ahead.wrapping_add(prefetch::STEP_BYTES);
+                    per_key(step, shift, sc, slots, tg);
+                }
+            }
+            _ if sc.counts_apart() => {
+                for step in input.chunks(COUNT_BYTES / size_of::<T>()) {
+                    if let Some((digit, lanes)) = &mut sc.ahead {
+                        count4(step, *digit, lanes);
+                    }
+                    per_key(step, shift, sc, slots, tg);
+                }
             }
             _ => per_key(input, shift, sc, slots, tg),
         }
         slots.push(s);
+    }
+    if let Some((_, lanes)) = sc.ahead.take() {
+        sc.counted = Some(fold(&lanes));
     }
 }

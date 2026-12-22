@@ -1,5 +1,5 @@
 //! The un-scramble, by copies: output slice j moves to array slot j, the
-//! tail's slice to the array's tail. The version with page remapping will
+//! head's and the tail's slices to the array's head and tail. The version with page remapping will
 //! replace this file.
 //!
 //! `src[j]` is the slot holding slice j: a permutation's worth of array
@@ -10,14 +10,9 @@
 
 use super::slots::Slots;
 
-/// Moves every output slice home; `src` (one slot per output slice) ends as
-/// the identity on the array's full slots.
-pub(super) fn unscramble<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32]) {
-    let full = slots.full();
-    if slots.tail_len() > 0 {
-        slots.store_tail(src[full]);
-    }
-    let src = &mut src[..full];
+/// Moves every output slice home (`src`: the slot of each).
+pub(super) fn unscramble<T: Copy>(slots: &mut Slots<'_, T>, src: &[u32]) {
+    let src = &mut slots.store_ends(src).to_vec();
     place_chains(slots, src);
     place_cycles(slots, src);
 }

@@ -9,11 +9,13 @@ use super::{aux_slots, slot_keys, sort, sort_cfg, sort_with, wc_keys, AUX_MAX};
 use super::{Config, Workflow};
 
 /// Every variant measured (`Config::parse` names).
-const VARIANTS: [&str; 45] = [
+const VARIANTS: [&str; 54] = [
+    "a24e", "a24sle", "a24slde", "ue",
     "u", "u2", "u3", "u23", "a", "a2", "a3", "a4", "a23", "a234", "ax", "a234x", "us", "a24s", "a234xs",
     "up", "a24p", "a24sp", "a24h", "a24q", "a24sh", "a24f", "a24hf", "uf", "a24c", "a24xc", "u2c",
     "a234c", "ud", "a24d", "a24scd", "a24l", "a24sld", "u2l", "a234l", "a2l", "um", "a24slm",
     "a24m", "ur", "a24slr", "umg", "a24slmg", "umgb", "a24slmgb",
+    "a24slpv", "a24slmgbpv", "a24slo", "a24sli", "a24slmgbi",
 ];
 
 /// The variants as configurations.
@@ -113,8 +115,8 @@ fn gargantua_sizes() {
 #[test]
 fn gargantua_slots_new_tail_free() {
     let mut keys: Vec<u32> = (0..10).collect();
-    let mut slots = Slots::new(&mut keys, 2, 3);
-    assert_eq!((slots.full(), slots.tail_len(), slots.total()), (2, 2, 5));
+    let mut slots = Slots::new(&mut keys, 0, 2, 3);
+    assert_eq!((slots.full(), slots.space().slice(2), slots.total()), (2, 0..2, 5));
     assert_eq!(slots.first_chain(), vec![0, 1, 2]);
     assert_eq!(chain_keys(&slots, &[2], 2), vec![8, 9]);
     assert_eq!(slots.free_len(), 2);
@@ -123,21 +125,98 @@ fn gargantua_slots_new_tail_free() {
     assert_eq!(slots.pop(), 4);
     // No tail: every auxiliary slot is free.
     let mut keys = [0u32; 8];
-    let slots = Slots::new(&mut keys, 2, 3);
+    let slots = Slots::new(&mut keys, 0, 2, 3);
     assert_eq!((slots.first_chain(), slots.free_len()), (vec![0, 1], 3));
+}
+
+/// A head: the slots start past it, the loose keys (the tail, then the head)
+/// fill the first auxiliary slots, slice 0 is the head at its slot's end.
+#[test]
+fn gargantua_slots_head() {
+    let mut keys: Vec<u32> = (0..14).collect();
+    {
+        let mut slots = Slots::new(&mut keys, 3, 2, 4);
+        let sp = slots.space();
+        assert_eq!((sp.full(), sp.heads(), sp.first(), sp.len(), sp.out_slots()), (2, 1, 1, 14, 4));
+        assert_eq!((sp.slice(0), sp.slice(1), sp.slice(2), sp.slice(3)), (1..4, 0..4, 0..4, 0..3));
+        assert_eq!((slots.first_chain(), slots.free_len()), (vec![0, 1, 2, 3], 2));
+        let input = chain_keys(&slots, &[0, 1, 2, 3], 14);
+        assert_eq!(input, vec![3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 1, 2]);
+        slots.write(5, 1, &[100, 101, 102]);
+        slots.write(4, 0, &[111, 112, 113]);
+        assert_eq!(slots.store_ends(&[5, 0, 1, 4]), &[0, 1]);
+    }
+    assert_eq!(keys, vec![100, 101, 102, 3, 4, 5, 6, 7, 8, 9, 10, 111, 112, 113]);
+    // A head only, no full slot: one loose slot.
+    let mut keys = [7u32, 8, 9];
+    let slots = Slots::new(&mut keys, 3, 2, 2);
+    assert_eq!((slots.full(), slots.out_slots(), slots.first_chain()), (0, 1, vec![0]));
+    // `write_head`: a part of the head, up to its last key.
+    // SAFETY: the array's head, used by no one else.
+    unsafe { slots.space().write_head(2, &[80, 90]) };
+    drop(slots);
+    assert_eq!(keys, [7, 80, 90]);
+}
+
+/// A head of a whole slot would be a slot.
+#[test]
+#[should_panic]
+fn gargantua_slots_head_of_a_slot() {
+    let _ = Slots::new(&mut [0u32; 9], 4, 2, 4);
+}
+
+/// `line_head`: under a slot and under the array, else none; `short_slots`:
+/// whether the head costs a full slot.
+#[test]
+fn gargantua_line_head() {
+    use super::{line_head, short_slots};
+    let a = [0u32; 80];
+    for i in 0..16 {
+        let head = line_head(&a[i..], 64);
+        assert!(head < 16 && (a[i + head..].as_ptr() as usize).is_multiple_of(64));
+        assert_eq!(line_head(&a[i..], 8), if head < 8 { head } else { 0 });
+        assert_eq!(line_head(&a[i..i + 5], 64), if head < 5 { head } else { 0 });
+    }
+    assert_eq!((short_slots(17, 2, 4), short_slots(17, 1, 4), short_slots(3, 2, 4)), (1, 0, 0));
+}
+
+/// Every placement of the array on its line (a head of 0 to 15 keys of 4
+/// bytes, 0 to 7 of 8), small slots and the default ones, sorted.
+#[test]
+fn gargantua_every_head() {
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T) {
+        let mut rng = Rng(71);
+        for at in 0..64 / size_of::<T>() {
+            for (n, k, w) in [(2, 16, 4), (17, 16, 4), (1000, 16, 16), (4099, 32, 8), (30_000, 4096, 64)] {
+                let mut a: Vec<T> = (0..at + n).map(|_| from(rng.next())).collect();
+                let mut want = a.clone();
+                want[at..].sort_unstable();
+                for v in ["u", "a24", "a24sl", "a24slmgb", "a24slr", "a24sld"] {
+                    let mut got = a.clone();
+                    // `a` itself for the last variant: another placement.
+                    sort_with(&mut got[at..], k, w, Config::parse(v).unwrap());
+                    assert_eq!(got, want, "{} keys from {} in slots of {}, {}", n, at, k, v);
+                }
+                sort_with(&mut a[at..], k, w, Config::parse("a24slo").unwrap());
+                assert_eq!(a, want, "{} keys from {} in slots of {}", n, at, k);
+            }
+        }
+    }
+    case(|x| x as u32);
+    case(|x| x);
 }
 
 #[test]
 fn gargantua_slots_write_copy_tail() {
     let mut keys: Vec<u32> = (0..10).collect();
     {
-        let mut slots = Slots::new(&mut keys, 2, 3);
+        let mut slots = Slots::new(&mut keys, 0, 2, 3);
         slots.write(3, 0, &[40, 41, 42, 43]);
         slots.write(1, 2, &[90, 91]);
         assert_eq!(chain_keys(&slots, &[1, 3], 8), vec![4, 5, 90, 91, 40, 41, 42, 43]);
         slots.copy_slot(3, 0);
         slots.write(4, 0, &[70, 71]);
-        slots.store_tail(4);
+        assert_eq!(slots.store_ends(&[0, 1, 4]), &[0, 1]);
     }
     assert_eq!(keys, vec![40, 41, 42, 43, 4, 5, 90, 91, 70, 71]);
 }
@@ -146,7 +225,7 @@ fn gargantua_slots_write_copy_tail() {
 #[should_panic]
 fn gargantua_slots_write_past_slot() {
     let mut keys = [0u32; 8];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     slots.write(0, 3, &[1, 2]);
 }
 
@@ -155,7 +234,7 @@ fn gargantua_slots_write_past_slot() {
 #[test]
 fn gargantua_emit_aligned_runs() {
     let mut keys = [0u32; 4];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     let mut rec = Record::default();
     let mut sc = Scatter::<u32>::new(2, false, false);
     sc.wc.buf = (0..BUCKETS as u32 * 4).collect();
@@ -179,7 +258,7 @@ fn gargantua_emit_aligned_runs() {
 #[test]
 fn gargantua_emit_across_rotation() {
     let mut keys = [0u32; 4];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     let mut rec = Record::default();
     let mut sc = Scatter::<u32>::new(2, false, false);
     sc.wc.buf = (0..BUCKETS as u32 * 4).collect();
@@ -206,7 +285,7 @@ fn gargantua_emit_across_rotation() {
 #[test]
 fn gargantua_scatter_flush_and_drain() {
     let mut keys = [0u32; 4];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     for pair in [false, true] {
         let mut sc = Scatter::<u32>::new(1, pair, false);
         let mut off: Hist = [0; BUCKETS];
@@ -258,7 +337,7 @@ fn scatter_trace(input: &[u32], off: &Hist, w_log: u32, pair: bool, stag: Option
 /// `scatter_trace` with the fresh scatter `sc`.
 fn trace_with(input: &[u32], off: &Hist, mut sc: Scatter<u32>, stag: Option<&Hist>) -> Trace {
     let mut keys = [0u32; 4];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     if let Some(st) = stag {
         sc.wc.stag = *st;
     }
@@ -321,7 +400,7 @@ fn gargantua_scatter_const_shift_matches_pair() {
 /// The trace of a scatter of `input` on the digit at `shift` with `sc`.
 fn trace_shift(input: &[u32], off: &Hist, mut sc: Scatter<u32>, shift: u32) -> Trace {
     let mut keys = [0u32; 4];
-    let mut slots = Slots::new(&mut keys, 2, 1);
+    let mut slots = Slots::new(&mut keys, 0, 2, 1);
     sc.start(off);
     let mut rec = Record::default();
     scatter(input, shift, &mut sc, &mut slots, &mut rec);
@@ -389,7 +468,7 @@ fn gargantua_stagger_formula() {
 #[test]
 fn gargantua_read_chains_frees_slots() {
     let mut keys: Vec<u32> = (0..11).collect();
-    let mut slots = Slots::new(&mut keys, 2, 4);
+    let mut slots = Slots::new(&mut keys, 0, 2, 4);
     let mut sc = Scatter::<u32>::new(1, false, false);
     sc.start(&[0; BUCKETS]);
     let mut rec = Record::default();
@@ -409,7 +488,7 @@ fn gargantua_split_pass_stable_chains() {
     let h = histograms(&orig);
     for (pair, staggered) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut keys = orig.clone();
-        let mut slots = Slots::new(&mut keys, 3, aux_slots(37, 8));
+        let mut slots = Slots::new(&mut keys, 0, 3, aux_slots(37, 8));
         let total = slots.total();
         let mut sc = Scatter::new(2, pair, staggered);
         if staggered {
@@ -440,7 +519,7 @@ fn gargantua_place_pass_positions() {
     let h = histograms(&orig);
     for (pair, staggered) in [(false, false), (true, true)] {
         let mut keys = orig.clone();
-        let mut slots = Slots::new(&mut keys, 3, aux_slots(45, 8));
+        let mut slots = Slots::new(&mut keys, 0, 3, aux_slots(45, 8));
         let mut sc = Scatter::new(1, pair, staggered);
         if staggered {
             sc.wc.stag.iter_mut().enumerate().for_each(|(i, s)| *s = i % 2);
@@ -490,7 +569,7 @@ fn gargantua_count_chains_both_ways() {
     let mut rng = Rng(31);
     let orig: Vec<u32> = (0..203).map(|_| rng.next() as u32).collect();
     let mut keys = orig.clone();
-    let mut slots = Slots::new(&mut keys, 3, aux_slots(203, 8));
+    let mut slots = Slots::new(&mut keys, 0, 3, aux_slots(203, 8));
     let mut sc = Scatter::new(1, false, false);
     let mut out = Chains::new();
     let first = vec![slots.first_chain()];
@@ -504,18 +583,26 @@ fn gargantua_count_chains_both_ways() {
 
 // ---- un-scramble ----
 
-/// Writes output slice j (the positions j K.. as values) into slot `src[j]`
-/// of an array of n keys in slots of 4, `aux` auxiliary slots; un-scrambles
-/// with `f`; the array must read 0, 1, 2...
+/// `unscramble_head` without a head.
 pub(super) fn unscramble_case(n: usize, aux: usize, src: &[u32],
+                              f: impl Fn(&mut Slots<'_, u32>, &mut [u32])) {
+    unscramble_head(0, n, aux, src, f)
+}
+
+/// Writes output slice j (its positions as values, from 0) into slot
+/// `src[j]` of an array of n keys, `head` of them before its slots of 4,
+/// `aux` auxiliary slots; un-scrambles with `f`; the array must read 0, 1,
+/// 2...
+pub(super) fn unscramble_head(head: usize, n: usize, aux: usize, src: &[u32],
                               f: impl Fn(&mut Slots<'_, u32>, &mut [u32])) {
     let mut keys = vec![u32::MAX; n];
     {
-        let mut slots = Slots::new(&mut keys, 2, aux);
+        let mut slots = Slots::new(&mut keys, head, 2, aux);
         assert_eq!(src.len(), slots.out_slots());
         for (j, &s) in src.iter().enumerate() {
-            let slice: Vec<u32> = (4 * j as u32..n.min(4 * j + 4) as u32).collect();
-            slots.write(s, 0, &slice);
+            let r = slots.space().slice(j);
+            let from = 4 * j - slots.first().min(4 * j) + r.start - slots.first().min(r.start);
+            slots.write(s, r.start, &(from as u32..(from + r.len()) as u32).collect::<Vec<_>>());
         }
         f(&mut slots, &mut src.to_vec());
     }
@@ -524,7 +611,10 @@ pub(super) fn unscramble_case(n: usize, aux: usize, src: &[u32],
 
 #[test]
 fn gargantua_unscramble_crafted() {
-    let un = unscramble::<u32>;
+    let un = |s: &mut Slots<'_, u32>, src: &mut [u32]| unscramble(s, src);
+    // A head of 3 and a tail of 1, slices anywhere; a head alone.
+    unscramble_head(3, 12, 3, &[1, 4, 0, 3], un);
+    unscramble_head(2, 2, 2, &[1], un);
     unscramble_case(16, 2, &[0, 1, 2, 3], un);
     // A chain from free slot 1 to auxiliary slot 5.
     unscramble_case(16, 2, &[5, 0, 2, 3], un);
@@ -555,9 +645,11 @@ fn gargantua_unscramble_random_maps() {
     for _ in 0..300 {
         let full = (rng.next() % 12) as usize;
         let tail = (rng.next() % 4) as usize;
-        let aux = 1 + (rng.next() % 6) as usize + (tail > 0) as usize;
-        let n = 4 * full + tail;
-        let outs = full + (tail > 0) as usize;
+        let head = (rng.next() % 4) as usize;
+        let ends = (tail > 0) as usize + (head > 0) as usize;
+        let aux = 1 + (rng.next() % 6) as usize + ends;
+        let n = head + 4 * full + tail;
+        let outs = full + ends;
         let mut ids: Vec<u32> = (0..(full + aux) as u32).collect();
         for i in (1..ids.len()).rev() {
             ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
@@ -565,8 +657,111 @@ fn gargantua_unscramble_random_maps() {
         if n == 0 {
             continue;
         }
-        unscramble_case(n, aux, &ids[..outs], unscramble);
+        unscramble_head(head, n, aux, &ids[..outs], |s, src| unscramble(s, src));
     }
+}
+
+/// Large pages: the whole pages of a range, none under 2 MiB; the hint
+/// leaves what is written as it was.
+#[test]
+fn gargantua_huge_hint() {
+    use super::huge::{hint, inside};
+    const M: usize = 1 << 20;
+    assert_eq!(inside(4096, 2 * M), Some((4096, 2 * M)));
+    assert_eq!(inside(4097, 2 * M), None);
+    assert_eq!(inside(4097, 3 * M), Some((8192, 3 * M - 4096)));
+    assert_eq!((inside(1, 0), inside(5000, 100)), (None, None));
+    let mut v = vec![7u32; 3 * M];
+    hint(v.as_ptr(), v.len());
+    v.push(8);
+    assert!(v[..3 * M].iter().all(|&x| x == 7));
+    hint(v.as_ptr(), 0);
+}
+
+/// The digit counted while the pass after `count_ahead` reads the keys, and
+/// only then: equal to the count alone, slots larger than a counting step.
+#[test]
+fn gargantua_count_ahead() {
+    let mut rng = Rng(83);
+    let orig: Vec<u32> = (0..70_001).map(|_| rng.next() as u32).collect();
+    for name in ["a", "a2", "a24sl"] {
+        let cfg = Config::parse(name).unwrap();
+        let mut keys = orig.clone();
+        let mut slots = Slots::new(&mut keys, 0, 12, 800);
+        let mut sc = Scatter::new(4, cfg.pair, false);
+        if cfg.lean {
+            sc = sc.lean();
+        }
+        sc.count_ahead(24);
+        assert_eq!(sc.counted(), None);
+        let (mut out, mut out2) = (Chains::new(), Chains::new());
+        let input = slots.first_chain();
+        split_pass(&[(&input, orig.len())], 0, &mut sc, &mut slots, &mut out);
+        assert_eq!(sc.counted(), Some(histograms(&orig)[3]), "{}", name);
+        let counts = sc.pos.to_vec();
+        split_pass(&whole(&out.lists, &counts), 8, &mut sc, &mut slots, &mut out2);
+        assert_eq!(sc.counted(), Some(histograms(&orig)[3]), "{}: counted once", name);
+    }
+}
+
+/// The two histograms the lean loop counts in are the first two of the
+/// four, which `fold` sums.
+#[test]
+fn gargantua_two_lanes() {
+    use super::count::{fold, two_lanes, Hists};
+    let mut h: Hists = [0; size_of::<Hists>() / size_of::<usize>()];
+    let (a, b) = two_lanes(&mut h);
+    (a[0], a[255], b[0], b[7]) = (1, 2, 10, 5);
+    let sum = fold(&h);
+    assert_eq!((sum[0], sum[7], sum[255], sum.iter().sum::<usize>()), (11, 5, 2, 18));
+}
+
+// ---- groups with known bits ----
+
+/// `known::sort_known` on groups equal from each bit up: random bits below,
+/// bits that vary only below the passes' (the crate's sort), all but one key
+/// equal there (the finish's groups), one value, sizes around its minimum
+/// and the finish's; the buffer kept between calls.
+#[test]
+fn gargantua_known_sorts() {
+    use super::known::sort_known;
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, belows: &[u32]) {
+        let mut rng = Rng(73);
+        let mut scratch = Vec::new();
+        for &below in belows {
+            let low = (1u64 << below) - 1;
+            for n in [0, 1, 2, 255, 256, 257, 1000, 1 << 14, 20_000] {
+                let top = 0x5A5A_5A5A_5A5A_5A5A & !low;
+                for shape in 0..5 {
+                    let mut keys: Vec<T> = (0..n as u64)
+                        .map(|i| from(top | low & match shape {
+                            0 => rng.next(),
+                            1 => rng.next() & 0xFF,
+                            2 => if i == n as u64 / 2 { low } else { rng.next() & 0xFFF },
+                            3 => 7,
+                            _ => i * 31,
+                        }))
+                        .collect();
+                    let mut want = keys.clone();
+                    want.sort_unstable();
+                    sort_known(&mut keys, below, &mut scratch);
+                    assert_eq!(keys, want, "{} keys below {} shape {}", n, below, shape);
+                }
+            }
+        }
+    }
+    case(|x| x as u32, &[1, 2, 8, 19, 24, 31]);
+    case(|x| x, &[1, 19, 24, 51, 56, 63]);
+}
+
+#[test]
+fn gargantua_known_layout() {
+    use super::known::layout;
+    // 2^14 keys: 19 bits of prefix under the known ones.
+    assert_eq!(layout(1 << 14, 51), (32, 9, 10));
+    // Bits that two passes hold: all of them. At most 11 per pass.
+    assert_eq!((layout(1 << 10, 22), layout(1 << 24, 56)), ((0, 11, 11), (34, 11, 11)));
+    assert_eq!(layout(300, 1), (0, 0, 1));
 }
 
 // ---- variants ----
@@ -585,6 +780,7 @@ fn gargantua_config_parse() {
     assert_eq!(super::wc_keys_cfg::<u32>(a("a24h")), 32);
     assert_eq!(super::wc_keys_cfg::<u64>(a("a24q")), 8);
     assert_eq!(super::wc_keys_cfg::<u32>(a("a24")), super::wc_keys::<u32>());
+    assert_eq!((a("a24lo").wc_lines, a("a24li").wc_lines), (8, 16));
     assert!(a("a24f").fixed && !a("a24").fixed && a("a24hf").wc_lines == 2);
     assert!(a("a24c").const_shift && a("a24sc").const_shift && !a("a24").const_shift);
     assert!(a("a24scd").divert && a("ud").divert && !a("a24sc").divert);
@@ -592,6 +788,10 @@ fn gargantua_config_parse() {
     assert!(a("a24slm").partition && a("um").partition && !a("a24sl").partition);
     assert!(a("a24slr").by_size && a("ur").by_size && !a("a24slm").by_size);
     assert!(a("a24slmg").gather && a("umg").gather && !a("a24slm").gather);
+    assert_eq!(super::slot_keys_cfg::<u32>(a("a24")), super::slot_keys::<u32>());
+    assert_eq!(super::slot_keys_cfg::<u32>(a("a24j")), super::slot_keys::<u32>() / 2);
+    assert_eq!(super::slot_keys_cfg::<u64>(a("a24slmgbk")), super::slot_keys::<u64>() / 4);
+    assert!(a("a24slv").wide && a("usv").wide && !a("a24sl").wide);
     assert!(a("a24slmgb").split && a("umgb").split && !a("a24slmg").split);
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
@@ -711,7 +911,7 @@ fn miri_gargantua_u64() {
     let mut rng = Rng(17);
     let keys: Vec<u64> = (0..77).map(|_| rng.next() >> (rng.next() % 64)).collect();
     check(&keys, 4, 2);
-    unscramble_case(18, 3, &[6, 2, 1, 5, 0], unscramble);
+    unscramble_case(18, 3, &[6, 2, 1, 5, 0], |s, src| unscramble(s, src));
 }
 
 // ---- streaming stores ----
@@ -738,21 +938,31 @@ fn miri_gargantua_stream() {
     assert_eq!(got, want);
 }
 
-/// `stream::copy` against a plain copy: every destination misalignment
-/// (0 to 15 bytes, so every head length), lengths 0 to 300 bytes (no
+/// `stream::copy` and `copy_wide` (where the CPU has it) against a plain
+/// copy: every destination misalignment (0 to 31 bytes, so every head length), lengths 0 to 300 bytes (no
 /// 16-byte block, one, the 64-byte loop and every tail), the bytes around
 /// the range untouched; then `fence` (no effect to check, it must not fault).
 #[test]
 fn gargantua_stream_copy() {
     let src: Vec<u8> = (0..400u32).map(|i| (i * 7 + 3) as u8).collect();
-    for mis in 0..16 {
-        for len in 0..300 {
-            let mut buf = vec![0xAAu8; 400 + 32];
-            let base = (buf.as_ptr() as usize).wrapping_neg() & 15;
+    let wide = super::stream::has_wide();
+    for (mis, len, wide) in (0..32).flat_map(|m| (0..300).map(move |l| (m, l))).flat_map(|(m, l)| {
+        [(m, l, false), (m, l, wide)]
+    }) {
+        {
+            let mut buf = vec![0xAAu8; 400 + 64];
+            let base = (buf.as_ptr() as usize).wrapping_neg() & 31;
             let at = base + mis;
-            // SAFETY: src has 400 >= len bytes; buf has 432 bytes and
-            // at + len <= 31 + 299 < 432; distinct allocations.
-            unsafe { super::stream::copy(src.as_ptr().add(5), buf.as_mut_ptr().add(at), len) };
+            let (from, to) = (src.as_ptr().wrapping_add(5), buf.as_mut_ptr().wrapping_add(at));
+            // SAFETY: src has 400 >= 5 + len bytes; buf has 464 bytes and
+            // at + len <= 62 + 299 < 464; distinct allocations; AVX2 if `wide`.
+            unsafe {
+                if wide {
+                    super::stream::copy_wide(from, to, len)
+                } else {
+                    super::stream::copy(from, to, len)
+                }
+            }
             super::stream::fence();
             assert_eq!(&buf[at..at + len], &src[5..5 + len], "mis {} len {}", mis, len);
             assert!(buf[..at].iter().chain(&buf[at + len..]).all(|&b| b == 0xAA), "{} {}", mis, len);
@@ -762,14 +972,10 @@ fn gargantua_stream_copy() {
 
 // ---- prefetch across a slot jump ----
 
-/// `prefetch::split_at` keeps the last eighth (rounded down) for after the
-/// hint; `prefetch::lines` never faults, even on addresses not mapped.
+/// `prefetch::lines` never faults, even on addresses not mapped.
 #[test]
-fn gargantua_prefetch_parts() {
-    use super::prefetch::{lines, split_at};
-    for (len, head) in [(0, 0), (1, 1), (7, 7), (8, 7), (4096, 3584), (4095, 3584)] {
-        assert_eq!(split_at(len), head, "{}", len);
-    }
+fn gargantua_prefetch_lines() {
+    use super::prefetch::lines;
     lines(std::ptr::null(), 4096);
     lines(usize::MAX as *const u8, 1024);
     let v = [1u8; 100];
@@ -995,4 +1201,19 @@ fn gargantua_share() {
         }
     }
     share(Vec::<&mut [u32]>::new(), 3, |_| panic!("no part to work on"));
+}
+
+/// `to_line`: the first key on a line boundary, from every key of a line.
+#[test]
+fn gargantua_to_line() {
+    use super::slots::to_line;
+    let a = [0u32; 64];
+    for (i, key) in a.iter().enumerate().take(32) {
+        let (p, k) = (key as *const u32, to_line(key));
+        assert!(k < 16 && (p.wrapping_add(k) as usize).is_multiple_of(64), "u32 at {}: {}", i, k);
+    }
+    // Keys never on a boundary (a u64 address off by 4 cannot be; three-byte keys can).
+    let odd = std::ptr::without_provenance::<[u8; 3]>(64 + 1);
+    assert_eq!((to_line(odd), odd.wrapping_add(21) as usize % 64), (21, 0));
+    assert_eq!(to_line(std::ptr::without_provenance::<[u8; 3]>(64 + 2)), 0);
 }

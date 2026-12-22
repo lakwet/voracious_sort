@@ -27,10 +27,11 @@
 //! threads' ranges or more (`shared_slices`: at most one per range start,
 //! min(256 T, n)), given to them before the pass. With the floor(n / K)
 //! array slots, `aux_mt` = T A0 + 2 min(256 T, n) auxiliary slots always
-//! cover it: T (3 256 + 1) for large n, the single thread bound `AUX_MAX`
+//! cover it (one more when the array's head leaves it a slot short:
+//! `short_slots`): T (3 256 + 1) for large n, the single thread bound `AUX_MAX`
 //! for T = 1. During a pass a thread only uses its own stack.
 
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Barrier, Mutex, RwLock, RwLockReadGuard};
 
 use super::batch::batch;
@@ -84,6 +85,10 @@ struct Shared<'a, T> {
     /// The slot of each output slice (`NONE` until touched).
     out: Vec<AtomicU32>,
     barrier: Barrier,
+    /// Gather mode without a count: the threads stop after the split pass if
+    /// its buckets fit (`fits`, set by the leader).
+    chained: bool,
+    fits: AtomicBool,
     /// Tests only: checks of the slots after each pass.
     audit: Option<Audit>,
 }
@@ -93,7 +98,7 @@ struct Shared<'a, T> {
 /// `par_un`, else on the calling thread.
 pub(crate) fn sort_mt_cfg<T: Key>(keys: &mut [T], t: usize, cfg: Config, par_un: bool) {
     let t = if t == 0 { std::thread::available_parallelism().map_or(1, |t| t.get()) } else { t };
-    sort_mt_with(keys, super::slot_keys::<T>(), super::wc_keys_cfg::<T>(cfg), t, cfg, par_un);
+    sort_mt_with(keys, super::slot_keys_cfg::<T>(cfg), super::wc_keys_cfg::<T>(cfg), t, cfg, par_un);
 }
 
 /// Sorts `keys` on `t` threads, slots of `k` keys and buffers of `w` keys
@@ -126,18 +131,28 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     };
     let (digits, finish_at) = super::diverted(digits, n, cfg);
     let Some((&last, splits)) = digits.split_last() else { return audit };
-    let aux = aux_mt(n, t);
+    // Gather mode without a count: a split pass on the top digit, gathered
+    // from its chains; the placement only if a bucket is too large for that.
+    let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
+    let splits = if chained { std::slice::from_ref(&last) } else { splits };
+    let head = super::line_head(keys, k);
+    let aux = aux_mt(n, t) + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
-    let mut slots = Slots::new(keys, k.trailing_zeros(), aux);
+    let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
     slots.set_stream(cfg.stream);
+    slots.set_wide(cfg.wide);
+    slots.set_ahead(cfg.prefetch);
     slots.set_fixed(cfg.fixed);
+    if cfg.huge {
+        slots.ask_huge();
+    }
     let mut global = slots.take_free();
     let a0 = a0(n);
     let locals: Vec<Vec<u32>> = (0..t).map(|_| global.split_off(global.len() - a0)).collect();
     let mut input = Some(Rows::one(slots.first_chain(), n));
     let set0 = (0..t).map(|_| RwLock::new(input.take().unwrap_or(Rows::one(Vec::new(), 0))));
     let set1 = (0..t).map(|_| RwLock::new(Rows::one(Vec::new(), 0)));
-    let (mut src, hists, audit) = {
+    let (src, hists, rows, audit) = {
         let sh = Shared {
             sp: slots.space(),
             t,
@@ -152,6 +167,8 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
             offs: RwLock::new(Vec::new()),
             out: (0..slots.out_slots()).map(|_| AtomicU32::new(NONE)).collect(),
             barrier: Barrier::new(t),
+            chained,
+            fits: AtomicBool::new(false),
             audit,
         };
         std::thread::scope(|s| {
@@ -166,8 +183,18 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         let src: Vec<u32> = sh.out.into_iter().map(AtomicU32::into_inner).collect();
         let hists: Vec<Hist> =
             sh.hists.into_iter().map(|h| h.into_inner().expect("gargantua: lock")).collect();
-        (src, hists, sh.audit)
+        let [_, set1] = sh.sets;
+        let rows = set1.into_iter().map(|r| r.into_inner().expect("gargantua: lock"));
+        let rows = sh.fits.into_inner().then(|| rows.collect::<Vec<_>>());
+        (src, hists, rows, sh.audit)
     };
+    if let Some(rows) = rows {
+        let rows: Vec<_> =
+            rows.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
+        let source = || super::gather::Source::chained(&slots.space(), &rows);
+        super::gather_home(cfg, slots.space(), 8 * last as u32, t, source);
+        return audit;
+    }
     if super::gathered(cfg, finish_at, &slots, &src, &hists, t) {
         return audit;
     }
@@ -175,7 +202,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
         if par_un {
             unscramble_mt(&mut slots, &src, t)
         } else {
-            unscramble(&mut slots, &mut src)
+            unscramble(&mut slots, &src)
         }
     });
     drop(slots);
@@ -232,17 +259,23 @@ fn thread<T: Key>(sh: &Shared<'_, T>, p: usize, free: Vec<u32>) {
     if cfg.lean {
         sc = sc.lean();
     }
+    let shift = 8 * sh.last as u32;
+    if cfg.early && !sh.chained && sh.t == 1 && !sh.splits.is_empty() {
+        sc.count_ahead(shift);
+    }
     let mut cur = 0;
     for &b in &sh.splits {
         split_level(sh, p, cur, 8 * b as u32, &mut sc, &mut slots);
         cur ^= 1;
         balance(sh, p, cur, &mut slots);
     }
-    let shift = 8 * sh.last as u32;
+    if sh.chained && gather_fits(sh) {
+        return;
+    }
     let src = read_set(sh, cur);
     let pieces = my_batch(sh, &src, p);
     *sh.hists[p].lock().expect("gargantua: lock") =
-        count_chains(&pieces, shift, &slots, cfg.four_hists);
+        sc.counted().unwrap_or_else(|| count_chains(&pieces, shift, &slots, cfg.four_hists));
     if sh.barrier.wait().is_leader() {
         prepare_place(sh);
     }
@@ -253,6 +286,21 @@ fn thread<T: Key>(sh: &Shared<'_, T>, p: usize, free: Vec<u32>) {
     sc.drain(&mut slots, &mut tg);
     drop(src);
     audit(sh, p, None, &mut slots);
+}
+
+/// Whether the buckets of the split pass (every thread's row) can be
+/// gathered (`gather::fits`): decided by one thread, the same for all.
+fn gather_fits<T: Copy>(sh: &Shared<'_, T>) -> bool {
+    if sh.barrier.wait().is_leader() {
+        let rows = read_set(sh, 1);
+        let mut sum = 0;
+        let ends: Vec<usize> = (0..BUCKETS)
+            .map(|d| { sum += rows.iter().map(|r| r.counts[d]).sum::<usize>(); sum })
+            .collect();
+        sh.fits.store(super::gather::fits(&ends, sh.sp.slot_keys()), Relaxed);
+    }
+    sh.barrier.wait();
+    sh.fits.load(Relaxed)
 }
 
 /// Every thread's buckets of set `cur`, read-locked.
@@ -302,19 +350,19 @@ fn balance<T: Key>(sh: &Shared<'_, T>, p: usize, cur: usize, slots: &mut Slots<'
 fn prepare_place<T: Copy>(sh: &Shared<'_, T>) {
     let hists: Vec<Hist> = sh.hists.iter().map(|h| *h.lock().expect("gargantua: lock")).collect();
     let mut g = sh.global.lock().expect("gargantua: lock");
-    for j in shared_slices(&hists, sh.sp.k_log()) {
+    for j in shared_slices(&hists, sh.sp.first(), sh.sp.k_log()) {
         let s = g.pop().expect("gargantua: global stack short (pool bound)");
         sh.out[j].store(s, Relaxed);
     }
-    *sh.offs.write().expect("gargantua: lock") = matrix_offsets(&hists);
+    *sh.offs.write().expect("gargantua: lock") = matrix_offsets(&hists, sh.sp.first());
 }
 
 /// Each thread's buckets' first positions in the output (`hists[p]`:
-/// thread p's counts): sub-bucket (d, p) after every one before it in
-/// row-major order.
-pub(super) fn matrix_offsets(hists: &[Hist]) -> Vec<Hist> {
+/// thread p's counts), from `first`: sub-bucket (d, p) after every one before
+/// it in row-major order.
+pub(super) fn matrix_offsets(hists: &[Hist], first: usize) -> Vec<Hist> {
     let mut offs = vec![[0; BUCKETS]; hists.len()];
-    let mut sum = 0;
+    let mut sum = first;
     for d in 0..BUCKETS {
         for (o, h) in offs.iter_mut().zip(hists) {
             o[d] = sum;
@@ -326,11 +374,12 @@ pub(super) fn matrix_offsets(hists: &[Hist]) -> Vec<Hist> {
 
 /// The output slices (slots of 2^`k_log` keys) holding keys of two
 /// sub-buckets or more, in order: those where a non-empty sub-bucket starts
-/// past the slice's start.
-pub(super) fn shared_slices(hists: &[Hist], k_log: u32) -> Vec<usize> {
+/// past the slice's start (the head's slice too, whose first position is
+/// `first`).
+pub(super) fn shared_slices(hists: &[Hist], first: usize, k_log: u32) -> Vec<usize> {
     let mask = (1 << k_log) - 1;
     let mut out: Vec<usize> = Vec::new();
-    let mut sum = 0;
+    let mut sum = first;
     for d in 0..BUCKETS {
         for h in hists {
             if h[d] > 0 && sum & mask != 0 && out.last() != Some(&(sum >> k_log)) {

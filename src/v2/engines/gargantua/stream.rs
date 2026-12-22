@@ -51,6 +51,54 @@ pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
     unsafe { std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), bytes - i) };
 }
 
+/// Whether `copy_wide` stores more than 16 bytes at a time on this CPU.
+pub(super) fn has_wide() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return x86_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// As `copy`, by 32-byte registers for the 32-byte aligned middle of `dst`:
+/// half the instructions, and no `memcpy` call for the empty head and tail
+/// of an aligned whole buffer.
+///
+/// # Safety
+/// As `copy`; the CPU has AVX2 (`has_wide`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub(super) unsafe fn copy_wide(src: *const u8, dst: *mut u8, bytes: usize) {
+    use core::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_stream_si256};
+    if dst as usize & 31 != 0 || bytes & 63 != 0 {
+        // SAFETY: the contract.
+        return unsafe { copy(src, dst, bytes) };
+    }
+    let mut i = 0;
+    while i < bytes {
+        // SAFETY: the 64 bytes at i lie within both ranges (`bytes` is a
+        // multiple of 64); dst + i is 32-byte aligned, as the streaming store
+        // needs; AVX2 by the contract.
+        unsafe {
+            let (s, o) = (src.add(i).cast::<__m256i>(), dst.add(i).cast::<__m256i>());
+            let (a, b) = (_mm256_loadu_si256(s), _mm256_loadu_si256(s.add(1)));
+            _mm256_stream_si256(o, a);
+            _mm256_stream_si256(o.add(1), b);
+        }
+        i += 64;
+    }
+}
+
+/// `copy`: no wider store on this target.
+///
+/// # Safety
+/// As `copy`.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline]
+pub(super) unsafe fn copy_wide(src: *const u8, dst: *mut u8, bytes: usize) {
+    // SAFETY: the contract.
+    unsafe { copy(src, dst, bytes) }
+}
+
 /// Copies `bytes` bytes from `src` to `dst`: whole 64-byte blocks by
 /// non-temporal store pairs, the tail by a plain copy.
 ///

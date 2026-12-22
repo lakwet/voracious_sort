@@ -21,6 +21,13 @@ const STRIDE: usize = BUCKETS + 1;
 /// The `HISTS` histograms of `count4`.
 pub(super) type Hists = [usize; HISTS * STRIDE];
 
+/// The first two histograms of `h`, each with its spare counter.
+pub(super) fn two_lanes(h: &mut Hists) -> (&mut [usize; STRIDE], &mut [usize; STRIDE]) {
+    let (a, b) = h.split_at_mut(STRIDE);
+    let whole = "gargantua: STRIDE counters each";
+    (a.first_chunk_mut().expect(whole), b.first_chunk_mut().expect(whole))
+}
+
 /// The histogram of the digit at `shift` over the pieces `chains`, with
 /// `count4` if `four`, else `count1`.
 pub(super) fn count_chains<T: Key>(

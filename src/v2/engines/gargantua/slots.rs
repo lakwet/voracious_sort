@@ -1,6 +1,17 @@
 //! The slot space: the array's full slots (ids 0 to `full` - 1), then the
 //! auxiliary slots of one allocation (ids from `full`); the free stack; the
-//! array's tail (n mod K keys), kept in the first auxiliary slot meanwhile.
+//! array's loose keys, kept in the first auxiliary slots meanwhile: its tail
+//! (fewer than K keys past the last full slot) and its head (fewer than K
+//! keys before the first slot, so that every slot starts on a line boundary
+//! wherever the array does: `to_line`).
+//!
+//! The output is cut into slices as the memory is: slice 0 is the head (if
+//! any), then one slice per full slot, then the tail (if any). A position of
+//! the output is counted from `first`, the head's place at the end of a slot
+//! of its own, so that position p lies in slice p / K at p mod K, and a run
+//! of keys keeps its alignment from its buffer to its home. The input lists
+//! the loose keys last: gargantua sorts whole keys, whose first order cannot
+//! be seen (a sort by key would need them in order: a head of 0).
 //!
 //! `Space` is the memory alone (two base pointers and sizes), shared by the
 //! threads of a sort; `Slots` is a space plus a free stack: the owner (it
@@ -12,13 +23,29 @@ use std::mem::MaybeUninit;
 /// An output slot not touched yet.
 pub(super) const NONE: u32 = u32::MAX;
 
+/// Bytes a streaming store fills before a line goes to RAM in one transfer
+/// (the write-combining buffer: a 64-byte line on x86 and ARM64). A slot
+/// starting off such a boundary has every flush end on two partial lines,
+/// each written in several transfers.
+const LINE: usize = 64;
+
+/// Keys from `p` to the next line boundary (0 if on it, or if no key starts
+/// there).
+pub(super) fn to_line<T>(p: *const T) -> usize {
+    let bytes = (p as usize).wrapping_neg() % LINE;
+    if bytes.is_multiple_of(size_of::<T>()) { bytes / size_of::<T>() } else { 0 }
+}
+
 /// The memory of the slots of one sort.
 #[derive(Clone, Copy)]
 pub(super) struct Space<'a, T> {
-    /// The array (its full slots and its tail).
+    /// The array's first full slot (its head before it, its tail after the
+    /// full slots).
     arr: *mut T,
     /// The auxiliary slots.
     aux: *mut T,
+    /// Keys of the array's head.
+    head: usize,
     /// Full slots of the array.
     full: usize,
     /// Keys of the array's tail.
@@ -29,6 +56,10 @@ pub(super) struct Space<'a, T> {
     k_log: u32,
     /// Writes by streaming stores (`stream::copy`).
     stream: bool,
+    /// Streaming stores of 32 bytes (`stream::copy_wide`, AVX2 detected).
+    wide: bool,
+    /// The gather requests the next slice while reading one (`prefetch`).
+    ahead: bool,
     /// Plain writes of a whole buffer (64, 128 or 256 bytes) as one
     /// fixed-size copy (`copy_fixed`) instead of a call to `memcpy`.
     fixed: bool,
@@ -51,10 +82,28 @@ impl<T: Copy> Space<'_, T> {
     pub(super) fn full(&self) -> usize { self.full }
 
     /// Keys of the array.
-    pub(super) fn len(&self) -> usize { (self.full << self.k_log) + self.tail }
+    pub(super) fn len(&self) -> usize { self.head + (self.full << self.k_log) + self.tail }
 
-    /// Keys of the array's tail.
-    pub(super) fn tail_len(&self) -> usize { self.tail }
+    /// Whether the array has a head: 1 or 0 slices before the full slots'.
+    pub(super) fn heads(&self) -> usize { (self.head > 0) as usize }
+
+    /// The output's first position: the head's place in slice 0 (0 without
+    /// a head).
+    pub(super) fn first(&self) -> usize { (self.heads() << self.k_log) - self.head }
+
+    /// The keys slice `j` holds, as places in its slot.
+    pub(super) fn slice(&self, j: usize) -> std::ops::Range<usize> {
+        if j < self.heads() {
+            self.first()..self.slot_keys()
+        } else if j < self.heads() + self.full {
+            0..self.slot_keys()
+        } else {
+            0..self.tail
+        }
+    }
+
+    /// Auxiliary slots holding the head and the tail before the first pass.
+    fn loose_slots(&self) -> usize { (self.head + self.tail).div_ceil(self.slot_keys()) }
 
     /// log2 of a slot's keys.
     pub(super) fn k_log(&self) -> u32 { self.k_log }
@@ -62,8 +111,10 @@ impl<T: Copy> Space<'_, T> {
     /// Keys of a slot.
     pub(super) fn slot_keys(&self) -> usize { 1 << self.k_log }
 
-    /// Slots of the sorted output: the full ones, plus the tail's.
-    pub(super) fn out_slots(&self) -> usize { self.full + (self.tail > 0) as usize }
+    /// Slices of the sorted output: the head's, the full slots', the tail's.
+    pub(super) fn out_slots(&self) -> usize {
+        self.heads() + self.full + (self.tail > 0) as usize
+    }
 
     /// Slots in all.
     pub(super) fn total(&self) -> usize { self.full + self.aux_n }
@@ -84,6 +135,9 @@ impl<T: Copy> Space<'_, T> {
     /// dereferenced through this).
     pub(super) fn addr(&self, s: u32) -> *const u8 { self.ptr(s).cast_const().cast() }
 
+    /// Whether the gather requests the next slice (`set_ahead`).
+    pub(super) fn ahead(&self) -> bool { self.ahead }
+
     /// Key `at` of slot `s` (a destination of the lean mode's flushes).
     pub(super) fn key_ptr(&self, s: u32, at: usize) -> *mut T {
         assert!(at < self.slot_keys());
@@ -100,7 +154,9 @@ impl<T: Copy> Space<'_, T> {
     pub(super) unsafe fn put(&self, dst: *mut T, keys: &[T]) {
         // SAFETY (all arms): the contract, in bytes or keys.
         unsafe {
-            if self.stream {
+            if self.wide {
+                super::stream::copy_wide(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
+            } else if self.stream {
                 super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
             } else if self.fixed {
                 copy_fixed(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
@@ -118,10 +174,20 @@ impl<T: Copy> Space<'_, T> {
     /// bucket being written, by any thread).
     #[inline]
     pub(super) unsafe fn input<'b>(&self, s: u32, len: usize) -> &'b [T] {
-        assert!(len <= self.slot_keys());
-        // SAFETY: `ptr` is the start of a slot in bounds of its allocation,
-        // `len` keys fit in it; initialised and unaliased by the contract.
-        unsafe { std::slice::from_raw_parts(self.ptr(s), len) }
+        // SAFETY: forwarded contract.
+        unsafe { self.part(s, 0..len) }
+    }
+
+    /// The keys `r` of slot `s`.
+    ///
+    /// # Safety
+    /// As `input`, for those keys.
+    #[inline]
+    pub(super) unsafe fn part<'b>(&self, s: u32, r: std::ops::Range<usize>) -> &'b [T] {
+        assert!(r.start <= r.end && r.end <= self.slot_keys());
+        // SAFETY: the keys `r` of a slot in bounds of its allocation;
+        // initialised and unaliased by the contract.
+        unsafe { std::slice::from_raw_parts(self.ptr(s).wrapping_add(r.start), r.len()) }
     }
 
     /// Writes `keys` into slot `s` from its key `at`.
@@ -173,16 +239,39 @@ impl<T: Copy> Space<'_, T> {
         unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len()) }
     }
 
-    /// Copies the tail's keys from slot `s` back to the array's tail.
+    /// Writes `keys` into the array's head from its slice's place `at`
+    /// (`first()` or more).
     ///
     /// # Safety
-    /// Slot `s` holds the tail's written keys; no other thread touches it or
-    /// the array's tail meanwhile.
-    pub(super) unsafe fn store_tail(&self, s: u32) {
-        let at = self.full << self.k_log;
-        // SAFETY: the tail lies past every array slot, within the array; slot
-        // `s` holds the tail's `tail` written keys and is another range.
-        unsafe { std::ptr::copy_nonoverlapping(self.ptr(s), self.arr.add(at), self.tail) }
+    /// As `write_tail`, for the head.
+    pub(super) unsafe fn write_head(&self, at: usize, keys: &[T]) {
+        assert!(self.first() <= at && at + keys.len() <= self.slot_keys());
+        let dst = self.arr.wrapping_sub(self.slot_keys() - at);
+        // SAFETY: the head's `head` keys end where the first array slot
+        // starts; the range is within them (asserted: at most `head` keys
+        // before that slot), unaliased by the contract.
+        unsafe { std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len()) }
+    }
+
+    /// Copies the output's head and tail home from the slots of their slices
+    /// (`src`: the slot of each slice); returns the full slots' part of `src`.
+    ///
+    /// # Safety
+    /// Those slots hold these slices, written; no other thread touches them
+    /// or the array's head and tail meanwhile.
+    pub(super) unsafe fn store_ends<'s>(&self, src: &'s [u32]) -> &'s [u32] {
+        let (h, last) = (self.heads(), self.heads() + self.full);
+        // SAFETY (both): the slices' written keys, by the contract; an
+        // output slice lies in a slot, never in the head or the tail.
+        unsafe {
+            if h > 0 {
+                self.write_head(self.first(), self.part(src[0], self.slice(0)));
+            }
+            if self.tail > 0 {
+                self.write_tail(0, self.part(src[last], self.slice(last)));
+            }
+        }
+        &src[h..last]
     }
 }
 
@@ -197,22 +286,27 @@ pub(super) struct Slots<'a, T> {
 }
 
 impl<'a, T: Copy> Slots<'a, T> {
-    /// The slots of `keys` (2^`k_log` keys each) plus `aux_n` auxiliary ones;
-    /// the tail goes into the first auxiliary slot, the other auxiliary
-    /// slots on the free stack (popped in ascending order).
-    pub(super) fn new(keys: &'a mut [T], k_log: u32, aux_n: usize) -> Self {
+    /// The slots of `keys` past its first `head` keys (2^`k_log` keys each)
+    /// plus `aux_n` auxiliary ones; the tail then the head go into the first
+    /// auxiliary slots, the other ones on the free stack (popped in ascending
+    /// order).
+    pub(super) fn new(keys: &'a mut [T], head: usize, k_log: u32, aux_n: usize) -> Self {
         let n = keys.len();
-        let full = n >> k_log;
-        let tail = n - (full << k_log);
-        assert!(aux_n > (tail > 0) as usize, "gargantua: {} auxiliary slots", aux_n);
-        let mut aux_mem = Vec::with_capacity(aux_n << k_log);
-        aux_mem.extend(keys[full << k_log..].iter().map(|&k| MaybeUninit::new(k)));
-        let first_free = full + (tail > 0) as usize;
-        let free = (first_free..full + aux_n).rev().map(|s| s as u32).collect();
-        let aux = aux_mem.as_mut_ptr() as *mut T;
-        let arr = keys.as_mut_ptr();
-        let sp = Space { arr, aux, full, tail, aux_n, k_log, stream: false, fixed: false,
-                         _keys: PhantomData };
+        assert!(head <= n && head >> k_log == 0, "gargantua: a head of {} keys", head);
+        let full = (n - head) >> k_log;
+        let tail_at = head + (full << k_log);
+        let mut aux_mem = Vec::with_capacity((aux_n << k_log) + LINE / size_of::<T>());
+        let skip = to_line(aux_mem.as_ptr() as *const T);
+        aux_mem.resize(skip, MaybeUninit::uninit());
+        let loose = keys[tail_at..].iter().chain(&keys[..head]);
+        aux_mem.extend(loose.map(|&k| MaybeUninit::new(k)));
+        let aux = (aux_mem.as_mut_ptr() as *mut T).wrapping_add(skip);
+        let arr = keys.as_mut_ptr().wrapping_add(head);
+        let sp = Space { arr, aux, head, full, tail: n - tail_at, aux_n, k_log, stream: false,
+                         wide: false, ahead: false, fixed: false, _keys: PhantomData };
+        let loose = sp.loose_slots();
+        assert!(aux_n > loose, "gargantua: {} auxiliary slots", aux_n);
+        let free = (full + loose..full + aux_n).rev().map(|s| s as u32).collect();
         Self { sp, free, _aux_mem: aux_mem }
     }
 
@@ -250,6 +344,15 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// the owner before the threads' views are made.
     pub(super) fn set_stream(&mut self, on: bool) { self.sp.stream = on }
 
+    /// The streaming stores 32 bytes at a time where the CPU has AVX2
+    /// (after `set_stream`).
+    pub(super) fn set_wide(&mut self, on: bool) {
+        self.sp.wide = on && self.sp.stream && super::stream::has_wide()
+    }
+
+    /// The gather requests the next slice while reading one.
+    pub(super) fn set_ahead(&mut self, on: bool) { self.sp.ahead = on }
+
     /// Plain whole-buffer writes as fixed-size copies; set on the owner before
     /// the threads' views are made.
     pub(super) fn set_fixed(&mut self, on: bool) { self.sp.fixed = on }
@@ -277,8 +380,13 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Keys of the array.
     pub(super) fn len(&self) -> usize { self.sp.len() }
 
-    /// Keys of the array's tail.
-    pub(super) fn tail_len(&self) -> usize { self.sp.tail_len() }
+    /// Asks for large pages under the auxiliary slots (`huge`).
+    pub(super) fn ask_huge(&self) {
+        super::huge::hint(self.sp.aux, self.sp.aux_n << self.sp.k_log)
+    }
+
+    /// The output's first position (`Space::first`).
+    pub(super) fn first(&self) -> usize { self.sp.first() }
 
     /// log2 of a slot's keys.
     pub(super) fn k_log(&self) -> u32 { self.sp.k_log() }
@@ -286,7 +394,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Keys of a slot.
     pub(super) fn slot_keys(&self) -> usize { self.sp.slot_keys() }
 
-    /// Slots of the sorted output: the full ones, plus the tail's.
+    /// Slices of the sorted output (`Space::out_slots`).
     pub(super) fn out_slots(&self) -> usize { self.sp.out_slots() }
 
     /// Slots in all.
@@ -295,8 +403,10 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Free slots.
     pub(super) fn free_len(&self) -> usize { self.free.len() }
 
-    /// The input's slots in order: the array's, then the tail's.
-    pub(super) fn first_chain(&self) -> Vec<u32> { (0..self.out_slots() as u32).collect() }
+    /// The input's slots: the array's in order, then the loose keys'.
+    pub(super) fn first_chain(&self) -> Vec<u32> {
+        (0..(self.full() + self.sp.loose_slots()) as u32).collect()
+    }
 
     /// A free slot. Never empty while the pool holds `aux_slots` slots (the
     /// bound of `AUX_MAX`, or `mt::aux_mt` per thread): a panic here is a
@@ -337,11 +447,12 @@ impl<'a, T: Copy> Slots<'a, T> {
         unsafe { self.sp.copy_slot(from, to) }
     }
 
-    /// Copies the tail's keys from slot `s` back to the array's tail.
-    pub(super) fn store_tail(&mut self, s: u32) {
-        // SAFETY: `&mut self` on the owner: no other user; slot `s` holds
-        // the tail's slice (the un-scramble's callers).
-        unsafe { self.sp.store_tail(s) }
+    /// The output's head and tail home (`Space::store_ends`); returns the
+    /// full slots' part of `src`.
+    pub(super) fn store_ends<'s>(&mut self, src: &'s [u32]) -> &'s [u32] {
+        // SAFETY: `&mut self` on the owner: no other user; `src` gives the
+        // slot of each output slice (the un-scramble's callers).
+        unsafe { self.sp.store_ends(src) }
     }
 }
 

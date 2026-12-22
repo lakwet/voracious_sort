@@ -1,5 +1,5 @@
 //! The last pass: each key goes to its final position (the buckets'
-//! offsets); output slice j (positions j K to j K + K) lives in the slot
+//! offsets, from `Space::first`); output slice j (positions j K to j K + K) lives in the slot
 //! popped on its first write.
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -82,7 +82,7 @@ pub(super) fn place_pass<T: Key>(
     slots: &mut Slots<'_, T>,
 ) -> Vec<u32> {
     let mut places = Places { out: vec![NONE; slots.out_slots()] };
-    sc.start(&offsets(hist));
+    sc.start(&offsets(hist).map(|p| slots.first() + p));
     read_chains(input, shift, sc, slots, &mut places);
     sc.drain(slots, &mut places);
     places.out
