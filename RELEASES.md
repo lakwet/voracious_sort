@@ -66,6 +66,8 @@ fresh pages): Ryzen 9 3950X, Core Ultra 9 185H, Snapdragon X, Apple M2.
 - **Credits:** the credits of ideas reviewed: standard techniques no longer
   credited, earlier origins credited (galloping, SIMD sorting networks, the
   benchmark distributions), README "Credits" and "References" updated.
+- The benchmark results of 2.1.13 are the new reference:
+  `resultsbenchs/benchmark_2_1_13/`, summed up in the README.
 
 # Version **2.1.12** (December 16<sup>th</sup> 2026)
 
