@@ -107,11 +107,11 @@ struct Lot<'a, T> {
     hist: Hist,
 }
 
-/// Sorts `keys` on `t` threads (0: the available parallelism) with variant
+/// Sorts `keys` on `t` threads (0: one per physical core) with variant
 /// `cfg`, default slot and buffer sizes; the un-scramble on the threads if
 /// `par_un`, else on the calling thread.
 pub(crate) fn sort_mt_cfg<T: Key>(keys: &mut [T], t: usize, cfg: Config, par_un: bool) {
-    let t = if t == 0 { std::thread::available_parallelism().map_or(1, |t| t.get()) } else { t };
+    let t = if t == 0 { crate::v2::cache::core_threads() } else { t };
     let lots = super::lots::<T>(cfg, keys.len(), t);
     let k = super::slot_keys_mt::<T>(cfg, keys.len(), lots);
     sort_mt_with(keys, k, super::wc_keys_cfg::<T>(cfg), t, cfg, par_un);

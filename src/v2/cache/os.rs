@@ -1,5 +1,5 @@
-//! Cache and page sizes asked to the system (Windows, Linux, macOS);
-//! `None` elsewhere or when the query fails.
+//! Cache and page sizes and the number of cores asked to the system (Windows,
+//! Linux, macOS); `None` elsewhere or when the query fails.
 
 #[cfg(all(windows, not(miri)))]
 mod imp {
@@ -115,12 +115,23 @@ mod imp {
         }
     }
 
+    /// The physical cores.
+    pub(crate) fn cores() -> Option<usize> { Some(core_masks().len()) }
+
     /// The logical processors of the cores of the highest efficiency class
     /// (the performance cores of a hybrid CPU; every core when they are all
-    /// alike), as (group, mask) pairs. Entries: Relationship u32, Size u32,
-    /// then PROCESSOR_RELATIONSHIP: Flags u8, EfficiencyClass u8, Reserved
-    /// [20], GroupCount u16, GroupMask (Mask u64, Group u16, Reserved u16[3]).
+    /// alike), as (group, mask) pairs.
     fn fastest_cores() -> Vec<(u16, u64)> {
+        let cores = core_masks();
+        let top = cores.iter().map(|c| c.0).max();
+        cores.into_iter().filter(|c| Some(c.0) == top).map(|c| (c.1, c.2)).collect()
+    }
+
+    /// The efficiency class, group and mask of logical processors of each core.
+    /// Entries: Relationship u32, Size u32, then PROCESSOR_RELATIONSHIP: Flags
+    /// u8, EfficiencyClass u8, Reserved [20], GroupCount u16, GroupMask (Mask
+    /// u64, Group u16, Reserved u16[3]).
+    fn core_masks() -> Vec<(u8, u16, u64)> {
         let Some(b) = entries(RELATION_PROCESSOR_CORE) else { return Vec::new() };
         let mut cores: Vec<(u8, u16, u64)> = Vec::new();
         let mut off = 0;
@@ -136,8 +147,7 @@ mod imp {
             }
             off += size as usize;
         }
-        let top = cores.iter().map(|c| c.0).max();
-        cores.into_iter().filter(|c| Some(c.0) == top).map(|c| (c.1, c.2)).collect()
+        cores
     }
 
     /// The data or unified cache of `wanted` level that serves the fastest
@@ -221,20 +231,36 @@ mod imp {
         num.parse::<usize>().ok().and_then(|v| v.checked_mul(mult))
     }
 
+    /// The physical cores: the logical CPUs that share one list the same.
+    pub(crate) fn cores() -> Option<usize> {
+        let siblings = |cpu: std::path::PathBuf| {
+            std::fs::read_to_string(cpu.join("topology/thread_siblings_list")).ok()
+        };
+        Some(distinct(cpus()?.filter_map(siblings)))
+    }
+
+    /// The number of different lists.
+    pub(crate) fn distinct(lists: impl Iterator<Item = String>) -> usize {
+        lists.collect::<std::collections::HashSet<_>>().len()
+    }
+
+    /// The folder of each logical CPU.
+    fn cpus() -> Option<impl Iterator<Item = std::path::PathBuf>> {
+        let all = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
+        Some(all.flatten().filter(|f| is_cpu(&f.file_name().to_string_lossy())).map(|f| f.path()))
+    }
+
+    /// Whether a folder's name is a CPU's: "cpu" and its number.
+    pub(crate) fn is_cpu(name: &str) -> bool {
+        name.strip_prefix("cpu")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    }
+
     /// Smallest data or unified cache of `wanted` level over the CPUs.
     fn smallest(wanted: u32) -> Option<usize> {
         let mut smallest: Option<usize> = None;
-        let cpus = std::fs::read_dir("/sys/devices/system/cpu").ok()?;
-        for cpu in cpus.flatten() {
-            let name = cpu.file_name();
-            let name = name.to_string_lossy();
-            if !name.starts_with("cpu")
-                || !name[3..].chars().all(|c| c.is_ascii_digit())
-                || name.len() == 3
-            {
-                continue;
-            }
-            let Ok(indexes) = std::fs::read_dir(cpu.path().join("cache")) else { continue };
+        for cpu in cpus()? {
+            let Ok(indexes) = std::fs::read_dir(cpu.join("cache")) else { continue };
             for index in indexes.flatten() {
                 let read = |f: &str| std::fs::read_to_string(index.path().join(f)).ok();
                 let (Some(level), Some(kind), Some(size)) =
@@ -308,6 +334,9 @@ mod imp {
         [l1, query().0, sysctl(b"hw.l3cachesize\0")]
     }
 
+    /// The physical cores.
+    pub(crate) fn cores() -> Option<usize> { sysctl(b"hw.physicalcpu\0") }
+
     /// The cache line size, in bytes (Apple Silicon: 128).
     pub(crate) fn line() -> Option<usize> { sysctl(b"hw.cachelinesize\0") }
 }
@@ -323,8 +352,11 @@ mod imp {
 
     /// The cache line size, in bytes.
     pub(crate) fn line() -> Option<usize> { None }
+
+    /// The physical cores.
+    pub(crate) fn cores() -> Option<usize> { None }
 }
 
 #[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
-#[cfg(all(test, target_os = "linux", not(miri)))] pub(super) use imp::parse_size;
-pub(super) use imp::{levels, line, query};
+#[cfg(all(test, target_os = "linux", not(miri)))] pub(super) use imp::{distinct, is_cpu, parse_size};
+pub(super) use imp::{cores, levels, line, query};

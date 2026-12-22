@@ -17,6 +17,30 @@ fn sizes_read() {
     }
 }
 
+/// The cores read on the systems that report them: one at least, no more than
+/// the logical CPUs, one or several per core; never more threads than usable.
+#[test]
+fn cores_read() {
+    let usable = std::thread::available_parallelism().map_or(1, |t| t.get());
+    assert!((1..=usable).contains(&core_threads()));
+    if cfg!(any(windows, target_os = "linux", target_os = "macos")) && !cfg!(miri) {
+        let cores = os::cores();
+        assert!(cores.is_some_and(|c| c > 0), "cores read: {:?}", cores);
+        assert_eq!(core_threads(), usable.min(cores.unwrap()));
+    }
+}
+
+/// Linux: a core per different list of siblings, the CPUs' folders only.
+#[cfg(all(target_os = "linux", not(miri)))]
+#[test]
+fn cores_counted() {
+    use super::os::{distinct, is_cpu};
+    let lists = |l: &[&str]| distinct(l.iter().map(|s| s.to_string()));
+    assert_eq!((lists(&[]), lists(&["0-1", "0-1", "2-3", "2-3"]), lists(&["0", "1"])), (0, 2, 2));
+    assert!(is_cpu("cpu0") && is_cpu("cpu31"));
+    assert!(!is_cpu("cpu") && !is_cpu("cpufreq") && !is_cpu("cpu1x") && !is_cpu("kernel"));
+}
+
 /// `crowded`: streams one page apart all on one line position crowd it;
 /// the same streams spread over the line positions do not; streams under
 /// `STREAM_MIN` bytes are not counted.
