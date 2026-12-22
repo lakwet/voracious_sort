@@ -763,6 +763,36 @@ fn gargantua_known_sorts() {
     case(|x| x, &[1, 19, 24, 51, 56, 63]);
 }
 
+/// `count_two` and `scatter` against a count and a stable sort on the digit,
+/// the smallest and the largest widths, lengths around a step of four keys.
+#[test]
+fn gargantua_known_loops() {
+    use super::known::{count_two, scatter, starts, MAX_WIDTH};
+    let digit = |k: u64, shift: u32, w: u32| (k >> shift) as usize % (1 << w);
+    let mut rng = Rng(91);
+    for (low, w0, w1) in [(0, 1, 1), (3, 5, 6), (13, 9, 10), (10, 11, 11), (42, 11, 11)] {
+        for n in [0, 1, 3, 4, 5, 7, 8, 1000, 1023] {
+            let keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+            let mut heads = [[0; 1 << MAX_WIDTH]; 2];
+            count_two(&keys, low, w0, w1, &mut heads);
+            for (h, (shift, w)) in heads.iter_mut().zip([(low, w0), (low + w0, w1)]) {
+                for (v, &count) in h.iter().enumerate() {
+                    let of = keys.iter().filter(|&&k| digit(k, shift, w) == v).count();
+                    assert_eq!(count as usize, of, "{} keys, value {} at {}", n, v, shift);
+                }
+                if n < 2 || !starts(h, n) {
+                    continue;
+                }
+                let mut want = keys.clone();
+                want.sort_by_key(|&k| digit(k, shift, w));
+                let mut out = vec![0; n];
+                scatter(&keys, &mut out, shift, w, h);
+                assert_eq!(out, want, "{} keys at {}", n, shift);
+            }
+        }
+    }
+}
+
 #[test]
 fn gargantua_known_layout() {
     use super::known::layout;
@@ -1295,4 +1325,49 @@ fn gargantua_to_line() {
     let odd = std::ptr::without_provenance::<[u8; 3]>(64 + 1);
     assert_eq!((to_line(odd), odd.wrapping_add(21) as usize % 64), (21, 0));
     assert_eq!(to_line(std::ptr::without_provenance::<[u8; 3]>(64 + 2)), 0);
+}
+
+// ---- neighbours in order ----
+
+/// `pairs::settle` against the even then the odd pairs one by one, or
+/// nothing done where it takes no block: every length around the blocks, the
+/// largest key among them.
+#[test]
+fn gargantua_pairs_settle() {
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T) {
+        let mut rng = Rng(81);
+        let mut key = |mask| match rng.next() {
+            x if x < u64::MAX / 9 => u64::MAX,
+            _ => rng.next() & mask,
+        };
+        for n in (0..70).chain([1000, 4099]) {
+            for mask in [3, 0xFF, u64::MAX] {
+                let mut keys: Vec<T> = (0..n).map(|_| from(key(mask))).collect();
+                let mut want = keys.clone();
+                if T::settle_blocks(&mut keys.clone()) > 0 {
+                    for start in [0, 1] {
+                        for i in (start..n - 1).step_by(2).filter(|&i| i + 1 < n) {
+                            want[i..i + 2].sort_unstable();
+                        }
+                    }
+                }
+                super::pairs::settle(&mut keys);
+                assert_eq!(keys, want, "{} keys, mask {:x}", n, mask);
+            }
+        }
+    }
+    assert_eq!(u32::settle_blocks(&mut [0; 23]), if cfg!(target_arch = "aarch64") { 16 } else { 0 });
+    case(|x| x as u32);
+    case(|x| x);
+}
+
+/// The same loads and stores under Miri.
+#[test]
+fn miri_gargantua_pairs() {
+    for n in [7, 8, 9, 16, 17, 33] {
+        let mut keys: Vec<u32> = (0..n).rev().collect();
+        super::pairs::settle(&mut keys);
+        keys.sort_unstable();
+        assert!(keys.into_iter().eq(0..n));
+    }
 }

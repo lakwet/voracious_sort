@@ -7,6 +7,7 @@
 
 use super::digits::Key;
 use super::finish::finish;
+use super::pairs;
 
 /// Passes over a group: two, so that the keys come back where they were.
 const PASSES: u32 = 2;
@@ -14,7 +15,7 @@ const PASSES: u32 = 2;
 /// Widest digit: 2^11 counters of 4 bytes, an L1 half full on x86 (the
 /// crate's LSD's wide digits). The groups aimed at (`gather::SPLIT_BYTES`: 2^14 keys
 /// of 4 bytes) need 9 bits per pass.
-const MAX_WIDTH: u32 = 11;
+pub(super) const MAX_WIDTH: u32 = 11;
 
 /// Bits of prefix beyond log2(n): 1 key in 64 then follows a larger one of
 /// its group (uniform keys), so most blocks of 16 keys pass the finish's
@@ -79,6 +80,7 @@ impl TwoPasses {
     pub(super) fn second<T: Key>(&mut self, buf: &[T], keys: &mut [T]) {
         scatter(buf, keys, self.low + self.w0, self.w1, &mut self.heads[1]);
         if self.low > 0 {
+            pairs::settle(keys);
             finish(keys, self.low);
         }
     }
@@ -92,25 +94,35 @@ pub(super) fn room<T: Key>(scratch: &mut Vec<T>, n: usize) -> &mut [T] {
     &mut scratch[..n]
 }
 
-/// The digit of `w` bits at `shift`.
+/// The mask of a digit of `w` bits, `MAX_WIDTH` at most for the compiler too:
+/// an index it is applied to is in the counters, with no other mask nor
+/// check per key.
 #[inline(always)]
-fn digit<T: Key>(k: T, shift: u32, w: u32) -> usize {
-    k.high(shift) as usize & ((1 << w) - 1)
-}
+fn mask(w: u32) -> usize { ((1 << w) - 1) & ((1 << MAX_WIDTH) - 1) }
 
-/// Counts both digits in one read.
+/// Counts both digits in one read, four keys per step.
 #[inline(never)]
-fn count_two<T: Key>(keys: &[T], low: u32, w0: u32, w1: u32, h: &mut [[u32; 1 << MAX_WIDTH]; 2]) {
+pub(super) fn count_two<T: Key>(keys: &[T], low: u32, w0: u32, w1: u32,
+                                h: &mut [[u32; 1 << MAX_WIDTH]; 2]) {
+    let (m0, m1, up) = (mask(w0), mask(w1), low + w0);
     let [h0, h1] = h;
-    for &k in keys {
-        h0[digit(k, low, w0) & ((1 << MAX_WIDTH) - 1)] += 1;
-        h1[digit(k, low + w0, w1) & ((1 << MAX_WIDTH) - 1)] += 1;
+    let mut add = |k: T| {
+        h0[k.high(low) as usize & m0] += 1;
+        h1[k.high(up) as usize & m1] += 1;
+    };
+    let (fours, rest) = keys.as_chunks::<4>();
+    for &[a, b, c, d] in fours {
+        add(a);
+        add(b);
+        add(c);
+        add(d);
     }
+    rest.iter().for_each(|&k| add(k));
 }
 
 /// Counts to start positions; false (`h` then meaningless) when one value
 /// holds all the `n` keys.
-fn starts(h: &mut [u32], n: usize) -> bool {
+pub(super) fn starts(h: &mut [u32], n: usize) -> bool {
     let mut sum = 0;
     for c in h.iter_mut() {
         if *c as usize == n {
@@ -124,21 +136,21 @@ fn starts(h: &mut [u32], n: usize) -> bool {
 /// One pass over the keys of `src`: each to its digit's head in `dst`; four
 /// keys read, then written in order.
 #[inline(never)]
-fn scatter<T: Key>(src: &[T], dst: &mut [T], shift: u32, w: u32, h: &mut [u32; 1 << MAX_WIDTH]) {
+pub(super) fn scatter<T: Key>(src: &[T], dst: &mut [T], shift: u32, w: u32,
+                              h: &mut [u32; 1 << MAX_WIDTH]) {
+    let m = mask(w);
     let mut put = |k: T, d: usize| {
-        let head = &mut h[d & ((1 << MAX_WIDTH) - 1)];
+        let head = &mut h[d & m];
         dst[*head as usize] = k;
         *head += 1;
     };
     let (fours, rest) = src.as_chunks::<4>();
     for &[a, b, c, d] in fours {
-        let i = [a, b, c, d].map(|k| digit(k, shift, w));
+        let i = [a, b, c, d].map(|k| k.high(shift) as usize);
         put(a, i[0]);
         put(b, i[1]);
         put(c, i[2]);
         put(d, i[3]);
     }
-    for &k in rest {
-        put(k, digit(k, shift, w));
-    }
+    rest.iter().for_each(|&k| put(k, k.high(shift) as usize));
 }

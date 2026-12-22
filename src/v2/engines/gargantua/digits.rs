@@ -24,10 +24,14 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Sorts `keys` with the crate's single-thread sort (the partition
     /// mode's buckets).
     fn leaf_sort(keys: &mut [Self]);
+    /// Puts the neighbours of the longest start of `keys` made of whole
+    /// blocks of vectors in order (`pairs::settle`), and its length: 0 where
+    /// vectors do it no faster than the insertion sort.
+    fn settle_blocks(keys: &mut [Self]) -> usize;
 }
 
 macro_rules! key_impl {
-    ($($t:ty),*) => {$(
+    ($($t:ty, $blocks:expr);*) => {$(
         impl Key for $t {
             const BYTES: usize = size_of::<$t>();
             #[inline(always)]
@@ -44,10 +48,12 @@ macro_rules! key_impl {
             fn leaf_sort(keys: &mut [Self]) {
                 crate::v2::pipelines::devour::devour_sort(keys)
             }
+            fn settle_blocks(keys: &mut [Self]) -> usize { $blocks(keys) }
         }
     )*};
 }
-key_impl!(u32, u64);
+// 64-bit keys: two per vector, no gain over the insertion sort (Snapdragon X).
+key_impl!(u32, super::pairs::blocks_u32; u64, |_| 0);
 
 /// The histograms of every digit, in one read of the keys.
 #[inline(never)]

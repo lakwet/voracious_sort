@@ -31,6 +31,7 @@ mod known;
 mod leaves;
 mod mt;
 mod near;
+mod pairs;
 mod place;
 mod prefetch;
 mod runs;
