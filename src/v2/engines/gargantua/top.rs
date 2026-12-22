@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
 use super::share::each_range;
-use crate::v2::detectors::records::spread;
+use crate::v2::detectors::special::spread_at;
 
 /// Keys of the sample: as many as a pass has buckets, a few cache misses per
 /// thread. On keys whose first bit is set once in 16 it is missed once in
@@ -63,8 +63,9 @@ pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u6
     Some((lo.high(0), hi.high(0)))
 }
 
-/// `SAMPLE` keys spread over `keys` (not empty), or none.
+/// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
+/// 40th key may be out of an even spread, however many keys there are.
 pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> {
     let n = if keys.is_empty() { 0 } else { SAMPLE };
-    (0..n).map(|i| keys[spread(i, SAMPLE, keys.len())]).collect()
+    (0..n).map(|i| keys[spread_at(i, keys.len())]).collect()
 }

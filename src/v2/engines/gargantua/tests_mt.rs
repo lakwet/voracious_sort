@@ -1745,6 +1745,7 @@ fn gargantua_heavy_e2e() {
 /// `dense::count_sort`: spans under, at and over a block of values, one value,
 /// one taking most of the keys, values nobody has, up to the largest key.
 fn check_count(sizes: &[usize], threads: &[usize]) {
+    use super::dense::{count_sort, Window};
     let mut rng = Rng(131);
     for &n in sizes {
         for values in [1u64, 2, 1023, 1024, 1025, 5000] {
@@ -1757,9 +1758,9 @@ fn check_count(sizes: &[usize], threads: &[usize]) {
                         }).collect();
                         let mut want = keys.clone();
                         want.sort_unstable();
-                        with(t, |crew| {
-                            super::dense::count_sort(&mut keys, lo, lo + (values - 1), 1 + n % t, crew)
-                        });
+                        let window = Window::exact(lo, lo + (values - 1));
+                        let done = with(t, |crew| count_sort(&mut keys, window, 1 + n % t, crew));
+                        assert!(done);
                         assert!(keys == want, "n {} values {} t {} lo {}", n, values, t, lo);
                     }
                 }
@@ -1771,17 +1772,91 @@ fn check_count(sizes: &[usize], threads: &[usize]) {
 #[test]
 fn gargantua_count_sort() { check_count(&[1, 2, 100, 1025, 30_000], &[1, 3, 8]); }
 
+/// `dense::Window::around`: the sample's keys all in it, their step, a margin
+/// of a thirty-second that stays in the type's domain.
+#[test]
+fn gargantua_count_window() {
+    use super::dense::Window;
+    let of = |sample: &[u32]| Window::around(sample).map(|w| (w.lo, w.shift, w.last));
+    assert_eq!(of(&[]), None);
+    assert_eq!(of(&[7, 7, 7]), Some((7, 0, 0)));
+    assert_eq!(of(&[1000, 1001, 1320]), Some((990, 0, 340)));
+    assert_eq!(of(&[1000 << 16, 1001 << 16, 1320 << 16]), Some((990 << 16, 16, 340)));
+    // Multiples of 4, one apart from the others by 2.
+    assert_eq!(of(&[100, 104, 106]), Some((100, 1, 3)));
+    // At both ends of the domain: no margin past them.
+    assert_eq!(of(&[2, 3, 322]), Some((0, 0, 332)));
+    assert_eq!(of(&[0, 1, u32::MAX]), Some((0, 0, u32::MAX.into())));
+    let top = Window::around(&[u64::MAX - 321, u64::MAX - 1, u64::MAX - 2]).unwrap();
+    assert_eq!((top.lo, top.shift, top.last), (u64::MAX - 331, 0, 331));
+}
+
+/// `dense::count_sort` with keys out of the window: sorted while they are few
+/// and out of it by an end; else said not to be, the array as it was.
+#[test]
+fn gargantua_count_aside() {
+    use super::dense::{count_sort, Window};
+    let mut rng = Rng(173);
+    let n = 64_000;
+    let window = Window { lo: 1 << 20, shift: 4, last: 999 };
+    let inside: Vec<u64> = (0..n).map(|_| (1 << 20) + rng.next() % 1000 * 16).collect();
+    let ends = [0, (1 << 20) - 1, (1 << 20) + 16 * 1000, u64::MAX];
+    let between = (1u64 << 20) + 16 * 500 + 1;
+    let check = |out: &[u64], t: usize, done: bool| {
+        let mut keys = inside.clone();
+        out.iter().enumerate().for_each(|(i, &k)| keys[i * n / out.len()] = k);
+        let mut want = keys.clone();
+        if done {
+            want.sort_unstable();
+        }
+        assert_eq!(with(t, |crew| count_sort(&mut keys, window, t, crew)), done);
+        assert!(keys == want, "{} keys out, {} threads", out.len(), t);
+    };
+    for t in [1, 3, 8] {
+        for out in 0..4 {
+            check(&ends[..=out], t, true);
+            check(&ends[out..], t, true);
+        }
+        // Spread evenly, up to the most and over it.
+        let many = |count: usize| -> Vec<u64> { (0..count).map(|i| ends[i % 4]).collect() };
+        check(&many(n / 64), t, true);
+        check(&many(n / 64 + 200), t, false);
+        check(&many(n), t, false);
+        check(&[between], t, false);
+        check(&[0, between, u64::MAX], t, false);
+    }
+}
+
+/// The adversaries of the window (`adversarial::bounds`): sorted whether it takes
+/// them or not.
+#[test]
+fn gargantua_count_adversary() {
+    use crate::adversarial::{aligned_plus_odd, out_of_window};
+    for n in [2000, 100_000, 700_000] {
+        for (name, keys) in aligned_plus_odd(n, 32, 5).into_iter().chain(out_of_window(n, 32, 5)) {
+            let keys: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for t in [1, 4] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+                assert!(got == want, "{} n {} t {}", name, n, t);
+            }
+        }
+    }
+}
+
 /// `dense::tables`: two keys per counter at least, all the threads or fewer,
 /// down to one, then none; tables in the L2, counts in 32 bits.
 #[test]
 fn gargantua_count_tables() {
     use super::dense::tables;
-    let of = |values: u64, n, t| tables(5, 5 + values - 1, n, t);
+    let of = |values: u64, n, t| tables(values - 1, n, t);
     assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)), (8, 7, 7));
     assert_eq!((of(100, 200, 8), of(100, 199, 8), of(1, 2, 8), of(1, 1, 8)), (1, 0, 1, 0));
     let l2 = crate::v2::cache::l2_bytes() as u64 / 4;
     assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (2, 0));
-    assert_eq!((tables(0, u64::MAX, 800, 1), of(1, u32::MAX as usize, 8)), (0, 8));
+    assert_eq!((tables(u64::MAX, 800, 1), of(1, u32::MAX as usize, 8)), (0, 8));
     if let Some(n) = (u32::MAX as usize).checked_add(1) {
         assert_eq!(of(1, n, 8), 0);
     }

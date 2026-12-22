@@ -231,3 +231,23 @@ pub fn signs_at_spread(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Ve
     }
     vec![("signs at spread", a)]
 }
+
+/// 1000 values where a sample of 256 keys reads (`spread_position`), one key in
+/// 40 anywhere in the domain elsewhere: from the start, then only in the last
+/// half. Attacks a count of the values that a sample spans: most of the array is
+/// read before the others prove too many.
+pub fn out_of_window(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 1024 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut made = |from: usize| -> Vec<u128> {
+        let mut a: Vec<u128> = (0..n)
+            .map(|i| if i >= from && r.below(40) == 0 { r.below(m) } else { r.below(1000) })
+            .collect();
+        (0..256).for_each(|i| a[spread_position(i, n)] = r.below(1000));
+        a
+    };
+    vec![("out of window", made(0)), ("out of window late", made(n / 2))]
+}

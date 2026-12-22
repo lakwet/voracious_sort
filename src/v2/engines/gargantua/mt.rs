@@ -36,6 +36,7 @@ use super::apart::Bucket;
 use super::batch::batch;
 use super::count::count_chains;
 use super::crew::{self, Crew};
+use super::dense::Window;
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
 use super::place::SharedPlaces;
 use super::scatter::{read_chains, Piece, Scatter};
@@ -172,10 +173,17 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
     let mut top = Some(Digit { shift: 8 * last as u32, first: 0 });
     if chained && cfg.again {
+        let counted = |keys: &mut [T], window: Window| {
+            let tables = super::dense::tables(window.last, n, t);
+            tables > 0 && super::dense::count_sort(keys, window, tables, crew)
+        };
+        let window = Window::around(&super::top::sample(keys));
+        if window.is_some_and(|window| counted(keys, window)) {
+            return;
+        }
         let Some((lo, hi)) = super::top::span(keys, bit, crew) else { return };
-        let tables = super::dense::tables(lo, hi, n, t);
-        if tables > 0 {
-            return super::dense::count_sort(keys, lo, hi, tables, crew);
+        if counted(keys, Window::exact(lo, hi)) {
+            return;
         }
         top = Digit::of_span(lo, hi);
     }

@@ -691,3 +691,17 @@ fn deceptive_parts_hold_what_they_say() {
     }
     assert!(deceptive_parts(0, 8, 32, 9).iter().all(|(_, keys)| keys.is_empty()));
 }
+
+#[test]
+fn out_of_window_holds_what_it_says() {
+    for n in [5000, 100_000] {
+        let cases = out_of_window(n, 32, 3);
+        for (name, a) in &cases {
+            assert!((0..256).all(|i| a[spread_position(i, n)] < 1000), "{} n {}", name, n);
+            let far = a.iter().filter(|&&k| k >= 1000).count();
+            assert!((n / 120..n / 30).contains(&far), "{} n {}: {}", name, n, far);
+        }
+        assert!(cases[1].1[..n / 2].iter().all(|&k| k < 1000));
+    }
+    assert!(out_of_window(1023, 32, 3).is_empty());
+}

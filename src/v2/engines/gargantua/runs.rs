@@ -108,10 +108,10 @@ pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
         }
     }
     if let Some((lo, hi)) = span(keys, &runs) {
-        let tables = dense::tables(lo, hi, keys.len(), crew.threads());
+        let window = dense::Window::exact(lo, hi);
+        let tables = dense::tables(window.last, keys.len(), crew.threads());
         if tables > 0 {
-            dense::count_sort(keys, lo, hi, tables, crew);
-            return true;
+            return dense::count_sort(keys, window, tables, crew);
         }
     }
     if runs.len() > RUNS {

@@ -196,7 +196,7 @@ const LANES_MAX_WIDTH: usize = 8192;
 /// would leave the cache of small-L2 cores). Measured on 32- and 64-bit
 /// keys: a fixed 4096-counter cap was 1-2 % slower at 3M-10M (12 MiB L2).
 #[inline]
-fn lanes_for(width: usize, n: usize) -> usize {
+pub(crate) fn lanes_for(width: usize, n: usize) -> usize {
     if width <= LANES_MAX_WIDTH && 4 * width * 4 <= budget(Budget::CountLanes) / 8 && 2 * width <= n
     {
         4
@@ -264,17 +264,20 @@ fn shared_low_byte<U: Key>(keys: &[U]) -> bool {
 /// otherwise one lane (a quarter of the table, kept closer in cache).
 #[inline]
 fn repeats_near<U: Key>(keys: &[U]) -> bool {
-    let n = keys.len();
+    repeats_near_by(keys.len(), |i| keys[i].to_u64())
+}
+
+/// `repeats_near` for `n` keys of any type, `bits(i)` those of key i.
+#[inline]
+pub(crate) fn repeats_near_by(n: usize, bits: impl Fn(usize) -> u64) -> bool {
     if n < 1024 {
         return true;
     }
     let mut hits = 0;
     for i in 0..256u64 {
         let p = (((i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) * (n - 4) as u64) >> 32) as usize;
-        let k = keys[p].to_u64();
-        hits += (k == keys[p + 1].to_u64()
-            || k == keys[p + 2].to_u64()
-            || k == keys[p + 3].to_u64()) as usize;
+        let k = bits(p);
+        hits += (k == bits(p + 1) || k == bits(p + 2) || k == bits(p + 3)) as usize;
     }
     hits >= 16
 }
