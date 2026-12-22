@@ -53,41 +53,67 @@ pub(super) struct Crew {
     caller: Thread,
 }
 
-/// Runs `work` with a crew of `t` threads, the calling thread among them.
-pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
-    /// Sends the helpers home, also when `work` panics.
-    struct End<'c>(&'c Crew);
-    impl Drop for End<'_> {
-        fn drop(&mut self) {
-            self.0.over.store(true, Ordering::Release);
-            self.0.wake();
-        }
+/// Sends the helpers home when dropped, also when the sort panics.
+struct End<'c>(&'c Crew);
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.0.over.store(true, Ordering::Release);
+        self.0.wake();
     }
-    let crew = Crew {
-        t: t.max(1),
-        news: AtomicU64::new(0),
-        job: RwLock::new(None),
-        taken: (0..t).map(|_| AtomicU32::new(0)).collect(),
-        done: AtomicUsize::new(0),
-        panic: Mutex::new(None),
-        over: AtomicBool::new(false),
-        bed: Mutex::new(()),
-        bell: Condvar::new(),
-        caller: std::thread::current(),
-    };
+}
+
+/// Runs `work` with a crew of `t` threads, the calling thread among them, the
+/// others created for it.
+pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
+    let crew = Crew::new(t);
     std::thread::scope(|s| {
-        let end = End(&crew);
+        let _end = End(&crew);
         for me in 1..crew.t {
             let crew = &crew;
             s.spawn(move || crew.helper(me));
         }
-        let out = work(&crew);
-        drop(end);
-        out
+        work(&crew)
     })
 }
 
+/// As `with`, the others borrowed from the caller's rayon pool (the global
+/// one outside of any): already running, they come at once if they are idle.
+/// If they are busy, the calling thread does the work alone, then waits for
+/// each to have seen that it is over.
+#[cfg(any(test, feature = "voracious_multithread"))]
+pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
+    let crew = Crew::new(t);
+    rayon::in_place_scope(|s| {
+        let _end = End(&crew);
+        for me in 1..crew.t {
+            let crew = &crew;
+            s.spawn(move |_| crew.helper(me));
+        }
+        work(&crew)
+    })
+}
+
+/// Without rayon: `with`.
+#[cfg(not(any(test, feature = "voracious_multithread")))]
+pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }
+
 impl Crew {
+    fn new(t: usize) -> Self {
+        Self {
+            t: t.max(1),
+            news: AtomicU64::new(0),
+            job: RwLock::new(None),
+            taken: (0..t).map(|_| AtomicU32::new(0)).collect(),
+            done: AtomicUsize::new(0),
+            panic: Mutex::new(None),
+            over: AtomicBool::new(false),
+            bed: Mutex::new(()),
+            bell: Condvar::new(),
+            caller: std::thread::current(),
+        }
+    }
+
     /// The threads, the calling one among them.
     pub(super) fn threads(&self) -> usize { self.t }
 

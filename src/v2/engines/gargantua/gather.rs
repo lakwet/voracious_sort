@@ -26,12 +26,11 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::Mutex;
 
-use super::count::{count4, fold, Hists};
 use super::crew::Crew;
-use super::digits::{offsets, Hist, Key, BUCKETS};
+use super::digits::{Key, BUCKETS};
+use super::groups::{self, Groups};
 use super::known::{room, TwoPasses};
 use super::prefetch;
-use super::share::split_at;
 use super::slots::{Space, NONE};
 use super::stream;
 use super::vacant::{Stock, Vacant};
@@ -92,17 +91,6 @@ fn ranges(ends: &[usize]) -> Vec<(usize, usize)> {
     out
 }
 
-/// Writes each key of `input` at its group's head in `out` (its digit at
-/// `shift`), the head advanced.
-#[inline(never)]
-fn scatter_to<T: Key>(input: &[T], shift: u32, heads: &mut Hist, out: &mut [T]) {
-    for &k in input {
-        let head = &mut heads[k.digit(shift)];
-        out[*head] = k;
-        *head += 1;
-    }
-}
-
 /// What a range's keys share, how they are read.
 #[derive(Clone, Copy)]
 pub(super) struct Below {
@@ -112,8 +100,8 @@ pub(super) struct Below {
     pub(super) split: bool,
     /// Whether to ask for large pages under the buffers (`huge`).
     pub(super) huge: bool,
-    /// The buckets not split sorted on their way from the slots
-    /// (`Homes::gather_known`).
+    /// The keys sorted on their way from the slots, or from a split's
+    /// chunks, by `known`'s two passes (`sort_pieces`).
     pub(super) known: bool,
 }
 
@@ -204,10 +192,10 @@ struct Homes<'a, T> {
 
 /// Sorts the parts of `source` with `work` and writes them home, on the
 /// threads of `crew`. `work` gets a part or, if `below.split`, each group of
-/// a large one, the bit from which its keys are equal, and a buffer its
-/// thread keeps from call to call.
+/// a large one; with `below.known`, only those `known`'s two passes do not
+/// take.
 pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
-                                below: Below, work: impl Fn(&mut [T], u32, &mut Vec<T>) + Sync) {
+                                below: Below, work: impl Fn(&mut [T]) + Sync) {
     let Some(largest) = source.parts.last().map(|p| p.len) else { return };
     let threads = crew.threads().min(source.parts.len());
     let homes = Homes::new(sp, &source, threads);
@@ -215,34 +203,62 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
     let list = Mutex::new(source.parts);
     // One allocation for the threads' buffers: a large page each needs them
     // together.
-    let mut bufs = vec![T::default(); largest * threads];
+    let room = match split_bits(largest * size_of::<T>(), whole) {
+        0 => largest,
+        bits => groups::capacity::<T>(largest, bits),
+    };
+    let mut bufs = vec![T::default(); room * threads];
     if below.huge {
         super::huge::hint(bufs.as_ptr(), bufs.len());
     }
-    let bufs: Vec<_> = bufs.chunks_mut(largest).map(Mutex::new).collect();
+    let bufs: Vec<_> = bufs.chunks_mut(room).map(Mutex::new).collect();
     crew.run(threads, &|i| {
         let mut buf = bufs[i].lock().expect("gargantua: lock");
-        let (mut scratch, mut stock) = (Vec::new(), homes.vacant.stock());
+        let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
+                              group: Vec::new(), scratch: Vec::new() };
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
-            let keys = &mut buf[..part.len];
-            let bits = split_bits(size_of_val(keys), whole);
-            if bits > 0 {
-                let ends = homes.gather_split(&mut stock, &part.from, keys, below.bit - bits);
-                for g in split_at(keys, &ends[..BUCKETS - 1]).into_iter().filter(|g| g.len() > 1) {
-                    work(g, below.bit - bits, &mut scratch);
-                }
-            } else if !below.known
-                || !homes.gather_known(&mut stock, &part.from, keys, below.bit, &mut scratch)
-            {
-                homes.gather(&mut stock, &part.from, keys);
-                work(keys, below.bit, &mut scratch);
+            match split_bits(part.len * size_of::<T>(), whole) {
+                0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
+                bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, &work),
             }
-            homes.store(&mut stock, part.home, keys);
         }
         stream::fence();
     });
+}
+
+/// What a thread keeps from one part to the next.
+struct Hand<'h, T> {
+    stock: Stock<'h>,
+    groups: Groups,
+    /// A group sorted, on its way home.
+    group: Vec<T>,
+    scratch: Vec<T>,
+}
+
+/// Sorts into `out` the keys, equal from bit `bit` up, that `read` hands out
+/// piece by piece, in the same order each time (its argument: whether this
+/// is the last time): by `known`'s two passes, the first one straight from
+/// the pieces, if asked and if they take these keys, else copied and given
+/// to `work`.
+pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T])),
+                                  out: &mut [T], bit: u32, known: bool, scratch: &mut Vec<T>,
+                                  work: &impl Fn(&mut [T])) {
+    if let Some(mut passes) = known.then(|| TwoPasses::new(out.len(), bit)).flatten() {
+        read(false, &mut |piece| passes.count(piece));
+        if passes.start() {
+            let buf = room(scratch, out.len());
+            read(true, &mut |piece| passes.first(piece, buf));
+            return passes.second(buf, out);
+        }
+    }
+    let mut at = 0;
+    read(true, &mut |piece| {
+        out[at..at + piece.len()].copy_from_slice(piece);
+        at += piece.len();
+    });
+    work(out);
 }
 
 impl<'a, T: Key> Homes<'a, T> {
@@ -279,54 +295,48 @@ impl<'a, T: Key> Homes<'a, T> {
 
     fn unlock(&self, s: u32) { self.locks[s as usize].store(false, Release) }
 
-    /// Copies a part's keys `from` into `keys`.
-    fn gather(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T]) {
-        self.read(Some(stock), from, true, |piece, r| keys[r].copy_from_slice(piece))
+    /// Sorts a part into `keys`, then writes it home.
+    fn sort_part(&self, part: &Part, keys: &mut [T], hand: &mut Hand<'_, T>, below: Below,
+                 work: &impl Fn(&mut [T])) {
+        let Hand { stock, scratch, .. } = hand;
+        let mut first = true;
+        let read = |last: bool, f: &mut dyn FnMut(&[T])| {
+            self.read(last.then_some(&mut *stock), &part.from, first, f);
+            first = false;
+        };
+        sort_pieces(read, keys, below.bit, below.known, scratch, work);
+        self.store(stock, part.home, keys);
     }
 
-    /// The keys of the pieces `from` sorted into `keys` by `known`'s two
-    /// passes, the first one reading the slots: no copy of its own to gather
-    /// them. `false`: not for these keys, nothing done. `below`: the bit from
-    /// which they are all equal.
-    fn gather_known(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T],
-                    below: u32, scratch: &mut Vec<T>) -> bool {
-        let Some(mut passes) = TwoPasses::new(keys.len(), below) else { return false };
-        self.read(None, from, true, |piece, _| passes.count(piece));
-        let ok = passes.start();
-        if ok {
-            let buf = room(scratch, keys.len());
-            self.read(Some(stock), from, false, |piece, _| passes.first(piece, buf));
-            passes.second(buf, keys);
+    /// Splits a part on the `bits` bits under those its keys share, into
+    /// `buf`; then each group sorted and written home, from cache to RAM at
+    /// once.
+    fn sort_split(&self, part: &Part, buf: &mut [T], bits: u32, hand: &mut Hand<'_, T>,
+                  below: Below, work: &impl Fn(&mut [T])) {
+        let Hand { stock, groups, group, scratch } = hand;
+        let bit = below.bit - bits;
+        groups.start::<T>(bit, bits);
+        self.read(Some(stock), &part.from, true, &mut |piece| groups.add(piece, buf));
+        let mut home = part.home;
+        for g in 0..groups.count() {
+            let out = room(group, groups.len::<T>(g));
+            if !out.is_empty() {
+                let read = |_, f: &mut dyn FnMut(&[T])| groups.read(g, buf, f);
+                sort_pieces(read, out, bit, below.known, scratch, work);
+                self.store(stock, home, out);
+                home += out.len();
+            }
         }
-        ok
     }
 
-    /// As `gather`, the keys grouped by their digit at `shift` (counted in a
-    /// first read; the second one finds them in cache); returns the groups'
-    /// ends. The part's keys being equal from bit `shift + b` on (b <= 8
-    /// bits split), the digit's higher bits do not tell them apart.
-    fn gather_split(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T],
-                    shift: u32) -> Hist {
-        let mut lanes: Hists = [0; size_of::<Hists>() / size_of::<usize>()];
-        self.read(None, from, true, |piece, _| count4(piece, shift, &mut lanes));
-        let mut heads = offsets(&fold(&lanes));
-        let scatter = |piece: &[T], _| scatter_to(piece, shift, &mut heads, keys);
-        self.read(Some(stock), from, false, scatter);
-        heads
-    }
-
-    /// Calls `f` on a part's keys `from`, piece by piece with their place in
-    /// the part. With `first`, they come from RAM: the next slice is
+    /// Calls `f` on a part's keys `from`, piece by piece. With `first`, they come from RAM: the next slice is
     /// requested while one is read (if the space's `ahead` is set). With a
     /// `stock`, the part is done with them: the slots read for the last time
     /// are left vacant, in it.
-    fn read(&self, mut stock: Option<&mut Stock>, from: &[(u32, Range<usize>)], first: bool,
-            mut f: impl FnMut(&[T], Range<usize>)) {
-        let mut done = 0;
+    fn read(&self, mut stock: Option<&mut Stock<'_>>, from: &[(u32, Range<usize>)], first: bool,
+            f: &mut dyn FnMut(&[T])) {
         for (i, (j, keys)) in from.iter().enumerate() {
             let j = *j as usize;
-            let r = done..done + keys.len();
-            done = r.end;
             let s = self.lock_slice(j);
             // SAFETY: the passes wrote slice j, these places included, into
             // the slot it lies in, s; nothing writes s while its lock is held
@@ -337,14 +347,13 @@ impl<'a, T: Key> Homes<'a, T> {
                 // A hint: that slice may move meanwhile.
                 let mut next = self.sp.addr(self.at[*next as usize].load(Relaxed));
                 let step = prefetch::STEP_BYTES / size_of::<T>();
-                for (i, part) in piece.chunks(step).enumerate() {
+                for part in piece.chunks(step) {
                     prefetch::lines(next, size_of_val(part));
                     next = next.wrapping_add(prefetch::STEP_BYTES);
-                    let from = r.start + i * step;
-                    f(part, from..from + part.len());
+                    f(part);
                 }
             } else {
-                f(piece, r);
+                f(piece);
             }
             let left = stock.as_mut().filter(|_| self.unread[j].fetch_sub(1, Relaxed) == 1);
             if left.is_some() {

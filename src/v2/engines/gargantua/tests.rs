@@ -719,13 +719,14 @@ fn gargantua_two_lanes() {
 
 // ---- groups with known bits ----
 
-/// `known::sort_known` on groups equal from each bit up: random bits below,
+/// `gather::sort_pieces` with `known`'s passes, the keys in three pieces, on
+/// groups equal from each bit up: random bits below,
 /// bits that vary only below the passes' (the crate's sort), all but one key
 /// equal there (the finish's groups), one value, sizes around its minimum
 /// and the finish's; the buffer kept between calls.
 #[test]
 fn gargantua_known_sorts() {
-    use super::known::sort_known;
+    use super::gather::sort_pieces;
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, belows: &[u32]) {
         let mut rng = Rng(73);
         let mut scratch = Vec::new();
@@ -734,7 +735,7 @@ fn gargantua_known_sorts() {
             for n in [0, 1, 2, 255, 256, 257, 1000, 1 << 14, 20_000] {
                 let top = 0x5A5A_5A5A_5A5A_5A5A & !low;
                 for shape in 0..5 {
-                    let mut keys: Vec<T> = (0..n as u64)
+                    let keys: Vec<T> = (0..n as u64)
                         .map(|i| from(top | low & match shape {
                             0 => rng.next(),
                             1 => rng.next() & 0xFF,
@@ -745,8 +746,14 @@ fn gargantua_known_sorts() {
                         .collect();
                     let mut want = keys.clone();
                     want.sort_unstable();
-                    sort_known(&mut keys, below, &mut scratch);
-                    assert_eq!(keys, want, "{} keys below {} shape {}", n, below, shape);
+                    let mut out = vec![T::default(); n];
+                    let (a, b) = keys.split_at(n / 3);
+                    let read = |_, f: &mut dyn FnMut(&[T])| {
+                        [a, &b[..b.len() / 5], &b[b.len() / 5..]].iter().for_each(|p| f(p))
+                    };
+                    let work = |keys: &mut [T]| keys.sort_unstable();
+                    sort_pieces(read, &mut out, below, true, &mut scratch, &work);
+                    assert_eq!(out, want, "{} keys below {} shape {}", n, below, shape);
                 }
             }
         }

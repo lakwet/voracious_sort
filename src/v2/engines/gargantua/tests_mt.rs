@@ -2,7 +2,7 @@
 //! each pass, the shared output slices, the parallel un-scramble, end to end.
 
 use super::batch::{batch, batch_start, locate, At};
-use super::crew::with;
+use super::crew::{with, with_pool, Crew};
 use super::digits::{active_digits, histograms, Hist, Key, BUCKETS};
 use super::slots::Slots;
 use super::mt::{a0, aux_mt, matrix_offsets, shared_slices, sort_mt_audited, sort_mt_with};
@@ -15,11 +15,11 @@ use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 12];
 
 /// Variants tested end to end (`Config::parse` names).
-const MT_VARIANTS: [&str; 35] = [
+const MT_VARIANTS: [&str; 37] = [
     "a24", "a234", "u", "u23x", "a24s", "us", "a24p", "a24sp", "a24f", "a24c", "a24sxc", "ud", "a24scd",
     "a24sl", "a24sld", "um", "a24slm", "ur", "a24slr", "umg",
     "a24slmg", "umgb", "a24slmgb", "a24slpv", "a24slmgbpv", "a24slo", "a24slmgbi", "umgn", "a24slmgbn", "uy", "a24slmgbny",
-    "a24e", "a24slde", "umge", "a24slmgbe",
+    "a24e", "a24slde", "umge", "a24slmgbe", "a24slmgbR", "a24slmgbonewR",
 ];
 
 // ---- crew ----
@@ -27,20 +27,33 @@ const MT_VARIANTS: [&str; 35] = [
 /// Job after job on one crew: each task done once and before `run` returns,
 /// whatever the threads (more than the cores too) and the tasks (none, one,
 /// as many as the threads).
-fn check_crew(threads: &[usize], tasks: &[usize], jobs: usize) {
+fn check_jobs(crew: &Crew, tasks: &[usize], jobs: usize) -> usize {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let t = crew.threads();
+    for job in 0..jobs {
+        let n = tasks[job % tasks.len()].min(t);
+        let calls: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
+        crew.run(n, &|i| { calls[i].fetch_add(1, Relaxed); });
+        assert!(calls.iter().all(|c| c.load(Relaxed) == 1), "t {} job {}", t, job);
+    }
+    t
+}
+
+fn check_crew(threads: &[usize], tasks: &[usize], jobs: usize) {
     for &t in threads {
-        let sum = with(t, |crew| {
-            assert_eq!(crew.threads(), t.max(1));
-            for job in 0..jobs {
-                let n = tasks[job % tasks.len()].min(crew.threads());
-                let calls: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
-                crew.run(n, &|i| { calls[i].fetch_add(1, Relaxed); });
-                assert!(calls.iter().all(|c| c.load(Relaxed) == 1), "t {} job {}", t, job);
-            }
-            jobs
-        });
-        assert_eq!(sum, jobs);
+        assert_eq!(with(t, |crew| check_jobs(crew, tasks, jobs)), t.max(1));
+    }
+}
+
+/// The same on a rayon pool's threads: as many, more than it has, from
+/// outside and from one of its own threads, two sorts at once.
+#[test]
+fn gargantua_crew_pool() {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    for t in [1, 2, 4, 9] {
+        let run = || with_pool(t, |crew| check_jobs(crew, &[0, 1, 9, 3], 200));
+        assert_eq!((run(), pool.install(run)), (t, t));
+        assert_eq!(pool.install(|| rayon::join(run, run)), (t, t));
     }
 }
 
@@ -552,7 +565,7 @@ fn check_gather(rounds: usize, threads: &[usize]) {
                 let below = Below { bit: 16, split: round % 2 > 0, huge: round % 3 > 0, known: false };
                 let source = Source::placed(&slots.space(), src, &ends);
                 with(t, |c| {
-                    sort_home(slots.space(), source, c, below, |k, _, _| k.sort_unstable())
+                    sort_home(slots.space(), source, c, below, |k| k.sort_unstable())
                 });
             }
             assert_eq!(keys, want, "round {} n {} ends {:?} t {}", round, n, ends, t);
@@ -607,7 +620,7 @@ fn gargantua_gather_chained() {
                 let source = Source::chained(&slots.space(), &rows);
                 let below = Below { bit: 24, split: false, huge: false, known: false };
                 with(t, |c| {
-                    sort_home(slots.space(), source, c, below, |k, _, _| k.sort_unstable())
+                    sort_home(slots.space(), source, c, below, |k| k.sort_unstable())
                 });
             }
             assert_eq!(keys, want, "round {} n {} t {}", round, n, t);
@@ -737,7 +750,7 @@ fn gargantua_gather_known() {
                     let src = slots.first_chain();
                     let source = Source::placed(&slots.space(), &src, &[n, 2 * n, 3 * n]);
                     let below = Below { bit, split: false, huge: false, known: true };
-                    with(t, |c| sort_home(slots.space(), source, c, below, |k, _, _| {
+                    with(t, |c| sort_home(slots.space(), source, c, below, |k| {
                         sorts.fetch_add(1, Relaxed);
                         k.sort_unstable()
                     }));
@@ -774,7 +787,7 @@ fn gargantua_gather_split() {
             let src = slots.first_chain();
             let source = Source::placed(&slots.space(), &src, &[n, 2 * n]);
             let below = Below { bit: shift, split: true, huge: true, known: false };
-            with(2, |c| sort_home(slots.space(), source, c, below, |k, _, _| {
+            with(2, |c| sort_home(slots.space(), source, c, below, |k| {
                 largest.fetch_max(k.len(), Relaxed);
                 k.sort_unstable()
             }));
@@ -790,6 +803,38 @@ fn gargantua_gather_split() {
     assert!(g < 8_000, "16 groups of about 6 250: {}", g);
     assert_eq!(case(|x| ((x & 1) << 24 | x >> 8 & 0xFFFF) as u32, 24, "one group"), 100_000);
     assert_eq!(case(|x| ((x & 1) << 24) as u32, 24, "one value"), 100_000);
+}
+
+/// `groups::Groups` alone: each group's keys in the input's order, whatever
+/// the pieces, the sizes around a chunk (256 u32 keys), keys all in one
+/// group, one bucket after another in the same buffer of `capacity` keys.
+#[test]
+fn gargantua_groups() {
+    use super::groups::{capacity, Groups};
+    let (mut rng, mut groups) = (Rng(89), Groups::new());
+    for bits in [1, 3, 8] {
+        for n in [1, 255, 256, 257, 5000, 1 << 16] {
+            for one in [false, true] {
+                let keys: Vec<u32> = (0..n)
+                    .map(|i| 0xAB00_0000 | if one { 5 } else { rng.next() as u32 & 0xFF } << 16 | i)
+                    .collect();
+                let mut buf = vec![0; capacity::<u32>(keys.len(), bits)];
+                groups.start::<u32>(16, bits);
+                let (a, b) = keys.split_at(keys.len() / 3);
+                groups.add(a, &mut buf);
+                groups.add(b, &mut buf);
+                assert_eq!(groups.count(), 1 << bits);
+                for g in 0..groups.count() {
+                    let mut got = Vec::new();
+                    groups.read(g, &buf, &mut |piece| got.extend_from_slice(piece));
+                    let of = |k: &u32| (k >> 16) as usize & (groups.count() - 1) == g;
+                    let want: Vec<u32> = keys.iter().copied().filter(of).collect();
+                    assert!(got == want && groups.len::<u32>(g) == want.len(), "{} {}", n, g);
+                }
+            }
+        }
+    }
+    assert_eq!((capacity::<u32>(0, 3), capacity::<u64>(129, 3)), (8 * 256, 10 * 128));
 }
 
 /// `gather::split_bits`: none up to the largest bucket kept whole, then the

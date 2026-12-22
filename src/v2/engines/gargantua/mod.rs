@@ -23,6 +23,7 @@ mod crew;
 mod digits;
 mod finish;
 mod gather;
+mod groups;
 mod huge;
 mod known;
 mod leaves;
@@ -223,6 +224,9 @@ pub(crate) struct Config {
     /// Slots no larger than one part in `fitted` of a thread's share of a
     /// bucket (`slot_keys_mt`; the multithread version; 0: no such limit).
     pub(crate) fitted: usize,
+    /// The threads of the caller's rayon pool instead of new ones
+    /// (`crew::with_pool`; the multithread version).
+    pub(crate) pool: bool,
 }
 
 impl Config {
@@ -250,6 +254,7 @@ impl Config {
         early: false,
         slot_shr: 0,
         fitted: 0,
+        pool: false,
     };
 
     /// The default of `sort`.
@@ -262,8 +267,7 @@ impl Config {
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
-    /// (one part, a quarter, `fitted`);
-    /// e.g. `a234`.
+    /// (one part, a quarter, `fitted`), `R` (`pool`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -271,7 +275,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetw".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwR".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -287,6 +291,7 @@ impl Config {
             wide: has('v'), gather: has('g'), split: has('b'), known: has('n'), huge: has('y'), early: has('e'),
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
             fitted: if has('w') { 4 } else { has('t') as usize },
+            pool: has('R'),
         })
     }
 }
@@ -387,8 +392,8 @@ fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32, crew: &cre
                        source: impl FnOnce() -> gather::Source) {
     let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
     timed_unscramble(|| {
-        gather::sort_home(sp, source(), crew, below, |keys, bit, scratch| {
-            if cfg.known { known::sort_known(keys, bit, scratch) } else { T::leaf_sort(keys) }
+        gather::sort_home(sp, source(), crew, below, |keys| {
+            T::leaf_sort(keys)
         })
     });
 }

@@ -92,19 +92,6 @@ pub(super) fn room<T: Key>(scratch: &mut Vec<T>, n: usize) -> &mut [T] {
     &mut scratch[..n]
 }
 
-/// Sorts `keys`, all equal from bit `below` up; `scratch`: a buffer kept
-/// from one group to the next.
-pub(super) fn sort_known<T: Key>(keys: &mut [T], below: u32, scratch: &mut Vec<T>) {
-    let Some(mut passes) = TwoPasses::new(keys.len(), below) else { return T::leaf_sort(keys) };
-    passes.count(keys);
-    if !passes.start() {
-        return T::leaf_sort(keys);
-    }
-    let buf = room(scratch, keys.len());
-    passes.first(keys, buf);
-    passes.second(buf, keys);
-}
-
 /// The digit of `w` bits at `shift`.
 #[inline(always)]
 fn digit<T: Key>(k: T, shift: u32, w: u32) -> usize {

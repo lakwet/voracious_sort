@@ -132,7 +132,8 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
                mut audit: Option<Audit>) -> Option<Audit> {
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     if keys.len() > 1 {
-        crew::with(t, |crew| run_crew(keys, k, w, crew, cfg, par_un, &mut audit));
+        let sort = |crew: &Crew| run_crew(keys, k, w, crew, cfg, par_un, &mut audit);
+        if cfg.pool { crew::with_pool(t, sort) } else { crew::with(t, sort) }
     }
     audit
 }
