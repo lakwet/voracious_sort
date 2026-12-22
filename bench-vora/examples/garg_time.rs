@@ -80,8 +80,21 @@ fn copy_at<T: Copy>(input: &[T]) -> (Vec<T>, usize) {
 /// A column: its name, the sort, whether it is gargantua (un-scramble timed).
 type Column<'a, T> = (String, Box<dyn Fn(&mut [T]) + 'a>, bool);
 
-/// Times every column on fresh copies of `input`, interleaved within each of `reps` rounds,
-/// checks each result; prints the median ns per key (and without the un-scramble).
+/// The columns' order in round `r`, drawn anew each time: a multithread sort just after
+/// single-thread ones finds the other cores asleep (up to twice slower on the Snapdragon X), so
+/// no column may keep that place.
+fn order(columns: usize, r: usize) -> Vec<usize> {
+    let mut s = r as u64;
+    let mut order: Vec<usize> = (0..columns).collect();
+    for i in (1..columns).rev() {
+        order.swap(i, (rng(&mut s) % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+/// Times every column on fresh copies of `input`, interleaved within each of `reps` rounds
+/// (`order`), after `REST` ms of sleep (default 0; the cores asleep for every column), checks
+/// each result; prints the median ns per key (and without the un-scramble).
 fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_, T>]) {
     // `CHECK=full` (default): each result against `sort_unstable`; `order`: only the order of
     // successive keys (smoke tests: no reference sort per cell; the full check in the batch
@@ -95,10 +108,15 @@ fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_,
     let n = input.len() as f64;
     let mut all = vec![Vec::new(); cols.len()];
     let mut core = vec![Vec::new(); cols.len()];
-    for _ in 0..reps {
-        for (c, (_, f, garg)) in cols.iter().enumerate() {
+    let rest = std::time::Duration::from_millis(env("REST", "0").parse().unwrap());
+    for r in 0..reps {
+        for c in order(cols.len(), r) {
+            let (_, f, garg) = &cols[c];
             let (mut buf, at) = copy_at(input);
             let a = &mut buf[at..];
+            if !rest.is_zero() {
+                std::thread::sleep(rest);
+            }
             let t = Instant::now();
             f(a);
             let ns = t.elapsed().as_nanos() as f64;
@@ -163,7 +181,7 @@ fn sizes(list: &str) -> Vec<usize> {
     list.split(',').map(|s| s.trim().replace('M', "000000").parse::<usize>().unwrap()).collect()
 }
 
-/// The multithread mode (`MT=1`), uniform keys.
+/// The multithread mode (`MT=1`), uniform keys or the shapes of `SHAPES`.
 fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u64) -> T,
     garg: fn(&str, &mut [T], usize, bool) -> bool, vora: fn(&mut [T]),
     vora_mt: fn(&mut [T], usize)) {
@@ -190,7 +208,9 @@ fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u6
             let ray = move |a: &mut [T]| pool.install(|| a.par_sort_unstable());
             cols.push((format!("t{t:<2} rayon"), Box::new(ray), false));
         }
-        cell(&format!("{name} {n:>9} uniform"), &input("uniform", n, from), reps, &cols);
+        for shape in env("SHAPES", "uniform").split(',') {
+            cell(&format!("{name} {n:>9} {shape}"), &input(shape, n, from), reps, &cols);
+        }
     }
 }
 

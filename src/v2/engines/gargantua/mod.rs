@@ -35,6 +35,7 @@ mod share;
 mod slots;
 mod split;
 mod stream;
+mod top;
 mod unscramble;
 mod unscramble_mt;
 mod vacant;
@@ -227,6 +228,14 @@ pub(crate) struct Config {
     /// The threads of the caller's rayon pool instead of new ones
     /// (`crew::with_pool`; the multithread version).
     pub(crate) pool: bool,
+    /// The gather mode's pass on the 8 most significant bits that vary
+    /// (`top`), not on the most significant byte (the multithread version).
+    pub(crate) top: bool,
+    /// The gather mode's buckets too large for a private buffer
+    /// (`gather::alone`) written home unsorted, then sorted there: by one
+    /// thread each or, the largest (`mt::by_all`), as an array of their own by
+    /// all the threads (the multithread version, with `top`).
+    pub(crate) again: bool,
 }
 
 impl Config {
@@ -255,6 +264,8 @@ impl Config {
         slot_shr: 0,
         fitted: 0,
         pool: false,
+        top: false,
+        again: false,
     };
 
     /// The default of `sort`.
@@ -267,7 +278,7 @@ impl Config {
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
-    /// (one part, a quarter, `fitted`), `R` (`pool`); e.g. `a234`.
+    /// (one part, a quarter, `fitted`), `R` (`pool`), `z` (`top`), `A` (`again`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -275,7 +286,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwR".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRzA".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -292,6 +303,8 @@ impl Config {
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
             fitted: if has('w') { 4 } else { has('t') as usize },
             pool: has('R'),
+            top: has('z') || has('A'),
+            again: has('A'),
         })
     }
 }

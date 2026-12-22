@@ -3,6 +3,7 @@
 //! a slower core (efficiency cores, two threads on one core) does not leave
 //! the others waiting for it.
 
+use std::ops::Range;
 use std::sync::Mutex;
 
 use super::crew::Crew;
@@ -26,6 +27,13 @@ pub(super) fn split_at<'k, T>(keys: &'k mut [T], cuts: &[usize]) -> Vec<&'k mut 
     }
     parts.push(rest);
     parts
+}
+
+/// The ranges `at` of `keys` (disjoint, in order).
+pub(super) fn ranges<'k, T>(keys: &'k mut [T], at: &[Range<usize>]) -> Vec<&'k mut [T]> {
+    let cuts: Vec<usize> = at.iter().flat_map(|r| [r.start, r.end]).collect();
+    // Before, inside, between, inside, ..., after.
+    split_at(keys, &cuts).into_iter().skip(1).step_by(2).collect()
 }
 
 /// Runs `work` on each of `parts`, taken from the end of the list by the

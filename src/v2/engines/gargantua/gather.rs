@@ -83,6 +83,15 @@ pub(super) fn fits(ends: &[usize], k: usize) -> bool {
     max <= (MAX_SHARES * n.div_ceil(BUCKETS)).max(k)
 }
 
+/// The largest bucket one thread sorts alone (`Config::again`), when `t`
+/// threads sort `n` keys: an even share of the array per thread, or the others
+/// would wait for it, `whole_bytes` at most (a private buffer in cache);
+/// `MAX_SHARES` where that is more (large arrays), and a slot of `k` keys.
+pub(super) fn alone<T>(n: usize, k: usize, t: usize) -> usize {
+    let share = (n / t).min(whole_bytes() / size_of::<T>());
+    share.max(MAX_SHARES * n.div_ceil(BUCKETS)).max(k)
+}
+
 /// The ranges ending at `ends` that hold keys, smallest first.
 fn ranges(ends: &[usize]) -> Vec<(usize, usize)> {
     let starts = std::iter::once(0).chain(ends.iter().copied());
@@ -113,6 +122,8 @@ pub(super) struct Part {
     /// Its keys, in any order (the sort by whole keys that follows does not
     /// tell): slices and the places read in each.
     from: Vec<(u32, Range<usize>)>,
+    /// Whether to sort them, or only write them home (`Source::chained`).
+    sort: bool,
 }
 
 /// The passes' output: the slot of each slice (an output slice, or a slot of
@@ -131,7 +142,7 @@ impl Source {
         let parts = ranges(ends).into_iter().map(|(a, b)| {
             let (home, len, mut from) = (a + sp.first(), b - a, Vec::new());
             pieces(home, len, sp.slot_keys(), |j, at, r| from.push((j as u32, at..at + r.len())));
-            Part { home, len, from }
+            Part { home, len, from, sort: true }
         });
         let spans = (0..src.len()).map(|j| sp.slice(j)).collect();
         Self { slots: src.to_vec(), spans, parts: parts.collect() }
@@ -139,8 +150,12 @@ impl Source {
 
     /// After a split pass on the most significant digit: a part per bucket,
     /// the slots of its chain in every row (`rows[i]`: a row's chains and
-    /// their keys).
-    pub(super) fn chained<T: Copy>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])]) -> Self {
+    /// their keys). A bucket of more than `most` keys is not to be sorted, but
+    /// written home by several threads: in parts of an even share of the
+    /// array (n / 256), so at most as many more parts as there are buckets.
+    pub(super) fn chained<T: Copy>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
+                                   most: usize) -> Self {
+        let share = sp.len().div_ceil(BUCKETS);
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
         let mut home = sp.first();
         for d in 0..BUCKETS {
@@ -154,13 +169,30 @@ impl Source {
                 }
             }
             let len = rows.iter().map(|(_, n)| n[d]).sum();
-            if len > 0 {
-                out.parts.push(Part { home, len, from });
+            if len > most {
+                out.push_unsorted(home, from, share);
+            } else if len > 0 {
+                out.parts.push(Part { home, len, from, sort: true });
             }
             home += len;
         }
         out.parts.sort_by_key(|p| p.len);
         out
+    }
+
+    /// The slices `from`, whose home starts at `home`, in parts of `share`
+    /// keys or a little more (whole slices), not to be sorted.
+    fn push_unsorted(&mut self, mut home: usize, from: Vec<(u32, Range<usize>)>, share: usize) {
+        let (mut len, mut part) = (0, Vec::new());
+        let left = from.len();
+        for (i, slice) in from.into_iter().enumerate() {
+            len += slice.1.len();
+            part.push(slice);
+            if len >= share || i + 1 == left {
+                self.parts.push(Part { home, len, from: std::mem::take(&mut part), sort: false });
+                home += std::mem::take(&mut len);
+            }
+        }
     }
 }
 
@@ -196,17 +228,24 @@ struct Homes<'a, T> {
 /// take.
 pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
                                 below: Below, work: impl Fn(&mut [T]) + Sync) {
-    let Some(largest) = source.parts.last().map(|p| p.len) else { return };
+    if source.parts.is_empty() {
+        return;
+    }
     let threads = crew.threads().min(source.parts.len());
+    let most = |sort| source.parts.iter().filter(|p| p.sort == sort).map(|p| p.len).max();
+    let (sorted, moved) = (most(true).unwrap_or(0), most(false).unwrap_or(0));
     let homes = Homes::new(sp, &source, threads);
     let whole = if below.split { whole_bytes() } else { usize::MAX };
     let list = Mutex::new(source.parts);
+    // No more bits than those left to sort.
+    let bits = |len| split_bits(len * size_of::<T>(), whole).min(below.bit);
     // One allocation for the threads' buffers: a large page each needs them
     // together.
-    let room = match split_bits(largest * size_of::<T>(), whole) {
-        0 => largest,
-        bits => groups::capacity::<T>(largest, bits),
+    let room = match bits(sorted) {
+        0 => sorted,
+        bits => groups::capacity::<T>(sorted, bits),
     };
+    let room = room.max(moved.min(sp.slot_keys()));
     let mut bufs = vec![T::default(); room * threads];
     if below.huge {
         super::huge::hint(bufs.as_ptr(), bufs.len());
@@ -219,7 +258,8 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
-            match split_bits(part.len * size_of::<T>(), whole) {
+            match bits(part.len) {
+                _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
                 0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
                 bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, &work),
             }
@@ -258,7 +298,9 @@ pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T]
         out[at..at + piece.len()].copy_from_slice(piece);
         at += piece.len();
     });
-    work(out);
+    if bit > 0 {
+        work(out);
+    }
 }
 
 impl<'a, T: Key> Homes<'a, T> {
@@ -306,6 +348,21 @@ impl<'a, T: Key> Homes<'a, T> {
         };
         sort_pieces(read, keys, below.bit, below.known, scratch, work);
         self.store(stock, part.home, keys);
+    }
+
+    /// Writes a part home as it comes, slice by slice through `buf` (a slot).
+    fn move_part(&self, part: &Part, buf: &mut [T], stock: &mut Stock<'_>) {
+        let mut home = part.home;
+        for slice in &part.from {
+            let keys = &mut buf[..slice.1.len()];
+            let mut at = 0;
+            self.read(Some(stock), std::slice::from_ref(slice), true, &mut |piece| {
+                keys[at..at + piece.len()].copy_from_slice(piece);
+                at += piece.len();
+            });
+            self.store(stock, home, keys);
+            home += keys.len();
+        }
     }
 
     /// Splits a part on the `bits` bits under those its keys share, into

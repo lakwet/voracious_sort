@@ -60,3 +60,7 @@ required-features = ["ab"]
 [[example]]
 name = "garg_time"
 required-features = ["ab"]
+
+[[example]]
+name = "garg_dist"
+required-features = ["ab"]

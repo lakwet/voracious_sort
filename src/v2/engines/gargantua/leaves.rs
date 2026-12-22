@@ -6,6 +6,8 @@
 //! first, so that no thread is left with a big one at the end). Two passes
 //! over memory instead of one per digit.
 
+use std::ops::Range;
+
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
 use super::share::{share, split_at};
@@ -22,6 +24,14 @@ pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, crew: &Crew) {
     let ends = bucket_ends(keys, shift);
     let mut parts = split_at(keys, &ends[..BUCKETS - 1]);
     parts.retain(|p| p.len() > 1);
+    parts.sort_by_key(|p| p.len());
+    share(parts, crew, T::leaf_sort);
+}
+
+/// Sorts the ranges `at` of `keys` (disjoint, in order), each by one thread of
+/// `crew`, largest first.
+pub(super) fn sort_ranges<T: Key>(keys: &mut [T], at: &[Range<usize>], crew: &Crew) {
+    let mut parts = super::share::ranges(keys, at);
     parts.sort_by_key(|p| p.len());
     share(parts, crew, T::leaf_sort);
 }

@@ -72,8 +72,8 @@ struct Shared<'a, T> {
     a0: usize,
     cfg: Config,
     w_log: u32,
-    /// The last digit (the split passes come before it).
-    last: usize,
+    /// The last digit's shift (the split passes come before it).
+    last: u32,
     /// No count of the last digit in a pass of its own on one thread: the
     /// first split pass does it.
     ahead: bool,
@@ -132,15 +132,18 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
                mut audit: Option<Audit>) -> Option<Audit> {
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     if keys.len() > 1 {
-        let sort = |crew: &Crew| run_crew(keys, k, w, crew, cfg, par_un, &mut audit);
+        let sort = |crew: &Crew| {
+            run_crew(keys, k, w, crew, cfg, par_un, &mut audit, 8 * T::BYTES as u32)
+        };
         if cfg.pool { crew::with_pool(t, sort) } else { crew::with(t, sort) }
     }
     audit
 }
 
-/// `run` for 2 keys or more, on the threads of `crew`.
+/// `run` for 2 keys or more, equal from bit `bit` up, on the threads of `crew`.
+#[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config, par_un: bool,
-                    audit: &mut Option<Audit>) {
+                    audit: &mut Option<Audit>, bit: u32) {
     let (n, t) = (keys.len(), crew.threads());
     let lots = super::lots::<T>(cfg, n, t);
     let digits = match cfg.workflow {
@@ -152,7 +155,11 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     // Gather mode without a count: a split pass on the top digit, gathered
     // from its chains; the placement only if a bucket is too large for that.
     let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
-    let splits = if chained { std::slice::from_ref(&last) } else { splits };
+    let varying = (chained && cfg.top).then(|| super::top::shift(keys, bit, crew));
+    let Some(last) = varying.unwrap_or(Some(8 * last as u32)) else { return };
+    let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
+    let splits = splits.iter().map(|&b| 8 * b as u32);
+    let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
     let head = super::line_head(keys, k);
     let aux = aux_mt(n, lots) + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
@@ -167,13 +174,29 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let (mut sh, mut global) = Shared::new(&mut slots, lots, cfg, w, last);
     sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
     sh.taken = chained.then(Default::default);
-    let cur = split_passes(&mut sh, crew, splits, &mut global, audit);
-    if chained && gather_fits(&sh, cur) {
-        let rows: Vec<_> = read_set(&sh, cur);
+    let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
+    if chained && (cfg.again || gather_fits(&sh, cur)) {
+        let most = if cfg.again { super::gather::alone::<T>(n, k, t) } else { usize::MAX };
+        let locked = read_set(&sh, cur);
         let rows: Vec<_> =
-            rows.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
-        let source = || super::gather::Source::chained(&sh.sp, &rows);
-        return super::gather_home(cfg, sh.sp, 8 * last as u32, crew, source);
+            locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
+        let source = || super::gather::Source::chained(&sh.sp, &rows, most);
+        super::gather_home(cfg, sh.sp, last, crew, source);
+        let left = if last > 0 { larger(&rows, most) } else { Vec::new() };
+        // The array's borrows, over before its large buckets are sorted.
+        drop(rows);
+        drop(locked);
+        drop(sh);
+        drop(slots);
+        let (large, medium): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|b| by_all::<T>(cfg, b.len(), n, t));
+        super::leaves::sort_ranges(keys, &medium, crew);
+        let sub_slot = |n| k.min(super::slot_keys_mt::<T>(cfg, n, super::lots::<T>(cfg, n, t))).max(w);
+        for bucket in large {
+            let (k, keys) = (sub_slot(bucket.len()), &mut keys[bucket]);
+            run_crew(keys, k, w, crew, cfg, par_un, audit, last);
+        }
+        return;
     }
     let (src, hists) = last_pass(sh, crew, cur, &mut global, audit);
     if super::gathered(cfg, finish_at, &slots, &src, &hists, crew) {
@@ -196,6 +219,25 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     }
 }
 
+/// Whether all of the `t` threads sort a bucket of `m` of the `n` keys
+/// together, not one of them: it is more than a thread's even share (one alone
+/// would keep the others waiting) and large enough for two lots.
+pub(super) fn by_all<T>(cfg: Config, m: usize, n: usize, t: usize) -> bool {
+    m > n / t && super::lots::<T>(cfg, m, t) > 1
+}
+
+/// The places in the array of the buckets of more than `most` keys, `rows` as
+/// for `gather::Source::chained`.
+fn larger(rows: &[(&[Vec<u32>], &[usize])], most: usize) -> Vec<std::ops::Range<usize>> {
+    let mut end = 0;
+    let buckets = (0..BUCKETS).map(|d| {
+        let start = end;
+        end += rows.iter().map(|(_, counts)| counts[d]).sum::<usize>();
+        start..end
+    });
+    buckets.filter(|b| b.len() > most).collect()
+}
+
 /// The histograms of every digit, the keys counted in one part per thread.
 fn par_histograms<T: Key>(keys: &[T], crew: &Crew) -> Vec<Hist> {
     let parts: Vec<&[T]> = keys.chunks(keys.len().div_ceil(crew.threads()).max(1)).collect();
@@ -212,7 +254,7 @@ fn par_histograms<T: Key>(keys: &[T], crew: &Crew) -> Vec<Hist> {
 impl<'a, T: Key> Shared<'a, T> {
     /// The input in set 0's first row, `t` lots with A0 free slots each; and
     /// the other free slots, the global stack.
-    fn new(slots: &'a mut Slots<'_, T>, t: usize, cfg: Config, w: usize, last: usize)
+    fn new(slots: &'a mut Slots<'_, T>, t: usize, cfg: Config, w: usize, last: u32)
     -> (Self, Vec<u32>) {
         let mut global = slots.take_free();
         let slots = &*slots;
@@ -260,7 +302,7 @@ impl<'a, T: Key> Shared<'a, T> {
             sc = sc.lean();
         }
         if self.ahead {
-            sc.count_ahead(8 * self.last as u32);
+            sc.count_ahead(self.last);
         }
         sc
     }
@@ -277,12 +319,12 @@ impl<'a, T: Key> Shared<'a, T> {
     }
 }
 
-/// The split passes on the digits `splits`; the set they end in.
-fn split_passes<T: Key>(sh: &mut Shared<'_, T>, crew: &Crew, splits: &[usize],
+/// The split passes on the digits at `splits`; the set they end in.
+fn split_passes<T: Key>(sh: &mut Shared<'_, T>, crew: &Crew, splits: &[u32],
                         global: &mut Vec<u32>, audit: &mut Option<Audit>) -> usize {
     let mut cur = 0;
-    for &b in splits {
-        sh.each_lot(crew, |p, sc, slots, _| split_level(sh, p, cur, 8 * b as u32, sc, slots));
+    for &shift in splits {
+        sh.each_lot(crew, |p, sc, slots, _| split_level(sh, p, cur, shift, sc, slots));
         cur ^= 1;
         balance(sh, cur, global, audit);
     }
@@ -293,7 +335,7 @@ fn split_passes<T: Key>(sh: &mut Shared<'_, T>, crew: &Crew, splits: &[usize],
 /// of each output slice and the lots' counts.
 fn last_pass<T: Key>(mut sh: Shared<'_, T>, crew: &Crew, cur: usize, global: &mut Vec<u32>,
                      audit: &mut Option<Audit>) -> (Vec<u32>, Vec<Hist>) {
-    let shift = 8 * sh.last as u32;
+    let shift = sh.last;
     sh.each_lot(crew, |p, sc, slots, hist| {
         let src = read_set(&sh, cur);
         let count = || count_chains(&my_batch(&sh, &src, sh.t, p), shift, slots, sh.cfg.four_hists);

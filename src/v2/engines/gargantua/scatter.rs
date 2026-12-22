@@ -250,7 +250,10 @@ impl<T: Key> Scatter<T> {
                             ($s, false, true) => scatter2l::<T, G, $s, false, true>,
                             ($s, true, true) => scatter2l::<T, G, $s, true, true>,
                         )*
-                        _ => panic!("gargantua: shift {}", shift),
+                        (_, false, false) => scatter2l::<T, G, ANY, false, false>,
+                        (_, true, false) => scatter2l::<T, G, ANY, true, false>,
+                        (_, false, true) => scatter2l::<T, G, ANY, false, true>,
+                        (_, true, true) => scatter2l::<T, G, ANY, true, true>,
                     }
                 };
             }
@@ -416,10 +419,14 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
     }
 }
 
+/// `scatter2l`'s `SHIFT` for a shift known at run time only.
+const ANY: u32 = u32::MAX;
+
 /// The lean mode's loop (`Lean`): two keys per step, both buckets' pointers
 /// read before any store, the second taken from the first's new one when
 /// they share a bucket; a pointer reaching the end of its buffer flushes it
-/// (`flush_lean`). The digit's shift a constant (`SHIFT`). With `COUNT`, the
+/// (`flush_lean`). The digit's shift a constant (`SHIFT`), or `shift` when
+/// that is `ANY` (a digit that is no byte of the key, `top`). With `COUNT`, the
 /// top digit of the keys counted too (`Scatter::ahead`), the first and the
 /// second key of a pair in histograms of their own: a run of equal keys then
 /// does not wait on one counter. `WIDE`: the flushes by `flush_wide`
@@ -427,11 +434,12 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 #[inline(never)]
 fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WIDE: bool>(
     input: &[T],
-    _shift: u32,
+    shift: u32,
     sc: &mut Scatter<T>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
+    let shift = if SHIFT == ANY { shift } else { SHIFT };
     let Scatter { wc, lean, ahead, .. } = sc;
     let l = lean.as_mut().expect("gargantua: lean mode");
     let mut none = ([0; BUCKETS + 1], [0; BUCKETS + 1]);
@@ -451,7 +459,7 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
     let full = (size_of::<T>() << wc.w_log) - 1;
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
-        let (d0, d1) = (k0.digit(SHIFT), k1.digit(SHIFT));
+        let (d0, d1) = (k0.digit(shift), k1.digit(shift));
         if COUNT {
             h0[k0.digit(top)] += 1;
             h1[k1.digit(top)] += 1;
@@ -475,7 +483,7 @@ fn scatter2l<T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WI
         l.ptr[d1] = n1;
     }
     for &k in rest {
-        let d = k.digit(SHIFT);
+        let d = k.digit(shift);
         if COUNT {
             h0[k.digit(top)] += 1;
         }
