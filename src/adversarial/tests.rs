@@ -670,3 +670,24 @@ fn plateau_probes_hold_what_they_say() {
         }
     }
 }
+
+#[test]
+fn deceptive_parts_hold_what_they_say() {
+    for (n, parts) in [(20_000usize, 8usize), (300_001, 32)] {
+        let part = n.div_ceil(parts);
+        let cases = deceptive_parts(n, parts, 32, 9);
+        let breaks = |keys: &[u128]| keys.windows(2).filter(|w| w[0] > w[1]).count();
+        for start in (0..n).step_by(part) {
+            let end = n.min(start + part);
+            let (len, run) = (end - start, (part / 8).min(1000));
+            let of = |i: usize| &cases[i].1[start..end];
+            assert!(of(0)[..run].is_sorted() && breaks(of(0)) > (len - run) / 3);
+            assert!(of(1)[..run].is_sorted() && (5..=41).contains(&breaks(of(1))));
+            assert!(of(1)[(run + 40).min(len)..].is_sorted());
+            let (flat, quarter) = (of(2), len / 4);
+            assert!(flat[quarter] > flat[len - 1 - quarter]);
+            assert!(flat.iter().filter(|&&k| k == u128::from(u32::MAX / 2)).count() > len * 9 / 10);
+        }
+    }
+    assert!(deceptive_parts(0, 8, 32, 9).iter().all(|(_, keys)| keys.is_empty()));
+}

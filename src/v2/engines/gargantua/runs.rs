@@ -14,7 +14,7 @@
 //! thread once half of the array is: on random keys nothing more is read.
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::crew::Crew;
@@ -121,23 +121,47 @@ pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
     true
 }
 
-/// The runs of `keys` (`find`), the keys reversed if most of them go down, then
-/// each run that still does.
+/// The runs of `keys` (`find`), the keys reversed if most of them go down and so
+/// do the runs (`falls`), then each run that still does (`sinks`).
 fn look<T: Key>(keys: &mut [T], crew: &Crew) -> Option<Vec<Run>> {
     let mut runs = find(keys, crew)?;
     let n = keys.len();
-    if held(&runs, Way::is_down) > n / 2 {
+    if held(&runs, Way::is_down) > n / 2 && falls(keys, &runs) {
         reverse(keys, crew);
         runs.reverse();
         for (at, way) in &mut runs {
             (*at, *way) = (n - at.end..n - at.start, way.mirrored());
         }
     }
-    for (at, way) in runs.iter_mut().filter(|(_, way)| *way == Way::Down) {
-        reverse(&mut keys[at.clone()], crew);
-        *way = Way::Up;
+    for (at, way) in &mut runs {
+        if sinks(&keys[at.clone()], *way) {
+            reverse(&mut keys[at.clone()], crew);
+            *way = way.mirrored();
+        }
     }
     Some(runs)
+}
+
+/// Whether a run going `way` is better reversed alone. One nearly in order only
+/// if its keys go down from its first quarter to its last: among many equal
+/// keys, the few others make half of its short runs go down, for nothing.
+pub(super) fn sinks<T: Key>(run: &[T], way: Way) -> bool {
+    let quarter = run.len() / 4;
+    way == Way::Down || way == Way::NearlyDown && run[quarter] > run[run.len() - 1 - quarter]
+}
+
+/// Whether more of `runs` are under the one before than over it: reversed
+/// together, not each in its place, they follow each other. Judged by their
+/// middle keys: a key out of place often starts or ends a run. A stretch in
+/// disorder counts too: over the keys that go down after it, it is in its place
+/// once all are reversed, with nothing to merge.
+pub(super) fn falls<T: Key>(keys: &[T], runs: &[Run]) -> bool {
+    let middle = |at: &Range<usize>| keys[at.start + at.len() / 2];
+    let steps = runs.windows(2).map(|pair| {
+        let (one, next) = (middle(&pair[0].0), middle(&pair[1].0));
+        i32::from(next < one) - i32::from(one < next)
+    });
+    steps.sum::<i32>() > 0
 }
 
 /// The keys in the runs whose way is `which`.
@@ -204,9 +228,7 @@ pub(super) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Run>> {
             return;
         }
         let runs = runs_of(keys, r);
-        if let [(at, Way::Disorder)] = &runs[..] {
-            disorder.fetch_add(at.len(), Relaxed);
-        }
+        disorder.fetch_add(held(&runs, |way| way == Way::Disorder), Relaxed);
         found.lock().expect("gargantua: lock").extend(runs);
     });
     if disorder.into_inner() > keys.len() / 2 {
@@ -225,7 +247,7 @@ fn runs_of<T: Key>(keys: &[T], at: Range<usize>) -> Vec<Run> {
     let mut start = at.start;
     while start < at.end {
         if runs.len() == PART_RUNS {
-            return vec![(at, way_of_many(&runs))];
+            return many(at, runs);
         }
         // The way of the first two keys that differ.
         let turn = explore_forward_plateau(part, start);
@@ -238,6 +260,36 @@ fn runs_of<T: Key>(keys: &[T], at: Range<usize>) -> Vec<Run> {
         start = end;
     }
     runs
+}
+
+/// The runs of the part `at` from its first ones, too many: the longest one
+/// alone if it holds most of the keys read and what surrounds it is in
+/// disorder (the part where a sorted array ends and new keys start); else the
+/// part whole. A run that goes up leaves its ends to the keys in disorder next
+/// to them, `PROBES` keys, more than random ones add to it by chance: larger
+/// ones that follow it, all in their place, may go on with it. Those that go on
+/// with one that goes down are not in their place anyway.
+fn many(at: Range<usize>, runs: Vec<Run>) -> Vec<Run> {
+    let longest = (0..runs.len()).max_by_key(|&i| runs[i].0.len()).unwrap_or(0);
+    let (before, after) = (&runs[..longest], &runs[longest + 1..]);
+    let (mut long, way) = runs[longest].clone();
+    let messy = |runs: &[Run]| !runs.is_empty() && way_of_many(runs) == Way::Disorder;
+    let most = long.len() > 2 * PROBES && 2 * long.len() > held(&runs, |_| true);
+    if !most || !messy(before) && !messy(after) {
+        return vec![(at.clone(), way_of_many(&runs))];
+    }
+    if way == Way::Up && !before.is_empty() {
+        long.start += PROBES;
+    }
+    if way == Way::Up && long.end < at.end {
+        long.end -= PROBES;
+    }
+    let parts = [
+        (at.start..long.start, way_of_many(before)),
+        (long.clone(), way),
+        (long.end..at.end, way_of_many(after)),
+    ];
+    parts.iter().filter(|(at, _)| !at.is_empty()).cloned().collect()
 }
 
 /// The way of a part from its first runs, too many: nearly in order when they
@@ -370,33 +422,31 @@ pub(super) fn goes_down<T: Key>(keys: &[T]) -> bool {
 }
 
 /// Reverses `keys`, said to go down, and tells whether they are sorted then: both
-/// in one read. Given up, the ends of some parts reversed, when more keys than may be
-/// out of place (`near::budget`) are not in order: the look for runs follows,
-/// on keys that go up if most went down.
+/// in one read. The whole array, even once seen not to be: half reversed, it
+/// would be left in more runs than it had (keys that go down after a tenth of
+/// random ones: 3 times slower on 8 threads than on one).
 pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
-    let most = near::budget(keys.len());
-    let broken = AtomicUsize::new(0);
+    let broken = AtomicBool::new(false);
     // In 32 bits, for as many keys per vector as the loop can take.
     let breaks = |keys: &[T]| -> u32 { keys.windows(2).map(|w| u32::from(w[0] > w[1])).sum() };
     mirrored_parts(keys, crew, |low, high| {
         let len = low.len();
         for start in (0..len).step_by(SWAPS) {
-            if broken.load(Relaxed) > most {
-                return;
-            }
             let end = len.min(start + SWAPS);
             swap_mirrored(&mut low[start..end], &mut high[len - end..len - start]);
             // With the keys next to them, swapped before.
             let new = breaks(&low[start.saturating_sub(1)..end])
                 + breaks(&high[len - end..len.min(len - start + 1)]);
-            broken.fetch_add(new as usize, Relaxed);
+            if new > 0 {
+                broken.store(true, Relaxed);
+            }
         }
     });
     // And where the parts meet.
     let (half, part) = halves(keys.len(), crew);
     let inside = (0..half).step_by(part).flat_map(|at| [at, keys.len() - at]);
     let mut limits = inside.chain([half, keys.len() - half]);
-    broken.into_inner() == 0
+    !broken.into_inner()
         && limits.all(|at| at == 0 || at == keys.len() || keys[at - 1] <= keys[at])
 }
 

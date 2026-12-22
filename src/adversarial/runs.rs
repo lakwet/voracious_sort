@@ -33,3 +33,32 @@ pub fn nested_tail_runs(n: usize, width: u32, seed: u64) -> Vec<u128> {
     }
     a
 }
+
+/// Against a look for runs that reads each of `parts` parts of the array only up
+/// to its first short runs: what it has read says the contrary of the rest.
+/// - `run_then_disorder`: a run, then random keys: every part starts with a
+///   long run, nearly all of the array is in disorder.
+/// - `run_then_sorted`: a run, 40 random keys, then sorted ones, taken for
+///   disorder.
+/// - `flat_quarters`: a single value but for one key in 40, larger ones at the
+///   first quarter of each part and smaller at its last: seems to go down.
+pub fn deceptive_parts(n: usize, parts: usize, width: u32, seed: u64)
+-> Vec<(&'static str, Vec<u128>)> {
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let part = n.div_ceil(parts).max(1);
+    let run = (part / 8).min(1000);
+    let mut random: Vec<u128> = (0..n).map(|_| r.below(m)).collect();
+    let mut nearly = random.clone();
+    let mut flat: Vec<u128> = random.iter().enumerate()
+        .map(|(i, &k)| if i % 40 == 7 { k } else { m / 2 }).collect();
+    for start in (0..n).step_by(part) {
+        let end = n.min(start + part);
+        random[start..end.min(start + run)].sort_unstable();
+        nearly[start..end.min(start + run)].sort_unstable();
+        nearly[end.min(start + run + 40)..end].sort_unstable();
+        let quarter = (end - start) / 4;
+        (flat[start + quarter], flat[end - 1 - quarter]) = (m, 0);
+    }
+    vec![("run_then_disorder", random), ("run_then_sorted", nearly), ("flat_quarters", flat)]
+}

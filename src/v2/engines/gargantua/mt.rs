@@ -246,8 +246,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
 fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usize, w: usize,
                       crew: &Crew, cfg: Config, par_un: bool, audit: &mut Option<Audit>, bit: u32) {
     let (n, t) = (keys.len(), crew.threads());
+    let work: usize = parts.iter().map(|p| p.len()).sum();
     let (large, medium): (Vec<_>, Vec<_>) =
-        parts.into_iter().partition(|p| by_all::<T>(cfg, p.len(), n, t));
+        parts.into_iter().partition(|p| by_all::<T>(cfg, p.len(), n, work, t));
     super::leaves::sort_ranges(keys, &medium, crew);
     for part in large {
         let slot = super::slot_keys_mt::<T>(cfg, part.len(), super::lots::<T>(cfg, part.len(), t));
@@ -255,11 +256,12 @@ fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usi
     }
 }
 
-/// Whether all of the `t` threads sort a bucket of `m` of the `n` keys
-/// together, not one of them: it is more than a thread's even share (one alone
-/// would keep the others waiting) and large enough for two lots.
-pub(super) fn by_all<T>(cfg: Config, m: usize, n: usize, t: usize) -> bool {
-    m > n / t && super::lots::<T>(cfg, m, t) > 1
+/// Whether all of the `t` threads sort a part of `m` of the `n` keys together,
+/// not one of them: it is more than a thread's even share, or half of the `work`
+/// left (one alone would keep the others waiting), and large enough for two
+/// lots.
+pub(super) fn by_all<T>(cfg: Config, m: usize, n: usize, work: usize, t: usize) -> bool {
+    (m > n / t || t > 1 && m > work / 2) && super::lots::<T>(cfg, m, t) > 1
 }
 
 /// The buckets of the split pass that wrote `rows`, in the output's order (from

@@ -1258,7 +1258,7 @@ fn gargantua_reverse() {
 
 /// `runs::turned`: keys that go down reversed, sorted or not said right wherever
 /// one key is out of place (the limits of the blocks and of the threads'
-/// parts); random keys given up, a permutation left.
+/// parts); random keys reversed too.
 #[test]
 fn gargantua_turned() {
     use super::runs::turned;
@@ -1285,8 +1285,7 @@ fn gargantua_turned() {
     let random: Vec<u32> = (0..300_000).map(|_| rng.next() as u32).collect();
     let mut keys = random.clone();
     assert!(!with(4, |crew| turned(&mut keys, crew)));
-    let sorted = |mut keys: Vec<u32>| { keys.sort_unstable(); keys };
-    assert!(keys != random && sorted(keys) == sorted(random));
+    assert!(keys.into_iter().rev().eq(random), "reversed to the end");
 }
 
 /// Keys that go down where they are probed and in the middle, random elsewhere: a
@@ -1339,6 +1338,113 @@ fn gargantua_settled_one_broken() {
                 }
             }
         }
+    }
+}
+
+/// A sorted array, either way, and random keys after or before it: the sorted
+/// keys found as one run but for a few keys at its ends, the random ones
+/// alone left to sort, and nothing merged when they go where they are.
+#[test]
+fn gargantua_runs_and_disorder() {
+    use super::runs::{find, settled, Way};
+    let mut rng = Rng(131);
+    for n in [20_000usize, 300_000] {
+        for (down, after) in [(false, true), (true, true), (false, false), (true, false)] {
+            for t in [1, 4] {
+                // Off the limits of the parts, or on one.
+                for cut in [n * 9 / 10 + 7, n - n.div_ceil(8 * t)] {
+                    // The random keys larger than the others, smaller before them.
+                    let step = |i: u32| if down { n as u32 - i } else { i };
+                    let sorted = (0..cut as u32).map(|i| (1 << 30) + step(i));
+                    let above = if after { 1u32 << 31 } else { 0 };
+                    let mut random = || above + (rng.next() as u32 >> 3);
+                    let rest: Vec<u32> = (cut..n).map(|_| random()).collect();
+                    let mut keys: Vec<u32> = sorted.collect();
+                    let at = if after { cut } else { 0 };
+                    keys.splice(at..at, rest);
+                    let case = format!("n {} cut {} down {} after {} t {}", n, cut, down, after, t);
+                    let runs = with(t, |crew| find(&keys, crew)).expect("mostly sorted");
+                    let long = runs.iter().filter(|(_, way)| *way != Way::Disorder);
+                    let long = long.map(|(at, _)| at.len()).max().unwrap_or(0);
+                    // The part where the disorder ends is left before its sorted keys.
+                    let lost = if after { 40 } else { n.div_ceil(8 * t) };
+                    assert!(long + lost >= cut, "{}: {} keys in a run", case, long);
+                    let sort = |keys: &mut [u32], parts: Vec<std::ops::Range<usize>>| {
+                        let left: usize = parts.iter().map(|p| p.len()).sum();
+                        assert!(left <= n - cut + lost, "{}: {} keys sorted", case, left);
+                        parts.into_iter().for_each(|p| keys[p].sort_unstable());
+                        // In place at once: the runs need no merge, but for the
+                        // largest keys of a run that goes down, in a lost part.
+                        assert!(keys.is_sorted() || down && !after, "{}: to merge", case);
+                    };
+                    assert!(with(t, |crew| settled(&mut keys, 64, crew, sort)), "{}", case);
+                    assert!(keys.is_sorted(), "{}", case);
+                }
+            }
+        }
+    }
+}
+
+/// `runs::falls`: whether runs that go down follow each other downwards, a key
+/// out of place at their ends or not.
+#[test]
+fn gargantua_runs_fall() {
+    use super::runs::{falls, Way};
+    let run = |i: usize, way| (i * 10..(i + 1) * 10, way);
+    let laid = |starts: &[u32]| -> Vec<u32> {
+        starts.iter().flat_map(|&s| (0..10).map(move |i| s - i)).collect()
+    };
+    let runs: Vec<_> = (0..4).map(|i| run(i, Way::Down)).collect();
+    let mut down = laid(&[400, 300, 200, 100]);
+    assert!(falls(&down, &runs));
+    for at in [9, 10, 19, 20] {
+        down[at] = if at % 10 == 9 { 0 } else { 1000 };
+    }
+    assert!(falls(&down, &runs), "keys out of place");
+    assert!(!falls(&laid(&[100, 200, 300, 400]), &runs));
+    assert!(!falls(&laid(&[100; 4]), &runs), "neither way");
+    assert!(!falls(&down[..10], &runs[..1]) && !falls::<u32>(&[], &[]));
+    // A stretch in disorder, over the others or under them.
+    let mixed = [run(0, Way::Disorder), run(1, Way::Down)];
+    assert!(falls(&laid(&[400, 300]), &mixed) && !falls(&laid(&[300, 400]), &mixed));
+}
+
+/// `adversarial::deceptive_parts`: arrays whose parts start otherwise than they go
+/// on. Mostly in disorder: no runs said, however they start; sorted anyway.
+#[test]
+fn gargantua_runs_adversary() {
+    use super::runs::find;
+    for n in [20_000usize, 300_000, 1_000_000] {
+        for t in [1, 4] {
+            for (name, keys) in crate::adversarial::deceptive_parts(n, 8 * t, 32, 7) {
+                let keys: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+                let found = with(t, |crew| find(&keys, crew));
+                assert!(found.is_none() || name == "flat_quarters", "{} n {} t {}", name, n, t);
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let mut got = keys;
+                sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+                assert!(got == want, "{} n {} t {}", name, n, t);
+            }
+        }
+    }
+}
+
+/// `runs::sinks`: the runs reversed alone.
+#[test]
+fn gargantua_runs_sink() {
+    use super::runs::{sinks, Way};
+    let down: Vec<u32> = (0..100).rev().collect();
+    // One value but for a few keys, in both ways.
+    let mut flat = [50u32; 100];
+    for at in [3, 40, 90] {
+        (flat[at], flat[at + 1]) = (70, 20);
+    }
+    assert!(sinks(&down, Way::Down) && sinks(&flat, Way::Down) && sinks(&[2u32, 1], Way::Down));
+    assert!(sinks(&down, Way::NearlyDown) && !sinks(&flat, Way::NearlyDown));
+    assert!(sinks(&[2u32, 1], Way::NearlyDown) && !sinks(&[1u32], Way::NearlyDown));
+    for way in [Way::Up, Way::NearlyUp, Way::Disorder] {
+        assert!(!sinks(&down, way));
     }
 }
 
@@ -1777,18 +1883,21 @@ fn gargantua_again_uneven() {
     }
 }
 
-/// `mt::by_all`: past a thread's share, and two lots' worth of keys when the
+/// `mt::by_all`: past a thread's share or half of the work, and two lots' worth of keys when the
 /// lots are fitted (`w`); never on one thread.
 #[test]
 fn gargantua_by_all_limits() {
     use super::mt::by_all;
     let plain = Config::parse("a24slmgbeA").unwrap();
     let fitted = Config::parse("a24slmgbewA").unwrap();
-    assert!(!by_all::<u32>(plain, 250, 1000, 4) && by_all::<u32>(plain, 251, 1000, 4));
-    assert!(!by_all::<u32>(plain, 1000, 1000, 1));
+    let of = |m, work, t| by_all::<u32>(plain, m, 1000, work, t);
+    assert!(!of(250, 1000, 4) && of(251, 1000, 4));
+    assert!(!of(1000, 1000, 1) && !of(100, 100, 1));
+    // Small, but most of what is left to do.
+    assert!(!of(100, 200, 4) && of(101, 200, 4) && of(1, 1, 4));
     let lot = 256 * 4096 / 4; // keys of one lot
-    assert!(by_all::<u32>(fitted, 2 * lot, 2 * lot, 4));
-    assert!(!by_all::<u32>(fitted, 2 * lot - 1, 2 * lot, 4), "one lot only");
+    assert!(by_all::<u32>(fitted, 2 * lot, 2 * lot, 2 * lot, 4));
+    assert!(!by_all::<u32>(fitted, 2 * lot - 1, 2 * lot, 2 * lot, 4), "one lot only");
 }
 
 /// `leaves::sort_ranges`: the ranges sorted, the keys between them untouched.
