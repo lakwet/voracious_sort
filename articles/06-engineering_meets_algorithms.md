@@ -1,6 +1,6 @@
 # When engineering meets algorithms
 
-*Last updated: 13 December 2026. voracious_radix_sort 2.1.10 in progress. Written with Claude (Anthropic's AI model), from the project's development notes.*
+*Last updated: 21 December 2026 (credits). voracious_radix_sort 2.1.10 in progress. Written with Claude (Anthropic's AI model), from the project's development notes.*
 
 There are two ways to make a sort faster. The algorithmic way does less
 work: fewer comparisons, fewer passes, a method that fits the shape of the
@@ -148,17 +148,16 @@ page faults, for the same sort.
 
 **Recognising the shape of the data.** On many real inputs, the cost of a
 sort moved to its first steps: finding out what the data looks like.
-Version 2 added small algorithms for that, several of them ideas from
-others, rewritten in our code:
+Version 2 added small algorithms for that:
 
 - **few distinct values**: at most four values, proposed by a sample,
   counted by comparing each key with all of them at once and verified before
-  any write (an idea of blazing-radix);
-- **narrow ranges**: a counting sort over a window of values (also counted
-  that way by blazing-radix), which widens its window and resumes when it
+  any write;
+- **narrow ranges**: a counting sort over a window of values, which widens
+  its window and resumes when it
   meets a key outside, instead of starting over;
 - **a dominant value**: found by a majority vote (Boyer-Moore) on a sample,
-  set aside in one pass, the rest sorted, as IPS⁴o handles heavy duplicates;
+  set aside in one pass, the rest sorted;
 - **runs already in order**: kept and merged (the Verge idea of version 1,
   extended).
 

@@ -261,7 +261,7 @@ pub fn helper_random_array_normale_30_i32(size: usize) -> Vec<i32> {
 }
 
 pub fn generators_i32() -> Vec<(&'static dyn Fn(usize) -> Vec<i32>, &'static str)> {
-    vec![
+    let mut v: Vec<(&'static dyn Fn(usize) -> Vec<i32>, &'static str)> = vec![
         (&helper_random_array_uniform_i32, "-- Unif       :"),
         (&helper_random_array_109_i32, "-- +-10^9     :"),
         (&helper_random_array_small1_i32, "-- Small1     :"),
@@ -288,7 +288,9 @@ pub fn generators_i32() -> Vec<(&'static dyn Fn(usize) -> Vec<i32>, &'static str
         (&helper_random_array_normale_20_i32, "-- Normale 20 :"),
         (&helper_random_array_normale_24_i32, "-- Normale 24 :"),
         (&helper_random_array_normale_30_i32, "-- Normale 30 :"),
-    ]
+    ];
+    v.extend(super::signed_cross::cross_i32::generators());
+    v
 }
 
 #[cfg(target_pointer_width = "32")]

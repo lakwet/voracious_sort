@@ -136,3 +136,67 @@ pub fn probe_plants(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u
     }
     out
 }
+
+/// A nearly sorted array (sorted keys, then the pair at every other probe
+/// point `k * ((n - 1) / 32)` swapped), so the probe pairs come out balanced
+/// between ascending and descending. Attacks the repair's gate
+/// (`repair_nearly_sorted_clear`: one direction three times the other) on a
+/// shape it should take.
+pub fn balanced_probes(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 66 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(m) & m).collect();
+    a.sort_unstable();
+    let step = (n - 1) / 32;
+    for k in (0..32).step_by(2) {
+        a.swap(k * step, k * step + 1);
+    }
+    vec![("balanced probes", a)]
+}
+
+/// Floats ordered across zero at the 64 positions the floats' order test
+/// reads (`i * (n / 64)`, `ravenous::order`), random bit patterns elsewhere
+/// (NaNs and infinities among them): the test takes the array as nearly
+/// ordered and flips it for nothing, its chain then sorting random keys.
+/// Bit patterns of f32 (width 32) or f64 (width 64); none for other widths.
+pub fn float_order_plant(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if !(width == 32 || width == 64) || n < 64 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(m) & m).collect();
+    for i in 0..64 {
+        let x = i as f64 - 31.5;
+        let bits = if width == 32 { (x as f32).to_bits() as u128 } else { x.to_bits() as u128 };
+        a[i * (n / 64)] = bits;
+    }
+    vec![("float order plant", a)]
+}
+
+/// Floats ascending in the floats' order across zero (the first key
+/// negative) over `n / 2 - 1` keys, random bit patterns after: the prefix
+/// scan of the tail-first step (`ravenous::order::tail_first`) reads half
+/// the array and stops one key short of its rule, the chain then sorting
+/// everything. Bit patterns of f32 (width 32) or f64 (width 64); none for
+/// other widths or under 4 keys.
+pub fn float_half_prefix(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if !(width == 32 || width == 64) || n < 4 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(m) & m).collect();
+    let p = n / 2 - 1;
+    for (i, x) in a[..p].iter_mut().enumerate() {
+        let v = i as f64 - (p / 2) as f64 - 0.5;
+        *x = if width == 32 { (v as f32).to_bits() as u128 } else { v.to_bits() as u128 };
+    }
+    // The key after the prefix below its last one: the prefix ends there.
+    let below = -(n as f64);
+    a[p] = if width == 32 { (below as f32).to_bits() as u128 } else { below.to_bits() as u128 };
+    vec![("float half prefix", a)]
+}

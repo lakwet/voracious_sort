@@ -46,14 +46,14 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 (2.1.8 and 2.1.9) and makes the sorts by key sound whatever the key function does;
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
 2.1.12 widens the tests and has the detectors read and judge their samples once;
+2.1.13 speeds up the primitive types, above all the 64-bit integers and `f64`;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
-The benchmark results of 2.1.9 (8, 16 and 32-bit integers, `char`, `f32`,
-`f64`) are in `resultsbenchs/benchmark_2_1_9/`, summed up in
-[Results of 2.1.9](#results-of-219): they are the baseline the next releases
-are measured against. `u64` and `i64` will be measured again with their
-rework. You can run the benchmarks on your own machine (see below): they show
-how long each sort takes there.
+The benchmark results of 2.1.13 (every primitive type but `bool` and the
+128-bit integers) are in `resultsbenchs/benchmark_2_1_13/`, summed up in
+[Results of 2.1.13](#results-of-2113): they are the baseline the next
+releases are measured against. You can run the benchmarks on your own machine
+(see below): they show how long each sort takes there.
 
 > **How version 2.0 was made.** Version 2.0 was written with the help of
 > Claude Opus 5.5 (Anthropic's AI model), used as a pair programmer:
@@ -140,11 +140,11 @@ ones are sorted in place, but which path is taken depends on the data, so
 **plan for a buffer as large as the array** to avoid a bad surprise on
 memory. A strictly in-place sort (no buffer at all) will be added later.
 
-The sort also uses some stack: up to 256 KiB for `u16` and `i16` arrays of
-131 072 keys or more (a table of counters over the whole 16-bit domain,
-faster there than on the heap, whose new pages fault at each call), and a
-few tens of KiB (buffers and counters, about 50 KiB at most) for arrays of 32-bit and
-64-bit keys of any size. The
+The sort also uses some stack: up to about 260 KiB for `u16` and `i16` arrays
+of 65 536 keys or more (a table of counters over the whole 16-bit domain,
+faster there than on the heap, whose new pages fault at each call), and
+buffers and counters for the other keys at any size: at most about 50 KiB
+for 32-bit keys, 60 KiB for 64-bit integers and 80 KiB for `f64`. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.
@@ -190,27 +190,19 @@ Algorithms and ideas from others:
   loop of **Ska sort** (Malte Skarupke, 2016): the in-place MSD passes.
 - **Powersort** (Munro & Wild, 2018): the order in which the k-way merge
   merges the runs.
-- **TimSort** (Tim Peters): galloping in skewed merges.
+- **Galloping** in skewed merges: exponential search (Bentley & Yao,
+  1976), used in merges by Peter McIlroy (SODA 1993).
 - **glidesort** (Orson Peters, 2023): gap merges split at the crossover
-  point; advancing the left run as `l - t + 1` in branchless merge steps.
-- **blazing-radix** (Max Tikhomirov, 2026, MIT license): in the fused LSD,
-  all histograms in one read on several lanes, `u32` counters, 11-bit
-  digits when they save a pass, digits equal in every key skipped, four keys
-  read before being written, the scratch buffer left uninitialized, the
-  sample of 16 spread keys; the float detectors (constant arrays,
-  integer-valued floats, power-of-two grids, few distinct values); for
-  `u8` / `i8`, each key placed at the start of its cell through a small
-  stack buffer; for `u16` / `i16` and `u32` / `i32`, at most four values
-  proposed by a sample, counted by comparisons and verified before any
-  write, and a narrow range counted up to as many values as keys.
-- **turbosort**: sorted, reversed and constant arrays found in one scan;
-  for `u32` / `i32`, small arrays sorted by networks in SIMD registers, then
-  merged.
+  point.
+- **blazing-radix** (Max Tikhomirov, 2026, MIT license): the float detectors
+  for integer-valued floats and power-of-two grids.
 - **Chao1** (Anne Chao, 1984): estimating the number of distinct values from
   the values seen once and twice in a sample.
-- **IPS4o** (Axtmann, Witt, Ferizovic & Sanders, 2017): handling heavy
-  duplicate keys apart, as its equality buckets do; the Exponential,
-  RootDup, TwoDup and EightDup distributions of the benchmarks.
+- **IPS4o / IPS²Ra** (Axtmann, Witt, Ferizovic & Sanders, 2017 / 2022):
+  the in-place distribution by blocks of the large MSD passes.
+- **Sorting networks in SIMD registers** (Chhugani et al., VLDB 2008):
+  networks on the register columns, a transpose, then bitonic merges, for
+  small `u32` / `i32` arrays.
 - **Vectorized bitonic merges** of sorted blocks: AA-sort (Inoue et al.,
   2007), Chhugani et al. (VLDB 2008), and for NEON arXiv 2409.03970.
 - **Batcher's odd-even merge networks** (Batcher, 1968), pruned: the sorting
@@ -220,6 +212,9 @@ Algorithms and ideas from others:
   and Orson Peters): the fallback where they are faster, and the
   `random_binary` distribution of their benchmark suite
   ([sort-research-rs](https://github.com/Voultapher/sort-research-rs)).
+- **Benchmark distributions**: Exponential (Shun et al., PBBS, SPAA 2012);
+  RootDup, TwoDup and EightDup (Edelkamp & Weiß, BlockQuicksort, ESA 2016),
+  as used in the benchmarks of IPS4o.
 - **Fast radix sort** ([AwardOfSky](https://github.com/AwardOfSky/Fast-Radix-Sort))
   and **Ska sort**: kept from 1.x as references.
 
@@ -258,81 +253,76 @@ The results can be explored online, with nothing to install, in the
 **[bench viewer](https://voracioussort.fr/viewer.html)**: curves per size,
 heatmaps, losses, one type across machines.
 
-### Results of 2.1.9
+### Results of 2.1.13
 
-**In short:** on the median cell of the generic build (22 188 cells on four
-processors), voracious 2.1.9 sorts **4.4 times faster than
-`slice::sort_unstable`**, 4.8 times faster than glidesort, 4.3 times faster
-than radsort, 2.1 times faster than turbosort and 1.25 times faster than
+**In short:** on the median cell (30 648 cells on four processors),
+voracious 2.1.13 sorts **4.2 times faster than `slice::sort_unstable`**, 4.7
+times faster than glidesort, 5.1 times faster than radsort, 6.7 times faster
+than rdst (`u64`), 2.5 times faster than turbosort and 1.3 times faster than
 blazing-radix, the fastest other radix sort; it beats the standard sort in
-99 % of the cells, and its own 1.x by 2.9 times.
+99 % of the cells, and its own 1.x by 2.7 times.
 
-The baseline of the next releases: the 8, 16 and 32-bit integers, `char`,
-`f32` and `f64` measured again on 2.1.9, on four processors. Each cell is
-one distribution of the keys at one array size; voracious 2.1.9 is compared
-with the fastest other sort of that cell. **The counts are cells won / tied /
-lost,** with their share of the cells on the line below; a cell is a tie when the gap is within 3 % or under 2 ns per sort
-(the bench viewer's rule).
-
-The volume: 36 174 cells (22 188 in the generic build, 13 986 in the native
-build), every type and size on the four processors, 206 670 sort timings in
-all (voracious and the other sorts of each cell), each the median of several
-measurements.
+The baseline of the next releases: every primitive type but `bool` and the
+128-bit integers, on four processors. Each cell is one distribution of the
+keys at one array size; voracious 2.1.13 is compared with the fastest other
+sort of that cell. **The counts are cells won / tied / lost,** with their
+share of the cells on the line below; a cell is a tie when the gap is within
+3 % or under 2 ns per sort (the bench viewer's rule).
 
 - Sizes: 500 to 30 million keys (15 sizes), plus 32, 48 and 64 keys for `u8`
-  and `i8`; distributions per type: `u8` / `i8` 27, `u16` / `i16` 34, `u32` /
-  `i32` 49, `f32` 48, `char` 32, `f64` 59.
-- The other sorts: `slice::sort_unstable` of Rust 1.100, glidesort 0.1.2,
-  blazing-radix 0.1.0, turbosort 0.2.2, radsort 0.1.1, the ones the official
-  bench keeps for each type (the fastest on a previous run over three
-  machines); voracious 1.2.2 is measured too but left out of the counts.
+  and `i8`.
+- Distributions per type: `u8` / `i8` 27, `u16` / `i16` 34, `u32` / `i32` 49,
+  `u64` 62, `i64` 61, `f32` 48, `f64` 59, `char` 32. Nine (`f32`) or ten more,
+  keys of both signs mostly, were added while the benchmarks ran: `f32`, `i16`
+  and `i8` have them on the Ryzen 9 3950X and the Snapdragon X Elite, `i32` on
+  the Snapdragon X Elite only. So the counts of these four types do not cover
+  the same distributions on every processor.
+- The other sorts, the ones the official bench keeps for each type:
+  `slice::sort_unstable` of Rust 1.100 (every type), blazing-radix 0.1.0 (all
+  but `f64`), glidesort 0.1.2 (all but `u8`, `i8`, `u16`), turbosort 0.2.2 (`u8`,
+  `u16`, `u32`, `i32`, `i64`, `f32`, `f64`), radsort 0.1.1 (`i8`, `i16`, `f64`,
+  `char`), rdst (`u64`); voracious 1.2.2 is measured too but left out of the
+  counts.
 - Cold calls, as a program makes them: a fresh copy of the arrays for each
-  sort, no buffer kept from one call to the next, pinned to one fast core, single
-  thread, median of the measurements.
-- Generic: compiled as a user compiles the crate (release, no CPU flag);
-  native: `-C target-cpu=native` for every sort. `f64` was measured in the
-  generic build only.
-
-Generic build:
+  sort, no buffer kept from one call to the next, pinned to one fast core
+  (macOS chooses the core itself), single thread, median of the measurements.
+- Compiled as a user compiles the crate (release, no CPU flag). The native
+  build was not measured again: its last results are those of 2.1.9.
+- The files were measured while 2.1.13 was being finished: their header still
+  says 2.1.12, the version number was raised after. The commits after the first
+  files are fixes, tests and the order checks of keys of both signs; for those
+  checks, the decision trace shows that only the distributions added with them
+  take another path.
 
 | Type | Ryzen 9 3950X | Core Ultra 9 185H | Apple M2 | Snapdragon X Elite |
 |---|---|---|---|---|
-| `u8` | 347/46/93<br>71 / 9 / 19 % | 304/121/61<br>63 / 25 / 13 % | 331/142/13<br>68 / 29 / 3 % | 280/190/16<br>58 / 39 / 3 % |
-| `i8` | 330/56/100<br>68 / 12 / 21 % | 212/93/181<br>44 / 19 / 37 % | 366/115/5<br>75 / 24 / 1 % | 356/117/13<br>73 / 24 / 3 % |
-| `u16` | 449/33/28<br>88 / 6 / 5 % | 368/74/68<br>72 / 15 / 13 % | 398/65/47<br>78 / 13 / 9 % | 396/62/52<br>78 / 12 / 10 % |
-| `i16` | 413/66/31<br>81 / 13 / 6 % | 362/69/79<br>71 / 14 / 15 % | 381/70/59<br>75 / 14 / 12 % | 387/66/57<br>76 / 13 / 11 % |
-| `u32` | 588/53/94<br>80 / 7 / 13 % | 544/94/97<br>74 / 13 / 13 % | 545/112/78<br>74 / 15 / 11 % | 586/82/67<br>80 / 11 / 9 % |
-| `i32` | 570/82/83<br>78 / 11 / 11 % | 548/96/91<br>75 / 13 / 12 % | 550/94/91<br>75 / 13 / 12 % | 574/70/91<br>78 / 10 / 12 % |
-| `f32` | 592/90/38<br>82 / 12 / 5 % | 628/40/52<br>87 / 6 / 7 % | 632/53/35<br>88 / 7 / 5 % | 666/22/32<br>92 / 3 / 4 % |
-| `char` | 451/24/5<br>94 / 5 / 1 % | 418/29/33<br>87 / 6 / 7 % | 424/37/19<br>88 / 8 / 4 % | 442/24/14<br>92 / 5 / 3 % |
-| `f64` | 797/29/59<br>90 / 3 / 7 % | 771/15/99<br>87 / 2 / 11 % | 856/10/19<br>97 / 1 / 2 % | 809/27/49<br>91 / 3 / 6 % |
+| `u8` | 442/38/6<br>91 / 8 / 1 % | 314/109/63<br>65 / 22 / 13 % | 342/130/14<br>70 / 27 / 3 % | 291/181/14<br>60 / 37 / 3 % |
+| `i8` | 626/29/11<br>94 / 4 / 2 % | 352/94/40<br>72 / 19 / 8 % | 370/111/5<br>76 / 23 / 1 % | 509/143/14<br>76 / 21 / 2 % |
+| `u16` | 452/24/34<br>89 / 5 / 7 % | 365/72/73<br>72 / 14 / 14 % | 395/70/45<br>77 / 14 / 9 % | 396/68/46<br>78 / 13 / 9 % |
+| `i16` | 538/79/43<br>82 / 12 / 7 % | 364/65/81<br>71 / 13 / 16 % | 384/68/58<br>75 / 13 / 11 % | 480/107/73<br>73 / 16 / 11 % |
+| `u32` | 588/57/90<br>80 / 8 / 12 % | 513/111/111<br>70 / 15 / 15 % | 570/101/64<br>78 / 14 / 9 % | 608/81/46<br>83 / 11 / 6 % |
+| `i32` | 586/60/89<br>80 / 8 / 12 % | 554/93/88<br>75 / 13 / 12 % | 555/103/77<br>76 / 14 / 10 % | 685/131/69<br>77 / 15 / 8 % |
+| `u64` | 692/154/84<br>74 / 17 / 9 % | 684/131/115<br>74 / 14 / 12 % | 712/87/131<br>77 / 9 / 14 % | 720/127/83<br>77 / 14 / 9 % |
+| `i64` | 692/127/96<br>76 / 14 / 10 % | 683/108/124<br>75 / 12 / 14 % | 704/74/137<br>77 / 8 / 15 % | 713/90/112<br>78 / 10 / 12 % |
+| `f32` | 706/73/76<br>83 / 9 / 9 % | 614/55/51<br>85 / 8 / 7 % | 624/53/43<br>87 / 7 / 6 % | 779/33/43<br>91 / 4 / 5 % |
+| `f64` | 879/2/4<br>99 / 0 / 0 % | 871/10/4<br>98 / 1 / 0 % | 877/4/4<br>99 / 0 / 0 % | 876/4/5<br>99 / 0 / 1 % |
+| `char` | 449/21/10<br>94 / 4 / 2 % | 422/25/33<br>88 / 5 / 7 % | 426/39/15<br>89 / 8 / 3 % | 444/19/17<br>92 / 4 / 4 % |
 
-Native build (`f64` and the Snapdragon X Elite not measured native):
-
-| Type | Ryzen 9 3950X | Core Ultra 9 185H | Apple M2 |
-|---|---|---|---|
-| `u8` | 342/57/87<br>70 / 12 / 18 % | 283/123/80<br>58 / 25 / 16 % | 330/144/12<br>68 / 30 / 2 % |
-| `i8` | 331/43/112<br>68 / 9 / 23 % | 193/98/195<br>40 / 20 / 40 % | 370/109/7<br>76 / 22 / 1 % |
-| `u16` | 418/60/32<br>82 / 12 / 6 % | 342/73/95<br>67 / 14 / 19 % | 398/69/43<br>78 / 14 / 8 % |
-| `i16` | 389/72/49<br>76 / 14 / 10 % | 323/69/118<br>63 / 14 / 23 % | 381/73/56<br>75 / 14 / 11 % |
-| `u32` | 577/79/79<br>79 / 11 / 11 % | 551/64/120<br>75 / 9 / 16 % | 546/111/78<br>74 / 15 / 11 % |
-| `i32` | 569/73/93<br>77 / 10 / 13 % | 557/68/110<br>76 / 9 / 15 % | 548/95/92<br>75 / 13 / 13 % |
-| `f32` | 603/78/39<br>84 / 11 / 5 % | 617/42/61<br>86 / 6 / 8 % | 637/47/36<br>88 / 7 / 5 % |
-| `char` | 437/21/22<br>91 / 4 / 5 % | 415/33/32<br>86 / 7 / 7 % | 422/39/19<br>88 / 8 / 4 % |
-
-Generic build, the four processors summed, by array size:
+The four processors summed, by array size:
 
 | Type | 32 - 1 000 | 5 000 - 100 000 | 200 000 - 2 000 000 | 5 000 000 - 30 000 000 |
 |---|---|---|---|---|
-| `u8` | 431/87/22<br>80 / 16 / 4 % | 353/180/115<br>54 / 28 / 18 % | 278/124/30<br>64 / 29 / 7 % | 200/108/16<br>62 / 33 / 5 % |
-| `i8` | 438/69/33<br>81 / 13 / 6 % | 349/121/178<br>54 / 19 / 27 % | 271/106/55<br>63 / 25 / 13 % | 206/85/33<br>64 / 26 / 10 % |
-| `u16` | 152/60/60<br>56 / 22 / 22 % | 648/99/69<br>79 / 12 / 8 % | 478/37/29<br>88 / 7 / 5 % | 333/38/37<br>82 / 9 / 9 % |
-| `i16` | 138/68/66<br>51 / 25 / 24 % | 612/123/81<br>75 / 15 / 10 % | 469/36/39<br>86 / 7 / 7 % | 324/44/40<br>79 / 11 / 10 % |
-| `u32` | 254/55/83<br>65 / 14 / 21 % | 895/152/129<br>76 / 13 / 11 % | 625/81/78<br>80 / 10 / 10 % | 489/53/46<br>83 / 9 / 8 % |
-| `i32` | 249/61/82<br>64 / 16 / 21 % | 894/142/140<br>76 / 12 / 12 % | 609/88/87<br>78 / 11 / 11 % | 490/51/47<br>83 / 9 / 8 % |
-| `f32` | 263/53/68<br>68 / 14 / 18 % | 1046/72/34<br>91 / 6 / 3 % | 674/60/34<br>88 / 8 / 4 % | 535/20/21<br>93 / 3 / 4 % |
-| `char` | 213/12/31<br>83 / 5 / 12 % | 680/60/28<br>89 / 8 / 4 % | 486/21/5<br>95 / 4 / 1 % | 356/21/7<br>93 / 5 / 2 % |
-| `f64` | 399/22/51<br>85 / 5 / 11 % | 1317/22/77<br>93 / 2 / 5 % | 874/23/47<br>93 / 2 / 5 % | 643/14/51<br>91 / 2 / 7 % |
+| `u8` | 439/82/19<br>81 / 15 / 4 % | 458/153/37<br>71 / 24 / 6 % | 285/121/26<br>66 / 28 / 6 % | 207/102/15<br>64 / 31 / 5 % |
+| `i8` | 542/69/29<br>85 / 11 / 5 % | 634/114/20<br>83 / 15 / 3 % | 400/97/15<br>78 / 19 / 3 % | 281/97/6<br>73 / 25 / 2 % |
+| `u16` | 163/58/51<br>60 / 21 / 19 % | 639/88/89<br>78 / 11 / 11 % | 476/37/31<br>88 / 7 / 6 % | 330/51/27<br>81 / 12 / 7 % |
+| `i16` | 184/67/61<br>59 / 21 / 20 % | 691/140/105<br>74 / 15 / 11 % | 527/58/39<br>84 / 9 / 6 % | 364/54/50<br>78 / 12 / 11 % |
+| `u32` | 264/55/73<br>67 / 14 / 19 % | 924/146/106<br>79 / 12 / 9 % | 607/85/92<br>77 / 11 / 12 % | 484/64/40<br>82 / 11 / 7 % |
+| `i32` | 267/60/85<br>65 / 15 / 21 % | 971/161/104<br>79 / 13 / 8 % | 632/103/89<br>77 / 12 / 11 % | 510/63/45<br>83 / 10 / 7 % |
+| `u64` | 218/143/135<br>44 / 29 / 27 % | 1121/194/173<br>75 / 13 / 12 % | 821/97/74<br>83 / 10 / 7 % | 648/65/31<br>87 / 9 / 4 % |
+| `i64` | 260/97/131<br>53 / 20 / 27 % | 1081/174/209<br>74 / 12 / 14 % | 812/73/91<br>83 / 7 / 9 % | 639/55/38<br>87 / 8 / 5 % |
+| `f32` | 258/78/84<br>61 / 19 / 20 % | 1152/61/47<br>91 / 5 / 4 % | 729/58/53<br>87 / 7 / 6 % | 584/17/29<br>93 / 3 / 5 % |
+| `f64` | 460/7/5<br>97 / 1 / 1 % | 1408/2/6<br>99 / 0 / 0 % | 937/7/0<br>99 / 1 / 0 % | 698/4/6<br>99 / 1 / 1 % |
+| `char` | 206/18/32<br>80 / 7 / 12 % | 686/56/26<br>89 / 7 / 3 % | 487/18/7<br>95 / 4 / 1 % | 362/12/10<br>94 / 3 / 3 % |
 
 `bool`: its sort has not changed since 2.1.3, so its latest results stand
 (13 distributions × 15 sizes, 500 to 30 million keys, against
@@ -345,25 +335,27 @@ Generic build, the four processors summed, by array size:
 | Ryzen AI 9 HX 370 (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
 | Apple M4 Pro (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
 
-Where it still loses (generic build):
+Where it still loses:
 
-- the 8-bit integers on x86 from 5 000 keys: about half the cells from 5 000
-  to 100 000 keys on the Ryzen 9 3950X, `i8` from 5 000 keys on the Core
-  Ultra 9 185H (on ARM, 0 to 9 cells lost per size band);
-- the 16 and 32-bit integers and `f32` on short arrays (500 and 1 000 keys):
-  8 to 35 % of these cells, depending on the type and the processor (`f32`:
-  the most on x86);
-- `f64` on large arrays: 10 to 16 % of the cells from 200 000 keys on the Core
-  Ultra 9 185H, 11 % from 5 million keys on the Ryzen 9 3950X, 8 % from
-  200 000 to 2 million keys on the Snapdragon X Elite.
+- short arrays (500 and 1 000 keys): 16 to 35 % of the cells for the 32 and
+  64-bit integers, the most on `u64` and `i64`; 28 to 32 % for `f32` on x86;
+  up to 26 % for the 16-bit integers (the Ryzen 9 3950X apart);
+- the 32-bit integers from 200 000 to 2 million keys on x86: 10 to 17 % of the
+  cells;
+- the 64-bit integers from 5 000 to 100 000 keys: 11 to 17 % of the cells, and
+  up to 2 million keys on the Apple M2: 14 to 17 %;
+- `u8` from 5 000 keys and the 16-bit integers from 5 000 to 100 000 keys on
+  the Core Ultra 9 185H: 14 to 17 % of the cells; `i16` from 5 million keys
+  there: 18 %.
 
 Each file says, cell by cell, which sort was faster; the bench viewer shows
 them as heatmaps.
 
-The files are in [`resultsbenchs/benchmark_2_1_9/`](resultsbenchs/benchmark_2_1_9/),
+The files are in [`resultsbenchs/benchmark_2_1_13/`](resultsbenchs/benchmark_2_1_13/),
 one folder per processor; those of `bool` in
 [`benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/) and
-[`benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/); the bench viewer above
+[`benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/), the native build in
+[`benchmark_2_1_9/`](resultsbenchs/benchmark_2_1_9/); the bench viewer above
 reads them all. The results of 1.x stay in their own folders.
 
 ### Running them
@@ -395,7 +387,8 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   organ, sorted runs, few distinct values, all equal, Zipf, normal laws,
   clusters, timestamps, aligned addresses, common prefixes, sparse data, heavy
   duplicates, composite keys, and the distributions of other benchmarks
-  (binary keys; the exponential, RootDup, TwoDup and EightDup of IPS4o), plus
+  (binary keys; the exponential of PBBS, the RootDup, TwoDup and EightDup of
+  BlockQuicksort, as in IPS4o's benchmarks), plus
   the worst cases of our own detectors (a late outlier, a late extra value, a
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
@@ -595,6 +588,10 @@ Imagined Over Uncountable Sessions_. Or someone very voracious of radish.
   [Relaxing the Counting Requirement for Least Significant Digit Radix Sorts](https://users.encs.concordia.ca/~sthiel/DS/SEA2015_FastRadix.pdf)
 - [Powersort](https://www.wild-inter.net/publications/munro-wild-2018) (Munro, Wild)
 - [glidesort](https://github.com/orlp/glidesort), [PDQ sort](https://github.com/orlp/pdqsort)
+- [IPS4o](https://arxiv.org/abs/1705.02257), [IPS²Ra](https://arxiv.org/abs/2009.13569)
+  (Axtmann, Witt, Ferizovic, Sanders)
+- [Efficient implementation of sorting on multi-core SIMD CPU architecture](https://www.vldb.org/pvldb/vol1/1454171.pdf)
+  (Chhugani et al., VLDB 2008)
 
 ## License
 

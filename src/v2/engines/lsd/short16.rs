@@ -7,8 +7,7 @@
 //! The fixed cost is what matters at these sizes: one counting table per
 //! byte unless neighbours share their high byte (`near16`: smooth or repeated
 //! keys, where one table would wait on its own counter), counted in place
-//! (tables moved out of a branch get copied). Ideas from blazing-radix (MIT
-//! License, Copyright (c) 2026 Max Tikhomirov): 4 keys read before their
+//! (tables moved out of a branch get copied). 4 keys read before their
 //! stores, 4 keys of one digit taking their slots in one update; from 4096
 //! keys, 8 keys sharing a byte adding 8 at once.
 

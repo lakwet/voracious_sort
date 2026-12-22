@@ -10,3 +10,5 @@ mod shape;
 
 pub(crate) use sample::{sample_distinct, spread, Sample};
 pub(crate) use shape::{locally_sorted, nearly_sorted};
+
+#[cfg(test)] mod tests;

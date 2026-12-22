@@ -24,7 +24,13 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         trace!("narrow_trend");
         return;
     }
-    if n >= roller_from() {
+    // Keys over many orders of magnitude: their magnitude first, then the
+    // DLSD on each class (`engines::magnitude`; cold, log-uniform keys
+    // 1M-3M: Surface 0.53-0.61, i5-4690K 0.56).
+    if n >= roller_from() && magnitude::pays(bits, enc64) {
+        trace!("magnitude");
+        magnitude::sort(bits, enc64, |class: &mut [u64]| dd::dlsd_with(class, buffer));
+    } else if n >= roller_from() {
         trace!("roller");
         rr::roller(bits);
     } else if n >= DENSE_MIN && mid_mode() & 4 != 0 {
@@ -36,6 +42,12 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         // clusters.
         if dlsd_unless(bits, buffer, |sample: &[u64]| clustered(sample)) {
             trace!("dlsd");
+        } else if magnitude::pays(bits, enc64) {
+            // Clustered by magnitude (log-uniform keys): each class on its
+            // own (10 000-300 000: Surface 0.59-0.89, i5-4690K 0.47-0.75),
+            // the other clustered samples by the whole-key LSD.
+            trace!("magnitude");
+            magnitude::sort(bits, enc64, |class: &mut [u64]| dd::dlsd_with(class, buffer));
         } else {
             trace!("lsd_clustered");
             ww::lsd(bits);
@@ -61,13 +73,33 @@ fn path(
         // alone goes through the path, then one merge. A short
         // tail: sorted (or reversed) as it is, else the engine.
         "tail_first" if tail_first(n, p) => do {
+            // A descending tail of a quarter of the keys or more (a balanced
+            // merge; a few keys go in by block moves), where the merge takes
+            // the gap merge (from `FRESH_BUFFER` bytes, in the cache; beyond
+            // it the k-way merge): merged without its reversal (Surface,
+            // cold, Pipe Organ 30 000-300 000 0.87-0.94). The tail at most
+            // as long as the prefix (`merge_asc_desc`'s contract): `tail_first`
+            // takes p from n / 2 rounded down, one key short of it at odd n.
+            if 4 * (n - p) >= n
+                && n - p <= p
+                && std::mem::size_of_val(arr) >= crate::v2::cache::FRESH_BUFFER
+                && std::mem::size_of_val(arr)
+                    <= crate::v2::cache::budget(crate::v2::cache::Budget::MergeTwoWay) / 2
+                && crate::v2::detectors::verge::explore_forward_desc(&arr[p..], 0) == n - p
+            {
+                trace!("asc_desc_merge");
+                merge::merge_asc_desc(arr, p);
+                return;
+            }
             let tail = &mut arr[p..];
             if tail.len() >= TAIL_PATH_MIN {
                 path(tail, Unsorted::default(), detect, sort);
             } else if presorted(tail).is_err() {
                 sort(tail);
             }
-            merge_runs(arr, &mut vec![0, p, n]);
+            // No vector of separators (a heap allocation per call: Front /
+            // Middle 500-3000 0.82-0.95 without it, Surface).
+            merge::merge_two(arr, p);
         };
     }
     let simd_rule = merge::simd_rule_applies::<Key>(n);
@@ -75,14 +107,14 @@ fn path(
     let (sorted, equal_pairs) = if random_runs {
         (false, known.probes.map_or(0, |p| p.equal()))
     } else {
-        repair_nearly_sorted(arr, known)
+        repair_nearly_sorted_clear(arr, known)
     };
     if random_runs {
         trace!("random_runs");
     }
     chain! {
         "repaired" if sorted => do {};
-        _ => try detect(arr, equal_pairs);
+        _ if !detectors_skipped(arr) => try detect(arr, equal_pairs);
         "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
     }
     // Verge: the unsorted chunks are recorded, sorted after the
@@ -118,6 +150,16 @@ fn path(
             merge_runs(arr, &mut separators);
         };
     }
+}
+
+/// The separate sort's arrays (up to `SEPARATE_MAX` keys, ordered shapes)
+/// whose 16 spread keys span n or more skip the detectors: their sample
+/// and failed tests cost more than they save there (Ryzen, cold, two
+/// placements: Asc / Desc 10 % and 1 % 500-3000 0.74-0.97); a span below
+/// n stays the range count's (RootDup 1000-3000 1.12-2.01 slower without).
+pub(crate) fn detectors_skipped(arr: &mut [Key]) -> bool {
+    let n = arr.len();
+    n <= SEPARATE_MAX && spread_span(bits_of(arr)) >= n as u64
 }
 
 /// Tails from this length go through the whole path (repair,

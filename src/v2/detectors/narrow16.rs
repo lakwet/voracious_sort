@@ -244,8 +244,8 @@ macro_rules! narrow16_detectors {
             false
         }
 
-        /// The short sort's probes below `TINY_MAX` keys on x86 (blazing-radix
-        /// `prepare`'s questions, each giving up at once; Zen 2 at 300 keys, Unif
+        /// The short sort's probes below `TINY_MAX` keys on x86 (each giving up
+        /// at once; Zen 2 at 300 keys, Unif
         /// 6 % faster than `tiny_probe`): on the 18 probed keys, at most 4 values,
         /// one byte varying, a range of 256 values (straight or across the middle
         /// of the order); each checked on every key before anything is written.
@@ -447,8 +447,7 @@ macro_rules! narrow16_detectors {
         // The detectors of `chain2`.
         /// `presorted` for u16 (on ARM, see `blocks16_scan`; on x86: 3-5 % slower on
         /// Zen 2 and Haswell, Sorted desc / Desc Saw 1.2-1.3; faster only on the
-        /// Surface) (idea: blazing-radix's
-        /// `ordered_scan`): blocks of 16 keys compared without branches, the last
+        /// Surface): blocks of 16 keys compared without branches, the last
         /// key of a block carried to the next (no overlapping windows, no slice to
         /// array conversion); a descending array is scanned descending, then
         /// reversed (no spread pairs, no second scan).
@@ -671,7 +670,6 @@ macro_rules! narrow16_detectors {
         /// when a key falls outside. Then the used buckets written from the counts
         /// by 32-key stores, the empty ones skipped (Bimodal 1100-5000 keys 10-28 %
         /// faster on the Surface; rotated on Zen 2: 0.60 to 0.48 at 10k, = blazing).
-        /// Idea: blazing-radix `compact_range`.
         fn window256(arr: &mut [u16], sample: &[u16; SAMPLE]) -> bool {
             const R: u16 = 1 << 15;
             let (mut lo, mut hi, mut rlo, mut rhi) = (u16::MAX, 0u16, u16::MAX, 0u16);
@@ -697,8 +695,7 @@ macro_rules! narrow16_detectors {
                 // -128..126, keys around 0x8000; the sample misses an end value of
                 // 255 three times in four, so a window centred on it often falls
                 // short): the exact minimum and maximum first (one vectorized
-                // pass), then the window from the minimum. Idea: blazing-radix
-                // `compact_range` (its separate narrow reduction).
+                // pass), then the window from the minimum.
                 let (lo, hi) =
                     arr.iter().fold((u16::MAX, 0u16), |(l, h), &v| (l.min(ord(v)), h.max(ord(v))));
                 hi - lo <= 255 && window_count256_in::<0, false>(arr, lo.min(u16::MAX - 255))
@@ -709,7 +706,7 @@ macro_rules! narrow16_detectors {
 
         /// At most 4 distinct values in the spread sample: every key compared with
         /// them (no table; independent counts the compiler vectorizes), nothing
-        /// written when a key is not among them. Idea: blazing-radix `few_values`.
+        /// written when a key is not among them.
         fn few_compare(arr: &mut [u16], sample: &[u16; SAMPLE]) -> bool {
             let mut reps = [sample[0]; 4];
             let mut k = 1;

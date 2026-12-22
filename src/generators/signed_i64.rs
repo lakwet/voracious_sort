@@ -284,7 +284,7 @@ pub fn helper_random_array_normale_63_i64(size: usize) -> Vec<i64> {
 }
 
 pub fn generators_i64() -> Vec<(&'static dyn Fn(usize) -> Vec<i64>, &'static str)> {
-    vec![
+    let mut v: Vec<(&'static dyn Fn(usize) -> Vec<i64>, &'static str)> = vec![
         (&helper_random_array_uniform_i64, "-- Unif       :"),
         (&helper_random_array_109_i64, "-- +-10^9     :"),
         (&helper_random_array_ascending_i64, "-- Asc        :"),
@@ -313,7 +313,9 @@ pub fn generators_i64() -> Vec<(&'static dyn Fn(usize) -> Vec<i64>, &'static str
         (&helper_random_array_normale_40_i64, "-- Normale 40 :"),
         (&helper_random_array_normale_51_i64, "-- Normale 51 :"),
         (&helper_random_array_normale_63_i64, "-- Normale 63 :"),
-    ]
+    ];
+    v.extend(super::signed_cross::cross_i64::generators());
+    v
 }
 
 #[cfg(target_pointer_width = "64")]

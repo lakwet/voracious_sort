@@ -1,6 +1,6 @@
 [package]
 name = "voracious_radix_sort"
-version = "2.1.12"
+version = "2.1.13"
 authors = ["Axelle Piot <axelle.piot@lyart.fr>"]
 edition = "2018"
 # Minimum Rust: 1.88 (std::hint::select_unpredictable in the v2 merges; 1.87 fails).
@@ -28,6 +28,7 @@ include = [
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
     "!src/v2/dev/ab_api.rs",
+    "!src/v2/engines/dlsd/sort_stack32x64.rs",
     "/README.md",
     "/LICENSE",
 ]

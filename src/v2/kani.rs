@@ -133,3 +133,19 @@ fn short_bounds_hold_every_key() {
         assert!(lo <= e && e <= hi);
     }
 }
+
+/// `flip_negatives` (f64 raw bits on ARM with 4 KiB pages): for every two
+/// bit patterns (NaNs of both signs, signed zeros, infinities, subnormals),
+/// the flipped keys compare as `i64` exactly as the floats do by
+/// `f64::total_cmp`, so the chain sorts them in the float order.
+#[kani::proof]
+fn f64_flip_gives_the_total_order() {
+    use crate::v2::pipelines::ravenous::f64::flip_negatives;
+    let (a, b): (u64, u64) = (kani::any(), kani::any());
+    let mut k = [a as i64, b as i64];
+    flip_negatives(&mut k);
+    assert!(k[0].cmp(&k[1]) == f64::from_bits(a).total_cmp(&f64::from_bits(b)));
+    // Its own inverse: flipped twice, the raw bits back.
+    flip_negatives(&mut k);
+    assert!(k == [a as i64, b as i64]);
+}

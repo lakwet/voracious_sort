@@ -24,7 +24,7 @@ macro_rules! narrow16_counts {
             let (quads, rest) = arr.as_chunks::<4>();
             // The window checked first by its own pass (vectorized, nothing
             // counted when a key falls outside), then a counting loop with
-            // nothing else in it. Idea: blazing-radix `compact_range`.
+            // nothing else in it.
             if CHECK {
                 let out = arr.iter().fold(0u16, |o, &k| o | (k ^ ROT ^ F).wrapping_sub(base));
                 if out > 255 {
@@ -105,8 +105,7 @@ macro_rules! narrow16_counts {
             let mut c = [[C::ZERO; 256]; 2];
             // Digits masked by 255 (the span is checked): no bounds check per key,
             // 10-20 % faster at 500-1000 keys (Surface, Bimodal, Range 16, Small).
-            // From 768 keys 4 lanes of 32-bit counters. Idea: blazing-radix
-            // `compact_range`.
+            // From 768 keys 4 lanes of 32-bit counters.
             if n >= 768 {
                 let mut q = Lanes::<4>::new();
                 let (quads, rest) = arr.as_chunks::<4>();
@@ -195,7 +194,7 @@ macro_rules! narrow16_counts {
         /// Writes counted keys in the order of `order` (bucket `d` holds the value
         /// `value(d)`; `digit` is the bucket of a key). Fewer keys than buckets:
         /// every key placed at its position in a stack buffer, then copied back
-        /// (idea: blazing-radix `compact_scatter`; a walk over the buckets would
+        /// (a walk over the buckets would
         /// cost more than the keys); else each bucket by one 32-key store when it
         /// fits (overwritten by the next buckets: no branch on the count, empty
         /// buckets included), else `fill`.

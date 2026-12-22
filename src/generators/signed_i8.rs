@@ -67,7 +67,7 @@ pub fn helper_random_array_normale_5_i8(size: usize) -> Vec<i8> {
 }
 
 pub fn generators_i8() -> Vec<(&'static dyn Fn(usize) -> Vec<i8>, &'static str)> {
-    vec![
+    let mut v: Vec<(&'static dyn Fn(usize) -> Vec<i8>, &'static str)> = vec![
         (&helper_random_array_uniform_i8, "-- Unif       :"),
         (&helper_random_array_asc_sawtooth_i8, "-- Asc Saw    :"),
         (&helper_random_array_desc_sawtooth_i8, "-- Desc Saw   :"),
@@ -75,7 +75,9 @@ pub fn generators_i8() -> Vec<(&'static dyn Fn(usize) -> Vec<i8>, &'static str)>
         (&helper_random_array_zipf_i8, "-- Zipf       :"),
         (&helper_random_array_fakezipf_i8, "-- FakeZipf   :"),
         (&helper_random_array_normale_5_i8, "-- Normale 5  :"),
-    ]
+    ];
+    v.extend(super::signed_cross::cross_i8::generators());
+    v
 }
 
 #[cfg(target_pointer_width = "8")]

@@ -1,10 +1,10 @@
 //! Two-run merges in place through a buffer of the shorter run only, with
 //! four chains in flight: the shorter run is moved out, then the merge is
 //! cut at crossover points into merges whose two inputs both lie outside
-//! their output, each done from both ends on both halves. Idea of
-//! glidesort (Orson Peters, 2023: gap merges split at the crossover
-//! point); the records' version is `records::merge::merge_two_x`. Own
-//! code.
+//! their output, each done from both ends on both halves. The records'
+//! version is `records::merge::merge_two_x`. Idea: gap merges split at
+//! crossover points, run together (glidesort, Orson Peters, crate 0.1.0,
+//! 2023).
 
 /// Below this many elements on the shorter side a gap merge is finished
 /// with one chain.
@@ -211,6 +211,32 @@ unsafe fn gap_right<T: Copy + PartialOrd>(l: *mut T, mut ln: usize, r: *const T,
         ext4(l.add(ln - a), a, r.add(rn - b), b, l.add(ln));
         ln -= a;
         rn = a;
+    }
+}
+
+/// The ascending run `arr[..m]` merged with the descending run `arr[m..]`,
+/// not reversed first: the descending run, at most as long as the other, copied
+/// reversed into a buffer that is never zeroed (the copy is its first
+/// write), then the right gap merge. One pass over the shorter run fewer
+/// than reversing it in place and copying it, and no zeroing of the buffer.
+/// Not stable between equal keys of the descending run (callers: keys only;
+/// the records' own version is `famished::merge::merge_asc_desc`).
+pub(crate) fn merge_asc_desc<T: Copy + PartialOrd>(arr: &mut [T], m: usize) {
+    use std::mem::MaybeUninit;
+    let n = arr.len();
+    let short = n - m;
+    assert!(short <= m, "merge_asc_desc: the descending run is the longer");
+    let mut buf: Vec<MaybeUninit<T>> = Vec::with_capacity(short);
+    let p = arr.as_mut_ptr();
+    let b = buf.as_mut_ptr() as *mut T;
+    // SAFETY: `buf` has room for `short` values, each written once below
+    // (reversed copy of `arr[m..]`) before `gap_right` reads them; the gap
+    // merge writes each slot of `arr` after reading it. `T: Copy`.
+    unsafe {
+        for i in 0..short {
+            b.add(i).write(*p.add(n - 1 - i));
+        }
+        gap_right(p, m, b, short);
     }
 }
 

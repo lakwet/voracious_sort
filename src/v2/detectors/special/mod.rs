@@ -29,6 +29,7 @@ pub(crate) const RANGE_KEYS_PER_COUNTER: usize = 2;
 /// Wide-range counting (counters within half the L2): at least this many
 /// keys per counter, below which the LSD is faster.
 pub(crate) const WIDE_KEYS_PER_COUNTER: usize = 4;
+
 /// Offset sort: bytes saved at least.
 pub(crate) const OFFSET_BYTES: u32 = 1;
 /// Shortest array tried for a dense range with outliers or heavy hitters.

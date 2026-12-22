@@ -69,7 +69,7 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         return None;
     }
     // An array ending lower than it starts scanned descending
-    // first, reversed when sorted so (as turbosort), before the
+    // first, reversed when sorted so, before the
     // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
     // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
     // 0.94; the probes first avoid a long failed scan there).

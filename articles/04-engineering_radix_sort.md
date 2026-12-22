@@ -1,6 +1,6 @@
 # Engineering for radix sort
 
-*Last updated: 13 December 2026. voracious_radix_sort 2.1.10 in progress. Written with Claude (Anthropic's AI model), from the project's development notes.*
+*Last updated: 21 December 2026 (credits). voracious_radix_sort 2.1.10 in progress. Written with Claude (Anthropic's AI model), from the project's development notes.*
 
 A radix sort is a simple algorithm: count the keys by digit, compute where
 each digit's keys start, copy every key to its place, repeat for the next
@@ -148,7 +148,7 @@ about 0.04 ns per key from 100 000 keys, close to the memory bandwidth.
 
 **Prefix sums as independent chains.** Summing four tables of 256 counters
 one after the other is 1024 dependent additions; interleaving the tables
-(another idea from blazing-radix) gives four independent chains. On the
+gives four independent chains. On the
 Snapdragon X the LSD became 2-7 % faster at 300 to 2000 keys (70-110 ns per
 sort); on the Ryzen it changed nothing and on the Haswell it never won. It
 is kept on ARM only.
@@ -231,7 +231,7 @@ one chose. A processor can run several chains at once; with only one, most of
 it waits.
 
 **Two chains.** Merging from both ends at once (the smallest keys from the
-front, the largest from the back, as blazing-radix and Rust's driftsort do)
+front, the largest from the back)
 gives two independent chains: pipe organ u32 at 10 000-1 000 000 keys
 1.1-1.2 → 0.74-0.92 ns per key. With the `asm!` barrier of section 4, the
 core of that merge went from 3.5-3.7 to 1.75 ns per key.
@@ -434,8 +434,8 @@ value 4, count 7:             4 4 4 4 4 4 4 4 4 4 ...    (starts at 5: overwrite
 result:             3 3 3 3 3 4 4 4 4 4 4 4 ...
 ```
 
-*Example.* The 16-bit counting sort with blocks of 32 keys (as blazing-radix
-does): uniform keys at 1 million 0.67 → 0.58 ns per key. Choosing 16 or 32
+*Example.* The 16-bit counting sort with blocks of 32 keys: uniform keys
+at 1 million 0.67 → 0.58 ns per key. Choosing 16 or 32
 for each value is an unpredictable branch (counts around 15) and lost the
 gain; choosing once per call, from 256 spread counters: 0.69 → 0.55
 (blazing-radix: 0.56).
@@ -504,8 +504,8 @@ gain.
 
 **Compare a key with several values at once.** To count an input of at most
 4 distinct values, each key is compared with the 4 values in one
-instruction, and the counts are sums of the comparison masks (an idea we
-took from blazing-radix): 1.6-6.1x faster on those inputs.
+instruction, and the counts are sums of the comparison masks: 1.6-6.1x
+faster on those inputs.
 
 **Explicit vectors where the compiler stops.** A rank sort of 64 8-bit keys
 left to the compiler turned `||` and `&&` into branches. Written with NEON

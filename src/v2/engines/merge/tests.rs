@@ -194,6 +194,83 @@ fn skewed_does_not_wrap_on_32_bits() {
     assert!(!skewed(1 << 30, (1 << 31) - 1));
 }
 
+/// The vector rule of 64-bit keys starts where the radix buffer comes as
+/// fresh pages (`FRESH_BUFFER / 8` keys); 32-bit keys take it at every size
+/// (where the vector merge exists).
+#[test]
+fn simd_rule_from_fresh_pages() {
+    let min = crate::v2::cache::FRESH_BUFFER / 8;
+    if simd_applies::<u64>() {
+        assert!(!simd_rule_applies::<u64>(min - 1) && simd_rule_applies::<u64>(min));
+        assert!(!simd_rule_applies::<i64>(min - 1) && simd_rule_applies::<i64>(min));
+    }
+    if simd_applies::<u32>() {
+        assert!(simd_rule_applies::<u32>(64) && simd_rule_applies::<i32>(min - 1));
+    }
+}
+
+/// The run merges of 64-bit keys (the k-way merge) at the sizes the rule
+/// sends them: sorted runs, few and many runs and distinct keys, around
+/// `FRESH_BUFFER / 8` keys; one round leaves the separators [0, n].
+#[test]
+fn simd_merges_of_64_bit_runs() {
+    let mut r = Rng(23);
+    let min = crate::v2::cache::FRESH_BUFFER / 8;
+    for &n in [min - 1, min, min + 1, 3 * min].iter() {
+        for &runs in [2usize, 8, 64].iter() {
+            for &distinct in [4u64, u64::MAX].iter() {
+                let mut a: Vec<u64> = (0..n).map(|_| r.next() % distinct).collect();
+                let mut separators = cuts(n, runs, &mut r);
+                for w in separators.windows(2) {
+                    a[w[0]..w[1]].sort_unstable();
+                }
+                let mut expected = a.clone();
+                expected.sort_unstable();
+                let signed: Vec<i64> = a.iter().map(|&x| x as i64).collect();
+                let mut s_sep = separators.clone();
+                merge_runs_simd(&mut a, &mut separators);
+                assert!(a == expected, "u64 n={} runs={} distinct={}", n, runs, distinct);
+                assert_eq!(separators, vec![0, n]);
+                // The same keys as i64: each run sorted in the signed order.
+                let mut s = signed;
+                for w in s_sep.windows(2) {
+                    s[w[0]..w[1]].sort_unstable();
+                }
+                let mut s_expected = s.clone();
+                s_expected.sort_unstable();
+                merge_runs_simd(&mut s, &mut s_sep);
+                assert!(s == s_expected, "i64 n={} runs={}", n, runs);
+            }
+        }
+    }
+}
+
+/// The one balanced merge of two runs around `FRESH_BUFFER` bytes, in the
+/// cache (where it leaves the two-ended merge for the gap merge): the
+/// stable order, every split from a quarter to the middle.
+#[test]
+fn one_merge_around_fresh_pages() {
+    let mut r = Rng(29);
+    let at = crate::v2::cache::FRESH_BUFFER / std::mem::size_of::<Rec>();
+    for &n in [at - 1, at, at + 1].iter() {
+        for &m in [n / 4, n / 3, n / 2].iter() {
+            for &distinct in [4u64, 1 << 32].iter() {
+                let mut a: Vec<Rec> = (0..n as u32)
+                    .map(|pos| Rec { key: (r.next() % distinct) as u32, pos })
+                    .collect();
+                a[..m].sort_by_key(|x| x.key);
+                a[m..].sort_by_key(|x| x.key);
+                let mut expected = a.clone();
+                expected.sort_by_key(|x| x.key);
+                let mut copy = Vec::new();
+                two_way::merge_in_place(&mut a, &mut copy, 0, m, n, true);
+                let same = a.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
+                assert!(same, "n={} m={} distinct={}: not the stable order", n, m, distinct);
+            }
+        }
+    }
+}
+
 /// A run of `len` keys of one parity (`odd`) spread from `2 + odd` to
 /// `2 * span + odd`, repeats kept, numbered from `first`: two such runs of
 /// different parity overlap end to end, so no merge trims them.
@@ -235,6 +312,123 @@ fn merges_at_the_quarter() {
                 let same = arr.iter().zip(&expected).all(|(x, y)| x.key == y.key && x.pos == y.pos);
                 assert!(same, "merge_in_place {} + {}: not the stable order", l, r);
             }
+        }
+    }
+}
+
+/// `merge_asc_desc`: an ascending run and a descending one at most as long
+/// (half and half, a quarter, one key, none), repeated keys, i64 around
+/// zero: the keys sorted, the same multiset.
+#[test]
+fn merge_asc_desc_sorts_without_reversing_first() {
+    let mut r = Rng(37);
+    for &(n, short) in
+        &[(10usize, 5usize), (1000, 500), (1000, 250), (999, 1), (100, 0), (4097, 2048)]
+    {
+        for few in [false, true] {
+            let draw = |r: &mut Rng| if few { (r.next() % 7) as i64 - 3 } else { r.next() as i64 };
+            let mut left: Vec<i64> = (0..n - short).map(|_| draw(&mut r)).collect();
+            let mut right: Vec<i64> = (0..short).map(|_| draw(&mut r)).collect();
+            left.sort_unstable();
+            right.sort_unstable_by(|a, b| b.cmp(a));
+            let mut a = left.clone();
+            a.extend(&right);
+            let mut want = a.clone();
+            want.sort_unstable();
+            merge_asc_desc(&mut a, n - short);
+            assert!(a == want, "n={} short={} few={}", n, short, few);
+        }
+    }
+}
+
+/// `merge_asc_desc` refuses a descending run longer than the ascending one.
+#[test]
+#[should_panic(expected = "the descending run is the longer")]
+fn merge_asc_desc_needs_the_shorter_descending() {
+    let mut a = vec![1u64, 9, 8, 7];
+    merge_asc_desc(&mut a, 1);
+}
+
+/// `merge_two`: two sorted runs merged as `merge_runs` with the separators
+/// `[0, m, n]` does (stable), a run of one key on either side, an empty run,
+/// and beyond the cache (a forced small cache: the k-way merge).
+#[test]
+fn merge_two_as_merge_runs() {
+    let mut r = Rng(61);
+    for &(n, m) in
+        &[(500usize, 499usize), (500, 1), (1000, 500), (1000, 0), (1000, 1000), (6000, 4000)]
+    {
+        let mut left: Vec<Rec> =
+            (0..m).map(|i| Rec { key: (r.next() % 50) as u32, pos: i as u32 }).collect();
+        let mut right: Vec<Rec> =
+            (m..n).map(|i| Rec { key: (r.next() % 50) as u32, pos: i as u32 }).collect();
+        left.sort_by_key(|x| x.key);
+        right.sort_by_key(|x| x.key);
+        let mut a = left.clone();
+        a.extend(&right);
+        let mut want = a.clone();
+        merge_runs(&mut want, &mut vec![0, m, n]);
+        let mut got = a.clone();
+        merge_two(&mut got, m);
+        assert!(
+            got.iter().zip(&want).all(|(x, y)| x.key == y.key && x.pos == y.pos),
+            "n={} m={}",
+            n,
+            m
+        );
+        let _cache = crate::v2::testing::ForcedCache::new(16 << 10);
+        let mut got = a.clone();
+        merge_two(&mut got, m);
+        assert!(got.windows(2).all(|w| w[0].key <= w[1].key), "small cache n={} m={}", n, m);
+    }
+}
+
+/// `short_tail`: from one key up to `INSERT_MAX` keys after the prefix,
+/// never an empty tail nor a longer one.
+#[test]
+fn short_tail_bounds() {
+    for n in [1usize, 16, 17, 100, 1 << 20] {
+        assert!(!short_tail(n, n), "n={}", n);
+        assert!(short_tail(n, n - 1), "n={}", n);
+        if n >= INSERT_MAX {
+            assert!(short_tail(n, n - INSERT_MAX), "n={}", n);
+        }
+        if n > INSERT_MAX {
+            assert!(!short_tail(n, n - INSERT_MAX - 1), "n={}", n);
+        }
+    }
+}
+
+/// `insert_tail` and `merge_tail`: a sorted prefix and a tail (sorted or
+/// not for `insert_tail`; sorted for `merge_tail`) of 1 to `INSERT_MAX`
+/// keys, and longer tails for `merge_tail`, ties and keys below and above
+/// the whole prefix; the std order, nothing lost.
+#[test]
+fn insert_and_merge_tail() {
+    let mut r = Rng(79);
+    for n in [17usize, 64, 1000, 70_000] {
+        let mut a: Vec<u32> = (0..n).map(|_| (r.next() % 1000) as u32).collect();
+        for t in [1, 2, INSERT_MAX - 1, INSERT_MAX, INSERT_MAX + 1, n / 3] {
+            if t >= n {
+                continue;
+            }
+            let p = n - t;
+            a[..p].sort_unstable();
+            for x in a[p..].iter_mut() {
+                *x = (r.next() % 1200) as u32;
+            }
+            a[n - 1] = if t % 2 == 0 { 0 } else { 2000 };
+            let mut want = a.clone();
+            want.sort_unstable();
+            if short_tail(n, p) {
+                let mut got = a.clone();
+                insert_tail(&mut got, p);
+                assert_eq!(got, want, "insert n={} t={}", n, t);
+            }
+            let mut got = a.clone();
+            got[p..].sort_unstable();
+            merge_tail(&mut got, p);
+            assert_eq!(got, want, "merge n={} t={}", n, t);
         }
     }
 }

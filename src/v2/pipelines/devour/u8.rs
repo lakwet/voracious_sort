@@ -4,7 +4,9 @@
 //! 1. at most `NETWORK_MAX` keys: a sorting network; up to `MERGE_MAX`:
 //!    blocks and a merge;
 //! 2. up to 2^32 keys: the order check that writes nothing unless the
-//!    array is reversed, then the byte counting sort (`engines::bytes`);
+//!    array is reversed; a sorted prefix with a short tail: the tail
+//!    inserted (`merge::insert_tail`); then the byte counting sort
+//!    (`engines::bytes`);
 //! 3. beyond: the radix path (`path`), with the detectors (`detect`) and the engine
 //!    of each chunk (`sort_chunk`).
 

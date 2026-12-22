@@ -92,7 +92,7 @@ macro_rules! chain64_detectors {
         /// pairs): a sorted array with some disorder (Middle, Front,
         /// Asc10pct: the path's work), not many short runs (saw teeth,
         /// Runs: the engine's, their points falling in different runs).
-        fn global_trend(arr: &[Key]) -> bool {
+        pub(crate) fn global_trend(arr: &[Key]) -> bool {
             let n = arr.len();
             let (mut up, mut down) = (0, 0);
             for i in 0..16 {
@@ -214,22 +214,160 @@ macro_rules! chain64_detectors {
             }
         }
 
-        fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
+        /// Whether the sample shows at most 4 values, each seen twice (a
+        /// value seen once: a tail of other values, Sparse 90 %, whose count
+        /// would fail after a whole pass). x86 counts them by comparisons
+        /// only then (`few4`; the range count's table otherwise: i5-4690K,
+        /// cold, Binary 10 000-1M 0.55-0.73 and Few 4 0.70-0.84 of the time,
+        /// Sparse 90 % 0.92-0.96, nothing slower).
+        #[inline(always)]
+        pub(crate) fn few_values_seen_twice(sample: &[Key]) -> bool {
+            let mut reps = [sample[0]; 4];
+            let mut seen = [1usize; 4];
+            let mut k = 1;
+            for &v in &sample[1..] {
+                match reps[..k].iter().position(|&r| r == v) {
+                    Some(j) => seen[j] += 1,
+                    None if k == 4 => return false,
+                    None => {
+                        reps[k] = v;
+                        k += 1;
+                    },
+                }
+            }
+            seen[..k].iter().all(|&c| c >= 2)
+        }
+
+        pub(crate) fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
+            let n = arr.len();
+            // Counted by blocks: the blocks holding keys of other values
+            // recorded, the only ones read again to set those keys aside.
             let mut c = [0usize; KN];
-            for &x in arr.iter() {
+            let mut missed: Vec<usize> = Vec::new();
+            for (b, block) in arr.chunks(FEW_BLOCK).enumerate() {
+                let cb = count_block::<KN>(block, reps);
+                let hit: usize = cb.iter().sum();
+                for j in 0..KN {
+                    c[j] += cb[j];
+                }
+                if hit < block.len() {
+                    missed.push(b);
+                }
+            }
+            let found = c.iter().sum::<usize>();
+            if found == n {
+                let mut at = 0;
+                for j in 0..KN {
+                    arr[at..at + c[j]].fill(reps[j]);
+                    at += c[j];
+                }
+                return true;
+            }
+            // Keys of other values (the sample missed them): set aside when
+            // at most one in `FEW_MISSES_PER`, sorted, and merged with the
+            // runs (the count's pass kept: a fifth value as the last key
+            // cost the count and the radix path after it, 1.5-1.7x on the
+            // Ryzen); more, refused with nothing written.
+            if crate::v2::detectors::shared::too_many_misses(n - found, n, FEW_MISSES_PER) {
+                return false;
+            }
+            let mut misses: Vec<Key> = Vec::with_capacity(n - found);
+            for &b in &missed {
+                let block = &arr[b * FEW_BLOCK..((b + 1) * FEW_BLOCK).min(n)];
+                misses.extend(block.iter().filter(|x| !reps[..KN].contains(x)));
+            }
+            misses.sort_unstable();
+            let (mut at, mut m) = (0, 0);
+            for j in 0..KN {
+                while m < misses.len() && misses[m] < reps[j] {
+                    arr[at] = misses[m];
+                    at += 1;
+                    m += 1;
+                }
+                arr[at..at + c[j]].fill(reps[j]);
+                at += c[j];
+            }
+            arr[at..].copy_from_slice(&misses[m..]);
+            true
+        }
+
+        /// At most one key in this many outside the counted values is set
+        /// aside by `few4_k` (a sort of the keys set aside and a merge stay a
+        /// small part of the pass). Measured against refusing at the first
+        /// other value: the few4 adversary (a fifth value in the last key)
+        /// 0.80-1.03 of the time instead of 1.28-1.64 (i5-4690K), Binary /
+        /// Few 4 unchanged; u64 / i64 against the chain before, 32 / 495 / 1
+        /// and 33 / 478 / 9 cells won / tied / lost (Surface).
+        const FEW_MISSES_PER: usize = 64;
+
+        /// Keys per block of `few4_k`'s count: the blocks holding other
+        /// values are read again, 8 KiB of 64-bit keys, within the L1 data
+        /// cache of every core (32 KiB and more), and the per-block sums cost
+        /// little against 1024 keys.
+        const FEW_BLOCK: usize = 1024;
+
+        /// The keys of `block` equal to each of `reps[..KN]` (x86: SSE2).
+        #[inline(always)]
+        fn count_block<const KN: usize>(block: &[Key], reps: &[Key; 4]) -> [usize; KN] {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let r: [u64; 4] = std::array::from_fn(|j| reps[j] as u64);
+                // SAFETY: `Key` is a 64-bit integer: its bits read as u64.
+                let bits = unsafe {
+                    std::slice::from_raw_parts(block.as_ptr() as *const u64, block.len())
+                };
+                count_equal_sse2::<KN>(bits, &r)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                let mut c = [0usize; KN];
+                for &x in block {
+                    for j in 0..KN {
+                        c[j] += (x == reps[j]) as usize;
+                    }
+                }
+                c
+            }
+        }
+
+        /// x86: the keys equal to each of `reps[..KN]`, two keys per SSE2
+        /// register (a 64-bit equality from two 32-bit ones: x86-64 without
+        /// SSE4.1 has no 64-bit compare, and the plain loop stayed scalar, 8
+        /// instructions a key; i5-4690K: Binary's count 0.6 of its time).
+        #[cfg(target_arch = "x86_64")]
+        #[inline]
+        pub(crate) fn count_equal_sse2<const KN: usize>(
+            bits: &[u64],
+            reps: &[u64; 4],
+        ) -> [usize; KN] {
+            use std::arch::x86_64::*;
+            let (pairs, rest) = bits.as_chunks::<2>();
+            let mut c = [0usize; KN];
+            // SAFETY: SSE2 is part of x86-64; the loads read 16 bytes of
+            // `pairs`, the stores write 16 bytes of `t`.
+            unsafe {
+                let r: [__m128i; KN] = std::array::from_fn(|j| _mm_set1_epi64x(reps[j] as i64));
+                let mut acc = [_mm_setzero_si128(); KN];
+                for p in pairs {
+                    let v = _mm_loadu_si128(p.as_ptr() as *const __m128i);
+                    for j in 0..KN {
+                        let e = _mm_cmpeq_epi32(v, r[j]);
+                        let e64 = _mm_and_si128(e, _mm_shuffle_epi32::<0xB1>(e));
+                        acc[j] = _mm_sub_epi64(acc[j], e64);
+                    }
+                }
+                for j in 0..KN {
+                    let mut t = [0u64; 2];
+                    _mm_storeu_si128(t.as_mut_ptr() as *mut __m128i, acc[j]);
+                    c[j] = (t[0] + t[1]) as usize;
+                }
+            }
+            for &x in rest {
                 for j in 0..KN {
                     c[j] += (x == reps[j]) as usize;
                 }
             }
-            if c.iter().sum::<usize>() != arr.len() {
-                return false;
-            }
-            let mut at = 0;
-            for j in 0..KN {
-                arr[at..at + c[j]].fill(reps[j]);
-                at += c[j];
-            }
-            true
+            c
         }
 
         /// The detectors, on one spread sample (sorted once, only when the
@@ -239,10 +377,12 @@ macro_rules! chain64_detectors {
             let mut sample = spread(arr);
             chain! {
                 return true;
-                // ARM: at most 4 values counted by comparisons first
-                // (Surface cold 10k-1M: Binary 0.51-0.68, Few 4 0.56-0.71;
-                // the Ryzen's range count is faster: 1.22-1.43 there).
-                "few4" if cfg!(target_arch = "aarch64") => try few4(arr, &sample);
+                // At most 4 values counted by comparisons first: ARM always
+                // (Surface cold 10k-1M: Binary 0.51-0.68, Few 4 0.56-0.71),
+                // x86 when each is seen twice, by SSE2 (the scalar count was
+                // slower than the range count's table: Ryzen 1.22-1.43).
+                "few4" if cfg!(target_arch = "aarch64") || few_values_seen_twice(&sample)
+                    => try few4(arr, &sample);
                 "range" => try detectors::range(arr, &sample);
                 "plateaus" => try plateaus(arr, equal_pairs);
                 // One dominant value among spread ones, short array: the
@@ -252,6 +392,15 @@ macro_rules! chain64_detectors {
                     && dominant(&sample, |x, y| x == y)
                     => do { arr.sort_unstable() };
                 "few" => try detectors::few(arr, &sample);
+                // A span of at most n integers, from the size whose radix
+                // buffer comes as fresh pages: counted (cold, Surface:
+                // EightDup 30 000-1M 0.32-0.49, TwoDup 17 000-1M
+                // 0.48-0.64, Int 0..n 0.70-0.96; after `few`, which keeps
+                // the arrays of few values). Not an array with a global
+                // trend: the runs of the path sort a nearly sorted one
+                // faster than a count (Ryzen, i64 Asc 1 per mille 30 000-
+                // 300 000: 1.57-2.04 counted).
+                "range_whole" if !global_trend(arr) => try detectors::range_whole(arr, &sample);
             }
             // Heavy keys and dense ranges: the sample in order.
             if !sorted_sample_pays(arr.len(), &sample) {

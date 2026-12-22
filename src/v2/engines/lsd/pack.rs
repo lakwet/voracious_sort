@@ -1,4 +1,4 @@
-//! The packed digits (the user's idea) on the library's LSD.
+//! The packed digits on the library's LSD.
 //! Each digit is made of the bits that vary only (up to two pieces), gathered
 //! when its bucket is computed; the keys are never rewritten. Histograms,
 //! passes, staging and the 11-bit / byte choice are the library's (`wu32`,

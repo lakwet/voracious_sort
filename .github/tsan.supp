@@ -1,0 +1,5 @@
+# ThreadSanitizer suppressions (deep.yml, tsan job).
+# rayon's work-stealing deque synchronises with fences, which TSan does not
+# model (reports in Worker::push / Stealer::steal, 2.1.12 master run).
+race:crossbeam_deque
+race:crossbeam_epoch

@@ -1,6 +1,5 @@
 //! Fused LSD radix sort: the key encoding is fused into the first scatter
-//! pass and the decoding into the last one. Ideas from blazing-radix (MIT
-//! License, Copyright (c) 2026 Max Tikhomirov): all histograms in one read on
+//! pass and the decoding into the last one. All histograms in one read on
 //! several lanes; `u32` counters up to `u32::MAX` keys; 11-bit digits when
 //! they save a pass; digits equal in every key skipped; 4 keys read before
 //! being written, branch-free positions on the top digit; the scratch buffer

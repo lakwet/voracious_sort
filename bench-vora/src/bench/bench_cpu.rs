@@ -1379,6 +1379,7 @@ pub fn run() {
     if cfg.wants("float", "f32") {
         let variants: Vec<Variant<f32>> = vec![
             variant("v2", |a: &mut [f32]| ravenous_sort(a)),
+            variant("v2 new", |a: &mut [f32]| ab_new(|| ravenous_sort(a))),
             variant("std unstable", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f32]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f32]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
@@ -1399,6 +1400,7 @@ pub fn run() {
     if cfg.wants("float", "f64") {
         let variants: Vec<Variant<f64>> = vec![
             variant("v2", |a: &mut [f64]| ravenous_sort(a)),
+            variant("v2 new", |a: &mut [f64]| ab_new(|| ravenous_sort(a))),
             variant("std unstable", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f64]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
@@ -1847,15 +1849,6 @@ pub fn run() {
                         |a: &u128, b: &u128| a <= b
                     );
                 },
-                Budget::RollerF64 | Budget::AliasFloat => {
-                    tune!(
-                        f64,
-                        "f64",
-                        g::float_64::generators_f64(),
-                        |a: &mut [f64]| ravenous_sort(a),
-                        ord_total_f64
-                    );
-                },
                 Budget::MergeTwoWay | Budget::PingPong => {
                     tune!(
                         u64,
@@ -1999,7 +1992,7 @@ pub fn run() {
             |a: &u64, b: &u64| a <= b
         );
         big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
-        big!(f64, g::float_64::generators_f64(), B::RollerF64, ravenous_sort, ord_total_f64);
+        big!(f64, g::float_64::generators_f64(), B::Roller64, ravenous_sort, ord_total_f64);
     }
 
     // Thresholds derived from the L2: detected size against half and twice.

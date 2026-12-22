@@ -117,8 +117,16 @@ jobs:
           # buckets of one key, the rank sort's limit); the positions of the
           # records' heavy pre-test (any 16 records do: only the operators of
           # `i * 2 + 1`, by column; the thresholds of the step stay tested); the block counts of
-          # the v1 multithread sorts; the Kani harnesses.
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$'
+          # the v1 multithread sorts; the Kani harnesses. Added after the
+          # 2.1.12 run: the merges' choices between their correct merges
+          # (`merge_out`'s balance test, `merge_in_place`'s gap / two-ended /
+          # one-chain choice), the heavy step's guard below `DENSE_MIN` (8
+          # picks or slot counters: a refusal writes nothing), the probe
+          # direction of `few_sample`'s table (the step wraps with the mask),
+          # the sample read by `few` of 128-bit keys (the spread sample holds
+          # the keys of the same positions), and the short run at the end of
+          # the records' `ends` (joined to the middle or merged apart).
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$|two_way\.rs:\d+:\d+: (replace (&& with \|\||\* with \S+|>= with <)|delete !) in merge_in_place$|merge/mod\.rs:\d+:\d+: replace (\* with \S+|>= with <|\+ with \S+) in merge_out$|heavy\.rs:\d+:28: replace < with \S+ in heavy_from_spread$|special/mod\.rs:\d+:\d+: replace \+ with - in few_sample$|wide128\.rs:\d+:\d+: replace match guard \(i as usize\) < SAMPLE with false in few$|famished/mod\.rs:\d+:\d+: replace - with \+ in ends$'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
@@ -469,6 +477,12 @@ jobs:
       RUSTFLAGS: -Zsanitizer=thread
       V2_QUICK: 1
       QUICK: 1
+      # rayon's work-stealing deque (crossbeam-deque) synchronises with fences,
+      # which TSan does not model: its reports there are not races of ours.
+      TSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/tsan.supp
+      # ARM64: the test binary died at start (SIGSEGV, 2.1.11 and 2.1.12) with
+      # address space randomisation on; TSan's fixed shadow layout needs it off.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: setarch aarch64 -R
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src

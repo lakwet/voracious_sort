@@ -2,7 +2,8 @@
 //! are integers once multiplied by 2^s (s from 0 to `GRID_MAX_SHIFT`) are
 //! sorted as i32 integers (the integer chain's range and count paths), then
 //! converted back exactly (Int 0..100 0.33-0.41 of the time at 500-10k, Grid
-//! 0.30-0.61). An idea of blazing-radix (its float range), written anew.
+//! 0.30-0.61). Idea: blazing-radix `float_range` (Max Tikhomirov, crate
+//! 0.1.0, 2026).
 
 use super::{as_i32, total_order_key, ORDERED_TURNS};
 use crate::v2::pipelines::devour::devour_sort;

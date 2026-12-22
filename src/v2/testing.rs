@@ -25,6 +25,7 @@ pub(crate) const SIZES: &[usize] = &[
 /// each budget (`cache::BUDGETS`, in bytes) divided by the key widths and
 /// by the divisors the chains use (L2 / 12, / 24, / 48...), minus one, the
 /// size itself, plus one. Up to `max` keys.
+#[cfg(feature = "voracious_multithread")]
 pub(crate) fn cache_sizes(max: usize) -> Vec<usize> {
     use crate::v2::cache::{budget, BUDGETS};
     let mut sizes = Vec::new();
@@ -168,4 +169,20 @@ impl ForcedCache {
 
 impl Drop for ForcedCache {
     fn drop(&mut self) { crate::v2::cache::TEST_CACHE.with(|c| c.set(0)); }
+}
+
+/// The trace labels noted while `f` runs (`None` without `v2_trace`: the
+/// tests then check the order alone).
+pub(crate) fn steps_of(f: impl FnOnce()) -> Option<Vec<&'static str>> {
+    #[cfg(all(feature = "v2_trace", feature = "voracious_multithread"))]
+    {
+        crate::v2::dev::trace::take();
+        f();
+        Some(crate::v2::dev::trace::take())
+    }
+    #[cfg(not(all(feature = "v2_trace", feature = "voracious_multithread")))]
+    {
+        f();
+        None
+    }
 }

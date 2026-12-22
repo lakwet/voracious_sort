@@ -230,8 +230,9 @@ pub(crate) unsafe fn permute<T, D: Fn(&T) -> usize>(
     }
 }
 
-/// A distribution in place into `k` buckets by blocks of `B` elements (the idea of IPS4o / IPS²Ra, Axtmann et al. 2017 /
-/// 2022), so that the scattered writes are whole blocks (one page and a few
+/// A distribution in place into `k` buckets by blocks of `B` elements (idea:
+/// IPS4o / IPS²Ra, Axtmann et al., ESA 2017 / TOPC 2022), so that the
+/// scattered writes are whole blocks (one page and a few
 /// lines each) instead of single elements; `digit` the bucket of an
 /// element. Returns the end of each bucket (counted by the classification:
 /// no histogram pass needed). 1. Classification: each element goes to its

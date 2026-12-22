@@ -1,10 +1,10 @@
-//! The reduced-buffer LSD (Axelle Piot's idea) for 32-bit keys whose span
+//! The reduced-buffer LSD for 32-bit keys whose span
 //! fits 17 to 22 bits: two passes over `key - min`, the low digit then the
 //! high one. The out-of-place buffer keeps only the high digit (`u16`, half
 //! the bytes of the keys): the low digit is the bucket the first pass wrote
 //! it into, and the second pass reads the buffer bucket by bucket and
 //! rebuilds each key. The two digits split the span's bits evenly (9 + 8 up
-//! to 11 + 11).
+//! to 11 + 11). Idea: the reduced-buffer LSD (Axelle Piot, 2026).
 
 use std::mem::MaybeUninit;
 

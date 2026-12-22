@@ -102,7 +102,8 @@ pub fn helper_random_array_normal8_i16(size: usize) -> Vec<i16> { normal_i16(siz
 // Normal, standard deviation 2^13
 pub fn helper_random_array_normal13_i16(size: usize) -> Vec<i16> { normal_i16(size, 8191.0) }
 
-// RootDup (IPS4o): i mod sqrt(n), a repeating ramp of sqrt(n) values
+// RootDup (Edelkamp & Weiß, ESA 2016): i mod sqrt(n), a repeating ramp of
+// sqrt(n) values
 pub fn helper_random_array_rootdup_i16(size: usize) -> Vec<i16> {
     let root = ((size as f64).sqrt() as usize).max(1);
     (0..size).into_par_iter().map(|i| (i % root) as i16).collect()
@@ -127,7 +128,7 @@ pub fn helper_random_array_audio_i16(size: usize) -> Vec<i16> {
 }
 
 pub fn generators_i16() -> Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str)> {
-    vec![
+    let mut v: Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str)> = vec![
         (&helper_random_array_uniform_i16, "-- Unif       :"),
         (&helper_random_array_small_i16, "-- Small      :"),
         (&helper_random_array_asc_sawtooth_i16, "-- Asc Saw    :"),
@@ -142,7 +143,9 @@ pub fn generators_i16() -> Vec<(&'static dyn Fn(usize) -> Vec<i16>, &'static str
         (&helper_random_array_normal13_i16, "-- Normal 13  :"),
         (&helper_random_array_rootdup_i16, "-- RootDup    :"),
         (&helper_random_array_audio_i16, "-- Audio      :"),
-    ]
+    ];
+    v.extend(super::signed_cross::cross_i16::generators());
+    v
 }
 
 #[cfg(target_pointer_width = "16")]

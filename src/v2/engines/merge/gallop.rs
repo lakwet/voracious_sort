@@ -1,5 +1,7 @@
-//! Galloping merges (TimSort): stretches of one run moved as blocks once
+//! Galloping merges: stretches of one run moved as blocks once
 //! longer than `GALLOP_MIN`, found by exponential then binary search.
+//! Idea: galloping (exponential search, Bentley & Yao, IPL 1976; in merges,
+//! McIlroy, SODA 1993).
 
 /// Stretch length from which the skewed merge gallops (TimSort's
 /// `MIN_GALLOP` is 7): shorter stretches are moved one element at a time.
@@ -37,7 +39,7 @@ fn count_front_lower<T: Copy + PartialOrd>(a: &[T], v: T) -> usize {
 /// Stable merge of a long left run `[start, middle)` and a short right run
 /// `[middle, end)` (copied to `buf`), from the back: before each right
 /// element, the left elements greater than it are moved as one block
-/// (galloping, as in TimSort), instead of one at a time. A short run
+/// (galloping), instead of one at a time. A short run
 /// merged into a long one (a sawtooth with a short last tooth, a few late
 /// elements) moves the long stretches with memmove.
 pub(super) fn gallop_back<T: Copy + PartialOrd>(

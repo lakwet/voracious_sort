@@ -1,18 +1,24 @@
-//! The u64 / i64 decision chain (`chain64!`, instances `cu64` and `ci64`).
+//! The u64 / i64 decision chain (`chain64!`, instances `cu64` and `ci64`, and
+//! `cf64` for the raw bits of f64 keys).
 //!
 //! 1. at most `NETWORK_MAX` keys: a sorting network; up to `MERGE_MAX`:
 //!    blocks and a merge;
 //! 2. already sorted, reversed or constant arrays (the constant test by
 //!    blocks of XORs, then one scan; beyond half the largest cache a
 //!    reversed array checked while it is reversed);
-//! 3. up to `SMALL` keys: `sort_unstable`;
-//! 4. up to `LIGHT_MAX` keys: the light chain of the 32-bit keys (few4,
+//! 3. the type's own steps (its profile's hook: f64's float steps; none for
+//!    the integers), then up to `SMALL` keys `sort_unstable`;
+//! 4. up to `SEPARATE_MAX` keys the separate small sort (`separate`), then
+//!    up to `LIGHT_MAX` keys the light chain of the 32-bit keys (few4,
 //!    range, a dominant value, few, dense on the spread sample, then the
 //!    engine), unless the array shows a sorted half, plateaus or (x86)
 //!    sorted runs;
-//! 5. beyond: the radix path (`path`), with the detectors (`detect`) and the
-//!    engine of each chunk (`sort_chunk`): the DLSD, the rollercoaster from
-//!    2^18 keys and L2 / 12; from 2^22 keys whose span fits 32 bits, or
+//! 5. beyond: the radix path (`path`: a sorted half then its tail, merged,
+//!    a descending tail merged without its reversal), with the detectors
+//!    (`detect`, among them keys over many magnitudes sorted by magnitude)
+//!    and the engine of each chunk (`sort_chunk`): the DLSD, the
+//!    rollercoaster from `roller_from()` keys (x86: 2^18 and L2 / 12; ARM:
+//!    the profile's threshold); from 2^22 keys whose span fits 32 bits, or
 //!    from 4096 keys with a global trend under local noise, the keys
 //!    narrowed in place and sorted by the u32 chain (`narrow64`).
 //!
@@ -21,6 +27,16 @@
 
 macro_rules! chain64 {
     ($m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $r:ident, $sm:ident) => {
+        chain64!(
+            @chain $m, $t, $enc, $d, $s, $w, $r, $sm,
+            crate::v2::pipelines::devour::profile64::int64
+        );
+    };
+    // `$p`: the profile of the instance (`profile64`): the choices proper to
+    // a key type (the integers' profile changes nothing; f64 on raw bits:
+    // `ravenous::f64::profile`).
+    (@chain $m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $r:ident, $sm:ident,
+     $($p:ident)::+) => {
         // Lints that macro code hid and the included parts now show: casts that are
         // needed in the other instance of the macro (u32 / i32, u64 / i64), and index
         // loops kept as written in hot paths.
@@ -28,9 +44,12 @@ macro_rules! chain64 {
         pub(crate) mod $m {
             use std::mem::MaybeUninit;
 
+            #[allow(unused_imports)]
+            use $($p)::+ as profile;
+
             use crate::v2::cache::{budget, Budget};
             use crate::v2::detectors::inspect::presorted::{
-                presorted, presorted_by, probe_pairs, repair_nearly_sorted, Unsorted,
+                presorted, presorted_by, probe_pairs, repair_nearly_sorted_clear, Unsorted,
             };
             use crate::v2::detectors::shape::clustered;
             use crate::v2::detectors::special::heavy::{dominant, heavy_sorted_by, HEAVY_MIN};
@@ -39,7 +58,7 @@ macro_rules! chain64 {
             use crate::v2::detectors::verge::verge_sort_preprocessing_fast;
             use crate::v2::engines::merge::{self, merge_runs};
             use crate::v2::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::v2::engines::{dlsd::$d as dd, lsd::$w as ww, roller::$r as rr};
+            use crate::v2::engines::{dlsd::$d as dd, lsd::$w as ww, magnitude, roller::$r as rr};
             use crate::v2::pipelines::devour::keys::*;
             use crate::v2::pipelines::devour::DevourSort;
             use crate::v2::pipelines::path::{
@@ -65,12 +84,13 @@ macro_rules! chain64 {
             const CONSTANT_BLOCK: usize = 1024;
 
             /// The light chain up to this size.
-            const LIGHT_MAX: usize = 8192;
+            pub(crate) const LIGHT_MAX: usize = 8192;
 
             /// The separate small sort up to this size (ARM: the light chain
             /// better at 3000 keys on the Surface, 40 cells of 62 won
             /// against 36).
-            const SEPARATE_MAX: usize = if cfg!(target_arch = "aarch64") { 2048 } else { 3000 };
+            pub(crate) const SEPARATE_MAX: usize =
+                if cfg!(target_arch = "aarch64") { 2048 } else { 3000 };
 
             /// The separate small sort sends ordered shapes to the path from
             /// this size (below, 1.1-1.6x slower there on saw teeth, Killers
@@ -84,20 +104,12 @@ macro_rules! chain64 {
             fn roller_min() -> usize { budget(Budget::Roller64) / 12 }
 
             /// Where the engine step takes the rollercoaster.
-            fn roller_from() -> usize {
+            pub(crate) fn roller_from() -> usize {
                 if cfg!(target_arch = "aarch64") {
-                    return ROLLER_FROM_ARM;
+                    return profile::roller_from_arm();
                 }
                 roller_min().max(ROLLER_KEYS_MIN)
             }
-
-            /// ARM: the rollercoaster from this size (L2 / 12 put it beyond 1M
-            /// keys on the Surface). Cold, against the best rival per cell,
-            /// 400k / 500k / 600k / 800k / 1M: u64 +3 / +4 / +3 / +3 / +13,
-            /// i64 +2 / +9 / 0 / +5 / +10 (A/A control balanced); 262144
-            /// lost at 300k.
-            #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
-            const ROLLER_FROM_ARM: usize = 5 << 16;
 
             /// Fewest keys for the rollercoaster (Ryzen cold: the DLSD faster
             /// up to 200k keys, even at 262k, the rollercoaster from 350k,
@@ -148,5 +160,31 @@ pub(crate) static AB_MID: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 #[cfg(feature = "ab")]
 pub(crate) static AB_SEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The separate small sort's prefix refusal (6 digits and more sent to
+/// `sort_unstable`, bit 2097152 of its mode on x86) stops at
+/// `PREFIX_REFUSAL_X86_MAX` keys, except on small-L2 cores (Intel Haswell to
+/// Comet Lake, `cache::small_l2`), which refuse in the whole band as ARM.
+/// Cold, 2 or 3 rounds, u64 / i64, refused against the engine from 1500 to
+/// 3000 keys: Ryzen 9 3950X Clusters 1.12-1.43, Bimodal 1.03-1.31 slower
+/// when refused; Core Ultra 9 185H Clusters / Bimodal 1.06-1.22 slower;
+/// i5-4690K Exponential 0.82-0.90, Bimodal 0.89-0.93 faster (Clusters
+/// 2000-3000 1.05).
+pub(crate) fn prefix_refusal_capped(n: usize) -> bool {
+    n > PREFIX_REFUSAL_X86_MAX && !crate::v2::cache::small_l2()
+}
+
+/// log2(n) <= 10: up to there the standard sort's comparisons per key stay
+/// under the radix passes of a 6-digit prefix; measured as the cross-over
+/// on the Ryzen 9 3950X and the Core Ultra 9 185H (at 1000 keys Clusters and
+/// Exponential pull opposite ways, 0.87-0.95 against 1.09-1.19).
+const PREFIX_REFUSAL_X86_MAX: usize = 1024;
+
 chain64!(cu64, u64, id64, du64, su64, wu64, ru64, mu64);
 chain64!(ci64, i64, flip64, di64, si64, wi64, ri64, mi64);
+// The raw bits of f64 keys as i64 (`ravenous::f64`): the i64 chain with the
+// float digit width in its rollercoaster (`roller::rf64`) and the float
+// profile.
+chain64!(
+    @chain cf64, i64, flip64, di64, si64, wi64, rf64, mi64,
+    crate::v2::pipelines::ravenous::f64::profile
+);

@@ -148,3 +148,25 @@ pub fn dominant_sample(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Ve
     }
     vec![("dominant in the sample", a)]
 }
+
+/// Against the 32-bit chain's dominant-value step (`DOM_ASIDE`): one value
+/// at the 8 probes `i * n / 8` and at the first 16 positions of the spread
+/// sample (golden-ratio positions), every other key random and distinct
+/// from it: the value looks dominant but holds a few keys only (the
+/// set-aside pass saves nothing; the array must come out sorted).
+pub fn dominant_probes(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut a: Vec<u128> = (0..n).map(|_| (r.next() as u128 | 1) & m | 1).collect();
+    if n == 0 {
+        return a;
+    }
+    for i in 0..8 {
+        a[i * n / 8] = 0;
+    }
+    for i in 0..16u64 {
+        let at = ((((i.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 32) * n as u64) >> 32) as usize;
+        a[at.min(n - 1)] = 0;
+    }
+    a
+}
