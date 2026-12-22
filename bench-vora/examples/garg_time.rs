@@ -62,6 +62,21 @@ fn input<T>(shape: &str, n: usize, from: fn(u64) -> T) -> Vec<T> {
     }
 }
 
+/// A fresh copy of `input` and where it starts in its buffer: as the allocator places it, or
+/// `OFF` bytes past a 64-byte line (a multiple of the key's size).
+fn copy_at<T: Copy>(input: &[T]) -> (Vec<T>, usize) {
+    let off = env("OFF", "");
+    if off.is_empty() {
+        return (input.to_vec(), 0);
+    }
+    let off: usize = off.parse().unwrap();
+    let mut buf = Vec::with_capacity(input.len() + 128 / size_of::<T>());
+    let at = (buf.as_ptr() as usize).wrapping_neg() % 64 + off;
+    buf.resize(at / size_of::<T>(), input[0]);
+    buf.extend_from_slice(input);
+    (buf, at / size_of::<T>())
+}
+
 /// A column: its name, the sort, whether it is gargantua (un-scramble timed).
 type Column<'a, T> = (String, Box<dyn Fn(&mut [T]) + 'a>, bool);
 
@@ -82,12 +97,13 @@ fn cell<T: Copy + Ord>(label: &str, input: &[T], reps: usize, cols: &[Column<'_,
     let mut core = vec![Vec::new(); cols.len()];
     for _ in 0..reps {
         for (c, (_, f, garg)) in cols.iter().enumerate() {
-            let mut a = input.to_vec();
+            let (mut buf, at) = copy_at(input);
+            let a = &mut buf[at..];
             let t = Instant::now();
-            f(&mut a);
+            f(a);
             let ns = t.elapsed().as_nanos() as f64;
             if full {
-                assert!(a == want, "wrong result: {label} {}", cols[c].0);
+                assert!(a == &want[..], "wrong result: {label} {}", cols[c].0);
             } else {
                 assert!(a.is_sorted(), "unsorted result: {label} {}", cols[c].0);
             }

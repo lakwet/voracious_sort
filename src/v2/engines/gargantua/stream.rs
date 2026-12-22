@@ -88,6 +88,30 @@ pub(super) unsafe fn copy_wide(src: *const u8, dst: *mut u8, bytes: usize) {
     }
 }
 
+/// Copies `bytes` bytes, whole lines, by 32-byte streaming stores.
+///
+/// # Safety
+/// Both ranges are valid for `bytes` bytes, a multiple of 64, start on a
+/// 32-byte boundary and do not overlap; the CPU has AVX2.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(super) unsafe fn copy_lines(src: *const u8, dst: *mut u8, bytes: usize) {
+    use core::arch::x86_64::{__m256i, _mm256_load_si256, _mm256_stream_si256};
+    debug_assert!(bytes.is_multiple_of(64) && (src as usize | dst as usize).is_multiple_of(32));
+    let mut i = 0;
+    while i < bytes {
+        // SAFETY: the 64 bytes at i lie within both ranges, aligned: the
+        // contract.
+        unsafe {
+            let (s, o) = (src.add(i).cast::<__m256i>(), dst.add(i).cast::<__m256i>());
+            _mm256_stream_si256(o, _mm256_load_si256(s));
+            _mm256_stream_si256(o.add(1), _mm256_load_si256(s.add(1)));
+        }
+        i += 64;
+    }
+}
+
 /// `copy`: no wider store on this target.
 ///
 /// # Safety

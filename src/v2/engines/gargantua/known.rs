@@ -36,29 +36,73 @@ pub(super) fn layout(n: usize, below: u32) -> (u32, u32, u32) {
     (below - bits, bits / 2, bits - bits / 2)
 }
 
-/// Sorts `keys`, all equal from bit `below` up; `scratch`: a buffer kept
-/// from one group to the next (grown when needed).
-pub(super) fn sort_known<T: Key>(keys: &mut [T], below: u32, scratch: &mut Vec<T>) {
-    let n = keys.len();
-    let (low, w0, w1) = layout(n, below);
-    if n < MIN_KEYS || w0 == 0 || n > u32::MAX as usize {
-        return T::leaf_sort(keys);
+/// The two passes over one group of keys, given in pieces for the count and
+/// the first pass (a gathered bucket is read straight from its slots).
+pub(super) struct TwoPasses {
+    n: usize,
+    low: u32,
+    w0: u32,
+    w1: u32,
+    heads: [[u32; 1 << MAX_WIDTH]; PASSES as usize],
+}
+
+impl TwoPasses {
+    /// For `n` keys equal from bit `below` up; `None`: better left to the
+    /// crate's sort.
+    pub(super) fn new(n: usize, below: u32) -> Option<Self> {
+        let (low, w0, w1) = layout(n, below);
+        let fit = n >= MIN_KEYS && w0 > 0 && n <= u32::MAX as usize;
+        if !fit {
+            return None; // before the counters are zeroed
+        }
+        Some(Self { n, low, w0, w1, heads: [[0; 1 << MAX_WIDTH]; PASSES as usize] })
     }
-    let mut heads = [[0u32; 1 << MAX_WIDTH]; 2];
-    count_two(keys, low, w0, w1, &mut heads);
-    let [h0, h1] = &mut heads;
-    if !(starts(&mut h0[..1 << w0], n) && starts(&mut h1[..1 << w1], n)) {
-        return T::leaf_sort(keys);
+
+    /// Counts the keys of `piece`, both digits in one read.
+    pub(super) fn count<T: Key>(&mut self, piece: &[T]) {
+        count_two(piece, self.low, self.w0, self.w1, &mut self.heads)
     }
+
+    /// Once every key is counted: whether both digits vary (else the passes
+    /// are not to be run).
+    pub(super) fn start(&mut self) -> bool {
+        let [h0, h1] = &mut self.heads;
+        starts(&mut h0[..1 << self.w0], self.n) && starts(&mut h1[..1 << self.w1], self.n)
+    }
+
+    /// The first pass over `piece`, the next keys of the group, into `buf`.
+    pub(super) fn first<T: Key>(&mut self, piece: &[T], buf: &mut [T]) {
+        scatter(piece, buf, self.low, self.w0, &mut self.heads[0])
+    }
+
+    /// The second pass, `buf` to `keys`, and the finish: `keys` sorted.
+    pub(super) fn second<T: Key>(&mut self, buf: &[T], keys: &mut [T]) {
+        scatter(buf, keys, self.low + self.w0, self.w1, &mut self.heads[1]);
+        if self.low > 0 {
+            finish(keys, self.low);
+        }
+    }
+}
+
+/// The first `n` keys of `scratch`, grown when needed.
+pub(super) fn room<T: Key>(scratch: &mut Vec<T>, n: usize) -> &mut [T] {
     if scratch.len() < n {
         scratch.resize(n, T::default());
     }
-    let buf = &mut scratch[..n];
-    scatter(keys, buf, low, w0, h0);
-    scatter(buf, keys, low + w0, w1, h1);
-    if low > 0 {
-        finish(keys, low);
+    &mut scratch[..n]
+}
+
+/// Sorts `keys`, all equal from bit `below` up; `scratch`: a buffer kept
+/// from one group to the next.
+pub(super) fn sort_known<T: Key>(keys: &mut [T], below: u32, scratch: &mut Vec<T>) {
+    let Some(mut passes) = TwoPasses::new(keys.len(), below) else { return T::leaf_sort(keys) };
+    passes.count(keys);
+    if !passes.start() {
+        return T::leaf_sort(keys);
     }
+    let buf = room(scratch, keys.len());
+    passes.first(keys, buf);
+    passes.second(buf, keys);
 }
 
 /// The digit of `w` bits at `shift`.
@@ -90,11 +134,10 @@ fn starts(h: &mut [u32], n: usize) -> bool {
     true
 }
 
-/// One pass: each key of `src` to its digit's head in `dst`; four keys read,
-/// then written in order.
+/// One pass over the keys of `src`: each to its digit's head in `dst`; four
+/// keys read, then written in order.
 #[inline(never)]
 fn scatter<T: Key>(src: &[T], dst: &mut [T], shift: u32, w: u32, h: &mut [u32; 1 << MAX_WIDTH]) {
-    assert_eq!(src.len(), dst.len());
     let mut put = |k: T, d: usize| {
         let head = &mut h[d & ((1 << MAX_WIDTH) - 1)];
         dst[*head as usize] = k;

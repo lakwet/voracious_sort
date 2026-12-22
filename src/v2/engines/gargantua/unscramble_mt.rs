@@ -6,14 +6,13 @@
 //!
 //! A segment moves slots `dst[0..m]`: dst[i] gets the slice of dst[i + 1],
 //! dst[m - 1] the one of `last`. Where a path is cut, the next segment
-//! first saves its own first slot into a temporary slot (all saves before a
-//! barrier), and the previous segment's last copy reads that temporary: so
+//! first saves its own first slot into a temporary slot (all saves before any
+//! move), and the previous segment's last copy reads that temporary: so
 //! a thread writes only its own segments' slots and reads only those, its
 //! temporaries and an auxiliary chain end. A cycle left whole is rotated
 //! through the thread's private temporary, as in `unscramble`.
 
-use std::sync::Barrier;
-
+use super::crew::Crew;
 use super::slots::{Slots, Space};
 use super::unscramble::sources;
 
@@ -126,9 +125,10 @@ fn cut(len: usize, t: usize, cap: usize, th: &mut usize, room: &mut usize)
     runs
 }
 
-/// Moves every output slice home on `t` threads (as `unscramble`; `src` is
+/// Moves every output slice home on the threads of `crew` (as `unscramble`; `src` is
 /// left as it was).
-pub(super) fn unscramble_mt<T: Copy + Send>(slots: &mut Slots<'_, T>, src: &[u32], t: usize) {
+pub(super) fn unscramble_mt<T: Copy + Send>(slots: &mut Slots<'_, T>, src: &[u32], crew: &Crew) {
+    let t = crew.threads();
     let full = slots.full();
     let src = slots.store_ends(src);
     let (chains, cycles) = paths(src);
@@ -144,15 +144,12 @@ pub(super) fn unscramble_mt<T: Copy + Send>(slots: &mut Slots<'_, T>, src: &[u32
     let mut temps: Vec<u32> = (full + t2..total).map(|s| s as u32).collect();
     let second = plan(&cycles, t2, &mut temps);
     let sp = slots.space();
-    let barrier = Barrier::new(t);
-    std::thread::scope(|s| {
-        for th in 1..t {
-            let (first, second, barrier) = (&first[th], second.get(th), &barrier);
-            let tmp = private.get(th).copied();
-            s.spawn(move || run(sp, first, second, tmp, barrier));
-        }
-        run(sp, &first[0], second.first(), private.first().copied(), &barrier);
-    });
+    // Each part's temporaries saved before any slot is written, the chains
+    // done before the cycles.
+    crew.run(t, &|th| save(sp, &first[th]));
+    crew.run(t, &|th| shift(sp, &first[th], None));
+    crew.run(second.len(), &|th| save(sp, &second[th]));
+    crew.run(second.len(), &|th| shift(sp, &second[th], private.get(th).copied()));
 }
 
 /// Which auxiliary slots hold a slice of `src` (ids `full` to `total`).
@@ -164,31 +161,26 @@ fn sources_aux(src: &[u32], full: usize, total: usize) -> Vec<bool> {
     used
 }
 
-/// One thread: its chain segments, then (after every thread's chains) its
-/// cycle segments (`private` its temporary).
-fn run<T: Copy>(sp: Space<'_, T>, first: &[Segment], second: Option<&Vec<Segment>>,
-                private: Option<u32>, barrier: &Barrier) {
-    phase(sp, first, private, barrier);
-    barrier.wait();
-    phase(sp, second.map_or(&[][..], Vec::as_slice), private, barrier);
-}
-
-/// The saves, a barrier, the moves.
-fn phase<T: Copy>(sp: Space<'_, T>, segs: &[Segment], private: Option<u32>, barrier: &Barrier) {
+/// Saves the first slot of each segment that starts at a cut.
+fn save<T: Copy>(sp: Space<'_, T>, segs: &[Segment]) {
     for g in segs {
         if let Some(tmp) = g.save {
             // SAFETY: dst[0] is this segment's slot, written by no one before
-            // the barrier; `tmp` is this segment's own free temporary.
+            // every save is done; `tmp` is this segment's own free temporary.
             unsafe { sp.copy_slot(g.dst[0], tmp) }
         }
     }
-    barrier.wait();
+}
+
+/// The moves of the segments (`private`: a temporary of their own, for the
+/// whole cycles), once every save is done.
+fn shift<T: Copy>(sp: Space<'_, T>, segs: &[Segment], private: Option<u32>) {
     for g in segs {
         let last = g.last.unwrap_or_else(|| {
             let tmp = private.expect("gargantua: a whole cycle without a temporary");
-            // SAFETY: the thread's private temporary, free (no slice in an
+            // SAFETY: the part's private temporary, free (no slice in an
             // auxiliary slot once the chains are done); dst[0] is this
-            // thread's slot.
+            // part's slot.
             unsafe { sp.copy_slot(g.dst[0], tmp) };
             tmp
         });
@@ -197,9 +189,9 @@ fn phase<T: Copy>(sp: Space<'_, T>, segs: &[Segment], private: Option<u32>, barr
             // thread, w[1] read before its own turn as a destination.
             unsafe { sp.copy_slot(w[1], w[0]) }
         }
-        // SAFETY: `last` is a temporary saved before the barrier, this
-        // segment's private one, or an auxiliary chain end read by this
-        // segment alone; the destination is this segment's slot.
+        // SAFETY: `last` is a temporary saved before every move, this part's
+        // private one, or an auxiliary chain end read by this segment alone;
+        // the destination is this segment's slot.
         unsafe { sp.copy_slot(last, *g.dst.last().expect("gargantua: empty segment")) }
     }
 }

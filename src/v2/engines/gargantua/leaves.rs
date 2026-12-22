@@ -6,6 +6,7 @@
 //! first, so that no thread is left with a big one at the end). Two passes
 //! over memory instead of one per digit.
 
+use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
 use super::share::{share, split_at};
 
@@ -15,14 +16,14 @@ pub(super) fn bucket_ends<T: Key>(keys: &[T], shift: u32) -> Vec<usize> {
     (0..BUCKETS).map(|d| keys.partition_point(|k| k.digit(shift) <= d)).collect()
 }
 
-/// Sorts each bucket of `keys` (sorted on the digit at `shift`) on `t`
-/// threads, the buckets taken from a shared list, largest first.
-pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, t: usize) {
+/// Sorts each bucket of `keys` (sorted on the digit at `shift`) on the
+/// threads of `crew`, the buckets taken from a shared list, largest first.
+pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, crew: &Crew) {
     let ends = bucket_ends(keys, shift);
     let mut parts = split_at(keys, &ends[..BUCKETS - 1]);
     parts.retain(|p| p.len() > 1);
     parts.sort_by_key(|p| p.len());
-    share(parts, t, T::leaf_sort);
+    share(parts, crew, T::leaf_sort);
 }
 
 /// The partition depth for `n` keys (the rollercoaster's rule): the fewest
@@ -42,12 +43,12 @@ pub(super) fn depth(n: usize, digits: usize) -> Option<usize> {
 }
 
 /// Sorts each group of keys equal on their bits from `shift` up (the keys
-/// sorted on them) on `t` threads: the array cut at group changes into
+/// sorted on them) on the threads of `crew`: the array cut at group changes into
 /// about `parts` parts (`finish::cuts`) taken one at a time by the threads,
 /// each part's groups sorted one by one by the crate's single-thread sort.
-pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, t: usize, parts: usize) {
+pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, crew: &Crew, parts: usize) {
     let cuts = super::finish::cuts(keys, shift, parts);
-    share(split_at(keys, &cuts), t, |part| sort_groups_one(part, shift));
+    share(split_at(keys, &cuts), crew, |part| sort_groups_one(part, shift));
 }
 
 /// The groups of `keys` (equal on their bits from `shift` up), each sorted

@@ -19,6 +19,7 @@
 
 mod batch;
 mod count;
+mod crew;
 mod digits;
 mod finish;
 mod gather;
@@ -35,6 +36,7 @@ mod split;
 mod stream;
 mod unscramble;
 mod unscramble_mt;
+mod vacant;
 
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_mt;
@@ -73,6 +75,38 @@ fn slot_keys<T>() -> usize { SLOT_BYTES / size_of::<T>() }
 
 /// Keys of a slot for key type `T` in variant `cfg` (`Config::slot_shr`).
 fn slot_keys_cfg<T>(cfg: Config) -> usize { slot_keys::<T>() >> cfg.slot_shr }
+
+/// The lots a pass over n keys is cut into for t threads: in the `fitted`
+/// variants, no more than leave each lot a page (4 KiB) of keys per bucket on
+/// average. Below that a lot costs more (its buffers, a slot begun and new
+/// pages in every bucket) than it saves: 1M u32 keys take 3.9 ns per key in 8
+/// lots, 2.5 in 4 (Ryzen 3950X).
+fn lots<T>(cfg: Config, n: usize, t: usize) -> usize {
+    let most = n * size_of::<T>() / (BUCKETS * PAGE_BYTES);
+    if cfg.fitted == 0 { t } else { t.min(most).max(1) }
+}
+
+/// The smallest page of the CPUs aimed at.
+const PAGE_BYTES: usize = 4 << 10;
+
+/// Keys of a slot for n keys sorted in t lots. In the `fitted` variants,
+/// at most a part (one in `fitted`) of an even share of the array per bucket
+/// and lot, down to a bucket's write-combining buffer: each lot leaves a
+/// slot begun in every bucket, so the begun slots take at most n / `fitted`
+/// keys' room of new pages, which the system maps and zeroes at each sort.
+/// Down to a page only when the buckets are gathered from their slots: new
+/// memory comes by whole pages, and each slot costs that step its locks (5M
+/// u32 keys, 12 threads of a Snapdragon X: 1.0 ns per key with slots of 4
+/// KiB, 1.6 with 1 KiB).
+fn slot_keys_mt<T>(cfg: Config, n: usize, t: usize) -> usize {
+    let k = slot_keys_cfg::<T>(cfg);
+    if cfg.fitted == 0 {
+        return k;
+    }
+    let share = (n / (BUCKETS * t * cfg.fitted)).max(1);
+    let least = if cfg.gather { PAGE_BYTES / size_of::<T>() } else { wc_keys_cfg::<T>(cfg) };
+    (1 << share.ilog2()).clamp(least.min(k), k)
+}
 
 /// Keys of a bucket's write-combining buffer for key type `T`.
 fn wc_keys<T>() -> usize { WC_BYTES / size_of::<T>() }
@@ -186,6 +220,9 @@ pub(crate) struct Config {
     /// auxiliary slots per bucket, new pages the system maps and zeroes at
     /// each sort, so smaller slots cost fewer page faults.
     pub(crate) slot_shr: u32,
+    /// Slots no larger than one part in `fitted` of a thread's share of a
+    /// bucket (`slot_keys_mt`; the multithread version; 0: no such limit).
+    pub(crate) fitted: usize,
 }
 
 impl Config {
@@ -212,6 +249,7 @@ impl Config {
         huge: false,
         early: false,
         slot_shr: 0,
+        fitted: 0,
     };
 
     /// The default of `sort`.
@@ -223,7 +261,9 @@ impl Config {
     /// `wc_lines`), `f` (`fixed`), `c` (`const_shift`), `d` (`divert`), `l`
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
-    /// (`wide`); e.g. `a234`.
+    /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
+    /// (one part, a quarter, `fitted`);
+    /// e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -231,7 +271,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnye".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetw".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -246,6 +286,7 @@ impl Config {
             const_shift, divert, lean, partition, by_size,
             wide: has('v'), gather: has('g'), split: has('b'), known: has('n'), huge: has('y'), early: has('e'),
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
+            fitted: if has('w') { 4 } else { has('t') as usize },
         })
     }
 }
@@ -310,24 +351,24 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         None => count::count_chains(&pieces, shift, &slots, cfg.four_hists),
     };
     let src = place::place_pass(&pieces, shift, &hist, &mut sc, &mut slots);
-    if gathered(cfg, finish_at, &slots, &src, &[hist], 1) {
+    if crew::with(1, |alone| gathered(cfg, finish_at, &slots, &src, &[hist], alone)) {
         return;
     }
     timed_unscramble(|| unscramble::unscramble(&mut slots, &src));
     drop(slots);
-    match finish_at {
+    crew::with(1, |alone| match finish_at {
         Some(Finish::Prefix(at)) => finish::finish(keys, at),
-        Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, 1),
-        Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, 1, 1),
+        Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, alone),
+        Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, alone, 1),
         None => {}
-    }
+    })
 }
 
 /// The un-scramble and the bucket sorts in one (`Config::gather`, the
-/// partition mode, buckets small enough), on `t` threads: whether it was
+/// partition mode, buckets small enough), on the threads of `crew`: whether it was
 /// done. `hists`: the last digit's counts, one histogram per thread.
 fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>, src: &[u32],
-                    hists: &[Hist], t: usize) -> bool {
+                    hists: &[Hist], crew: &crew::Crew) -> bool {
     let Some(Finish::Buckets(at)) = finish_at.filter(|_| cfg.gather) else { return false };
     let mut sum = 0;
     let ends: Vec<usize> = (0..BUCKETS)
@@ -335,18 +376,18 @@ fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>
         .collect();
     let ok = gather::fits(&ends, slots.slot_keys());
     if ok {
-        gather_home(cfg, slots.space(), at, t, || gather::Source::placed(&slots.space(), src, &ends));
+        gather_home(cfg, slots.space(), at, crew, || gather::Source::placed(&slots.space(), src, &ends));
     }
     ok
 }
 
 /// The gather's sorts and copies home (`gather::sort_home`) of the parts of
 /// `source`, whose keys are equal from bit `at` up.
-fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32, t: usize,
+fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32, crew: &crew::Crew,
                        source: impl FnOnce() -> gather::Source) {
-    let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge };
+    let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
     timed_unscramble(|| {
-        gather::sort_home(sp, source(), t, below, |keys, bit, scratch| {
+        gather::sort_home(sp, source(), crew, below, |keys, bit, scratch| {
             if cfg.known { known::sort_known(keys, bit, scratch) } else { T::leaf_sort(keys) }
         })
     });

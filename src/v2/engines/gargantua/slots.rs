@@ -350,6 +350,15 @@ impl<'a, T: Copy> Slots<'a, T> {
         self.sp.wide = on && self.sp.stream && super::stream::has_wide()
     }
 
+    /// Whether the streaming stores of 32 bytes are on and every slot starts
+    /// on a 64-byte line and holds whole lines (not so for keys off their own
+    /// size's alignment, which no line boundary fits).
+    pub(super) fn wide_lines(&self) -> bool {
+        let on_line = |p: *mut T| (p as usize).is_multiple_of(LINE);
+        self.sp.wide && on_line(self.sp.arr) && on_line(self.sp.aux)
+            && size_of::<T>() << self.sp.k_log >= LINE
+    }
+
     /// The gather requests the next slice while reading one.
     pub(super) fn set_ahead(&mut self, on: bool) { self.sp.ahead = on }
 
@@ -401,6 +410,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     pub(super) fn total(&self) -> usize { self.sp.total() }
 
     /// Free slots.
+    #[cfg(test)]
     pub(super) fn free_len(&self) -> usize { self.free.len() }
 
     /// The input's slots: the array's in order, then the loose keys'.

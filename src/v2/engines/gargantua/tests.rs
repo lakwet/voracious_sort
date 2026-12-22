@@ -1,4 +1,5 @@
 use super::count::{count1, count4, count_chains, fold, Hists};
+use super::crew::with;
 use super::digits::{active_digits, histograms, offsets, Hist, Key, BUCKETS};
 use super::place::place_pass;
 use super::scatter::{read_chains, scatter, stagger, whole, Scatter, Target};
@@ -970,6 +971,74 @@ fn gargantua_stream_copy() {
     }
 }
 
+/// `stream::copy_lines` against a plain copy: 0 to 8 whole lines, from and
+/// to addresses on a 32-byte boundary, the bytes around untouched.
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn gargantua_stream_copy_lines() {
+    if !super::stream::has_wide() {
+        return;
+    }
+    let src: Vec<u8> = (0..1000u32).map(|i| (i * 7 + 3) as u8).collect();
+    let on_32 = |p: *const u8| (p as usize).wrapping_neg() & 31;
+    let from = on_32(src.as_ptr());
+    for (lines, off) in (0..=8).flat_map(|l| [(l, 0), (l, 32)]) {
+        let mut buf = vec![0xAAu8; 1000];
+        let (len, at) = (64 * lines, on_32(buf.as_ptr()) + off);
+        let to = buf.as_mut_ptr().wrapping_add(at);
+        // SAFETY: from + len and at + len <= 63 + 512 < 1000, both on a
+        // 32-byte boundary; distinct allocations; AVX2 checked above.
+        unsafe { super::stream::copy_lines(src.as_ptr().add(from), to, len) };
+        super::stream::fence();
+        assert_eq!(&buf[at..at + len], &src[from..from + len], "{} lines", lines);
+        assert!(buf[..at].iter().chain(&buf[at + len..]).all(|&b| b == 0xAA), "{} lines", lines);
+    }
+}
+
+/// `Slots::wide_lines`: asked for, with streaming stores, AVX2, slots of
+/// whole lines, and the array's slots on a line (`head` keys set aside).
+#[test]
+fn gargantua_wide_lines() {
+    let avx2 = super::stream::has_wide();
+    let mut keys = vec![0u32; 1000];
+    let head = super::slots::to_line(keys.as_ptr());
+    for (stream, wide, head, k_log) in [(true, true, head, 6), (true, true, head, 4), (true, true, head, 3),
+        (true, true, (head + 1) % 16, 6), (true, false, head, 6), (false, true, head, 6)]
+    {
+        // A head of 8 keys or more does not fit before slots of 8 keys.
+        if head >> k_log != 0 {
+            continue;
+        }
+        let want = avx2 && stream && wide && k_log >= 4 && super::slots::to_line(keys[head..].as_ptr()) == 0;
+        let mut s = Slots::new(&mut keys, head, k_log, 8);
+        s.set_stream(stream);
+        s.set_wide(wide);
+        assert_eq!(s.wide_lines(), want, "stream {} wide {} k_log {}", stream, wide, k_log);
+    }
+}
+
+/// The lean passes with `flush_wide` (buffers of whole lines, slots on
+/// lines) sort as `sort_unstable`: every misalignment of the array, lengths
+/// around the slot's size, u32 and u64.
+#[test]
+fn gargantua_flush_wide_sorts() {
+    let mut rng = Rng(53);
+    for (variant, off) in ["a24slv", "a24slov", "a24slve"].iter().flat_map(|v| (0..16).map(move |o| (v, o))) {
+        let cfg = Config::parse(variant).unwrap();
+        for n in [4095usize, 4096, 4097, 50_000] {
+            let mut keys: Vec<u32> = (0..n + off).map(|_| rng.next() as u32).collect();
+            let mut long: Vec<u64> = (0..n + off).map(|_| rng.next()).collect();
+            let (mut want, mut want_long) = (keys[off..].to_vec(), long[off..].to_vec());
+            want.sort_unstable();
+            want_long.sort_unstable();
+            sort_with(&mut keys[off..], 1024, 64, cfg);
+            sort_with(&mut long[off..], 1024, 32, cfg);
+            assert!(keys[off..] == want[..], "{} u32 n {} off {}", variant, n, off);
+            assert!(long[off..] == want_long[..], "{} u64 n {} off {}", variant, n, off);
+        }
+    }
+}
+
 // ---- prefetch across a slot jump ----
 
 /// `prefetch::lines` never faults, even on addresses not mapped.
@@ -1077,10 +1146,10 @@ fn gargantua_par_finish() {
                     assert!(x > 0 && x < n && keys[x - 1] >> shift < keys[x] >> shift);
                 }
                 let mut got = keys.clone();
-                par_finish(&mut got, shift, t, t);
+                with(t, |c| par_finish(&mut got, shift, c, t));
                 assert_eq!(got, want, "n {} shift {} t {}", n, shift, t);
                 let mut got = keys.clone();
-                par_finish(&mut got, shift, t, 8 * t);
+                with(t, |c| par_finish(&mut got, shift, c, 8 * t));
                 assert_eq!(got, want, "n {} shift {} t {} in 8 t parts", n, shift, t);
             }
         }
@@ -1143,7 +1212,7 @@ fn gargantua_sort_buckets() {
             want.sort_unstable();
             for t in 1..=5 {
                 let mut got = keys.clone();
-                sort_buckets(&mut got, 24, t);
+                with(t, |c| sort_buckets(&mut got, 24, c));
                 assert_eq!(got, want, "n {} spread {:x} t {}", n, spread, t);
             }
         }
@@ -1174,7 +1243,7 @@ fn gargantua_depth_and_groups() {
         for t in 1..=5 {
             for parts in [t, 8 * t] {
                 let mut got = keys.clone();
-                sort_groups(&mut got, 16, t, parts);
+                with(t, |c| sort_groups(&mut got, 16, c, parts));
                 assert_eq!(got, want, "n {} t {} parts {}", n, t, parts);
             }
         }
@@ -1196,11 +1265,13 @@ fn gargantua_share() {
         assert_eq!(lens[0], cuts.first().copied().unwrap_or(100));
         for t in [0, 1, 2, 5, 200] {
             let mut got = keys.clone();
-            share(split_at(&mut got, &cuts), t, |p| p.iter_mut().for_each(|k| *k += 1000));
+            with(t, |c| {
+                share(split_at(&mut got, &cuts), c, |p| p.iter_mut().for_each(|k| *k += 1000))
+            });
             assert!(got.iter().zip(&keys).all(|(g, k)| *g == k + 1000), "t {} {:?}", t, cuts);
         }
     }
-    share(Vec::<&mut [u32]>::new(), 3, |_| panic!("no part to work on"));
+    with(3, |c| share(Vec::<&mut [u32]>::new(), c, |_| panic!("no part to work on")));
 }
 
 /// `to_line`: the first key on a line boundary, from every key of a line.

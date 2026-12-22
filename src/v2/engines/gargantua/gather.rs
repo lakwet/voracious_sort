@@ -13,24 +13,28 @@
 //! the lock of the slot it lies in; a home is claimed under its own lock,
 //! its slice moved out first; once claimed (`HOME`) it is only written by
 //! the ranges that own its positions, disjoint. A thread holding a lock only
-//! ever tries another one (never waits), so there is no deadlock.
+//! ever tries another one, and waits for a lock or a vacant slot holding
+//! neither (`claim`), so there is no deadlock.
 //!
 //! Vacant slots: the slices not gathered plus the homes claimed are at most
 //! the array's slots, two for the head and the tail and one per slice shared by several
 //! ranges (its home may be claimed while it is still read), so with more
-//! auxiliary slots than ranges one slot is always vacant, listed or about to
-//! be.
+//! auxiliary slots than ranges one slot is always vacant, listed or in the
+//! stock of a thread that is at work (`vacant.rs`).
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::sync::Mutex;
 
 use super::count::{count4, fold, Hists};
+use super::crew::Crew;
 use super::digits::{offsets, Hist, Key, BUCKETS};
+use super::known::{room, TwoPasses};
 use super::prefetch;
 use super::share::split_at;
 use super::slots::{Space, NONE};
 use super::stream;
+use super::vacant::{Stock, Vacant};
 
 /// A slot claimed as a home: written by its owners' ranges only.
 const HOME: u32 = NONE - 1;
@@ -40,18 +44,36 @@ const HOME: u32 = NONE - 1;
 /// sorts allocate anyway. Past it, the un-scramble in place.
 const MAX_SHARES: usize = 4;
 
-/// Bytes of keys a sort of a gathered bucket's group is given at most (on
-/// even keys, `split_bits`): the group and the sort's buffer then fit in the
-/// L2 of every CPU aimed at (256 KiB on the smallest), and that buffer stays
-/// under the 128 KiB from which common allocators (glibc) map new pages at
-/// each allocation, whose faults cost 10 to 15 % of a 16-thread sort (Ryzen
+/// Bytes of keys in a group of a split bucket at most (on even keys,
+/// `split_bits`): the group and its sort's buffer then fit in the L2 of
+/// every CPU aimed at (256 KiB on the smallest), and that buffer stays under
+/// the 128 KiB from which common allocators (glibc) map new pages at each
+/// allocation, whose faults cost 10 to 15 % of a 16-thread sort (Ryzen
 /// 3950X, buckets of 1.6 MB).
 pub(super) const SPLIT_BYTES: usize = 64 << 10;
 
-/// The bits a bucket of `bytes` bytes is split on: the fewest that bring
-/// its groups to `SPLIT_BYTES` if the keys are even, a digit's 8 at most.
-pub(super) fn split_bits(bytes: usize) -> u32 {
-    bytes.div_ceil(SPLIT_BYTES).max(1).next_power_of_two().trailing_zeros().min(8)
+/// The largest bucket not split, whatever the L2: with its sort's buffer it
+/// then holds 2 MiB of the last cache, which the threads share. From 1.6 MB
+/// on, not splitting costs 10 to 40 % on 12 to 16 threads (Ryzen 3950X, Core
+/// Ultra 185H, Snapdragon X), though one thread alone gains up to 3 MB.
+const WHOLE_MAX: usize = 1 << 20;
+
+/// Bytes of the largest bucket sorted without a split: twice the L2 (a sort
+/// out of it still costs less than one more pass), up to `WHOLE_MAX`. Below,
+/// splitting costs 20 to 25 % of a one-thread sort (Ryzen 3950X, Snapdragon
+/// X, 5M to 20M u32 keys); on the Haswell's 256 KiB 1 MiB loses 5 to 12 %.
+pub(super) fn whole_bytes() -> usize {
+    (2 * crate::v2::cache::l2_bytes()).min(WHOLE_MAX)
+}
+
+/// The bits a bucket of `bytes` bytes is split on when `whole` is the largest
+/// not split: the fewest that bring its groups to `SPLIT_BYTES` if the keys
+/// are even, a digit's 8 at most.
+pub(super) fn split_bits(bytes: usize, whole: usize) -> u32 {
+    if bytes <= whole {
+        return 0;
+    }
+    bytes.div_ceil(SPLIT_BYTES).next_power_of_two().trailing_zeros().min(8)
 }
 
 /// Whether the buckets ending at `ends` are small enough to be gathered
@@ -90,6 +112,9 @@ pub(super) struct Below {
     pub(super) split: bool,
     /// Whether to ask for large pages under the buffers (`huge`).
     pub(super) huge: bool,
+    /// The buckets not split sorted on their way from the slots
+    /// (`Homes::gather_known`).
+    pub(super) known: bool,
 }
 
 /// A range of the output to sort and write home.
@@ -174,19 +199,19 @@ struct Homes<'a, T> {
     /// The slice in each slot, `NONE` (vacant) or `HOME`; under its lock.
     held: Vec<AtomicU32>,
     locks: Vec<AtomicBool>,
-    /// Vacant slots: the array's, the auxiliary ones (taken first: no bucket
-    /// comes home there). An entry may be out of date.
-    vacant: Mutex<[Vec<u32>; 2]>,
+    vacant: Vacant,
 }
 
-/// Sorts the parts of `source` with `work` and writes them home, on `t`
-/// threads. `work` gets a part or, if `below.split`, each group of a large one, the bit from which
-/// its keys are equal, and a buffer its thread keeps from call to call.
-pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, t: usize,
+/// Sorts the parts of `source` with `work` and writes them home, on the
+/// threads of `crew`. `work` gets a part or, if `below.split`, each group of
+/// a large one, the bit from which its keys are equal, and a buffer its
+/// thread keeps from call to call.
+pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, crew: &Crew,
                                 below: Below, work: impl Fn(&mut [T], u32, &mut Vec<T>) + Sync) {
     let Some(largest) = source.parts.last().map(|p| p.len) else { return };
-    let threads = t.min(source.parts.len()).max(1);
-    let homes = Homes::new(sp, &source);
+    let threads = crew.threads().min(source.parts.len());
+    let homes = Homes::new(sp, &source, threads);
+    let whole = if below.split { whole_bytes() } else { usize::MAX };
     let list = Mutex::new(source.parts);
     // One allocation for the threads' buffers: a large page each needs them
     // together.
@@ -194,48 +219,41 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, t: usize,
     if below.huge {
         super::huge::hint(bufs.as_ptr(), bufs.len());
     }
-    let run = |buf: &mut [T]| {
-        let mut scratch = Vec::new();
+    let bufs: Vec<_> = bufs.chunks_mut(largest).map(Mutex::new).collect();
+    crew.run(threads, &|i| {
+        let mut buf = bufs[i].lock().expect("gargantua: lock");
+        let (mut scratch, mut stock) = (Vec::new(), homes.vacant.stock());
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
             let keys = &mut buf[..part.len];
-            let bits = if below.split { split_bits(size_of_val(keys)) } else { 0 };
+            let bits = split_bits(size_of_val(keys), whole);
             if bits > 0 {
-                let ends = homes.gather_split(&part.from, keys, below.bit - bits);
+                let ends = homes.gather_split(&mut stock, &part.from, keys, below.bit - bits);
                 for g in split_at(keys, &ends[..BUCKETS - 1]).into_iter().filter(|g| g.len() > 1) {
                     work(g, below.bit - bits, &mut scratch);
                 }
-            } else {
-                homes.gather(&part.from, keys);
+            } else if !below.known
+                || !homes.gather_known(&mut stock, &part.from, keys, below.bit, &mut scratch)
+            {
+                homes.gather(&mut stock, &part.from, keys);
                 work(keys, below.bit, &mut scratch);
             }
-            homes.store(part.home, keys);
+            homes.store(&mut stock, part.home, keys);
         }
         stream::fence();
-    };
-    std::thread::scope(|s| {
-        let mut bufs = bufs.chunks_mut(largest);
-        let mine = bufs.next().expect("gargantua: one thread at least");
-        for buf in bufs {
-            let run = &run;
-            s.spawn(move || run(buf));
-        }
-        run(mine);
     });
 }
 
 impl<'a, T: Key> Homes<'a, T> {
-    fn new(sp: Space<'a, T>, source: &Source) -> Self {
+    fn new(sp: Space<'a, T>, source: &Source, threads: usize) -> Self {
         let src = &source.slots;
         let held: Vec<_> = (0..sp.total()).map(|_| AtomicU32::new(NONE)).collect();
         for (j, &s) in src.iter().enumerate() {
             held[s as usize].store(j as u32, Relaxed);
         }
-        let vacant = |ids: std::ops::Range<usize>| -> Vec<u32> {
-            ids.filter(|&s| held[s].load(Relaxed) == NONE).map(|s| s as u32).collect()
-        };
-        let vacant = [vacant(0..sp.full()), vacant(sp.full()..sp.total())];
+        let vacant = (0..sp.total() as u32).filter(|&s| held[s as usize].load(Relaxed) == NONE);
+        let vacant = Vacant::new(vacant, sp.full(), threads);
         let unread: Vec<_> = src.iter().map(|_| AtomicU32::new(0)).collect();
         for (j, _) in source.parts.iter().flat_map(|p| &p.from) {
             unread[*j as usize].fetch_add(1, Relaxed);
@@ -247,7 +265,7 @@ impl<'a, T: Key> Homes<'a, T> {
             unread,
             locks: held.iter().map(|_| AtomicBool::new(false)).collect(),
             held,
-            vacant: Mutex::new(vacant),
+            vacant,
         }
     }
 
@@ -261,35 +279,48 @@ impl<'a, T: Key> Homes<'a, T> {
 
     fn unlock(&self, s: u32) { self.locks[s as usize].store(false, Release) }
 
-    /// Lists the slot `s`, just left vacant.
-    fn release(&self, s: u32) {
-        let aux = (s as usize >= self.sp.full()) as usize;
-        self.vacant.lock().expect("gargantua: lock")[aux].push(s);
+    /// Copies a part's keys `from` into `keys`.
+    fn gather(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T]) {
+        self.read(Some(stock), from, true, |piece, r| keys[r].copy_from_slice(piece))
     }
 
-    /// Copies a part's keys `from` into `keys`.
-    fn gather(&self, from: &[(u32, Range<usize>)], keys: &mut [T]) {
-        self.read(from, true, true, |piece, r| keys[r].copy_from_slice(piece))
+    /// The keys of the pieces `from` sorted into `keys` by `known`'s two
+    /// passes, the first one reading the slots: no copy of its own to gather
+    /// them. `false`: not for these keys, nothing done. `below`: the bit from
+    /// which they are all equal.
+    fn gather_known(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T],
+                    below: u32, scratch: &mut Vec<T>) -> bool {
+        let Some(mut passes) = TwoPasses::new(keys.len(), below) else { return false };
+        self.read(None, from, true, |piece, _| passes.count(piece));
+        let ok = passes.start();
+        if ok {
+            let buf = room(scratch, keys.len());
+            self.read(Some(stock), from, false, |piece, _| passes.first(piece, buf));
+            passes.second(buf, keys);
+        }
+        ok
     }
 
     /// As `gather`, the keys grouped by their digit at `shift` (counted in a
     /// first read; the second one finds them in cache); returns the groups'
     /// ends. The part's keys being equal from bit `shift + b` on (b <= 8
     /// bits split), the digit's higher bits do not tell them apart.
-    fn gather_split(&self, from: &[(u32, Range<usize>)], keys: &mut [T], shift: u32) -> Hist {
+    fn gather_split(&self, stock: &mut Stock, from: &[(u32, Range<usize>)], keys: &mut [T],
+                    shift: u32) -> Hist {
         let mut lanes: Hists = [0; size_of::<Hists>() / size_of::<usize>()];
-        self.read(from, true, false, |piece, _| count4(piece, shift, &mut lanes));
+        self.read(None, from, true, |piece, _| count4(piece, shift, &mut lanes));
         let mut heads = offsets(&fold(&lanes));
-        self.read(from, false, true, |piece, _| scatter_to(piece, shift, &mut heads, keys));
+        let scatter = |piece: &[T], _| scatter_to(piece, shift, &mut heads, keys);
+        self.read(Some(stock), from, false, scatter);
         heads
     }
 
     /// Calls `f` on a part's keys `from`, piece by piece with their place in
     /// the part. With `first`, they come from RAM: the next slice is
-    /// requested while one is read (if the space's `ahead` is set). With
-    /// `last`, the part is done with them: the slots read for the last time
-    /// are left vacant.
-    fn read(&self, from: &[(u32, Range<usize>)], first: bool, last: bool,
+    /// requested while one is read (if the space's `ahead` is set). With a
+    /// `stock`, the part is done with them: the slots read for the last time
+    /// are left vacant, in it.
+    fn read(&self, mut stock: Option<&mut Stock>, from: &[(u32, Range<usize>)], first: bool,
             mut f: impl FnMut(&[T], Range<usize>)) {
         let mut done = 0;
         for (i, (j, keys)) in from.iter().enumerate() {
@@ -315,13 +346,13 @@ impl<'a, T: Key> Homes<'a, T> {
             } else {
                 f(piece, r);
             }
-            let vacant = last && self.unread[j].fetch_sub(1, Relaxed) == 1;
-            if vacant {
+            let left = stock.as_mut().filter(|_| self.unread[j].fetch_sub(1, Relaxed) == 1);
+            if left.is_some() {
                 self.held[s as usize].store(NONE, Relaxed);
             }
             self.unlock(s);
-            if vacant {
-                self.release(s);
+            if let Some(stock) = left {
+                stock.put(s);
             }
         }
     }
@@ -340,7 +371,7 @@ impl<'a, T: Key> Homes<'a, T> {
     }
 
     /// Writes `keys` home, to the output's positions from `a`.
-    fn store(&self, a: usize, keys: &[T]) {
+    fn store(&self, stock: &mut Stock, a: usize, keys: &[T]) {
         pieces(a, keys.len(), self.sp.slot_keys(), |j, at, r| {
             let (heads, full) = (self.sp.heads(), self.sp.full());
             if j < heads {
@@ -350,7 +381,7 @@ impl<'a, T: Key> Homes<'a, T> {
                 unsafe { self.sp.write_head(at, &keys[r]) }
             } else if j - heads < full {
                 let h = (j - heads) as u32;
-                self.claim(h);
+                self.claim(stock, h);
                 // SAFETY: slot h is claimed: no slice left in it, and only
                 // the owners of its positions write it, each its own;
                 // `keys` is a private buffer.
@@ -363,21 +394,45 @@ impl<'a, T: Key> Homes<'a, T> {
     }
 
     /// Makes slot `h` a home, the slice it holds moved to a vacant slot.
-    fn claim(&self, h: u32) {
-        self.lock(h);
-        let j = self.held[h as usize].load(Relaxed);
-        if j != HOME {
-            if j != NONE {
-                self.evict(h, j);
+    fn claim(&self, stock: &mut Stock, h: u32) {
+        loop {
+            let busy = !matches!(self.held[h as usize].load(Relaxed), NONE | HOME);
+            // Before the lock of h: waiting for a slot must hold up nobody.
+            let mut to = busy.then(|| self.lock_vacant(stock));
+            let done = self.try_lock(h) && {
+                let done = self.settle(h, &mut to);
+                self.unlock(h);
+                done
+            };
+            if let Some(to) = to {
+                self.unlock(to);
+                stock.put(to);
             }
-            self.held[h as usize].store(HOME, Relaxed);
+            if done {
+                return;
+            }
+            while self.locks[h as usize].load(Relaxed) {
+                std::hint::spin_loop();
+            }
         }
-        self.unlock(h);
     }
 
-    /// Moves slice `j` out of slot `h` (locked by the caller).
-    fn evict(&self, h: u32, j: u32) {
-        let to = self.lock_vacant();
+    /// `claim`, the slot `h` locked: its slice, if any, moved to the slot
+    /// `to` (vacant and locked), taken; `false` when it needs one and has
+    /// none.
+    fn settle(&self, h: u32, to: &mut Option<u32>) -> bool {
+        let j = self.held[h as usize].load(Relaxed);
+        if !matches!(j, NONE | HOME) {
+            let Some(to) = to.take() else { return false };
+            self.evict(h, j, to);
+        }
+        self.held[h as usize].store(HOME, Relaxed);
+        true
+    }
+
+    /// Moves slice `j` out of slot `h` to the vacant slot `to`, both locked
+    /// by the caller; `to` is unlocked.
+    fn evict(&self, h: u32, j: u32, to: u32) {
         let r = self.spans[j as usize].clone();
         // SAFETY: slot h holds slice j, both slots are locked by this
         // thread, `to` is vacant and another slot (h holds a slice).
@@ -389,17 +444,12 @@ impl<'a, T: Key> Homes<'a, T> {
         self.unlock(to);
     }
 
-    /// A vacant slot, locked. An entry found locked is dropped: that slot is
-    /// being claimed or filled, or is being left vacant and will be listed
-    /// again.
-    fn lock_vacant(&self) -> u32 {
+    /// A vacant slot, locked. An entry found locked or taken is dropped: that
+    /// slot is being claimed, or was. Called with no lock held.
+    fn lock_vacant(&self, stock: &mut Stock) -> u32 {
         loop {
-            let next = {
-                let mut v = self.vacant.lock().expect("gargantua: lock");
-                v[1].pop().or_else(|| v[0].pop())
-            };
-            // None listed: another thread is about to list the one it left.
-            let Some(s) = next else {
+            let Some(s) = stock.take() else {
+                // Those left are in the other threads' stocks.
                 std::thread::yield_now();
                 continue;
             };

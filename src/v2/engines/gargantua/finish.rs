@@ -4,6 +4,7 @@
 //! passes instead of 8. In place: the finish is an insertion sort, or
 //! `sort_unstable` on each group when the prefix leaves large groups.
 
+use super::crew::Crew;
 use super::digits::Key;
 use super::share::{share, split_at};
 
@@ -95,13 +96,13 @@ pub(super) fn sort_groups<T: Key + Ord>(keys: &mut [T], shift: u32) {
     }
 }
 
-/// The finish on `t` threads: `keys` cut into about `parts` parts at prefix
+/// The finish on the threads of `crew`: `keys` cut into about `parts` parts at prefix
 /// changes (the keys are sorted on the prefix, so each cut moves forward to
 /// the first key of a larger prefix, found by a binary search: a group never
 /// spans two parts), the threads taking the parts one at a time (`share`).
-pub(super) fn par_finish<T: Key + Ord>(keys: &mut [T], shift: u32, t: usize, parts: usize) {
+pub(super) fn par_finish<T: Key + Ord>(keys: &mut [T], shift: u32, crew: &Crew, parts: usize) {
     let cuts = cuts(keys, shift, parts);
-    share(split_at(keys, &cuts), t, |part| finish(part, shift));
+    share(split_at(keys, &cuts), crew, |part| finish(part, shift));
 }
 
 /// The cut positions of `par_finish` (increasing, inside the array, each at a

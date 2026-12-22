@@ -2,6 +2,7 @@
 //! each pass, the shared output slices, the parallel un-scramble, end to end.
 
 use super::batch::{batch, batch_start, locate, At};
+use super::crew::with;
 use super::digits::{active_digits, histograms, Hist, Key, BUCKETS};
 use super::slots::Slots;
 use super::mt::{a0, aux_mt, matrix_offsets, shared_slices, sort_mt_audited, sort_mt_with};
@@ -20,6 +21,92 @@ const MT_VARIANTS: [&str; 35] = [
     "a24slmg", "umgb", "a24slmgb", "a24slpv", "a24slmgbpv", "a24slo", "a24slmgbi", "umgn", "a24slmgbn", "uy", "a24slmgbny",
     "a24e", "a24slde", "umge", "a24slmgbe",
 ];
+
+// ---- crew ----
+
+/// Job after job on one crew: each task done once and before `run` returns,
+/// whatever the threads (more than the cores too) and the tasks (none, one,
+/// as many as the threads).
+fn check_crew(threads: &[usize], tasks: &[usize], jobs: usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    for &t in threads {
+        let sum = with(t, |crew| {
+            assert_eq!(crew.threads(), t.max(1));
+            for job in 0..jobs {
+                let n = tasks[job % tasks.len()].min(crew.threads());
+                let calls: Vec<AtomicUsize> = (0..n).map(|_| AtomicUsize::new(0)).collect();
+                crew.run(n, &|i| { calls[i].fetch_add(1, Relaxed); });
+                assert!(calls.iter().all(|c| c.load(Relaxed) == 1), "t {} job {}", t, job);
+            }
+            jobs
+        });
+        assert_eq!(sum, jobs);
+    }
+}
+
+#[test]
+fn gargantua_crew_tasks() { check_crew(&[0, 1, 2, 3, 8, 40], &[0, 1, 40, 2, 7, 3], 600); }
+
+/// More tasks than threads: refused.
+#[test]
+#[should_panic(expected = "3 tasks for 2 threads")]
+fn gargantua_crew_too_many_tasks() { with(2, |crew| crew.run(3, &|_| ())) }
+
+/// Pauses between two jobs, long enough for the helpers to sleep.
+#[test]
+fn gargantua_crew_sleep() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let done = AtomicUsize::new(0);
+    with(4, |crew| for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        crew.run(4, &|_| { done.fetch_add(1, Relaxed); });
+    });
+    assert_eq!(done.into_inner(), 80);
+}
+
+/// The tasks not begun are done by the threads that are there: the one with
+/// task 1 held until every other task is done, whatever thread has it.
+#[test]
+fn gargantua_crew_late_thread() {
+    use std::sync::atomic::{AtomicUsize, Ordering::*};
+    for t in [2, 3, 10] {
+        let others = AtomicUsize::new(0);
+        with(t, |crew| crew.run(t, &|i| {
+            if i == 1 {
+                while others.load(Acquire) < t - 1 {
+                    std::thread::yield_now();
+                }
+            } else {
+                others.fetch_add(1, AcqRel);
+            }
+        }));
+        assert_eq!(others.into_inner(), t - 1);
+    }
+}
+
+/// A task's panic comes out of `run` once the other tasks are done, and the
+/// crew still works; a panic between two jobs frees the helpers.
+#[test]
+fn gargantua_crew_panic() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    for t in [1, 2, 4] {
+        let done = AtomicUsize::new(0);
+        with(t, |crew| {
+            let bad = catch_unwind(AssertUnwindSafe(|| crew.run(t, &|i| {
+                assert!(i != t - 1, "the last task");
+                done.fetch_add(1, Relaxed);
+            })));
+            assert!(bad.is_err() && done.load(Relaxed) == t - 1, "t {}", t);
+            crew.run(t, &|_| { done.fetch_add(1, Relaxed); });
+        });
+        assert_eq!(done.into_inner(), 2 * t - 1);
+        assert!(catch_unwind(|| with(t, |_| panic!("between two jobs"))).is_err());
+    }
+}
+
+#[test]
+fn miri_gargantua_crew() { check_crew(&[1, 2, 3], &[3, 0, 5], 4); }
 
 // ---- batches ----
 
@@ -218,7 +305,7 @@ fn gargantua_unscramble_mt_plan() {
 
 /// The parallel un-scramble on t threads, as `unscramble_case` takes it.
 fn un_mt(t: usize) -> impl Fn(&mut Slots<'_, u32>, &mut [u32]) {
-    move |s, src| unscramble_mt(s, src, t)
+    move |s, src| with(t, |c| unscramble_mt(s, src, c))
 }
 
 #[test]
@@ -320,6 +407,60 @@ fn gargantua_mt_entry() {
     }
 }
 
+/// `slot_keys_mt`: the plain slots without `t`; with it, at most the share of
+/// a bucket and a thread, a power of two between the buffer and the slot.
+#[test]
+fn gargantua_fitted_slots() {
+    use super::{slot_keys_mt, wc_keys_cfg};
+    let cfg = |name| Config::parse(name).unwrap();
+    let k = slot_keys::<u32>();
+    assert_eq!(slot_keys_mt::<u32>(cfg("a24slmgbo"), 1000, 32), k);
+    // The least slot: a buffer, or a page when the buckets are gathered.
+    let w = wc_keys_cfg::<u32>(cfg("a24slot"));
+    for (whole, quarter, w) in [("a24slot", "a24slow", w), ("a24slmgbot", "a24slmgbow", 1024)] {
+        for (n, t, want) in [(0, 1, w), (1, 32, w), (256 * 32 * w, 32, w),
+            (256 * 32 * 2 * w - 1, 32, w), (256 * 32 * 2 * w, 32, 2 * w),
+            (256 * 8 * k - 1, 8, k / 2), (256 * 8 * k, 8, k), (1 << 40, 8, k)]
+        {
+            assert_eq!(slot_keys_mt::<u32>(cfg(whole), n, t), want, "{} n {} t {}", whole, n, t);
+            assert_eq!(slot_keys_mt::<u32>(cfg(quarter), 4 * n, t), want, "{} n {}", quarter, n);
+        }
+    }
+    assert_eq!(slot_keys_mt::<u64>(cfg("a24slmgbow"), 1, 1), 512);
+}
+
+/// `lots`: the threads without `t` / `w`; with them, a page of keys per
+/// bucket and lot at least, one lot at least, the threads at most.
+#[test]
+fn gargantua_lots() {
+    use super::lots;
+    let (plain, fitted) = (Config::parse("a24sl").unwrap(), Config::parse("a24slw").unwrap());
+    let mib = 1 << 18; // u32 keys: 256 buckets of a 4 KiB page
+    for (n, t, want) in [(0, 8, 1), (mib - 1, 8, 1), (mib, 8, 1), (3 * mib - 1, 8, 2), (3 * mib, 8, 3),
+        (8 * mib, 8, 8), (100 * mib, 8, 8), (100 * mib, 1, 1)]
+    {
+        assert_eq!(lots::<u32>(fitted, n, t), want, "n {} t {}", n, t);
+        assert_eq!(lots::<u32>(plain, n, t), t);
+        assert_eq!(lots::<u64>(fitted, n / 2, t), want, "u64 n {} t {}", n, t);
+    }
+}
+
+/// The fitted slots sort: every clamp of the slot's size, 1 to 8 threads.
+#[test]
+fn gargantua_fitted_sorts() {
+    let mut rng = Rng(67);
+    for v in ["a24slt", "a24slmgbet", "a24slmgbonet", "a24slrt", "a24slow", "a24slmgbonew", "a24slrw"] {
+        let cfg = Config::parse(v).unwrap();
+        for (n, t) in [(2, 2), (3000, 4), (100_000, 8), (300_000, 3), (600_000, 1), (600_000, 8)] {
+            let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            let (mut got, mut want) = (keys.clone(), keys);
+            want.sort_unstable();
+            sort_mt_cfg(&mut got, t, cfg, true);
+            assert!(got == want, "{} n {} t {}", v, n, t);
+        }
+    }
+}
+
 // ---- Miri ----
 
 #[test]
@@ -379,9 +520,11 @@ fn gargantua_gather_random_maps() {
                     slots.write(s, r.start, slice);
                     left = rest;
                 }
-                let below = Below { bit: 16, split: round % 2 > 0, huge: round % 3 > 0 };
+                let below = Below { bit: 16, split: round % 2 > 0, huge: round % 3 > 0, known: false };
                 let source = Source::placed(&slots.space(), src, &ends);
-                sort_home(slots.space(), source, t, below, |k, _, _| k.sort_unstable());
+                with(t, |c| {
+                    sort_home(slots.space(), source, c, below, |k, _, _| k.sort_unstable())
+                });
             }
             assert_eq!(keys, want, "round {} n {} ends {:?} t {}", round, n, ends, t);
         }
@@ -433,8 +576,10 @@ fn gargantua_gather_chained() {
                 let rows: Vec<_> =
                     chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
                 let source = Source::chained(&slots.space(), &rows);
-                let below = Below { bit: 24, split: false, huge: false };
-                sort_home(slots.space(), source, t, below, |k, _, _| k.sort_unstable());
+                let below = Below { bit: 24, split: false, huge: false, known: false };
+                with(t, |c| {
+                    sort_home(slots.space(), source, c, below, |k, _, _| k.sort_unstable())
+                });
             }
             assert_eq!(keys, want, "round {} n {} t {}", round, n, t);
         }
@@ -458,14 +603,130 @@ fn gargantua_gather_fits() {
     assert!(fits(&[64], 64) && !fits(&[65], 64) && fits(&[], 64));
 }
 
-/// A bucket larger than `SPLIT_BYTES` split on its way to the buffer: the
+/// A stock of vacant slots alone: every slot once, the auxiliary ones first,
+/// whatever the batch; an empty list; the slots put come back.
+#[test]
+fn gargantua_vacant_stock() {
+    use super::vacant::Vacant;
+    for (array, total, threads) in [(0, 0, 1), (5, 5, 2), (0, 7, 1), (3, 10, 4), (400, 1000, 3)] {
+        let all = Vacant::new((0..total).rev(), array as usize, threads);
+        let mut stock = all.stock();
+        let mut out: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
+        let aux = (total - array) as usize;
+        assert!(out[..aux].iter().all(|&s| s >= array) && out[aux..].iter().all(|&s| s < array));
+        for &s in &out {
+            stock.put(s);
+        }
+        drop(stock);
+        let mut stock = all.stock();
+        let mut again: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
+        out.sort_unstable();
+        again.sort_unstable();
+        assert!(out == again && out == (0..total).collect::<Vec<_>>(), "{} of {}", array, total);
+    }
+}
+
+/// A thread's stock keeps less than two batches of a kind (here a batch of
+/// 1000 / (8 x 5) = 25, cut to 16): the rest is there for the others, and all
+/// of it once the stock is dropped, by a panic too.
+#[test]
+fn gargantua_vacant_shared() {
+    use super::vacant::Vacant;
+    let all = Vacant::new(0..1000, 1000, 5);
+    let mut mine = all.stock();
+    let taken: Vec<u32> = std::iter::from_fn(|| mine.take()).collect();
+    taken.iter().for_each(|&s| mine.put(s));
+    let mut other = all.stock();
+    let left = std::iter::from_fn(|| other.take()).count();
+    assert!(left > 1000 - 32 && left < 1000, "{} for the others", left);
+    let panic = std::panic::AssertUnwindSafe(|| {
+        let _mine = mine;
+        panic!("a sort's panic");
+    });
+    assert!(std::panic::catch_unwind(panic).is_err());
+    assert_eq!(left + std::iter::from_fn(|| other.take()).count(), 1000);
+}
+
+/// Threads taking and putting at once: no slot lost, none held twice.
+#[test]
+fn gargantua_vacant_threads() {
+    use super::vacant::Vacant;
+    use std::sync::atomic::{AtomicBool, Ordering::*};
+    let all = Vacant::new(0..64, 20, 4);
+    let held: Vec<_> = (0..64).map(|_| AtomicBool::new(false)).collect();
+    std::thread::scope(|scope| for me in 0..4 {
+        let (all, held) = (&all, &held);
+        scope.spawn(move || {
+            let (mut stock, mut mine) = (all.stock(), Vec::new());
+            for i in 0..20_000 {
+                if (i / 7 + me) % 2 == 0 {
+                    let Some(s) = stock.take() else { continue };
+                    assert!(!held[s as usize].swap(true, AcqRel), "slot {} twice", s);
+                    mine.push(s);
+                } else if let Some(s) = mine.pop() {
+                    held[s as usize].store(false, Release);
+                    stock.put(s);
+                }
+            }
+            for s in mine {
+                held[s as usize].store(false, Release);
+                stock.put(s);
+            }
+        });
+    });
+    let mut stock = all.stock();
+    let mut left: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
+    left.sort_unstable();
+    assert_eq!(left, (0..64).collect::<Vec<_>>());
+}
+
+/// Buckets sorted straight from their slots (`Homes::gather_known`): sizes
+/// around the least the two passes take, bits that vary everywhere, only
+/// below the passes' digits or nowhere (then gathered and left to the given
+/// sort, called for those alone); u32 and u64, one thread and several.
+#[test]
+fn gargantua_gather_known() {
+    use super::gather::{sort_home, Below, Source};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64, u64) -> T, bit: u32) {
+        let mut rng = Rng(79);
+        for (n, low, passes) in [(255, !0, false), (256, !0, true), (5000, !0, true),
+                                 (70_000, !0, true), (5000, 1, false), (5000, 0, false)] {
+            for t in [1, 3] {
+                let mut keys: Vec<T> =
+                    (0..3 * n).map(|i| from((i / n) as u64, rng.next() & low)).collect();
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let sorts = AtomicUsize::new(0);
+                {
+                    let slots = Slots::new(&mut keys, 0, 10, 4);
+                    let src = slots.first_chain();
+                    let source = Source::placed(&slots.space(), &src, &[n, 2 * n, 3 * n]);
+                    let below = Below { bit, split: false, huge: false, known: true };
+                    with(t, |c| sort_home(slots.space(), source, c, below, |k, _, _| {
+                        sorts.fetch_add(1, Relaxed);
+                        k.sort_unstable()
+                    }));
+                }
+                assert_eq!(keys, want, "{} keys, low {:x}, t {}", n, low, t);
+                assert_eq!(sorts.into_inner() == 0, passes, "{} keys, low {:x}", n, low);
+            }
+        }
+    }
+    case(|b, x| (b << 24 | x & 0xFF_FFFF) as u32, 24);
+    case(|b, x| b << 56 | x & (u64::MAX >> 8), 56);
+}
+
+/// A bucket larger than `whole_bytes` split on its way to the buffer: the
 /// sorts get groups of the split only (the largest far below the bucket),
 /// and the array ends sorted; random keys, all keys in one group, one key
 /// value; u32 and u64, a bucket's top digit at 24 and 56.
 #[test]
 fn gargantua_gather_split() {
-    use super::gather::{sort_home, split_bits, Below, Source};
+    use super::gather::{sort_home, split_bits, whole_bytes, Below, Source};
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    // An L2 of 64 KiB: buckets split from 128 KiB up.
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, shift: u32, name: &str) -> usize {
         let mut rng = Rng(67);
         let n = 100_000;
@@ -478,13 +739,14 @@ fn gargantua_gather_split() {
             // The input's own chain as the placement's output: each slice home.
             let src = slots.first_chain();
             let source = Source::placed(&slots.space(), &src, &[n, 2 * n]);
-            sort_home(slots.space(), source, 2, Below { bit: shift, split: true, huge: true }, |k, _, _| {
+            let below = Below { bit: shift, split: true, huge: true, known: false };
+            with(2, |c| sort_home(slots.space(), source, c, below, |k, _, _| {
                 largest.fetch_max(k.len(), Relaxed);
                 k.sort_unstable()
-            });
+            }));
         }
         assert_eq!(keys, want, "{}", name);
-        assert!(split_bits(n * size_of::<T>()) > 0);
+        assert!(split_bits(n * size_of::<T>(), whole_bytes()) > 0);
         largest.into_inner()
     }
     // Key: the bucket (0 or 1) in the top byte, random bits below.
@@ -496,12 +758,26 @@ fn gargantua_gather_split() {
     assert_eq!(case(|x| ((x & 1) << 24) as u32, 24, "one value"), 100_000);
 }
 
-/// `gather::split_bits`: none up to `SPLIT_BYTES`, then the fewest bits that
-/// bring the groups under it, 8 at most.
+/// `gather::split_bits`: none up to the largest bucket kept whole, then the
+/// fewest bits that bring the groups to `SPLIT_BYTES`, 8 at most.
 #[test]
 fn gargantua_split_bits() {
-    use super::gather::{split_bits, SPLIT_BYTES};
-    let got: Vec<u32> = [0, 1, SPLIT_BYTES, SPLIT_BYTES + 1, 2 * SPLIT_BYTES, 2 * SPLIT_BYTES + 1,
-        256 * SPLIT_BYTES, 1000 * SPLIT_BYTES].iter().map(|&b| split_bits(b)).collect();
-    assert_eq!(got, [0, 0, 0, 1, 1, 2, 8, 8]);
+    use super::gather::{split_bits, SPLIT_BYTES as G};
+    for (bytes, whole, want) in [(0, 0, 0), (8 * G, 8 * G, 0), (8 * G + 1, 8 * G, 4), (G + 1, G, 1),
+        (16 * G, 8 * G, 4), (16 * G + 1, 16 * G, 5), (256 * G, 16 * G, 8), (1000 * G, 16 * G, 8),
+        (1000 * G, usize::MAX, 0)]
+    {
+        assert_eq!(split_bits(bytes, whole), want, "{} bytes, whole {}", bytes, whole);
+    }
+}
+
+/// `gather::whole_bytes`: twice the L2, 1 MiB at most.
+#[test]
+fn gargantua_whole_bytes() {
+    use super::gather::whole_bytes;
+    use crate::v2::testing::ForcedCache;
+    for (l2, want) in [(256, 512), (512, 1024), (513, 1024), (2048, 1024)] {
+        let _l2 = ForcedCache::new(l2 << 10);
+        assert_eq!(whole_bytes(), want << 10, "L2 of {} KiB", l2);
+    }
 }

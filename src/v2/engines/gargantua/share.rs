@@ -5,6 +5,8 @@
 
 use std::sync::Mutex;
 
+use super::crew::Crew;
+
 /// Parts per thread of a finish cut from the array: the threads then wait at
 /// the end for one part at most, an eighth of an even share, while a part
 /// stays large next to the cost of taking it. Against one part per thread:
@@ -26,25 +28,19 @@ pub(super) fn split_at<'k, T>(keys: &'k mut [T], cuts: &[usize]) -> Vec<&'k mut 
     parts
 }
 
-/// Runs `work` on each of `parts`, taken from the end of the list by `t`
-/// threads (the calling thread among them).
-pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, t: usize, work: impl Fn(&mut [T]) + Sync) {
-    let threads = t.min(parts.len()).max(1);
+/// Runs `work` on each of `parts`, taken from the end of the list by the
+/// threads of `crew`.
+pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&mut [T]) + Sync) {
+    let threads = crew.threads().min(parts.len());
     let list = Mutex::new(parts);
-    // The guard dropped before the work: a `while let` on the lock would keep
-    // it for the whole body (its temporary lives to the end of the
-    // iteration), so the threads would work one at a time.
-    let run = || loop {
+    crew.run(threads, &|_| loop {
+        // The guard dropped before the work: a `while let` on the lock would
+        // keep it for the whole body (its temporary lives to the end of the
+        // iteration), so the threads would work one at a time.
         let next = list.lock().expect("gargantua: lock").pop();
         match next {
             Some(p) => work(p),
             None => break,
         }
-    };
-    std::thread::scope(|s| {
-        for _ in 1..threads {
-            s.spawn(run);
-        }
-        run();
     });
 }
