@@ -47,7 +47,7 @@ pub(crate) const HEAVY_MIN: usize = 2048;
 /// those other keys are sorted (`sort`), and the runs of heavy values are
 /// inserted back from the end (block moves and fills). Wrong guesses (the
 /// sample over-represents them) still sort correctly, at the cost of the
-/// pass. Same idea as the equality buckets of IPS4o (Axtmann et al., 2017).
+/// pass.
 /// `eq` and `lt`: the equality and order of the keys (floats: same bits and
 /// `total_cmp`, so that -0.0 and +0.0 stay apart). From `min` keys (wider
 /// keys: each comparison and move costs more, the extraction pays off on

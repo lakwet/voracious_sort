@@ -84,7 +84,7 @@ macro_rules! chain64 {
             const CONSTANT_BLOCK: usize = 1024;
 
             /// The light chain up to this size.
-            const LIGHT_MAX: usize = 8192;
+            pub(crate) const LIGHT_MAX: usize = 8192;
 
             /// The separate small sort up to this size (ARM: the light chain
             /// better at 3000 keys on the Surface, 40 cells of 62 won

@@ -10,6 +10,7 @@
 
 pub(crate) mod f32;
 pub(crate) mod f64;
+mod order;
 
 use crate::v2::engines::small::{merge_sort, MERGE_MAX};
 

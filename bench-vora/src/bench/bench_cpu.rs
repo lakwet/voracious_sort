@@ -1379,6 +1379,7 @@ pub fn run() {
     if cfg.wants("float", "f32") {
         let variants: Vec<Variant<f32>> = vec![
             variant("v2", |a: &mut [f32]| ravenous_sort(a)),
+            variant("v2 new", |a: &mut [f32]| ab_new(|| ravenous_sort(a))),
             variant("std unstable", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f32]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f32]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
@@ -1399,6 +1400,7 @@ pub fn run() {
     if cfg.wants("float", "f64") {
         let variants: Vec<Variant<f64>> = vec![
             variant("v2", |a: &mut [f64]| ravenous_sort(a)),
+            variant("v2 new", |a: &mut [f64]| ab_new(|| ravenous_sort(a))),
             variant("std unstable", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f64]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),

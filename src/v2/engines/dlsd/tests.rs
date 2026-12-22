@@ -874,3 +874,134 @@ fn prefix_const_every_width() {
         }
     }
 }
+
+/// `sort_gapped` and its `gapped_passes` (private, reached through
+/// `dlsd_with`, their smallest public wrapper), u64 and i64 around zero, at
+/// `GAPPED_MIN - 1` (not taken), `GAPPED_MIN`, `GAPPED_MIN + 1` and beyond:
+/// keys read as they are (two fields, exact), transformed (`min` above the
+/// run subtracted, the run squeezed), with a finish (Snowflake), with one
+/// group of nearly every key (the insertion finish gives up, the groups
+/// finish), and the adversaries: a filled run (`gap_filled`), the run filled
+/// in the first key only (the XORs' reference) or at keys the 16-key sample
+/// does not read. Each against `sort_unstable`; with `v2_trace`: never below
+/// `GAPPED_MIN` nor when the full read finds no run, Snowflake from
+/// `GAPPED_MIN` on, the fields (as they are and transformed) at 70 000 keys,
+/// exact digits and digits with a finish both seen.
+#[test]
+fn sort_gapped_through_dlsd() {
+    let g = super::GAPPED_MIN;
+    let mut r = Rng(89);
+    let mut scratch: Vec<MaybeUninit<u64>> = Vec::new();
+    let (mut exact_seen, mut finish_seen) = (false, false);
+    for n in [g - 1, g, g + 1, 3 * g + 7, 70_000] {
+        let snow: Vec<u64> = (0..n as u64)
+            .map(|i| {
+                ((1_700_000_000_000 + i / 4) << 22) | ((r.next() & 31) << 12) | (r.next() & 4095)
+            })
+            .collect();
+        let mut fields: Vec<u64> =
+            (0..n).map(|_| ((r.next() & 63) << 40) | (r.next() & 0x3FF)).collect();
+        fields[n / 2] = 0;
+        let shifted: Vec<u64> = fields.iter().map(|&k| k | (1 << 50) | (1 << 41)).collect();
+        // Every key but one in one group of the covered bits.
+        let mut outlier: Vec<u64> = (0..n).map(|_| r.next() & 0xFFFF).collect();
+        outlier[n / 3] |= ((1u64 << 40) - 1) << 22;
+        let filled: Vec<u64> =
+            crate::adversarial::gap_filled(n, 64, 5).iter().map(|&k| k as u64).collect();
+        let mut first = snow.clone();
+        first[0] |= 31 << 17;
+        // The run filled at a key between the 16 spread positions: the
+        // sample shows the run, the full read does not.
+        let mut unread = fields.clone();
+        unread[(n - 1) / 15 + 1] |= ((1u64 << 30) - 1) << 10;
+        let built = [("snow", &snow), ("fields", &fields), ("shifted", &shifted)];
+        let others = [("outlier", &outlier), ("filled", &filled), ("first", &first)];
+        for (what, keys) in built.iter().chain(&others).chain(&[("unread", &unread)]) {
+            let mut a = keys.to_vec();
+            let steps = steps_of(|| super::du64::dlsd_with(&mut a, &mut scratch));
+            let mut want = keys.to_vec();
+            want.sort_unstable();
+            assert!(a == want, "u64 {} n={}", what, n);
+            let s: Vec<u64> = keys.iter().map(|&k| k.wrapping_sub(1 << 40)).collect();
+            let mut b = s.clone();
+            let steps_i = steps_of(|| super::di64::dlsd_with(&mut b, &mut scratch));
+            assert!(b == i64_order(&s), "i64 {} n={}", what, n);
+            let (Some(steps), Some(steps_i)) = (steps, steps_i) else { continue };
+            let gapped = steps.contains(&"dlsd_gapped");
+            assert_eq!(gapped, steps_i.contains(&"dlsd_gapped"), "u64 / i64 {} n={}", what, n);
+            // Snowflake from `GAPPED_MIN` on (its plain prefix is inexact:
+            // never refused); the two fields (as they are: digits from bit
+            // 0) and shifted (transformed) where their digits win (at
+            // 4096-4097 keys the plain prefix keeps them on the i5-4690K).
+            let wanted = n >= g && (*what == "snow" || (n == 70_000 && *what != "outlier"));
+            if n < g || *what == "unread" {
+                assert!(!gapped, "{} n={}: {:?}", what, n, steps);
+            } else if built.iter().any(|(b, _)| b == what) && wanted {
+                assert!(gapped, "{} n={}: {:?}", what, n, steps);
+            }
+            for label in steps.iter().filter(|l| l.starts_with("gap_w")) {
+                // `..._var{v}_cov{c}`: every varying bit covered (exact) or not.
+                let mut it = label.rsplit('_');
+                let cov = it.next().unwrap().trim_start_matches("cov");
+                let var = it.next().unwrap().trim_start_matches("var");
+                exact_seen |= cov == var;
+                finish_seen |= cov != var;
+            }
+        }
+    }
+    if cfg!(all(feature = "v2_trace", feature = "voracious_multithread")) {
+        assert!(exact_seen && finish_seen, "exact {} finish {}", exact_seen, finish_seen);
+    }
+}
+
+/// `count_known` (private, reached through `few_count_learning`, its only
+/// caller): u64 and i64 (encoded values), 1 to 4 values known, at the block
+/// limits (`LEARN_HEAD` 64, then blocks of `LEARN_BLOCK` 1024: 63, 64, 65,
+/// 1087, 1088, 1089, 2112, 2113 keys); the keys of known values only, or
+/// with another value first met at a block's first or last key (learned
+/// below 4 values); keys equal to a value in one 32-bit half only (another
+/// value). Sorted as `sort_unstable` when at most 4 values; a fifth value
+/// (at a block edge or last) refuses with the keys untouched.
+#[test]
+fn few_count_learning_counts_at_block_limits() {
+    let mut r = Rng(97);
+    let vals: [u64; 5] = [3, 1 << 40, (1 << 40) | 3, u64::MAX - 7, 1 << 63];
+    let sizes = [1usize, 2, 63, 64, 65, 1000, 1087, 1088, 1089, 2112, 2113, 5000];
+    for n in sizes {
+        let edges = [None, Some(0), Some(63), Some(64), Some(1087), Some(1088), Some(n - 1)];
+        for k in 1..=4usize {
+            for &at in edges.iter().filter(|e| e.is_none_or(|e| e < n)) {
+                let mut keys: Vec<u64> =
+                    (0..n).map(|_| vals[(r.next() % k as u64) as usize]).collect();
+                // Value k (the fifth when k is 4) first met at `at`.
+                if let Some(at) = at {
+                    keys[at] = vals[k];
+                }
+                for (enc, name) in [(0u64, "u64"), (1 << 63, "i64")] {
+                    let reps: [u64; 4] = std::array::from_fn(|j| vals[j] ^ enc);
+                    let mut got = keys.clone();
+                    let ok = if enc == 0 {
+                        super::mu64::few_count_learning(&mut got, reps, k)
+                    } else {
+                        super::mi64::few_count_learning(&mut got, reps, k)
+                    };
+                    let what = format!("{} n={} k={} at={:?}", name, n, k, at);
+                    if k == 4 && at.is_some() {
+                        assert!(!ok && got == keys, "a fifth value: {}", what);
+                        continue;
+                    }
+                    assert!(ok, "{}", what);
+                    let want = if enc == 0 { sorted_u64(&keys) } else { i64_order(&keys) };
+                    assert!(got == want, "{}", what);
+                }
+            }
+        }
+    }
+}
+
+/// `keys` sorted.
+fn sorted_u64(keys: &[u64]) -> Vec<u64> {
+    let mut want = keys.to_vec();
+    want.sort_unstable();
+    want
+}

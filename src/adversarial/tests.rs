@@ -588,3 +588,43 @@ fn engine_sample_repeats_plants_the_dlsd_sample() {
     assert!(engine_sample_repeats(70_000, 16, 7).is_empty());
     assert!(engine_sample_repeats(1000, 8, 7).is_empty());
 }
+
+/// The floats' order plant: ascending floats across zero at the order
+/// test's 64 positions (f32 and f64 bits), random bits elsewhere; nothing
+/// for other widths or under 64 keys.
+#[test]
+fn float_order_plant_holds_the_sample() {
+    for n in [64usize, 65, 1000, 4097] {
+        let a = &float_order_plant(n, 64, 7)[0].1;
+        let s: Vec<f64> = (0..64).map(|i| f64::from_bits(a[i * (n / 64)] as u64)).collect();
+        assert!(s.windows(2).all(|w| w[0] < w[1]) && s[0] < 0.0 && s[63] > 0.0, "n={}", n);
+        let a = &float_order_plant(n, 32, 7)[0].1;
+        let s: Vec<f32> = (0..64).map(|i| f32::from_bits(a[i * (n / 64)] as u32)).collect();
+        assert!(s.windows(2).all(|w| w[0] < w[1]) && s[0] < 0.0 && s[63] > 0.0, "n={}", n);
+        assert!(a.iter().all(|&x| x <= u32::MAX as u128));
+    }
+    assert!(float_order_plant(1000, 16, 7).is_empty());
+    assert!(float_order_plant(63, 64, 7).is_empty());
+}
+
+/// The half prefix: ascending in the floats' order across zero over
+/// `n / 2 - 1` keys exactly (the next key below the last of them), f32 and
+/// f64 bits; nothing for other widths or under 4 keys.
+#[test]
+fn float_half_prefix_stops_short_of_half() {
+    for n in [4usize, 5, 64, 65, 1000, 4097] {
+        let p = n / 2 - 1;
+        let a = &float_half_prefix(n, 64, 7)[0].1;
+        let f: Vec<f64> = a.iter().map(|&x| f64::from_bits(x as u64)).collect();
+        let run = (1..n).find(|&i| f[i - 1].total_cmp(&f[i]).is_gt()).unwrap_or(n);
+        assert_eq!(run, p.max(1), "f64 n={}", n);
+        assert!(f[0].is_sign_negative(), "n={}", n);
+        let a = &float_half_prefix(n, 32, 7)[0].1;
+        let f: Vec<f32> = a.iter().map(|&x| f32::from_bits(x as u32)).collect();
+        let run = (1..n).find(|&i| f[i - 1].total_cmp(&f[i]).is_gt()).unwrap_or(n);
+        assert_eq!(run, p.max(1), "f32 n={}", n);
+        assert!(a.iter().all(|&x| x <= u32::MAX as u128));
+    }
+    assert!(float_half_prefix(1000, 16, 7).is_empty());
+    assert!(float_half_prefix(3, 64, 7).is_empty());
+}

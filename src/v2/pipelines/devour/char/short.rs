@@ -12,7 +12,7 @@ fn short32(arr: &mut [Key]) {
     let n = arr.len();
     let (up, down, e0, any_below) = short_scan(bits_of(arr));
     if let Some((lo, hi)) = short_bounds(up, down, e0, any_below) {
-        // Counted up to n values (as blazing-radix); up to 256 on the
+        // Counted up to n values; up to 256 on the
         // stack.
         // Counted up to 2n values (the bounds are powers of two around
         // the first key: Latin text at 500 keys spans about 600).

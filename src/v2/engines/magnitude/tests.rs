@@ -144,3 +144,67 @@ fn miri_magnitude_sort() {
         sorted_by_magnitude(&log_uniform(n, 64, 12), flip);
     }
 }
+
+/// `pays` reads its sample at `spread(i, SAMPLE, n)`: the positions of the
+/// former `i * n / SAMPLE` wherever that product fits (the answer unchanged
+/// on 64-bit targets), and no overflow past 68 million keys on 32-bit ones.
+#[test]
+fn pays_sample_positions() {
+    for n in [SAMPLE, SAMPLE + 1, 1000, 65_537, 1 << 20] {
+        for i in 0..SAMPLE {
+            assert_eq!(spread(i, SAMPLE, n), i * n / SAMPLE);
+        }
+    }
+    let n = 68_174_085usize;
+    let last = (SAMPLE as u64 - 1) * n as u64 / SAMPLE as u64;
+    assert_eq!(spread(SAMPLE - 1, SAMPLE, n), last as usize);
+    for seed in 1..6u64 {
+        let keys = log_uniform(10_000, 40, seed);
+        let old: [u64; SAMPLE] = std::array::from_fn(|i| keys[i * keys.len() / SAMPLE]);
+        let min = old.iter().fold(u64::MAX, |m, &e| m.min(e));
+        let mut counts = [0usize; CLASSES];
+        old.iter().for_each(|&e| counts[class(e, min)] += 1);
+        assert_eq!(pays(&keys, |k| k), counts.iter().all(|&c| 8 * c <= SAMPLE));
+    }
+}
+
+/// `class_counts` against a naive count (the bit length by `ilog2`), on
+/// every length around its quads of 4 lanes (0 to 9, 1000 to 1003): log-
+/// uniform keys (identity and the i64 sign flip around zero), `min` the
+/// keys' minimum or below it (0), keys all equal to `min` (class 0), keys at
+/// 64 bits above `min` (class 64), one class only in one lane and another
+/// in the others (consecutive keys of one class, then alternating); the
+/// counts sum to n.
+#[test]
+fn class_counts_match_a_naive_count() {
+    let naive = |keys: &[u64], enc: fn(u64) -> u64, min: u64| -> [usize; CLASSES] {
+        let mut c = [0usize; CLASSES];
+        for &k in keys {
+            let d = enc(k) - min;
+            c[if d == 0 { 0 } else { d.ilog2() as usize + 1 }] += 1;
+        }
+        c
+    };
+    let check = |keys: &[u64], enc: fn(u64) -> u64, what: &str| {
+        let min = keys.iter().fold(u64::MAX, |m, &k| m.min(enc(k)));
+        for m in [min, 0] {
+            let got = class_counts(keys, enc, m);
+            assert_eq!(got, naive(keys, enc, m), "{} n={} min={}", what, keys.len(), m);
+            assert_eq!(got.iter().sum::<usize>(), keys.len());
+        }
+    };
+    let sizes = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1000, 1001, 1002, 1003];
+    for n in sizes {
+        let keys = log_uniform(n, 64, 7 + n as u64);
+        check(&keys, |k| k, "log-uniform");
+        let signed: Vec<u64> = keys.iter().map(|&k| (k >> 1).wrapping_neg()).collect();
+        check(&signed, flip, "signed");
+        check(&vec![42u64; n], |k| k, "equal");
+        let ends: Vec<u64> = (0..n).map(|i| if i % 3 == 0 { 0 } else { u64::MAX }).collect();
+        check(&ends, |k| k, "0 and u64::MAX");
+        let lane: Vec<u64> = (0..n).map(|i| if i % 4 == 0 { 1 << 50 } else { 5 }).collect();
+        check(&lane, |k| k, "one lane");
+        let halves: Vec<u64> = (0..n).map(|i| if i < n / 2 { 1 << 20 } else { 1 }).collect();
+        check(&halves, |k| k, "halves");
+    }
+}

@@ -26,8 +26,9 @@ freed by each call: plan for a buffer as large as the array. Small arrays
 and many large ones are sorted in place. A strictly in-place sort is
 planned.
 
-Some paths use the stack: up to 256 KiB for `u16` / `i16` arrays of 131 072
-keys or more, a few tens of KiB (about 50 KiB at most) for 32-bit and 64-bit keys at any size, about
+Some paths use the stack: up to about 260 KiB for `u16` / `i16` arrays of
+65 536 keys or more, at most about 50 KiB for 32-bit keys, 60 KiB for 64-bit
+integers and 80 KiB for `f64`, at any size; about
 14 KiB per key byte for the unstable sort by key of records of 64 bytes or
 more (about 300 KiB with 128-bit keys, 120 KiB with 64-bit keys). The default
 stacks (1 MiB for the main thread on Windows, 2 MiB for the threads of Rust,

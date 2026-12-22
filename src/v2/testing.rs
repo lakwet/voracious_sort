@@ -170,3 +170,19 @@ impl ForcedCache {
 impl Drop for ForcedCache {
     fn drop(&mut self) { crate::v2::cache::TEST_CACHE.with(|c| c.set(0)); }
 }
+
+/// The trace labels noted while `f` runs (`None` without `v2_trace`: the
+/// tests then check the order alone).
+pub(crate) fn steps_of(f: impl FnOnce()) -> Option<Vec<&'static str>> {
+    #[cfg(all(feature = "v2_trace", feature = "voracious_multithread"))]
+    {
+        crate::v2::dev::trace::take();
+        f();
+        Some(crate::v2::dev::trace::take())
+    }
+    #[cfg(not(all(feature = "v2_trace", feature = "voracious_multithread")))]
+    {
+        f();
+        None
+    }
+}

@@ -104,7 +104,7 @@ fn merge_balanced<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T
 
 use bidir::merge_bidir;
 use gallop::GALLOP_MIN;
-use two_way::merge_in_place;
+use two_way::{merge_in_place, INSERT_MAX};
 
 /// Merges the sorted segments delimited by `separators` (stable), pairs of
 /// neighbours per round. From 3 segments, in the cache, the rounds alternate
@@ -177,6 +177,33 @@ pub(crate) fn merge_two<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize)
         return;
     }
     merge_in_place(arr, &mut Vec::new(), 0, m, n, true);
+}
+
+/// Whether the `n - p` keys after a sorted prefix of `p` keys are few
+/// enough for the merge's insertion path (at most `INSERT_MAX`): sorted and
+/// inserted (`insert_tail`), they cost less than any pass that reads every
+/// key (a count, a radix pass, a detector).
+#[inline(always)]
+pub(crate) fn short_tail(n: usize, p: usize) -> bool { p < n && n - p <= INSERT_MAX }
+
+/// The short tail `arr[p..]` (`short_tail`) after the sorted prefix
+/// `arr[..p]`: sorted, then inserted by the merge's insertion path (binary
+/// searches and block moves, each key of the prefix moved at most once) at
+/// every size (`merge_two` takes the k-way merge beyond the cache).
+pub(crate) fn insert_tail<T: Copy + Ord + 'static>(arr: &mut [T], p: usize) {
+    debug_assert!(short_tail(arr.len(), p));
+    arr[p..].sort_unstable();
+    merge_in_place(arr, &mut Vec::new(), 0, p, arr.len(), true);
+}
+
+/// The sorted runs `arr[..m]` and `arr[m..]` merged: a short right run
+/// (`short_tail`) inserted at every size, else `merge_two`.
+pub(crate) fn merge_tail<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize) {
+    if short_tail(arr.len(), m) {
+        merge_in_place(arr, &mut Vec::new(), 0, m, arr.len(), true);
+    } else {
+        merge_two(arr, m);
+    }
 }
 
 /// Unpredictable merges of runs by SIMD blocks (instead of the radix sort):

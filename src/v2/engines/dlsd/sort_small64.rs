@@ -475,8 +475,7 @@ macro_rules! dlsd_sort_small {
         }
 
         /// First block of `few_count_learning`: a head that misses the
-        /// known values ends the count after 64 keys (blazing-radix's
-        /// validation blocks, its idea).
+        /// known values ends the count after 64 keys.
         const LEARN_HEAD: usize = 64;
 
         /// Its next blocks: 8 KiB of 64-bit keys, within every L1 data cache

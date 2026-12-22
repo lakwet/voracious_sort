@@ -1,10 +1,10 @@
 //! Two-run merges in place through a buffer of the shorter run only, with
 //! four chains in flight: the shorter run is moved out, then the merge is
 //! cut at crossover points into merges whose two inputs both lie outside
-//! their output, each done from both ends on both halves. Idea of
-//! glidesort (Orson Peters, 2023: gap merges split at the crossover
-//! point); the records' version is `records::merge::merge_two_x`. Own
-//! code.
+//! their output, each done from both ends on both halves. The records'
+//! version is `records::merge::merge_two_x`. Idea: gap merges split at
+//! crossover points, run together (glidesort, Orson Peters, crate 0.1.0,
+//! 2023).
 
 /// Below this many elements on the shorter side a gap merge is finished
 /// with one chain.

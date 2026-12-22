@@ -10,6 +10,8 @@
 
 use std::mem::MaybeUninit;
 
+use crate::v2::detectors::records::spread;
+
 /// Spread keys `pays` reads: 8 a class at its threshold of an eighth.
 pub(crate) const SAMPLE: usize = 64;
 
@@ -30,7 +32,8 @@ pub(crate) fn pays(keys: &[u64], enc: impl Fn(u64) -> u64) -> bool {
     if n < SAMPLE {
         return false;
     }
-    let sample: [u64; SAMPLE] = std::array::from_fn(|i| enc(keys[i * n / SAMPLE]));
+    // `spread`: `i * n` overflows a 32-bit usize from 68 million keys.
+    let sample: [u64; SAMPLE] = std::array::from_fn(|i| enc(keys[spread(i, SAMPLE, n)]));
     let min = sample.iter().fold(u64::MAX, |m, &e| m.min(e));
     let mut counts = [0usize; CLASSES];
     for &e in &sample {

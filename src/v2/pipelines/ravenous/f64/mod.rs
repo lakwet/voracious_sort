@@ -7,10 +7,15 @@
 //! bits place them as `total_cmp` does).
 //!
 //! 1. at most `NETWORK_MAX` keys: a sorting network on the encoded keys;
-//! 2. ends of different signs: the floats' order checked (an ordered array
-//!    crossing zero, which the i64 chain sees unordered);
-//! 3. the chain's order steps, then the float steps (`hook`): signed zeros
-//!    of both signs set aside, integer-valued keys and grids (`detect64`),
+//! 2. a negative key at an end: the floats' order checked (an ordered array
+//!    crossing zero, which the i64 chain sees unordered, or of negatives
+//!    only, which it would reverse twice); a first key negative: a prefix of
+//!    half the array or more ascending in the floats' order, its tail sorted
+//!    then merged in that order (`order::tail_first`);
+//! 3. the chain's order steps, then the float steps (`hook`): keys of both
+//!    signs nearly ordered in the floats' order (`order::ordered_across`),
+//!    flipped, sorted by the chain without its float steps, flipped back;
+//!    signed zeros of both signs set aside, integer-valued keys and grids (`detect64`),
 //!    the split by sign (`split`), on ARM with 4 KiB pages the negatives
 //!    flipped next to the positives;
 //! 4. the chain (its rollercoaster with the float digit width), the
@@ -27,9 +32,13 @@
 
 use crate::v2::detectors::special::{spread, SAMPLE};
 use crate::v2::detectors::verge::scan::{explore_forward_asc, explore_forward_desc};
+use crate::v2::engines::merge::merge_tail;
 use crate::v2::engines::small::{network_sort, NETWORK_MAX};
 use crate::v2::pipelines::devour::chain64::cf64;
 use crate::v2::pipelines::ravenous::f64_bits;
+use crate::v2::pipelines::ravenous::order::{
+    as_total64, ordered_across, sample_at, tail_first, ORDER_SAMPLE,
+};
 use std::cell::Cell;
 
 mod hook;
@@ -54,11 +63,12 @@ pub(super) fn sort_bits(bits: &mut [u64]) {
 #[inline(never)]
 fn sort_large(bits: &mut [u64]) {
     let n = bits.len();
-    // An array ordered in the floats' order with ends of one sign holds that
-    // sign only: its raw bits are ordered as i64 and the i64 chain's own
-    // checks take it. Only an ordered array crossing zero has ends of
-    // different signs (a necessary condition, not a guess on the shape).
-    if (bits[0] ^ bits[n - 1]) >> 63 == 1 {
+    // An array ordered in the floats' order with non-negative ends holds
+    // non-negative keys only: its raw bits are ordered as i64 and the i64
+    // chain's own checks take it. Only an ordered array crossing zero or of
+    // negatives only has a negative end (a necessary condition, not a guess
+    // on the shape).
+    if (bits[0] | bits[n - 1]) >> 63 == 1 {
         match float_order(bits) {
             FloatOrder::Ascending => {
                 trace!("presorted");
@@ -69,11 +79,65 @@ fn sort_large(bits: &mut [u64]) {
                 bits.reverse();
                 return;
             },
-            FloatOrder::Unsorted => {},
+            FloatOrder::Prefix(p) if tail_first(n, p) => {
+                trace!("float_tail_first");
+                sort_tail_first(bits, p);
+                return;
+            },
+            FloatOrder::Prefix(_) | FloatOrder::Unsorted => {},
         }
     }
     trace!("raw_i64");
     raw_i64_chain(bits);
+}
+
+/// A prefix `bits[..p]` ascending in the floats' order, of half the array
+/// or more (`order::tail_first`): the tail sorted (`sort_bits`; kept when
+/// ascending already), then merged in the floats' order (`merge_tail`). A
+/// descending tail (a pipe organ) merged without its reversal
+/// (`merge_asc_desc`) was slower: Snapdragon X, f32 Organ +- 10k-30k, 1.13
+/// against 0.80 ns per key.
+fn sort_tail_first(bits: &mut [u64], p: usize) {
+    let tail = &mut bits[p..];
+    // `float_order` reads a slice with a negative key at an end only.
+    let order = if (tail[0] | tail[tail.len() - 1]) >> 63 == 1 {
+        float_order(tail)
+    } else {
+        FloatOrder::Unsorted
+    };
+    if order != FloatOrder::Ascending {
+        sort_bits(tail);
+    }
+    merge_tail(as_total64(bits), p);
+}
+
+/// Beyond `cf64::LIGHT_MAX` keys, a negative key at an end (an order
+/// across zero starts or ends there; arrays of positives leave at once),
+/// keys of both signs nearly ordered in the floats' order
+/// (`ordered_across_zero`): flipped, sorted by the chain without its float
+/// steps, flipped back (`sort_flipped`). False (keys unchanged) otherwise.
+/// The bound: the sample costs up to 0.2 us (cold, Ryzen 9 3950X, 64 cache
+/// lines and two disorders), 3-4 % of a 1000-key sort (1000 and 3000 keys
+/// lost 33 cells against the chain without it), under 1 % beyond the light
+/// chain's range (30 us and more); below it, the chain already beats the
+/// rivals on these shapes.
+fn ordered_flip(s: &mut [i64]) -> bool {
+    let n = s.len();
+    if n <= cf64::LIGHT_MAX || (s[0] | s[n - 1]) >= 0 || !ordered_across_zero(as_u64(s)) {
+        return false;
+    }
+    trace!("flip_ordered");
+    sort_flipped(s);
+    true
+}
+
+/// Keys of both signs nearly ordered in the floats' order, read on
+/// `ORDER_SAMPLE` keys in index order (`order::ordered_across`).
+fn ordered_across_zero(bits: &[u64]) -> bool {
+    let n = bits.len();
+    let raw: [i64; ORDER_SAMPLE] = std::array::from_fn(|i| bits[sample_at(i, n)] as i64);
+    let float = raw.map(|x| x ^ ((x >> 63) as u64 >> 1) as i64);
+    ordered_across(&raw, &float)
 }
 
 /// The order of an array of floats, read on their bits.
@@ -81,17 +145,22 @@ fn sort_large(bits: &mut [u64]) {
 enum FloatOrder {
     Ascending,
     Descending,
+    /// Not sorted; this many first keys ascending in the floats' order
+    /// (first key negative).
+    Prefix(usize),
     Unsorted,
 }
 
-/// The floats' order of `bits` (whose first and last keys have different
-/// signs), read on the raw bits as i64 without encoding a key: the negatives
-/// are ordered backwards there. Ascending across zero is a run descending as
-/// i64 (the negatives) followed by a run ascending as i64 that starts at the
-/// first non-negative key; descending across zero is a run descending as i64
+/// The floats' order of `bits` (whose first or last key is negative), read
+/// on the raw bits as i64 without encoding a key: the negatives are ordered
+/// backwards there. Ascending is a run descending as i64 (the negatives)
+/// covering the array (negatives only) or followed by a run ascending as i64
+/// that starts at the first non-negative key; descending across zero is a run descending as i64
 /// (the non-negatives, then the first negative: the bottom) followed by a
-/// run ascending as i64 (the other negatives). Two run scans of `verge` on
-/// integers (vectorized compares), stopped at the first break.
+/// run ascending as i64 (the other negatives). Not sorted with a first key
+/// negative: the length of the prefix ascending in the floats' order (the
+/// same two scans). Two run scans of `verge` on integers (vectorized
+/// compares), stopped at the first break.
 fn float_order(bits: &[u64]) -> FloatOrder {
     // SAFETY: u64 and i64 have the same size and alignment, every bit
     // pattern is valid for both, and the borrow is shared.
@@ -101,9 +170,8 @@ fn float_order(bits: &[u64]) -> FloatOrder {
     if s[0] < 0 {
         // Ascending: the negatives (one run descending as i64), then the
         // non-negatives ascending as i64 from the run's end.
-        if e < n && s[e] >= 0 && explore_forward_asc(s, e) == n {
-            return FloatOrder::Ascending;
-        }
+        let p = if e < n && s[e] >= 0 { explore_forward_asc(s, e) } else { e };
+        return if p == n { FloatOrder::Ascending } else { FloatOrder::Prefix(p) };
     } else {
         // Descending: the non-negatives (descending as i64), then the
         // negatives ascending as i64 from the first one (keys equal to it may
@@ -143,12 +211,19 @@ fn flip_step(s: &mut [i64]) -> bool {
         return false;
     }
     trace!("flip_negatives");
+    sort_flipped(s);
+    true
+}
+
+/// The keys flipped (`flip_negatives`: the floats' total order as i64),
+/// sorted by the chain without its float steps (the keys are no longer raw
+/// bits), flipped back: the float order.
+fn sort_flipped(s: &mut [i64]) {
     let scope = Scope::enter(None);
     flip_negatives(s);
     cf64::sort(s);
     flip_negatives(s);
     drop(scope);
-    true
 }
 
 thread_local! {

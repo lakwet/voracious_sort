@@ -1,9 +1,13 @@
 //! The float steps of the f64 chain, right after its order steps (as the
-//! f32 chain's): signed zeros set aside, integer-valued keys and grids
+//! f32 chain's): keys of both signs nearly ordered in the floats' order
+//! flipped (`ordered_flip`), signed zeros set aside, integer-valued keys and grids
 //! (`detect64`), the split by sign, the flip of the negatives (ARM with 4
 //! KiB pages). Each leaves the keys in the float order when it sorts them.
 
-use super::{as_f64, as_i64, as_u64, flip_step, is_top, sort_bits, sorted_in_float_order, split};
+use super::{
+    as_f64, as_i64, as_u64, flip_step, is_top, ordered_flip, sort_bits, sorted_in_float_order,
+    split,
+};
 use crate::v2::detectors::special::floats::detect64;
 use crate::v2::pipelines::ravenous::f64_bits;
 
@@ -22,7 +26,11 @@ pub(super) fn float_steps(a: &mut [i64]) -> bool {
         return false;
     }
     let u = as_u64(a);
-    let sorted = zeros_aside(u) || integers(u) || split::sort(u) || flip_step(as_i64(u));
+    let sorted = ordered_flip(as_i64(u))
+        || zeros_aside(u)
+        || integers(u)
+        || split::sort(u)
+        || flip_step(as_i64(u));
     if sorted {
         sorted_in_float_order();
     }

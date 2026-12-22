@@ -382,3 +382,53 @@ fn merge_two_as_merge_runs() {
         assert!(got.windows(2).all(|w| w[0].key <= w[1].key), "small cache n={} m={}", n, m);
     }
 }
+
+/// `short_tail`: from one key up to `INSERT_MAX` keys after the prefix,
+/// never an empty tail nor a longer one.
+#[test]
+fn short_tail_bounds() {
+    for n in [1usize, 16, 17, 100, 1 << 20] {
+        assert!(!short_tail(n, n), "n={}", n);
+        assert!(short_tail(n, n - 1), "n={}", n);
+        if n >= INSERT_MAX {
+            assert!(short_tail(n, n - INSERT_MAX), "n={}", n);
+        }
+        if n > INSERT_MAX {
+            assert!(!short_tail(n, n - INSERT_MAX - 1), "n={}", n);
+        }
+    }
+}
+
+/// `insert_tail` and `merge_tail`: a sorted prefix and a tail (sorted or
+/// not for `insert_tail`; sorted for `merge_tail`) of 1 to `INSERT_MAX`
+/// keys, and longer tails for `merge_tail`, ties and keys below and above
+/// the whole prefix; the std order, nothing lost.
+#[test]
+fn insert_and_merge_tail() {
+    let mut r = Rng(79);
+    for n in [17usize, 64, 1000, 70_000] {
+        let mut a: Vec<u32> = (0..n).map(|_| (r.next() % 1000) as u32).collect();
+        for t in [1, 2, INSERT_MAX - 1, INSERT_MAX, INSERT_MAX + 1, n / 3] {
+            if t >= n {
+                continue;
+            }
+            let p = n - t;
+            a[..p].sort_unstable();
+            for x in a[p..].iter_mut() {
+                *x = (r.next() % 1200) as u32;
+            }
+            a[n - 1] = if t % 2 == 0 { 0 } else { 2000 };
+            let mut want = a.clone();
+            want.sort_unstable();
+            if short_tail(n, p) {
+                let mut got = a.clone();
+                insert_tail(&mut got, p);
+                assert_eq!(got, want, "insert n={} t={}", n, t);
+            }
+            let mut got = a.clone();
+            got[p..].sort_unstable();
+            merge_tail(&mut got, p);
+            assert_eq!(got, want, "merge n={} t={}", n, t);
+        }
+    }
+}

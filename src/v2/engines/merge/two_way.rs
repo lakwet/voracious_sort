@@ -4,7 +4,7 @@ use super::classic::merge2;
 use super::gallop::{gallop_back, gallop_forward};
 
 /// Up to this many elements, a run is inserted instead of merged.
-const INSERT_MAX: usize = 16;
+pub(super) const INSERT_MAX: usize = 16;
 
 /// Stable merge of the sorted runs `[start, middle)` and `[middle, end)`, in
 /// place: the elements already at their place trimmed (binary searches); a

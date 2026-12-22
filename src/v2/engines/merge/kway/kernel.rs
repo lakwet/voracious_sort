@@ -106,7 +106,7 @@ pub fn predictable<T: PartialOrd>(a: &[T], b: &[T]) -> bool {
 /// ties) written at `d`, its run and `d` advanced. One form per
 /// architecture, the faster one measured on each: on x86 the pointer is
 /// chosen and `l` advanced as `l - t + 1` (one operation less than
-/// `l + !t`; idea seen in glidesort); on aarch64 the value is chosen among
+/// `l + !t`); on aarch64 the value is chosen among
 /// the two loaded and `l` advanced as `l + !t`.
 #[inline(always)]
 unsafe fn front<T: Copy + PartialOrd>(l: &mut *const T, r: &mut *const T, d: &mut *mut T) {

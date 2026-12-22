@@ -9,7 +9,7 @@
 /// the small engine (`sort_small64.rs`), no other detector: its
 /// own min / max and sample count the spans below n and the few
 /// values. Built from the bare engine, detectors added while they
-/// pay (Axelle's plan: one sort per size band). Cold, against the
+/// pay (one sort per size band). Cold, against the
 /// best rival per cell (cells won of 62, 300 / 500 / 1000 / 2000 /
 /// 3000 keys), against the light chain: Ryzen 23 / 26-29 / 21-38
 /// / 36 / 34-38 (light chain 13-16 / 20 / 19 / 20 / 24), Surface

@@ -510,8 +510,9 @@ fn across(n: usize) -> Vec<u32> {
 
 /// `across_zero`: sorted or reversed across zero taken (the reversed ones
 /// reversed), one pair out of order anywhere (ends, around the blocks of
-/// 64 pairs, middle) or ends of one sign left untouched; plus the step's
-/// contract on every case.
+/// 64 pairs, middle) left untouched unless the prefix before it holds half
+/// the array (then sorted), ends of one sign left untouched; plus the
+/// step's contract on every case.
 #[test]
 fn across_zero_contract() {
     check_step("across_zero", true, across_zero);
@@ -531,7 +532,11 @@ fn across_zero_contract() {
             let mut b = up.clone();
             b.swap(i, i + 1);
             let kept = b.clone();
-            assert!(!across_zero(&mut b) && b == kept, "across_zero: swap at {} n={}", i, n);
+            // A prefix of half the array or more in the float order: its
+            // tail sorted and merged (tail-first), else untouched.
+            let done = across_zero(&mut b);
+            assert_eq!(done, i + 1 >= n / 2, "swap at {} n={}", i, n);
+            assert!(if done { b == up } else { b == kept }, "swap at {} n={}", i, n);
             let mut d: Vec<u32> = kept.iter().rev().copied().collect();
             let kept = d.clone();
             assert!(
@@ -656,5 +661,331 @@ fn heavy_value_beside_each_float_step() {
             })
             .collect();
         check_total(v, &format!("heavy values of both signs n={}", n));
+    }
+}
+
+/// `across_zero`: negatives only, sorted
+/// in the float order, taken as they are; a prefix of half the array or
+/// more in the float order (one pair swapped in the middle): its tail
+/// sorted and merged; negatives sorted the other way left untouched (n >= 4:
+/// a prefix of one key). The step's contract on every case of the tests.
+#[test]
+fn across_zero_negatives_only() {
+    check_step("across_zero", true, across_zero);
+    for &n in [2usize, 3, 63, 64, 65, 66, 129].iter().chain(STEP_SIZES) {
+        let up = bits_of((0..n).map(|i| -((n - i) as f32) * 0.5));
+        let mut got = up.clone();
+        assert!(across_zero(&mut got) && got == up, "negatives sorted n={}", n);
+        if n >= 4 {
+            let mut down: Vec<u32> = up.iter().rev().copied().collect();
+            let kept = down.clone();
+            assert!(!across_zero(&mut down) && down == kept, "negatives reversed n={}", n);
+            let mut b = up.clone();
+            b.swap(n / 2, n / 2 + 1);
+            assert!(across_zero(&mut b) && b == up, "negatives swapped n={}", n);
+        }
+    }
+}
+
+/// `float_run` (and `run_end`) against a pair-by-pair scan of the float
+/// order and of its reverse: sorted keys of both signs (specials, ties)
+/// broken at every position class (each side of a block of 64, the last
+/// keys), every length around the blocks.
+#[test]
+fn float_run_matches_pairs() {
+    let mut r = Rng(53);
+    let naive = |b: &[u32], up: bool| {
+        (1..b.len())
+            .find(|&j| {
+                let (x, y) = (total_order_key(b[j - 1]), total_order_key(b[j]));
+                if up {
+                    x > y
+                } else {
+                    x < y
+                }
+            })
+            .unwrap_or(b.len())
+    };
+    let specials =
+        [0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-40, -1e-40];
+    for n in [1usize, 2, 63, 64, 65, 127, 128, 129, 200, 1000] {
+        for _ in 0..10 {
+            let mut v: Vec<f32> = (0..n)
+                .map(|_| {
+                    if r.next().is_multiple_of(5) {
+                        specials[(r.next() % 8) as usize]
+                    } else {
+                        (r.next() % 101) as f32 - 50.0
+                    }
+                })
+                .collect();
+            v.sort_by(f32::total_cmp);
+            let up = bits_of(v.iter().copied());
+            let down: Vec<u32> = up.iter().rev().copied().collect();
+            for base in [&up, &down] {
+                for i in [0, 1, 62, 63, 64, 65, n / 2, n.saturating_sub(2), n.saturating_sub(1)] {
+                    if i + 1 >= n {
+                        continue;
+                    }
+                    let mut b = base.clone();
+                    b.swap(i, i + 1);
+                    for c in [base, &b] {
+                        assert_eq!(float_run::<true>(c), naive(c, true), "n={} i={}", n, i);
+                        assert_eq!(float_run::<false>(c), naive(c, false), "n={} i={}", n, i);
+                    }
+                }
+            }
+            for from in [0, 1, n / 2] {
+                assert_eq!(run_end::<true>(&up, from), n, "n={} from={}", n, from);
+            }
+        }
+    }
+}
+
+/// The tail-first answer of `across_zero` sorted keys of both
+/// signs with one key moved to the end (Front), the middle key copied to
+/// the end (Middle), a pipe organ, a random tail of a tenth, a prefix of
+/// half the array exactly and one key short of it: sorted bit for bit when
+/// taken, untouched when not; taken exactly from half the array.
+#[test]
+fn across_zero_tail_first() {
+    let mut r = Rng(59);
+    for n in [65usize, 128, 129, 1000, 4097] {
+        let mut v: Vec<f32> = (0..n).map(|_| (r.next() % 20_001) as f32 / 10.0 - 1000.0).collect();
+        v[0] = -2000.0;
+        v.sort_by(f32::total_cmp);
+        let mut front = v.clone();
+        front[n - 1] = -3000.0;
+        let mut middle = v.clone();
+        middle[n - 1] = v[n / 2];
+        let organ: Vec<f32> =
+            v.iter().step_by(2).chain(v.iter().skip(1).step_by(2).rev()).copied().collect();
+        let mut tail = v.clone();
+        for x in tail[n - n / 10..].iter_mut() {
+            *x = (r.next() % 2001) as f32 - 1000.0;
+        }
+        let mut half = v.clone();
+        half[n / 2..].reverse();
+        half[n / 2] = -2500.0;
+        let mut short = v.clone();
+        short[n / 2 - 1] = -2500.0;
+        for (name, a, taken) in [
+            ("front", front, true),
+            ("middle", middle, true),
+            ("organ", organ, true),
+            ("tail", tail, true),
+            ("half", half, true),
+            ("short", short, false),
+        ] {
+            let mut want = a.clone();
+            want.sort_by(f32::total_cmp);
+            let mut got = bits_of(a.iter().copied());
+            let kept = got.clone();
+            let done = across_zero(&mut got);
+            assert_eq!(done, taken, "{} n={}", name, n);
+            if done {
+                assert_eq!(got, bits_of(want.into_iter()), "{} n={}", name, n);
+            } else {
+                assert_eq!(got, kept, "{} n={}", name, n);
+            }
+        }
+    }
+}
+
+/// `ordered_flip` a nearly sorted array of both signs is taken
+/// (sorted) only beyond `cf32::LIGHT_MAX` keys; random keys are not
+/// (untouched).
+#[test]
+fn ordered_flip_gate() {
+    let mut r = Rng(61);
+    let m = cf32::LIGHT_MAX;
+    for n in [m - 1, m, m + 1, 20_000] {
+        let mut v: Vec<f32> = (0..n).map(|i| i as f32 - (n / 2) as f32 + 0.5).collect();
+        for _ in 0..4 {
+            let (i, j) = ((r.next() % n as u64) as usize, (r.next() % n as u64) as usize);
+            v.swap(i, j);
+        }
+        let mut want = v.clone();
+        want.sort_by(f32::total_cmp);
+        let mut got = bits_of(v.iter().copied());
+        let kept = got.clone();
+        let done = ordered_flip(&mut got);
+        assert_eq!(done, n > m, "n={}", n);
+        if done {
+            assert_eq!(got, bits_of(want.into_iter()), "n={}", n);
+        } else {
+            assert_eq!(got, kept, "n={}", n);
+        }
+        let mut random = bits_of((0..n).map(|_| (r.next() % 2001) as f32 - 1000.0));
+        let kept = random.clone();
+        assert!(!ordered_flip(&mut random) && random == kept, "random n={}", n);
+    }
+}
+
+/// The order test on the f32 bits: ordered across zero (sorted but the
+/// last key, a pipe organ) taken; random keys of both signs and ordered
+/// keys of one sign not.
+#[test]
+fn ordered_across_zero_on_shapes() {
+    let n = 5000;
+    let mut v: Vec<f32> = (0..n).map(|i| i as f32 - 2500.5).collect();
+    v[n - 1] = -3000.0;
+    assert!(ordered_across_zero(&bits_of(v.iter().copied())));
+    let organ = (0..n).map(|i| if i < n / 2 { i } else { n - i } as f32 - 1000.25);
+    assert!(ordered_across_zero(&bits_of(organ)));
+    let mut r = Rng(9);
+    let random = (0..n).map(|_| (r.next() % 10_000) as f32 - 4999.5);
+    assert!(!ordered_across_zero(&bits_of(random)));
+    assert!(!ordered_across_zero(&bits_of((0..n).map(|i| i as f32 + 0.5))));
+}
+
+/// `flip_key`: its own inverse, and the floats' total order as i32 on
+/// every special value.
+#[test]
+fn flip_key_gives_the_total_order() {
+    let mut v = [
+        f32::NAN,
+        -f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.0,
+        -0.0,
+        1e-40,
+        -1e-40,
+        1.5,
+        -1.5,
+        f32::MAX,
+        f32::MIN,
+    ];
+    v.sort_by(|a, b| a.total_cmp(b));
+    let keys: Vec<i32> = v.iter().map(|x| flip_key(x.to_bits() as i32)).collect();
+    assert!(keys.windows(2).all(|w| w[0] < w[1]));
+    for x in v {
+        let b = x.to_bits() as i32;
+        assert_eq!(flip_key(flip_key(b)), b);
+    }
+}
+
+/// `sort_flipped` gives the `total_cmp` order bit for bit on every size of
+/// the whole sort, for ordered, special, random and few-valued keys, and
+/// leaves the thread's float state as it found it.
+#[test]
+fn sort_flipped_total_order() {
+    let mut r = Rng(23);
+    let specials =
+        [0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-40, -1e-40];
+    for &n in SORT_SIZES {
+        for shape in 0..4 {
+            let a: Vec<u32> = bits_of((0..n).map(|i| match shape {
+                0 => i as f32 - (n / 2) as f32,
+                1 => specials[(r.next() % 8) as usize],
+                2 => f32::from_bits(r.next() as u32),
+                _ => (r.next() % 7) as f32 - 3.0,
+            }));
+            let mut want = a.clone();
+            want.sort_by_key(|&k| float_key_32(k));
+            let mut got = a.clone();
+            sort_flipped(as_i32(&mut got));
+            assert_eq!(got, want, "n={} shape={}", n, shape);
+            assert!(!FLOAT_ORDER.with(|f| f.get()));
+            assert_eq!(TOP.with(|t| t.get()), (0, 0));
+        }
+    }
+}
+
+/// The whole sort on the ordered
+/// generators of both signs, every disturbance, against `total_cmp` (the
+/// generators are built with the feature `voracious_multithread`).
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn sort_ordered_across_zero_end_to_end() {
+    use crate::generators::float_extra::extra_f32 as g;
+    let gens: [fn(usize) -> Vec<f32>; 10] = [
+        g::asc_signed,
+        g::desc_signed,
+        g::front_signed,
+        g::middle_signed,
+        g::almost_signed,
+        g::almost_desc_signed,
+        g::organ_signed,
+        g::saw_signed,
+        g::asc_tail_signed,
+        g::asc_negative,
+    ];
+    for &n in SORT_SIZES {
+        for (k, gen) in gens.iter().enumerate() {
+            let a = bits_of(gen(n).into_iter());
+            let mut want = a.clone();
+            want.sort_by_key(|&k| float_key_32(k));
+            let mut got = a.clone();
+            sort_bits(&mut got);
+            assert_eq!(got, want, "n={} generator {}", n, k);
+        }
+    }
+}
+
+/// `float_prefix` against a pair-by-pair scan of the float order, on
+/// arrays whose first key is negative: sorted keys of both signs (signed
+/// zeros, NaNs, infinities, subnormals, ties) broken at every position class,
+/// negatives only, every length around the run scans' blocks.
+#[test]
+fn float_prefix_matches_pairs() {
+    let mut r = Rng(89);
+    let naive = |b: &[u32]| {
+        (1..b.len()).find(|&j| total_order_key(b[j - 1]) > total_order_key(b[j])).unwrap_or(b.len())
+    };
+    let specials =
+        [0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-40, -1e-40];
+    for n in [1usize, 2, 31, 32, 33, 63, 64, 65, 129, 1000] {
+        for neg_only in [false, true] {
+            let mut v: Vec<f32> = (0..n)
+                .map(|_| {
+                    let x = if r.next().is_multiple_of(5) {
+                        specials[(r.next() % 8) as usize]
+                    } else {
+                        (r.next() % 101) as f32 - 50.0
+                    };
+                    if neg_only {
+                        -x.abs()
+                    } else {
+                        x
+                    }
+                })
+                .collect();
+            v[0] = -100.0;
+            v.sort_by(f32::total_cmp);
+            let up = bits_of(v.iter().copied());
+            for i in [0, 1, 30, 31, 32, 33, n / 2, n.saturating_sub(2)] {
+                let mut b = up.clone();
+                if i + 1 < n {
+                    b.swap(i, i + 1);
+                }
+                if b[0] >> 31 == 0 {
+                    continue;
+                }
+                assert_eq!(float_prefix(&b), naive(&b), "n={} i={} neg_only={}", n, i, neg_only);
+            }
+        }
+    }
+}
+
+/// Tail-first inside tail-first (f32): a prefix of half the array ascending
+/// in the floats' order, then a tail whose own first half is ascending too
+/// (starting negative), then a random end; and a tail of negatives
+/// descending. The whole sort against `total_cmp`, the thread's float state
+/// left as found (`check_total`).
+#[test]
+fn sort_tail_first_nested() {
+    let mut r = Rng(101);
+    for n in [130usize, 1000, 10_000] {
+        let ramp = |m: usize, lo: f32| (0..m).map(move |i| lo + i as f32 * 0.25);
+        let mut a: Vec<f32> = ramp(n / 2, -100.0).collect();
+        let rest = n - n / 2;
+        a.extend(ramp(rest / 2, -50.0));
+        a.extend((0..rest - rest / 2).map(|_| (r.next() % 2001) as f32 - 1000.0));
+        check_total(a, &format!("nested n={}", n));
+        let mut b: Vec<f32> = ramp(n / 2, -100.0).collect();
+        b.extend((0..n - n / 2).map(|i| -1000.0 - i as f32));
+        check_total(b, &format!("negative descending tail n={}", n));
     }
 }

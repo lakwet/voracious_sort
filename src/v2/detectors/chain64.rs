@@ -268,7 +268,7 @@ macro_rules! chain64_detectors {
             // runs (the count's pass kept: a fifth value as the last key
             // cost the count and the radix path after it, 1.5-1.7x on the
             // Ryzen); more, refused with nothing written.
-            if (n - found) * FEW_MISSES_PER > n {
+            if crate::v2::detectors::shared::too_many_misses(n - found, n, FEW_MISSES_PER) {
                 return false;
             }
             let mut misses: Vec<Key> = Vec::with_capacity(n - found);
@@ -303,8 +303,7 @@ macro_rules! chain64_detectors {
         /// Keys per block of `few4_k`'s count: the blocks holding other
         /// values are read again, 8 KiB of 64-bit keys, within the L1 data
         /// cache of every core (32 KiB and more), and the per-block sums cost
-        /// little against 1024 keys (the validation blocks of blazing-radix,
-        /// its idea).
+        /// little against 1024 keys.
         const FEW_BLOCK: usize = 1024;
 
         /// The keys of `block` equal to each of `reps[..KN]` (x86: SSE2).

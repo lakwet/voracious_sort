@@ -26,9 +26,10 @@ moitié, alloué et libéré à chaque appel : prévoyez un tampon aussi grand q
 le tableau. Les petits tableaux et beaucoup de grands sont triés sur place.
 Un tri strictement sur place est prévu.
 
-Certaines voies utilisent la pile : jusqu'à 256 Kio pour des tableaux
-`u16` / `i16` de 131 072 clés ou plus, quelques dizaines de Kio (environ 50 Kio au plus)
-pour des clés de 32 et 64 bits à toute taille, environ 14 Kio par octet de clé pour le tri
+Certaines voies utilisent la pile : jusqu'à environ 260 Kio pour des
+tableaux `u16` / `i16` de 65 536 clés ou plus, au plus environ 50 Kio pour
+des clés de 32 bits, 60 Kio pour des entiers de 64 bits et 80 Kio pour des
+`f64`, à toute taille ; environ 14 Kio par octet de clé pour le tri
 instable par clé d'enregistrements de 64 octets ou plus (environ 300 Kio
 avec des clés de 128 bits, 120 Kio avec des clés de 64 bits). Les piles par
 défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads

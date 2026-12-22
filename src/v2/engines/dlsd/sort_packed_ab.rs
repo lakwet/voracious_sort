@@ -1,5 +1,5 @@
 //! Dev only (feature `ab`): DLSD digits made of windows of the key
-//! (blazing's windows, the user's packed bits) and the 64-bit DLSD with the
+//! (windows on the varying bits, packed or not) and the 64-bit DLSD with the
 //! packed prefix (`du64x` / `di64x`, engine `dv6` of ab_u32), on the DLSD's
 //! steps (`dlsd_stack_parts!`).
 
@@ -86,7 +86,7 @@ macro_rules! dlsd_windows {
             Some(spec)
         }
 
-        /// Windows as blazing chooses them (the ideas, not its code): from
+        /// Windows on the varying bits: from
         /// the bits that vary, windows of 8 or 9 bits (at most log2(n), at
         /// least 4), each at the highest varying bit not yet covered, until
         /// log2(n) + 3 varying bits are covered. `pack`: windows of varying
@@ -132,7 +132,7 @@ macro_rules! dlsd_windows {
             (wins, 1 << 9, rest == 0, covered)
         }
 
-        /// Trial (`dv6`, the user's idea in the DLSD): when the
+        /// Trial (`dv6`, packed digits in the DLSD): when the
         /// varying bits form two pieces or more, the prefix and its digits on
         /// the varying bits only (each digit up to three pieces), the prefix
         /// length from the sample of packed keys. `false`: nothing done.
@@ -175,7 +175,7 @@ macro_rules! dlsd_windows {
     };
 }
 
-/// Dev only: the 64-bit DLSD with the user's packed prefix (engine `dv6`):
+/// Dev only: the 64-bit DLSD with a packed prefix (engine `dv6`):
 /// when the varying bits form two pieces or more, the prefix and its digits
 /// on them only; else the library's steps.
 #[cfg(feature = "ab")]

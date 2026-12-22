@@ -1,5 +1,4 @@
-//! Float detectors, ideas from blazing-radix (MIT License, Copyright (c)
-//! 2026 Max Tikhomirov):
+//! Float detectors:
 //!
 //! - constant array;
 //! - integer-valued floats spanning at most 256 integers;
@@ -7,6 +6,9 @@
 //!
 //! A small sample only proposes a case; every value is verified before
 //! anything is written, so a failed detection leaves the array untouched.
+//!
+//! Idea: integer-valued floats and power-of-two grids counted (blazing-radix
+//! `float_range` / `float_grid`, Max Tikhomirov, crate 0.1.0, 2026).
 
 /// From this size the detectors are tried.
 pub(crate) const DETECT_MIN: usize = 129;

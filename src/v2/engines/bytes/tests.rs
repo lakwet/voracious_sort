@@ -26,7 +26,7 @@ fn counting_and_order() {
         let mut a = raw.to_vec();
         let sorted = a.windows(2).all(|p| p[0] <= p[1]);
         let reversed = a.windows(2).all(|p| p[0] >= p[1]);
-        assert_eq!(sorted_or_reversed(&mut a), sorted || reversed, "{}", shape);
+        assert_eq!(sorted_or_prefix(&mut a).is_ok(), sorted || reversed, "{}", shape);
         if sorted || reversed {
             assert!(a.windows(2).all(|p| p[0] <= p[1]), "{}", shape);
         } else {
@@ -91,7 +91,7 @@ fn size_limits() {
             let sorted = raw.windows(2).all(|p| p[0] <= p[1]);
             let reversed = raw.windows(2).all(|p| p[0] >= p[1]);
             let mut a = raw.clone();
-            assert_eq!(sorted_or_reversed(&mut a), sorted || reversed, "{} n={}", shape, n);
+            assert_eq!(sorted_or_prefix(&mut a).is_ok(), sorted || reversed, "{} n={}", shape, n);
             if !(sorted || reversed) {
                 assert!(a == raw, "untouched {} n={}", shape, n);
             }
@@ -186,7 +186,7 @@ fn order_scan_positions() {
         d.swap(at - 1, at);
         assert_eq!(ordered_prefix::<u16, true>(&d), at, "desc, inversion at {}", at);
         let mut s = a.clone();
-        assert!(!sorted_or_reversed(&mut s) && s == a, "untouched, inversion at {}", at);
+        assert!(sorted_or_prefix(&mut s) == Err(at) && s == a, "untouched, inversion at {}", at);
     }
 }
 
@@ -273,5 +273,42 @@ fn byte_loads_sort() {
         let mut got = raw.clone();
         count::<0>(&mut got);
         assert!(got == want, "count u8 n={}", n);
+    }
+}
+
+/// `sorted_or_prefix`: the exact ascending prefix of unsorted keys, first
+/// key below or above the last (Front: the smallest key last; Middle: the
+/// median last; reversed with one key out), small and block-scanned
+/// lengths, against a pair-by-pair scan; nothing written then.
+#[test]
+fn sorted_or_prefix_gives_the_prefix() {
+    let mut r = Rng(73);
+    let naive = |a: &[i8]| (1..a.len()).find(|&i| a[i - 1] > a[i]).unwrap_or(a.len());
+    for n in [3usize, 64, 65, ORDER_MIN - 1, ORDER_MIN, ORDER_MIN + 1, 3 * ORDER_MIN + 5] {
+        let mut asc: Vec<i8> = (0..n).map(|_| r.next() as i8).collect();
+        asc.sort_unstable();
+        asc[0] = -128;
+        asc[n - 1] = 127;
+        let mut front = asc.clone();
+        front[n - 1] = -128;
+        let mut middle = asc.clone();
+        middle[n - 1] = asc[n / 2];
+        let mut desc: Vec<i8> = asc.iter().rev().copied().collect();
+        desc[n / 2] = 127;
+        let mut random: Vec<i8> = (0..n).map(|_| r.next() as i8).collect();
+        random[0] = 100;
+        random[n - 1] = -100;
+        for (name, a) in [("front", front), ("middle", middle), ("desc", desc), ("random", random)]
+        {
+            let mut b = a.clone();
+            let got = sorted_or_prefix(&mut b);
+            let p = naive(&a);
+            if a.windows(2).all(|w| w[0] >= w[1]) {
+                assert_eq!(got, Ok(()), "{} n={}: reversed", name, n);
+            } else if p < n {
+                assert_eq!(got, Err(p), "{} n={}", name, n);
+                assert_eq!(b, a, "{} n={}", name, n);
+            }
+        }
     }
 }
