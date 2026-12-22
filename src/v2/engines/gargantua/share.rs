@@ -70,14 +70,16 @@ pub(super) fn share_with<T: Send, C: Send>(parts: Vec<&mut [T]>, with: Vec<C>, c
 /// Runs `read` on ranges that cover the `n` positions, each thread of `crew`
 /// taking the next one when it is done with one.
 pub(super) fn each_range(n: usize, crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
-    each_range_by(n, crew, |_, range| read(range));
+    each_range_on(crew.threads(), n, crew, |_, range| read(range));
 }
 
-/// `each_range`, `read` told the thread's number, below `crew.threads()`.
-pub(super) fn each_range_by(n: usize, crew: &Crew, read: impl Fn(usize, Range<usize>) + Sync) {
-    let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
+/// `each_range` on `threads` of the crew's threads only, `read` told the thread's
+/// number, below `threads`.
+pub(super) fn each_range_on(threads: usize, n: usize, crew: &Crew,
+                            read: impl Fn(usize, Range<usize>) + Sync) {
+    let part = n.div_ceil(threads * PARTS_PER_THREAD).max(1);
     let (taken, parts) = (AtomicUsize::new(0), n.div_ceil(part));
-    crew.run(crew.threads().min(parts), &|thread| loop {
+    crew.run(threads.min(parts), &|thread| loop {
         let i = taken.fetch_add(1, Relaxed);
         if i >= parts {
             break;

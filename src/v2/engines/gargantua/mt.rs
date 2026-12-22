@@ -173,8 +173,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let mut top = Some(Digit { shift: 8 * last as u32, first: 0 });
     if chained && cfg.again {
         let Some((lo, hi)) = super::top::span(keys, bit, crew) else { return };
-        if super::dense::fits(lo, hi, n, t) {
-            return super::dense::count_sort(keys, lo, hi, crew);
+        let tables = super::dense::tables(lo, hi, n, t);
+        if tables > 0 {
+            return super::dense::count_sort(keys, lo, hi, tables, crew);
         }
         top = Digit::of_span(lo, hi);
     }
@@ -458,7 +459,8 @@ fn balance<T: Key>(sh: &mut Shared<'_, T>, cur: usize, global: &mut Vec<u32>,
     for lot in &mut sh.lots {
         let free = lot.get_mut().expect("gargantua: lock").slots.free_mut();
         let lack = a0.saturating_sub(free.len());
-        let at = global.len().checked_sub(lack).expect("gargantua: global stack short (pool bound)");
+        let at = global.len().checked_sub(lack);
+        let at = at.expect("gargantua: global stack short (pool bound)");
         free.extend(global.drain(at..));
     }
 }

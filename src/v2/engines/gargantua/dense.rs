@@ -1,35 +1,40 @@
-//! Keys of a narrow span (as many keys per thread as values from the smallest
-//! to the largest, or more) sorted by counting each value: each thread counts
-//! the keys it takes in a table of its own, then the threads write the sorted
-//! array, each part of it from the counts alone. Nothing is moved: a read and
-//! a write of the array.
+//! Keys of a narrow span (two keys or more per value from the smallest to the
+//! largest) sorted by counting each value: some threads count the keys they
+//! take, each in a table of its own, then all of them write the sorted array,
+//! each part of it from the counts alone. Nothing is moved: a read and a write
+//! of the array.
 
 use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::Key;
-use super::share::{each_range, each_range_by, share_with, split_at, PARTS_PER_THREAD};
+use super::share::{each_range, each_range_on, share_with, split_at, PARTS_PER_THREAD};
 
 /// Values whose counts are summed together: the sum of the tables' blocks is
 /// vectorised, and lies in the L1.
 const BLOCK: usize = 1 << 10;
 
-/// Whether `n` keys from `lo` to `hi` are worth it on `t` threads: the tables, one
-/// per thread, no more than half as many counters as there are keys, or
-/// making and summing them costs more than a pass (20 bits, 10M keys, 8 threads:
-/// 1.3 of the sort's time on the Snapdragon X and the M2); and each in its
-/// thread's L2, or most keys miss it (4 MB: 2 to 4 times slower on the
-/// i5-4690K). The counts fit in 32 bits.
-pub(super) fn fits(lo: u64, hi: u64, n: usize, t: usize) -> bool {
-    let most = (n / t / 2).min(crate::v2::cache::l2_bytes() / size_of::<u32>());
-    hi - lo < most as u64 && n <= u32::MAX as usize
+/// The threads that count `n` keys from `lo` to `hi`, each in a table of its own, of
+/// the `t` that sort them; 0 when they are not worth counting. No more tables
+/// than hold half as many counters as there are keys, or making and summing
+/// them costs more than a pass (20 bits, 10M keys, 8 tables: 1.3 of the sort's
+/// time on the Snapdragon X and the M2); fewer threads then count, down to
+/// one: still 0.2 to 0.7 of the split's time (saws and 16 bits, 200k to 5M
+/// keys, three machines). Each table in its thread's L2, or most keys miss it
+/// (4 MB: 2 to 4 times slower on the i5-4690K). The counts fit in 32 bits.
+pub(super) fn tables(lo: u64, hi: u64, n: usize, t: usize) -> usize {
+    let counters = crate::v2::cache::l2_bytes() / size_of::<u32>();
+    if hi - lo >= counters as u64 || n > u32::MAX as usize {
+        return 0;
+    }
+    (n / 2 / ((hi - lo) as usize + 1)).min(t)
 }
 
-/// Sorts `keys`, all from `lo` to `hi`.
-pub(super) fn count_sort<T: Key>(keys: &mut [T], lo: u64, hi: u64, crew: &Crew) {
+/// Sorts `keys`, all from `lo` to `hi`, counted by `threads` of the threads.
+pub(super) fn count_sort<T: Key>(keys: &mut [T], lo: u64, hi: u64, threads: usize, crew: &Crew) {
     let values = (hi - lo) as usize + 1;
-    let tables: Vec<_> = (0..crew.threads()).map(|_| Mutex::new(Vec::new())).collect();
-    each_range_by(keys.len(), crew, |thread, range| {
+    let tables: Vec<_> = (0..threads).map(|_| Mutex::new(Vec::new())).collect();
+    each_range_on(threads, keys.len(), crew, |thread, range| {
         let mut table = tables[thread].lock().expect("gargantua: lock");
         table.resize(values, 0);
         count(&keys[range], lo, &mut table);

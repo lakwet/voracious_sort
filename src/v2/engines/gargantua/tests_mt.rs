@@ -1652,7 +1652,7 @@ fn check_count(sizes: &[usize], threads: &[usize]) {
                         let mut want = keys.clone();
                         want.sort_unstable();
                         with(t, |crew| {
-                            super::dense::count_sort(&mut keys, lo, lo + (values - 1), crew)
+                            super::dense::count_sort(&mut keys, lo, lo + (values - 1), 1 + n % t, crew)
                         });
                         assert!(keys == want, "n {} values {} t {} lo {}", n, values, t, lo);
                     }
@@ -1665,27 +1665,33 @@ fn check_count(sizes: &[usize], threads: &[usize]) {
 #[test]
 fn gargantua_count_sort() { check_count(&[1, 2, 100, 1025, 30_000], &[1, 3, 8]); }
 
-/// `dense::fits`: a thread's share of the keys against the values.
+/// `dense::tables`: two keys per counter at least, all the threads or fewer,
+/// down to one, then none; tables in the L2, counts in 32 bits.
 #[test]
-fn gargantua_count_fits() {
-    use super::dense::fits;
-    assert!(fits(5, 5 + 99, 1600, 8) && !fits(5, 5 + 100, 1600, 8));
+fn gargantua_count_tables() {
+    use super::dense::tables;
+    let of = |values: u64, n, t| tables(5, 5 + values - 1, n, t);
+    assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)), (8, 7, 7));
+    assert_eq!((of(100, 200, 8), of(100, 199, 8), of(1, 2, 8), of(1, 1, 8)), (1, 0, 1, 0));
     let l2 = crate::v2::cache::l2_bytes() as u64 / 4;
-    assert!(fits(0, l2 - 1, 1 << 31, 2) && !fits(0, l2, 1 << 31, 2));
-    assert!(!fits(0, u64::MAX, 800, 1) && !fits(0, 0, 1 << 32, 8));
+    assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (2, 0));
+    assert_eq!((tables(0, u64::MAX, 800, 1), of(1, u32::MAX as usize, 8)), (0, 8));
+    if let Some(n) = (u32::MAX as usize).checked_add(1) {
+        assert_eq!(of(1, n, 8), 0);
+    }
 }
 
-/// `share::each_range_by`: every position once, thread numbers in range.
+/// `share::each_range_on`: every position once, on that many threads at most.
 #[test]
-fn gargantua_each_range_by() {
+fn gargantua_each_range_on() {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-    for (n, t) in [(0, 2), (1, 4), (1000, 1), (1000, 5)] {
+    for (n, threads) in [(0, 1), (1, 1), (1000, 1), (1000, 3), (1000, 4)] {
         let met: Vec<_> = (0..n).map(|_| AtomicU32::new(0)).collect();
-        with(t, |crew| super::share::each_range_by(n, crew, |thread, range| {
-            assert!(thread < t);
+        with(4, |crew| super::share::each_range_on(threads, n, crew, |thread, range| {
+            assert!(thread < threads);
             range.for_each(|i| { met[i].fetch_add(1, Relaxed); });
         }));
-        assert!(met.iter().all(|m| m.load(Relaxed) == 1));
+        assert!(met.iter().all(|m| m.load(Relaxed) == 1), "n {} threads {}", n, threads);
     }
 }
 
