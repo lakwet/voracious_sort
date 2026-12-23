@@ -774,7 +774,7 @@ fn gargantua_known_loops() {
         for n in [0, 1, 3, 4, 5, 7, 8, 1000, 1023] {
             let keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
             let mut heads = [[0; 1 << MAX_WIDTH]; 2];
-            count_two(&keys, low, w0, w1, &mut heads);
+            count_two(&keys, (low, w0), (low + w0, w1), &mut heads);
             for (h, (shift, w)) in heads.iter_mut().zip([(low, w0), (low + w0, w1)]) {
                 for (v, &count) in h.iter().enumerate() {
                     let of = keys.iter().filter(|&&k| digit(k, shift, w) == v).count();
@@ -786,7 +786,7 @@ fn gargantua_known_loops() {
                 let mut want = keys.clone();
                 want.sort_by_key(|&k| digit(k, shift, w));
                 let mut out = vec![0; n];
-                scatter(&keys, &mut out, shift, w, h);
+                scatter(&keys, &mut out, (shift, w), h);
                 assert_eq!(out, want, "{} keys at {}", n, shift);
             }
         }
@@ -875,13 +875,29 @@ fn gargantua_tight_groups() {
     case(|x| x);
 }
 
-/// How the two passes find that a group is to be sorted: uniform keys, groups on
-/// their digits with the bits under them in reach of a third one or not, a
-/// digit of one value, equal keys, the counts deceived (`halves_apart`); then the
-/// group sorted, given in two pieces, by each way but the crate's.
+/// The digits placed on bits: from the highest one down, no wider than asked nor than
+/// the bits; the bits in which keys given in pieces differ.
+#[test]
+fn gargantua_known_varying() {
+    use super::known::{highest, varying};
+    let cases = [(0u64, 8, (0, 0)), (1, 8, (0, 1)), (0b1011 << 20, 8, (20, 4)),
+                 (0b1011 << 20, 2, (23, 1)), (0b1111 << 20, 2, (22, 2)), (!0, 11, (53, 11)),
+                 (1 << 63 | 1, 11, (63, 1)), (0x7FF, 11, (0, 11)), (0xFFF, 11, (1, 11))];
+    for (bits, most, want) in cases {
+        assert_eq!(highest(bits, most), want, "{:b}, {} wide", bits, most);
+    }
+    let of = |pieces: &[&[u64]]| varying(|f| pieces.iter().for_each(|p| f(p)));
+    assert_eq!((of(&[]), of(&[&[], &[5]]), of(&[&[5, 5], &[5]])), (0, 0, 0));
+    assert_eq!(of(&[&[0b100, 0b110], &[], &[0b1100]]), 0b1010);
+}
+
+/// What the passes choose for a group, then the group sorted, given in two pieces:
+/// uniform keys, groups on the digits with the bits under them in reach of a third
+/// one or not, a digit of one value, equal keys, fields with holes, a few prefixes
+/// far apart, the counts deceived (`halves_apart`).
 #[test]
 fn gargantua_known_ways() {
-    use super::known::{layout, Scratch, TwoPasses, Way, MAX_WIDTH};
+    use super::known::{layout, room, varying, Passes, Scratch, Way, MAX_WIDTH};
     let mut rng = Rng(103);
     let mut scratch = Scratch::<u64>::new();
     for n in [100usize, 1000, 5000, 100_000] {
@@ -890,49 +906,90 @@ fn gargantua_known_ways() {
             let third = low <= MAX_WIDTH;
             let mut any = || rng.next() & ((1 << below) - 1);
             let centres: Vec<u64> = (0..n / 40 + 1).map(|_| any() >> low << low).collect();
-            let of = |third, way| if third { Way::Whole } else { way };
-            // Two bits under the digits: most of a group's keys are equal.
-            let two = |low: u32| if low == 0 { Way::Two } else { of(third, Way::Two) };
+            let look = if third { Way::Sort } else { Way::Look };
             let tops = crate::adversarial::halves_apart(n, below, low + w0, 7);
-            let shapes: [(&str, Vec<u64>, Option<Way>); 6] = [
-                ("uniform", (0..n).map(|_| any()).collect(), Some(Way::Two)),
+            // Whether the first answer is known, then whether the digits move.
+            type Shape = (&'static str, Vec<u64>, Option<Way>, Option<bool>);
+            let shapes: Vec<Shape> = vec![
+                ("uniform", (0..n).map(|_| any()).collect(), Some(Way::Sort), None),
                 ("groups", (0..n).map(|_| {
                     centres[any() as usize % centres.len()] | any() & ((1 << low) - 1)
-                }).collect(), if n < 1000 || low == 2 { None } else { Some(two(low)) }),
+                // Two bits under the digits: most of a group's keys are equal.
+                }).collect(), if n < 1000 || low == 2 { None } else { Some(look) },
+                 if n < 5000 { None } else { Some(false) }),
                 ("one top", (0..n).map(|_| any() & ((1 << (low + w0)) - 1)).collect(),
-                 Some(of(third, Way::Crate))),
-                ("one value", vec![any(); n], Some(of(third, Way::Crate))),
+                 Some(look), Some(true)),
+                ("one value", vec![any(); n], Some(look), Some(true)),
                 ("equal", (0..n).map(|_| centres[any() as usize % centres.len()]).collect(),
-                 if n < 5000 { None } else { Some(Way::Two) }),
-                ("halves", tops.iter().map(|&k| k as u64).collect(), None),
+                 if n < 5000 { None } else { Some(Way::Sort) }, None),
+                ("fields", (0..n).map(|_| {
+                    any() & (0xF << (below - 4) | 0xF_FFFF << (below / 3) | 0x3F)
+                }).collect(), None, None),
+                ("prefixes", (0..n).map(|_| {
+                    centres[any() as usize % 2] | any() & ((1 << (below / 2)) - 1)
+                }).collect(), None, None),
+                ("halves", tops.iter().map(|&k| k as u64).collect(), None, None),
             ];
-            for (name, keys, want) in &shapes {
+            for (name, keys, want, moves) in &shapes {
                 let Scratch { buf, counted } = &mut scratch;
-                let mut passes = TwoPasses::new::<u64>(n, below, counted).unwrap();
+                let mut passes = Passes::new::<u64>(n, below, counted).unwrap();
                 let (a, b) = keys.split_at(n / 3);
-                passes.count(a);
-                passes.count(b);
-                let way = passes.way();
-                assert!(want.is_none_or(|w| w == way), "{} {} below {}: {:?}", name, n, below, way);
-                let (mut out, buf) = (vec![0; n], super::known::room(buf, n));
                 let read = |f: &mut dyn FnMut(&[u64])| [a, b].iter().for_each(|p| f(p));
-                match way {
-                    Way::Crate => continue,
-                    Way::Whole => {
-                        passes.count_under(read);
-                        passes.whole(read, buf, &mut out);
-                    }
-                    Way::Two => {
-                        passes.start();
-                        read(&mut |piece| passes.first(piece, buf));
-                        passes.second(buf, &mut out);
+                read(&mut |piece| passes.count(piece));
+                let mut way = passes.way();
+                let of = format!("{} {} below {}: {:?}", name, n, below, way);
+                assert!(want.is_none_or(|w| w == way), "{}", of);
+                if way == Way::Look {
+                    let moved = passes.place(varying(read));
+                    assert!(moves.is_none_or(|m| m == moved), "{}, moved {}", of, moved);
+                    way = passes.unplaced();
+                    if moved {
+                        read(&mut |piece| passes.recount(piece));
+                        way = Way::Sort;
                     }
                 }
+                if passes.third() {
+                    passes.count_under(read);
+                }
+                if way == Way::Crate {
+                    continue;
+                }
+                let mut out = vec![0; n];
+                passes.sort(read, room(buf, n), &mut out);
                 let mut sorted = keys.clone();
                 sorted.sort_unstable();
-                assert!(out == sorted, "{} {} below {}", name, n, below);
+                assert!(out == sorted, "{}", of);
             }
         }
+    }
+}
+
+/// Digits placed and counted again: fields with holes are sorted there, a few prefixes
+/// far apart whose bits took the digits are left to the crate's sort, whatever the
+/// sample said before.
+#[test]
+fn gargantua_known_placed() {
+    use super::known::{Passes, Scratch, Way};
+    let mut rng = Rng(107);
+    let mut scratch = Scratch::<u64>::new();
+    let n = 20_000;
+    let fields = 0xF << 52 | 0xF_FFFF << 20 | 0x3FF;
+    let far = [0, 0x55_5555 << 32];
+    let mut any = || rng.next();
+    let keys: [(&str, Vec<u64>, u64, Way); 2] = [
+        ("fields", (0..n).map(|_| any() & fields).collect(), fields, Way::Sort),
+        ("prefixes", (0..n).map(|_| far[any() as usize % 2] | any() >> 32).collect(),
+         0x55_5555_FFFF_FFFF, Way::Crate),
+    ];
+    for (name, keys, bits, want) in &keys {
+        let mut passes = Passes::new::<u64>(n, 56, &mut scratch.counted).unwrap();
+        // No sample taken: only the counts tell.
+        passes.recount(keys);
+        assert!(passes.place(*bits), "{}", name);
+        passes.recount(keys);
+        assert!(passes.third(), "{}", name);
+        passes.count_under(|f| f(keys));
+        assert_eq!(passes.placed(), *want, "{}", name);
     }
 }
 

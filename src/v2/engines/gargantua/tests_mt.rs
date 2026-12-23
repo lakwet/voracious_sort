@@ -795,9 +795,9 @@ fn check_vacant_threads(turns: usize) {
 
 /// Buckets sorted straight from their slots (`Homes::gather_known`): sizes
 /// around the least the two passes take, bits that vary everywhere, only
-/// below the passes' digits or nowhere (then a third pass or none if it holds
-/// them, else gathered and left to the given sort, called for those alone); u32
-/// and u64, one thread and several.
+/// below the passes' digits or nowhere (then a third pass or the digits placed
+/// again); the given sort called for the smallest ones alone; u32 and u64, one
+/// thread and several.
 #[test]
 fn gargantua_gather_known() {
     use super::gather::{sort_home, Below, Source};
@@ -806,7 +806,7 @@ fn gargantua_gather_known() {
         let mut rng = Rng(79);
         let small = T::small_max();
         for (n, low, passes) in [(small, !0, false), (small + 1, !0, true), (5000, !0, true),
-                                 (70_000, !0, true), (5000, 1, bit <= 24), (5000, 0, bit <= 24)] {
+                                 (70_000, !0, true), (5000, 1, true), (5000, 0, true)] {
             for t in [1, 3] {
                 let mut keys: Vec<T> =
                     (0..3 * n).map(|i| from((i / n) as u64, rng.next() & low)).collect();

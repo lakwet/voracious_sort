@@ -112,12 +112,12 @@ pub(super) fn two_tight<T: Key>(group: &mut [T], buf: &mut [T], heads: &mut Head
     }
     heads[0][..1 << w0].fill(0);
     heads[1][..1 << w1].fill(0);
-    count_two(group, 0, w0, w1, heads);
+    count_two(group, (0, w0), (w0, w1), heads);
     let [h0, h1] = heads;
     if !starts(&mut h0[..1 << w0], n) || !starts(&mut h1[..1 << w1], n) {
         return false;
     }
-    scatter(group, &mut buf[..n], 0, w0, h0);
-    scatter(&buf[..n], group, w0, w1, h1);
+    scatter(group, &mut buf[..n], (0, w0), h0);
+    scatter(&buf[..n], group, (w0, w1), h1);
     true
 }

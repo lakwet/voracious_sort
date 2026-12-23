@@ -84,7 +84,7 @@ pub fn straddle_gap(n: usize, width: u32, run: u32, seed: u64) -> Vec<u128> {
 /// Keys of `width` bits whose half above bit `half` varies in one key of two only, the
 /// half under it in the others: against a guess of the groups of equal keys
 /// drawn from the counts of each half as if they were independent
-/// (`engines::gargantua::known::TwoPasses::way`): it expects n / 16 keys in each,
+/// (`engines::gargantua::known::Passes::way`): it expects n / 16 keys in each,
 /// nearly all are alone in theirs.
 pub fn halves_apart(n: usize, width: u32, half: u32, seed: u64) -> Vec<u128> {
     let mut r = Rng(seed | 1);

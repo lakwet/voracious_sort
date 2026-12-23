@@ -30,7 +30,7 @@ use super::apart::Bucket;
 use super::crew::Crew;
 use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
-use super::known::{copy, room, Scratch, TwoPasses, Way};
+use super::known::{copy, room, varying, Passes, Scratch, Way};
 use super::prefetch;
 use super::slots::{Space, NONE};
 use super::stream;
@@ -352,19 +352,25 @@ pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T]
                                   work: &impl Fn(&mut [T])) {
     let Below { bit, known, .. } = below;
     let Scratch { buf, counted } = scratch;
-    let passes = known.then(|| TwoPasses::new::<T>(out.len(), bit, counted)).flatten();
+    let passes = known.then(|| Passes::new::<T>(out.len(), bit, counted)).flatten();
     if let Some(mut passes) = passes {
         read(false, &mut |piece| passes.count(piece));
-        let way = passes.way();
-        if way != Way::Crate {
-            let buf = room(buf, out.len());
-            if way == Way::Whole {
-                passes.count_under(|f| read(false, f));
-                return passes.whole(|f| read(true, f), buf, out);
-            }
-            passes.start();
-            read(true, &mut |piece| passes.first(piece, buf));
-            return passes.second(buf, out);
+        let mut way = passes.way();
+        let look = way == Way::Look;
+        let moved = look && passes.place(varying(|f| read(false, f)));
+        if moved {
+            read(false, &mut |piece| passes.recount(piece));
+        } else if look {
+            way = passes.unplaced();
+        }
+        if passes.third() {
+            passes.count_under(|f| read(false, f));
+        }
+        if moved {
+            way = passes.placed();
+        }
+        if way == Way::Sort {
+            return passes.sort(|f| read(true, f), room(buf, out.len()), out);
         }
     }
     copy(|f| read(true, f), out);
@@ -457,8 +463,8 @@ impl<'a, T: Key> Homes<'a, T> {
     }
 
     /// Calls `f` on a part's keys `from`, piece by piece. With `first`, they
-    /// come from RAM: the next slice is requested while one is read (if the space's `ahead` is set). With a
-    /// `stock`, the part is done with them: the slots read for the last time
+    /// come from RAM: the next slice is requested while one is read (if the
+    /// space's `ahead` is set). With a `stock`, the part is done with them: the slots read for the last time
     /// are left vacant, in it.
     fn read(&self, mut stock: Option<&mut Stock<'_>>, from: &[(u32, Range<usize>)], first: bool,
             f: &mut dyn FnMut(&[T])) {

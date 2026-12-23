@@ -3,9 +3,10 @@
 //! two passes on the bits right under it, as many as tell most keys apart
 //! (the diverting mode's prefix, at the group's scale), then its finish.
 //! Keys in tight groups, equal on the passes' bits too, are seen on the counts
-//! and on a sample, before any key moves: a third pass sorts the bits left when
-//! one digit holds them (`Way::Whole`), else the finish or `tight` does. Keys
-//! whose bits there do not vary go to the crate's sort if that digit cannot.
+//! and on a sample, before any key moves, as are keys whose bits there do not
+//! vary: a third pass sorts the bits left when one digit holds them; else the
+//! bits that vary are read and the digits placed on them, those of keys made of
+//! fields (`Passes::place`); else the finish, `tight` or the crate's sort do it.
 
 use super::digits::Key;
 use super::finish::{insertion_within, INSERTION_BUDGET};
@@ -49,22 +50,28 @@ impl<T> Scratch<T> {
 /// What the read of a group fills.
 pub(super) struct Counted {
     heads: Heads,
-    /// The counters of the bits under both digits (`Way::Whole`).
+    /// The counters of the third digit (`Passes::third`).
     under: [u32; 1 << MAX_WIDTH],
     sample: Sample,
 }
 
-/// How a counted group is sorted (`TwoPasses::way`).
+/// What comes after the count of a group (`Passes::way`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Way {
-    /// The two passes, then the finish.
-    Two,
-    /// On every bit left, a third digit under the two: no finish.
-    Whole,
-    /// By the crate's sort: a digit does not vary, and one more cannot hold the
-    /// bits under it.
+    /// `Passes::sort`.
+    Sort,
+    /// The digits hold bits that hardly vary or miss those that do: to be placed again
+    /// once the bits that vary are read (`Passes::place`).
+    Look,
+    /// By the crate's sort.
     Crate,
 }
+
+/// A digit: its shift and its width, 0 when there is none.
+type Digit = (u32, u32);
+
+/// The bits of a digit.
+fn bits_of((shift, w): Digit) -> u64 { ((1 << w) - 1) << shift }
 
 /// The keys equal on the two digits, on average, from which a third pass costs
 /// less than the finish: 1M to 5M u32 keys whose groups hold 4 to 8 (64 values of
@@ -76,25 +83,43 @@ const GROUP: f64 = 4.0;
 /// the lower one's shift, the lower one's and the upper one's widths. Every
 /// bit below when two digits hold them (no finish then).
 pub(super) fn layout(n: usize, below: u32) -> (u32, u32, u32) {
-    let need = n.next_power_of_two().trailing_zeros() + PREFIX_EXTRA;
     let most = PASSES * MAX_WIDTH;
-    let bits = if below <= most { below } else { need.min(most) };
+    let bits = if below <= most { below } else { prefix_bits(n).min(most) };
     (below - bits, bits / 2, bits - bits / 2)
 }
 
-/// The two passes over one group of keys, given in pieces for the count and
-/// the first pass (a gathered bucket is read straight from its slots).
-pub(super) struct TwoPasses<'c> {
+/// The bits of prefix that tell most of `n` keys apart.
+fn prefix_bits(n: usize) -> u32 { n.next_power_of_two().trailing_zeros() + PREFIX_EXTRA }
+
+/// The bits that do not vary, among those of the two digits, from which the digits
+/// are placed again: with two fewer, a group of equal digits is four times larger.
+const HOLES: u32 = 2;
+
+/// The digit from the highest of `bits` down, `most` bits wide or fewer: it ends on
+/// a bit of `bits` too. None left: a width of 0.
+pub(super) fn highest(bits: u64, most: u32) -> Digit {
+    let top = u64::BITS - bits.leading_zeros();
+    let within = bits & !((1u64 << top.saturating_sub(most)) - 1);
+    if within == 0 { (0, 0) } else { (within.trailing_zeros(), top - within.trailing_zeros()) }
+}
+
+/// The passes over one group of keys, given in pieces for the counts and the
+/// first pass (a gathered bucket is read straight from its slots): two, or three
+/// when that spares the finish or the crate's sort.
+pub(super) struct Passes<'c> {
     n: usize,
-    low: u32,
-    w0: u32,
-    w1: u32,
-    /// Whether the sample shows groups too tight for the finish (`way`).
+    /// The digits, the lowest first; the first one of width 0 for two passes.
+    digits: [Digit; 3],
+    /// Whether bits under the digits may vary: the finish follows.
+    rest: bool,
+    /// Whether the sample shows groups too tight for the finish.
     crowded: bool,
+    /// Whether one of the two digits counted first has a single value.
+    flat: bool,
     counted: &'c mut Counted,
 }
 
-impl<'c> TwoPasses<'c> {
+impl<'c> Passes<'c> {
     /// For `n` keys equal from bit `below` up; `None`: better left to the
     /// crate's sort.
     pub(super) fn new<T: Key>(n: usize, below: u32, counted: &'c mut Counted) -> Option<Self> {
@@ -102,104 +127,179 @@ impl<'c> TwoPasses<'c> {
         if n <= T::small_max() || w0 == 0 || n > u32::MAX as usize {
             return None;
         }
-        counted.heads[0][..1 << w0].fill(0);
-        counted.heads[1][..1 << w1].fill(0);
         counted.sample.restart(n);
-        Some(Self { n, low, w0, w1, crowded: false, counted })
+        let digits = [(0, 0), (low, w0), (low + w0, w1)];
+        let mut passes =
+            Self { n, digits, rest: low > 0, crowded: false, flat: false, counted };
+        passes.clear();
+        Some(passes)
     }
 
-    /// Counts the keys of `piece`, both digits in one read.
+    /// The counters of the two upper digits, at 0.
+    fn clear(&mut self) {
+        for (h, (_, w)) in self.counted.heads.iter_mut().zip(&self.digits[1..]) {
+            h[..1 << *w].fill(0);
+        }
+    }
+
+    /// Counts the keys of `piece`, the two upper digits in one read.
     pub(super) fn count<T: Key>(&mut self, piece: &[T]) {
-        count_two(piece, self.low, self.w0, self.w1, &mut self.counted.heads);
-        if self.low > 0 {
+        self.recount(piece);
+        if self.rest {
             self.counted.sample.take(piece);
         }
     }
 
-    /// Once every key is counted, how to sort them.
+    /// `count` once the digits are placed: the sample is there.
+    pub(super) fn recount<T: Key>(&mut self, piece: &[T]) {
+        count_two(piece, self.digits[1], self.digits[2], &mut self.counted.heads);
+    }
+
+    /// Once every key is counted: what comes next. A third digit is added if it holds
+    /// the bits left and pays.
     pub(super) fn way(&mut self) -> Way {
         let n = self.n as u64;
+        let [_, (low, w0), (_, w1)] = self.digits;
         let Counted { heads: [h0, h1], sample, .. } = &mut *self.counted;
-        let (s0, s1) = (squares(&h0[..1 << self.w0]), squares(&h1[..1 << self.w1]));
-        let flat = s0 == n * n || s1 == n * n;
+        let (s0, s1) = (squares(&h0[..1 << w0]), squares(&h1[..1 << w1]));
+        self.flat = s0 == n * n || s1 == n * n;
         let mut tight = false;
-        if self.low > 0 && !flat {
-            // The keys that share a key's prefix, if its digits were independent.
-            let group = (s0 as f64 / n as f64) * (s1 as f64 / n as f64) / n as f64;
-            let near = sample.near(self.low);
+        if self.rest && !self.flat {
+            let near = sample.near(low);
             self.crowded = near.crowded();
             // Equal keys cost the finish nothing.
-            tight = near.differ >= near.equal && (near.differ > 0 || group >= GROUP);
+            let grouped = grouped(self.n, &[s0, s1]) >= GROUP;
+            tight = near.differ >= near.equal && (near.differ > 0 || grouped);
         }
-        match self.low <= MAX_WIDTH && (flat || tight) {
-            true => Way::Whole,
-            false if flat => Way::Crate,
-            false => Way::Two,
+        if !self.flat && !tight {
+            return Way::Sort;
         }
+        if low > MAX_WIDTH {
+            return Way::Look;
+        }
+        (self.digits[0], self.rest) = ((0, low), false);
+        Way::Sort
     }
 
-    /// `Way::Whole`: counts the bits under both digits in the group that `read`
-    /// hands out.
+    /// `Way::Look`, `varying` the bits in which the keys differ: places the digits on
+    /// them, to be counted again (`true`), unless those counted hold few others
+    /// or the sample's keys would still be in groups (a few values far apart make
+    /// many bits vary).
+    pub(super) fn place(&mut self, varying: u64) -> bool {
+        let before = (self.digits, self.rest);
+        let counted = bits_of(self.digits[1]) | bits_of(self.digits[2]);
+        if (counted & !varying).count_ones() < HOLES {
+            return false;
+        }
+        // Two digits without holes tell the keys apart, no wider.
+        let most = MAX_WIDTH.min(prefix_bits(self.n).div_ceil(PASSES));
+        let mut left = varying;
+        for i in [2, 1, 0] {
+            // Two digits that tell the keys apart are enough.
+            let enough = (varying & !left).count_ones() >= prefix_bits(self.n);
+            self.digits[i] = if i == 0 && enough { (0, 0) } else { highest(left, most) };
+            left &= !bits_of(self.digits[i]);
+        }
+        self.rest = left > 0;
+        if self.rest {
+            let near = self.counted.sample.near(self.low());
+            if near.differ > near.equal {
+                (self.digits, self.rest) = before;
+                return false;
+            }
+            self.crowded = false;
+        }
+        self.clear();
+        true
+    }
+
+    /// `Way::Look` when the digits stay where they are.
+    pub(super) fn unplaced(&self) -> Way { if self.flat { Way::Crate } else { Way::Sort } }
+
+    /// Once the digits placed are counted, all of them: whether they leave the keys in
+    /// groups still, better left to the crate's sort than to the finish.
+    pub(super) fn placed(&self) -> Way {
+        let Counted { heads: [h0, h1], under, .. } = &*self.counted;
+        let of = |h: &[u32], (_, w): Digit| squares(&h[..1 << w]);
+        let [d0, d1, d2] = self.digits;
+        let mut sums = [of(h0, d1), of(h1, d2), (self.n * self.n) as u64];
+        if self.third() {
+            sums[2] = of(under, d0);
+        }
+        if self.rest && grouped(self.n, &sums) >= GROUP { Way::Crate } else { Way::Sort }
+    }
+
+    /// The lowest bit of the digits.
+    fn low(&self) -> u32 {
+        let [under, lower, _] = self.digits;
+        if under.1 > 0 { under.0 } else { lower.0 }
+    }
+
+    /// Whether there is a third digit, to be counted (`count_under`).
+    pub(super) fn third(&self) -> bool { self.digits[0].1 > 0 }
+
+    /// Counts the third digit in the group that `read` hands out.
     pub(super) fn count_under<T: Key>(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T]))) {
-        let (low, under) = (self.low, &mut self.counted.under);
-        under[..1 << low].fill(0);
-        read(&mut |piece| count_one(piece, low, under));
+        let (digit, under) = (self.digits[0], &mut self.counted.under);
+        under[..1 << digit.1].fill(0);
+        read(&mut |piece| count_one(piece, digit, under));
     }
 
-    /// `Way::Whole`: the group that `read` hands out sorted into `out`, a pass for
-    /// each digit that varies, the first one from the pieces.
-    pub(super) fn whole<T: Key>(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T])),
-                                buf: &mut [T], out: &mut [T]) {
-        let (n, low, up) = (self.n, self.low, self.low + self.w0);
+    /// The group that `read` hands out sorted into `out`: a pass for each digit
+    /// that varies, the first one from the pieces, then the finish if bits are
+    /// left.
+    pub(super) fn sort<T: Key>(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T])),
+                               buf: &mut [T], out: &mut [T]) {
+        let (n, [d0, d1, d2]) = (self.n, self.digits);
         let Counted { heads: [h0, h1], under, .. } = &mut *self.counted;
-        let mut digits = [(0, low, under), (low, self.w0, h0), (up, self.w1, h1)];
+        let mut digits = [(d0, under), (d1, h0), (d2, h1)];
         // Those that vary, the others last; no allocation for a small group.
         let mut passes = 0;
         for i in 0..digits.len() {
-            let (_, w, h) = &mut digits[i];
-            if starts(&mut h[..1 << *w], n) {
+            let ((_, w), h) = &mut digits[i];
+            if *w > 0 && starts(&mut h[..1 << *w], n) {
                 digits.swap(passes, i);
                 passes += 1;
             }
         }
-        // The last pass writes `out`.
-        let (mut to, mut other) = if passes % 2 == 0 { (buf, out) } else { (out, buf) };
-        let Some(((shift, w, h), next)) = digits[..passes].split_first_mut() else {
-            return copy(read, other);
-        };
-        read(&mut |piece| scatter(piece, to, *shift, *w, h));
-        for (shift, w, h) in next {
-            std::mem::swap(&mut to, &mut other);
-            scatter(other, to, *shift, *w, h);
+        {
+            // The last pass writes `out`.
+            let (mut to, mut other) =
+                if passes % 2 == 0 { (&mut *buf, &mut *out) } else { (&mut *out, &mut *buf) };
+            match digits[..passes].split_first_mut() {
+                None => copy(read, other),
+                Some((&mut (digit, ref mut h), next)) => {
+                    read(&mut |piece| scatter(piece, to, digit, h));
+                    for (digit, h) in next {
+                        std::mem::swap(&mut to, &mut other);
+                        scatter(other, to, *digit, h);
+                    }
+                }
+            }
+        }
+        if self.rest {
+            self.finish(buf, out);
         }
     }
 
-    /// Before the two passes (`Way::Two`): the counts to start positions.
-    pub(super) fn start(&mut self) {
-        let [h0, h1] = &mut self.counted.heads;
-        starts(&mut h0[..1 << self.w0], self.n);
-        starts(&mut h1[..1 << self.w1], self.n);
-    }
-
-    /// The first pass over `piece`, the next keys of the group, into `buf`.
-    pub(super) fn first<T: Key>(&mut self, piece: &[T], buf: &mut [T]) {
-        scatter(piece, buf, self.low, self.w0, &mut self.counted.heads[0])
-    }
-
-    /// The second pass, `buf` to `keys`, and the finish: `keys` sorted.
-    pub(super) fn second<T: Key>(&mut self, buf: &mut [T], keys: &mut [T]) {
-        scatter(buf, keys, self.low + self.w0, self.w1, &mut self.counted.heads[1]);
-        if self.low == 0 {
-            return;
-        }
+    /// The finish: `keys`, sorted on their bits from the digits' lowest up, sorted.
+    fn finish<T: Key>(&mut self, buf: &mut [T], keys: &mut [T]) {
         if !self.crowded {
             pairs::settle(keys);
             if insertion_within(keys, INSERTION_BUDGET * keys.len()) {
                 return;
             }
         }
-        sort_tight(keys, buf, self.low, &mut self.counted.heads);
+        let low = self.low();
+        sort_tight(keys, buf, low, &mut self.counted.heads);
     }
+}
+
+/// The keys that share their digits with a key, on average, if the digits were
+/// independent: `sums`, the `squares` of each one's counts, of `n` keys.
+fn grouped(n: usize, sums: &[u64]) -> f64 {
+    let n = n as f64;
+    sums.iter().fold(n, |keys, &s| keys * (s as f64 / n / n))
 }
 
 /// The sum of the squares of the counts `h`: n^2 when one value holds all n keys.
@@ -231,8 +331,8 @@ fn mask(w: u32) -> usize { ((1 << w) - 1) & ((1 << MAX_WIDTH) - 1) }
 
 /// Counts both digits in one read, four keys per step.
 #[inline(never)]
-pub(super) fn count_two<T: Key>(keys: &[T], low: u32, w0: u32, w1: u32, h: &mut Heads) {
-    let (m0, m1, up) = (mask(w0), mask(w1), low + w0);
+pub(super) fn count_two<T: Key>(keys: &[T], (low, w0): Digit, (up, w1): Digit, h: &mut Heads) {
+    let (m0, m1) = (mask(w0), mask(w1));
     let [h0, h1] = h;
     let mut add = |k: T| {
         h0[k.high(low) as usize & m0] += 1;
@@ -261,16 +361,32 @@ pub(super) fn starts(h: &mut [u32], n: usize) -> bool {
     true
 }
 
-/// Counts the `w` lowest bits of the keys, added to `h`.
+/// Counts one digit of the keys, added to `h`.
 #[inline(never)]
-fn count_one<T: Key>(keys: &[T], w: u32, h: &mut [u32; 1 << MAX_WIDTH]) {
-    keys.iter().for_each(|k| h[k.high(0) as usize & mask(w)] += 1);
+fn count_one<T: Key>(keys: &[T], (shift, w): Digit, h: &mut [u32; 1 << MAX_WIDTH]) {
+    keys.iter().for_each(|k| h[k.high(shift) as usize & mask(w)] += 1);
+}
+
+/// The bits in which the keys that `read` hands out differ.
+pub(super) fn varying<T: Key>(read: impl FnOnce(&mut dyn FnMut(&[T]))) -> u64 {
+    let (mut first, mut bits) = (None, 0);
+    read(&mut |piece| {
+        let Some(&k) = piece.first() else { return };
+        bits |= differ(piece, first.get_or_insert(k).high(0));
+    });
+    bits
+}
+
+/// The bits in which some of `keys` differ from `base`.
+#[inline(never)]
+fn differ<T: Key>(keys: &[T], base: u64) -> u64 {
+    keys.iter().fold(0, |bits, k| bits | (k.high(0) ^ base))
 }
 
 /// One pass over the keys of `src`: each to its digit's head in `dst`; four
 /// keys read, then written in order.
 #[inline(never)]
-pub(super) fn scatter<T: Key>(src: &[T], dst: &mut [T], shift: u32, w: u32,
+pub(super) fn scatter<T: Key>(src: &[T], dst: &mut [T], (shift, w): Digit,
                               h: &mut [u32; 1 << MAX_WIDTH]) {
     let m = mask(w);
     let mut put = |k: T, d: usize| {
