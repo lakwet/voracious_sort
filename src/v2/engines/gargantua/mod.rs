@@ -23,6 +23,7 @@ mod count;
 mod crew;
 mod dense;
 mod digits;
+mod few;
 mod finish;
 mod gather;
 mod groups;

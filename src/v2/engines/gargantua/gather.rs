@@ -464,8 +464,8 @@ impl<'a, T: Key> Homes<'a, T> {
 
     /// Calls `f` on a part's keys `from`, piece by piece. With `first`, they
     /// come from RAM: the next slice is requested while one is read (if the
-    /// space's `ahead` is set). With a `stock`, the part is done with them: the slots read for the last time
-    /// are left vacant, in it.
+    /// space's `ahead` is set). With a `stock`, the part is done with them: the
+    /// slots read for the last time are left vacant, in it.
     fn read(&self, mut stock: Option<&mut Stock<'_>>, from: &[(u32, Range<usize>)], first: bool,
             f: &mut dyn FnMut(&[T])) {
         for (i, (j, keys)) in from.iter().enumerate() {

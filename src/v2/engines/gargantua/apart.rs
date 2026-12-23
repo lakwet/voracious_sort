@@ -77,15 +77,21 @@ impl<T: Key> Bucket<T> {
 /// Writes the counted values of `buckets` (in the array's order) in their gaps,
 /// opened first in those of more than `most` moved keys, sorted in place.
 pub(super) fn fill<T: Key>(keys: &mut [T], buckets: &[Bucket<T>], most: usize, crew: &Crew) {
-    let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let gaps: Vec<_> = buckets.iter().filter(|b| b.counted > 0).collect();
     gaps.iter().filter(|b| b.moved > most).for_each(|b| b.open(keys));
-    let at: Vec<_> = gaps.iter().map(|b| b.range()).collect();
+    let at: Vec<_> = gaps.iter().map(|b| (b.range(), b.value)).collect();
+    fill_ranges(keys, &at, crew);
+}
+
+/// Fills the ranges `at` of `keys` (disjoint, in order), each with its value.
+pub(super) fn fill_ranges<T: Key>(keys: &mut [T], at: &[(Range<usize>, T)], crew: &Crew) {
+    let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
+    let ranges: Vec<_> = at.iter().map(|(r, _)| r.clone()).collect();
     let (mut parts, mut values) = (Vec::new(), Vec::new());
-    for (bucket, keys) in gaps.iter().zip(super::share::ranges(keys, &at)) {
+    for ((_, value), keys) in at.iter().zip(super::share::ranges(keys, &ranges)) {
         for keys in keys.chunks_mut(part) {
             parts.push(keys);
-            values.push(bucket.value);
+            values.push(*value);
         }
     }
     share_with(parts, values, crew, |keys, &value: &T| keys.fill(value));

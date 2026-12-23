@@ -72,10 +72,12 @@ struct Known {
     bit: u32,
     /// Their order was looked at: neither runs nor nearly sorted.
     looked: bool,
+    /// No few values hold most of them, as far as a sample can tell (`few`).
+    varied: bool,
 }
 
 impl From<u32> for Known {
-    fn from(bit: u32) -> Self { Self { bit, looked: false } }
+    fn from(bit: u32) -> Self { Self { bit, looked: false, varied: false } }
 }
 
 /// One thread's buckets after a pass: sub-bucket (d, p) is `chains.lists[d]`
@@ -179,11 +181,21 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     if bit == 0 {
         return; // all equal
     }
+    let slot = super::slot_keys_cfg::<T>(cfg);
+    let mut sort = |keys: &mut [T], parts, known| {
+        sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, known)
+    };
+    if cfg.again && !known.looked && super::runs::plain(keys, crew) {
+        return;
+    }
+    // Before the look at the order, which such keys make long, unless they may be in
+    // a few runs.
+    let first = cfg.again && !known.looked && super::top::falls(keys);
+    if first && by_values(keys, known, crew, &mut sort) {
+        return;
+    }
     if cfg.again && !known.looked {
-        let slot = super::slot_keys_cfg::<T>(cfg);
-        let sort = |keys: &mut [T], parts| {
-            sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit))
-        };
+        let sort = |keys: &mut [T], parts| sort(keys, parts, Known::from(bit));
         if super::runs::settled(keys, slot, crew, sort) {
             return;
         }
@@ -204,23 +216,18 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         // Its digit takes no shift: any but 0, where nothing would be left to sort.
         top = Some(Digit { shift: 1, first: 0 });
     } else if chained && cfg.again {
-        let counted = |keys: &mut [T], window: Window| {
-            let tables = super::dense::tables(window.last, n, t);
-            tables > 0 && super::dense::count_sort(keys, window, tables, crew)
-        };
-        let window = Window::around(&super::top::sample(keys));
-        if window.is_some_and(|window| counted(keys, window)) {
+        if !first && by_values(keys, known, crew, &mut sort) {
             return;
         }
         let Some((lo, hi)) = super::top::span(keys, bit, crew) else { return };
-        if counted(keys, Window::exact(lo, hi)) {
+        if counted(keys, Window::exact(lo, hi), crew) {
             return;
         }
         top = Digit::of_span(lo, hi);
         let most = super::gather::alone::<T>(n, k, t);
         let pays = |top: Digit| magnitude::pays(&super::top::sample(keys), top.shift, most, n, t);
         if top.is_some_and(pays) {
-            let known = Known { bit, looked: true };
+            let known = Known { bit, looked: true, varied: true };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
         }
     }
@@ -284,6 +291,33 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, crew, parts),
         None => {}
     }
+}
+
+/// Sorts `keys` if they take few values, as a sample shows, and says so: counted in
+/// the window it spans, or those of the values that hold most of them (`few`),
+/// the others left to `sort`.
+fn by_values<T: Key>(keys: &mut [T], known: Known, crew: &Crew,
+                     sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
+    let mut sample = super::top::sample(keys);
+    if Window::around(&sample).is_some_and(|window| counted(keys, window, crew)) {
+        return true;
+    }
+    if known.varied {
+        return false;
+    }
+    let Some(values) = super::few::Values::of(&mut sample) else { return false };
+    super::few::sort(keys, &values, crew, |others, enough| {
+        let known = Known { varied: !enough, ..Known::from(known.bit) };
+        let all = 0..others.len();
+        sort(others, if all.is_empty() { Vec::new() } else { vec![all] }, known);
+    });
+    true
+}
+
+/// Counts `keys` in `window` if that costs less than their sort, and says so.
+fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
+    let tables = super::dense::tables(window.last, keys.len(), crew.threads());
+    tables > 0 && super::dense::count_sort(keys, window, tables, crew)
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:

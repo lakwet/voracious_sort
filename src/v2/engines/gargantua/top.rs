@@ -63,6 +63,13 @@ pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u6
     Some((lo.high(0), hi.high(0)))
 }
 
+/// Whether a key of the sample is over the next one of the array: keys in order,
+/// or in a few runs, are not (the same cache lines as the sample).
+pub(super) fn falls<T: Key>(keys: &[T]) -> bool {
+    let over = |i| keys[i + 1..].first().is_some_and(|next| *next < keys[i]);
+    !keys.is_empty() && (0..SAMPLE).any(|i| over(spread_at(i, keys.len())))
+}
+
 /// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
 /// 40th key may be out of an even spread, however many keys there are.
 pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> {

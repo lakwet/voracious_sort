@@ -78,17 +78,17 @@ impl Way {
 /// A run of an array.
 pub(super) type Run = (Range<usize>, Way);
 
+/// Sorts `keys` if they are reversed or made of long plateaus, and says so; else
+/// leaves them as they were.
+pub(super) fn plain<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
+    goes_down(keys) && turned(keys, crew) || super::plateaus::settled(keys, crew)
+}
+
 /// Sorts `keys` if they are in order, nearly, or made of few runs, and says
 /// so; else leaves a permutation of them. `sort` sorts the stretches in disorder;
 /// `slot`: keys per slot.
 pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
                               sort: impl FnOnce(&mut [T], Vec<Range<usize>>)) -> bool {
-    if goes_down(keys) && turned(keys, crew) {
-        return true;
-    }
-    if super::plateaus::settled(keys, crew) {
-        return true;
-    }
     let Some(mut runs) = look(keys, crew) else { return false };
     if let [] | [(_, Way::Up)] = &runs[..] {
         return true;

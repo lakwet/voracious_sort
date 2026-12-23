@@ -1341,7 +1341,7 @@ fn gargantua_turned() {
 /// permutation; not touched without the middle.
 #[test]
 fn gargantua_false_down() {
-    use super::runs::{goes_down, settled};
+    use super::runs::goes_down;
     let mut rng = Rng(163);
     let n = 300_000usize;
     let mut keys: Vec<u32> = (0..n).map(|_| rng.next() as u32 >> 1).collect();
@@ -1365,11 +1365,37 @@ fn gargantua_false_down() {
     assert!(keys == want);
 }
 
+/// The steps that look at the order, one after the other as in a sort.
+fn settled<T: super::Key>(keys: &mut [T], slot: usize, crew: &super::crew::Crew,
+                          sort: impl FnOnce(&mut [T], Vec<std::ops::Range<usize>>)) -> bool {
+    super::runs::plain(keys, crew) || super::runs::settled(keys, slot, crew, sort)
+}
+
+/// `runs::plain`: reversed keys and long plateaus alone, the others untouched.
+#[test]
+fn gargantua_plain() {
+    use super::runs::plain;
+    let mut rng = Rng(173);
+    for n in [0usize, 1, 5000, 100_000] {
+        let up: Vec<u32> = (0..n as u32).collect();
+        let down: Vec<u32> = up.iter().rev().copied().collect();
+        let plateaus: Vec<u32> = up.iter().map(|i| (i / 500).wrapping_mul(0x9E37_79B9)).collect();
+        let random: Vec<u32> = up.iter().map(|_| rng.next() as u32).collect();
+        for t in [1, 3] {
+            for (keys, done) in [(&down, true), (&plateaus, true), (&up, false), (&random, false)] {
+                let mut got = keys.clone();
+                let did = with(t, |crew| plain(&mut got, crew));
+                assert!(did == done || n < 5000, "n {} t {}", n, t);
+                assert!(if did { got.is_sorted() } else { got == *keys }, "n {} t {}", n, t);
+            }
+        }
+    }
+}
+
 /// Keys in order either way, or equal, but for one at the limits of the search's
 /// and of the threads' parts: settled, whatever its value.
 #[test]
 fn gargantua_settled_one_broken() {
-    use super::runs::settled;
     for n in [200usize, 2049, 20_000] {
         let up: Vec<u32> = (0..n as u32).map(|i| 5 + i / 3 * 2).collect();
         let down: Vec<u32> = up.iter().rev().copied().collect();
@@ -1395,7 +1421,7 @@ fn gargantua_settled_one_broken() {
 /// alone left to sort, and nothing merged when they go where they are.
 #[test]
 fn gargantua_runs_and_disorder() {
-    use super::runs::{find, settled, Way};
+    use super::runs::{find, Way};
     let mut rng = Rng(131);
     for n in [20_000usize, 300_000] {
         for (down, after) in [(false, true), (true, true), (false, false), (true, false)] {
@@ -1500,7 +1526,6 @@ fn gargantua_runs_sink() {
 /// `runs::settled`: sorted when it says so, a permutation otherwise.
 #[test]
 fn gargantua_runs_settled() {
-    use super::runs::settled;
     let mut rng = Rng(113);
     let check_by = |keys: &[u32], t: usize| {
         let mut want = keys.to_vec();
@@ -1787,6 +1812,172 @@ fn gargantua_heavy_e2e() {
             assert!(got == want, "t {}", t);
         }
     }
+}
+
+// ---- a few values that hold most keys ----
+
+/// Arrays of `n` keys that take `values` for all of them but one in `others`.
+fn mostly(n: usize, values: &[u64], others: u64, rng: &mut Rng) -> Vec<u64> {
+    (0..n).map(|_| match rng.next() {
+        r if r % others == 0 => rng.next(),
+        r => values[(r >> 32) as usize % values.len()],
+    }).collect()
+}
+
+/// `few::Values::of`: the repeated values of the sample, each found at its place, no
+/// other key taken for one; none when they hold less than three quarters.
+#[test]
+fn gargantua_few_values() {
+    use super::few::{Values, PLACES};
+    let mut rng = Rng(179);
+    for of in [1usize, 2, 4, 16, 24] {
+        let mut values: Vec<u64> = (0..of).map(|_| rng.next()).collect();
+        // 0 and the largest key are values as the others.
+        values[0] = [0, u64::MAX][of % 2];
+        let mut sample = mostly(256, &values, 16, &mut rng);
+        let found = Values::of(&mut sample).unwrap();
+        assert!(found.sorted.is_sorted() && found.sorted.len() <= of);
+        // Two in one place: the rarest are left out.
+        assert!(found.sorted.len() + of / 8 >= of, "{} of {}", found.sorted.len(), of);
+        let keys: Vec<u64> = values.iter().copied().chain((0..1000).map(|_| rng.next())).collect();
+        for key in keys {
+            let mut counts = [[0; 4]; PLACES];
+            let left = found.count(&mut [key], &mut counts);
+            let counted: u32 = counts.iter().flatten().sum();
+            let known = found.sorted.iter().find(|(value, _)| *value == key);
+            assert_eq!((left, counted), if known.is_some() { (0, 1) } else { (1, 0) });
+            assert!(known.is_none_or(|&(_, p)| counts[p][0] == 1));
+        }
+    }
+    // As many of the sample as the limit, one fewer, none at all.
+    let part = |held: usize| (0..256).map(move |i| if i < held { 7 } else { 1000 + i as u64 });
+    assert!(Values::of(&mut part(192).collect::<Vec<_>>()).is_some());
+    assert!(Values::of(&mut part(191).collect::<Vec<_>>()).is_none());
+    assert!(Values::of(&mut part(0).collect::<Vec<_>>()).is_none());
+    assert!(Values::<u64>::of(&mut []).is_none());
+}
+
+/// Values that share a place of the first hash: another one is taken, or the
+/// rarest stay with the other keys; sorted either way.
+#[test]
+fn gargantua_few_colliding() {
+    use super::few::{self, Values};
+    let mut rng = Rng(181);
+    for of in [2, 5, 12] {
+        let values = crate::adversarial::hash_collide(of, 64, 8, 3);
+        let values: Vec<u64> = values.into_iter().map(|v| v as u64).collect();
+        let keys = mostly(20_000, &values, 50, &mut rng);
+        let Some(found) = Values::of(&mut keys[..256].to_vec()) else { continue };
+        assert!(found.factor != 0x9E37_79B9_7F4A_7C15, "{} values in one place", of);
+        let (mut got, mut want) = (keys.clone(), keys);
+        with(3, |crew| few::sort(&mut got, &found, crew, |others, _| others.sort_unstable()));
+        want.sort_unstable();
+        assert!(got == want);
+    }
+}
+
+/// `few::sort`: the others handed over in their order when one thread reads them,
+/// whether the values held a quarter told, no key lost: values met or not,
+/// arrays without others, without any value, empty, smaller than the parts.
+#[test]
+fn gargantua_few_sort() {
+    use super::few::{self, Values};
+    let mut rng = Rng(191);
+    let values = [0, 5, 1 << 40, u64::MAX];
+    let found = Values::of(&mut mostly(256, &values, 1000, &mut rng)).unwrap();
+    for n in [0usize, 1, 2, 7, 100, 4096, 30_001] {
+        for (held, others) in [(&values[..], 10), (&values[..2], 2), (&values[2..], 1),
+                               (&values[1..3], u64::MAX)] {
+            let keys = mostly(n, held, others, &mut rng);
+            let left: Vec<u64> = keys.iter().copied().filter(|k| !values.contains(k)).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for t in [1, 2, 5] {
+                let mut got = keys.clone();
+                with(t, |crew| few::sort(&mut got, &found, crew, |rest, enough| {
+                    // Each part keeps its order, the parts theirs.
+                    assert!(rest == left, "n {} t {}", n, t);
+                    assert_eq!(enough, left.len() <= n - n / 4);
+                    rest.sort_unstable();
+                }));
+                assert!(got == want, "n {} t {} one in {}", n, t, others);
+            }
+        }
+    }
+}
+
+/// `top::falls`: never on keys that go up, on random ones and on a value among others.
+#[test]
+fn gargantua_sample_falls() {
+    use super::top::falls;
+    let mut rng = Rng(193);
+    for n in [0usize, 1, 2, 300, 100_000] {
+        let up: Vec<u64> = (0..n as u64).map(|i| i / 3).collect();
+        assert!(!falls(&up));
+        assert!(!falls(&vec![9u64; n]));
+        assert!(n < 300 || falls(&mostly(n, &[1 << 63], 10, &mut rng)));
+        assert!(n < 300 || falls(&mostly(n, &[0], 1, &mut rng)));
+    }
+    assert!(falls(&[2u32, 1]));
+}
+
+/// Whole sorts of a few values, alone or among others, and of arrays whose sample
+/// shows values that nothing else takes, once or level after level.
+#[test]
+fn gargantua_few_e2e() {
+    use crate::adversarial::{planted, spread_position};
+    let mut rng = Rng(197);
+    let n = 200_000;
+    let mut cases: Vec<Vec<u64>> = Vec::new();
+    for of in [1usize, 4, 16, 60] {
+        let values: Vec<u64> = (0..of).map(|_| rng.next()).collect();
+        cases.extend([5, 20, 1000, u64::MAX].map(|others| mostly(n, &values, others, &mut rng)));
+    }
+    let mut seen: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+    (0..256).for_each(|i| seen[spread_position(i, n)] = 1 << (i % 3));
+    cases.push(seen);
+    cases.push(planted(20_000, 60_000, 200, 256, 64, 5).into_iter().map(|k| k as u64).collect());
+    for keys in cases {
+        let narrow: Vec<u32> = keys.iter().map(|&k| (k >> 32) as u32 ^ k as u32).collect();
+        let (mut want, mut want32) = (keys.clone(), narrow.clone());
+        want.sort_unstable();
+        want32.sort_unstable();
+        for t in [1, 4] {
+            let cfg = || Config::parse("a24slmgbonewA").unwrap();
+            let (mut got, mut got32) = (keys.clone(), narrow.clone());
+            sort_mt_cfg(&mut got, t, cfg(), true);
+            sort_mt_cfg(&mut got32, t, cfg(), true);
+            assert!(got == want && got32 == want32, "t {}", t);
+        }
+    }
+}
+
+/// `apart::fill_ranges`: the ranges alone, longer than a thread's part or empty.
+#[test]
+fn gargantua_fill_ranges() {
+    use super::apart::fill_ranges;
+    for t in [1, 3] {
+        let mut keys = vec![0u32; 1000];
+        let at = [(0..700, 4), (700..700, 5), (701..702, 6), (900..1000, 7)];
+        with(t, |crew| fill_ranges(&mut keys, &at, crew));
+        for (i, k) in keys.iter().enumerate() {
+            let want = at.iter().find(|(r, _)| r.contains(&i)).map_or(0, |(_, v)| *v);
+            assert_eq!(*k, want, "t {} at {}", t, i);
+        }
+    }
+}
+
+/// `few::sort` under Miri: the keys moved within their part.
+#[test]
+fn miri_gargantua_few() {
+    use super::few::{self, Values};
+    let mut rng = Rng(199);
+    let keys = mostly(500, &[0, 1 << 33, u64::MAX], 8, &mut rng);
+    let found = Values::of(&mut keys[..256].to_vec()).unwrap();
+    let (mut got, mut want) = (keys.clone(), keys);
+    with(2, |crew| few::sort(&mut got, &found, crew, |others, _| others.sort_unstable()));
+    want.sort_unstable();
+    assert_eq!(got, want);
 }
 
 // ---- narrow spans counted ----
