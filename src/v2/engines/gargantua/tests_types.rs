@@ -65,7 +65,7 @@ fn gargantua_types_bits() {
 
 /// A char from random bits: ASCII, or any code point.
 fn char_of(bits: u64) -> char {
-    let point = if bits % 3 == 0 { bits % 128 } else { bits % 0x11_0000 };
+    let point = if bits.is_multiple_of(3) { bits % 128 } else { bits % 0x11_0000 };
     char::from_u32(point as u32).unwrap_or('\u{10FFFF}')
 }
 
@@ -277,7 +277,7 @@ fn gargantua_narrow_counts() {
         check::<u8>(bits[..n].iter().map(|&b| b as u8).collect(), bytes, true);
         check::<i8>(bits[..n].iter().map(|&b| b as i8).collect(), bytes, true);
         check::<bool>(bits[..n].iter().map(|&b| b % 2 == 0).collect(), Window::exact(0, 1), true);
-        let two = |i: usize| if i % 3 == 0 { 700u32 } else { 701 };
+        let two = |i: usize| if i.is_multiple_of(3) { 700u32 } else { 701 };
         check::<u32>((0..n).map(two).collect(), Window::exact(700, 701), true);
     }
     // One key in 100 elsewhere: aside; one in 8: said not to be.

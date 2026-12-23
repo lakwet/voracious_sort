@@ -155,6 +155,19 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
+/// Dev only (feature `ab`): the vectorised quicksort alone on u32 keys (the standard sort
+/// where the CPU has no such registers).
+#[doc(hidden)]
+pub fn ab_vquick_u32(keys: &mut [u32]) { v2::engines::vquick::sort(keys, 0) }
+
+/// Dev only (feature `ab`): the vectorised quicksort alone on i32 keys.
+#[doc(hidden)]
+pub fn ab_vquick_i32(keys: &mut [i32]) {
+    // SAFETY: `i32` and `u32` have the same size and alignment; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [i32] as *mut [u32]) };
+    v2::engines::vquick::sort(bits, 1 << 31)
+}
+
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]

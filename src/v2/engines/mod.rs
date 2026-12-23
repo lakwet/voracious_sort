@@ -35,6 +35,7 @@ mod shared;
 pub(crate) mod simd32;
 pub(crate) mod small;
 #[cfg(target_arch = "x86_64")] pub(crate) mod vendor;
+#[cfg(any(test, feature = "ab"))] pub(crate) mod vquick;
 
 /// Bytes of a staging slot of the scatter passes (LSD, DLSD): one cache line,
 /// the unit the slots are flushed by. 64 bytes on x86 and the Snapdragon X;

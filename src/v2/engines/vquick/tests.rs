@@ -1,0 +1,103 @@
+//! Tests of the vectorised quicksort: against the standard sort, both orders, every length
+//! around its limits, the inputs that defeat a pivot.
+
+use super::*;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+fn check(name: &str, keys: &[u32]) {
+    for flip in [0, 1 << 31] {
+        let (mut got, mut want) = (keys.to_vec(), keys.to_vec());
+        want.sort_unstable_by_key(|k| k ^ flip);
+        sort(&mut got, flip);
+        assert!(got == want, "{} {} keys, flip {:x}", name, keys.len(), flip);
+    }
+}
+
+/// The table of the partition: each mask's set lanes first, in order, then the others.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_split_table() {
+    for (mask, lanes) in SPLIT.iter().enumerate() {
+        let set = (mask as u32).count_ones() as usize;
+        assert!(lanes[..set].iter().all(|&l| mask >> l & 1 == 1) && lanes[..set].is_sorted());
+        assert!(lanes[set..].iter().all(|&l| mask >> l & 1 == 0) && lanes[set..].is_sorted());
+        let mut all = *lanes;
+        all.sort_unstable();
+        assert_eq!(all, [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+}
+
+/// `median` and `pivot` in both orders.
+#[test]
+fn vquick_pivot() {
+    assert_eq!((median(1, 2, 3, 0), median(3, 1, 2, 0), median(2, 3, 1, 0)), (2, 2, 2));
+    let (minus, sign) = (u32::MAX, 1 << 31);
+    assert_eq!((median(minus, 0, 5, 0), median(minus, 0, 5, sign)), (5, 0));
+    let keys: Vec<u32> = (0..900).collect();
+    assert!((300..600).contains(&pivot(&keys, 0)));
+    assert_eq!(pivot(&[7; 9], 0), 7);
+}
+
+/// Random keys, few values, one value, sorted, reversed, saws, an organ pipe; lengths
+/// around the networks' limit, the registers and the partition's tail.
+#[test]
+fn vquick_sorts() {
+    let mut rng = Rng(3);
+    let lengths = (0..40).chain([63, 64, 65, 511, 512, 513, 520, 527, 528, 529, 1000, 1023,
+                                 1024, 1025, 4097, 50_000, 300_001]);
+    for n in lengths {
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        check("random", &random);
+        check("few", &random.iter().map(|k| k % 5 * 0x4000_0001).collect::<Vec<_>>());
+        check("two", &random.iter().map(|k| k % 2 * u32::MAX).collect::<Vec<_>>());
+        check("one", &vec![0x8000_0000; n]);
+        let ends = |k: &u32| [0, u32::MAX, 1 << 31, k >> 1][*k as usize % 4];
+        check("ends", &random.iter().map(ends).collect::<Vec<_>>());
+        let mut sorted = random.clone();
+        sorted.sort_unstable();
+        check("sorted", &sorted);
+        sorted.reverse();
+        check("reversed", &sorted);
+        check("saw", &(0..n as u32).map(|i| i % 97).collect::<Vec<_>>());
+        check("organ", &(0..n as u32).map(|i| i.min(n as u32 - i)).collect::<Vec<_>>());
+        // All but one key equal, the other one where a pivot's sample misses it.
+        let mut late = vec![9u32; n];
+        if let Some(last) = late.last_mut() {
+            *last = 3;
+        }
+        check("late", &late);
+    }
+}
+
+/// Keys chosen against the sample's positions: the pivots are the smallest keys, the
+/// partitions peel a few keys each; still sorted (the fallback takes over).
+#[test]
+fn vquick_against_the_pivot() {
+    let n = 200_000usize;
+    let mut keys: Vec<u32> = (0..n as u32).map(|i| i + 1000).collect();
+    let step = n / 9;
+    for i in 0..9 {
+        keys[i * step + step / 2] = i as u32;
+    }
+    check("sampled smallest", &keys);
+}
+
+/// A few registers and the tail, for Miri (x86-64 with AVX2).
+#[test]
+fn miri_vquick() {
+    let mut rng = Rng(5);
+    for n in [0usize, 17, 600, 700] {
+        let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32 % 1000).collect();
+        check("miri", &keys);
+    }
+}

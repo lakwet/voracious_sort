@@ -19,6 +19,7 @@ use super::{sort_mt_cfg, Config};
 
 /// A key over an index in one integer.
 pub(super) trait Packed: Key {
+    #[cfg(test)]
     const BITS: u32;
     /// `key`, its high bits lost if it is too wide, over the `bits` bits of `index`.
     fn pack(key: u128, bits: u32, index: usize) -> Self;
@@ -29,6 +30,7 @@ pub(super) trait Packed: Key {
 macro_rules! packed {
     ($($t:ty),*) => {$(
         impl Packed for $t {
+            #[cfg(test)]
             const BITS: u32 = <$t>::BITS;
             #[inline(always)]
             fn pack(key: u128, bits: u32, index: usize) -> Self { (key << bits) as $t | index as $t }
