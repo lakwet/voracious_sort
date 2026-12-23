@@ -8,7 +8,7 @@ use super::digits::{active_digits, histograms, Hist, Key, BUCKETS};
 use super::scatter::Scatter;
 use super::slots::Slots;
 use super::split::{split_pass, Chains};
-use super::mt::{a0, aux_mt, matrix_offsets, shared_slices, sort_mt_audited, sort_mt_with};
+use super::mt::{a0, aux_gather, aux_mt, matrix_offsets, shared_slices, sort_mt_audited, sort_mt_with};
 use super::tests::{shapes, unscramble_case, unscramble_head, Rng};
 use super::unscramble::unscramble;
 use super::unscramble_mt::{paths, plan, unscramble_mt, Path, Segment};
@@ -202,6 +202,33 @@ fn gargantua_mt_pool_bound() {
     assert_eq!(aux_mt(1 << 20, 1), AUX_MAX);
     assert_eq!(aux_mt(1 << 20, 4), 4 * AUX_MAX);
     assert_eq!(aux_mt(10, 3), 3 * 11 + 2 * 10);
+    assert_eq!((aux_gather(1 << 20, 4), aux_gather(10, 3)), (4 * 257 + 2, 3 * 11 + 2));
+}
+
+/// The gather with the fewest vacant slots: every bucket of the split one key
+/// over whole slots, on 1 to 8 threads, the array on a slot's boundary or not.
+#[test]
+fn gargantua_gather_few_vacant() {
+    let mut rng = Rng(67);
+    let (k, cfg) = (slot_keys::<u64>(), Config::parse("a24slmgbonewA").unwrap());
+    for slots in [1, 3] {
+        for skip in [0, 1, 5] {
+            let mut keys: Vec<u64> = vec![0; skip];
+            for d in 0..256u64 {
+                keys.extend((0..slots * k + 1).map(|_| d << 56 | rng.next() >> 8));
+            }
+            for i in (skip + 1..keys.len()).rev() {
+                keys.swap(i, skip + rng.next() as usize % (i + 1 - skip));
+            }
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for t in [1, 2, 3, 8] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got[skip..], t, cfg, true);
+                assert!(got == want, "{} slots, {} keys skipped, {} threads", slots, skip, t);
+            }
+        }
+    }
 }
 
 /// Sorts `keys` on t threads with every pass's slots checked (one check
@@ -684,7 +711,7 @@ fn gargantua_gather_fits() {
     assert!(fits(&[64], 64) && !fits(&[65], 64) && fits(&[], 64));
 }
 
-/// A stock of vacant slots alone: every slot once, the auxiliary ones first,
+/// A stock of vacant slots alone: every slot once, the array's first,
 /// whatever the batch; an empty list; the slots put come back.
 #[test]
 fn gargantua_vacant_stock() {
@@ -693,8 +720,8 @@ fn gargantua_vacant_stock() {
         let all = Vacant::new((0..total).rev(), array as usize, threads);
         let mut stock = all.stock();
         let mut out: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
-        let aux = (total - array) as usize;
-        assert!(out[..aux].iter().all(|&s| s >= array) && out[aux..].iter().all(|&s| s < array));
+        let (own, aux) = out.split_at(array as usize);
+        assert!(own.iter().all(|&s| s < array) && aux.iter().all(|&s| s >= array));
         for &s in &out {
             stock.put(s);
         }

@@ -55,6 +55,16 @@ pub(super) fn a0(n: usize) -> usize { 1 + BUCKETS.min(n) }
 /// Auxiliary slots of a sort of n keys on t threads.
 pub(super) fn aux_mt(n: usize, t: usize) -> usize { t * a0(n) + 2 * (t * BUCKETS).min(n) }
 
+/// Auxiliary slots of a split pass over n keys on t threads that the gather
+/// follows: A0 per thread, and the two slots at most of the loose keys, read by
+/// the pass (`Slots::new`). A bucket begun takes one slot more than its keys
+/// fill, 256 per thread at most, so t slots at least are vacant when the gather
+/// begins: one for each thread that makes room for a bucket at home. Fewer than
+/// `aux_mt`'s, which the placement pass needs: the system maps, zeroes and takes
+/// back at each sort every page touched here (5M u64 keys on 8 threads of a
+/// Snapdragon X: 10 % of the sort).
+pub(super) fn aux_gather(n: usize, t: usize) -> usize { t * a0(n) + 2 }
+
 /// What is known of keys before their sort.
 #[derive(Clone, Copy)]
 struct Known {
@@ -221,7 +231,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let frequent = || super::apart::values(super::top::sample(keys), last);
     let values = (chained && cfg.again).then(frequent);
     let head = super::line_head(keys, k);
-    let aux = aux_mt(n, lots) + super::short_slots(n, head, k);
+    let aux = if chained && cfg.again { aux_gather(n, lots) } else { aux_mt(n, lots) };
+    let aux = aux + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
     let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
     slots.set_stream(cfg.stream);
@@ -433,7 +444,12 @@ fn split_passes<T: Key>(sh: &mut Shared<'_, T>, crew: &Crew, splits: &[u32],
     for &shift in splits {
         sh.each_lot(crew, |p, sc, slots, _| split_level(sh, p, cur, shift, sc, slots));
         cur ^= 1;
-        balance(sh, cur, global, audit);
+        if sh.taken.is_some() {
+            // Gathered next, from slots vacant on any stack.
+            check_slots(sh, Some(cur), global, audit);
+        } else {
+            balance(sh, cur, global, audit);
+        }
     }
     cur
 }

@@ -68,10 +68,12 @@ impl Stock<'_> {
         }
     }
 
-    /// A slot that was vacant when it was put; the auxiliary ones first (no
-    /// bucket comes home there). `None`: none listed, the stock is empty.
+    /// A slot that was vacant when it was put; the array's first, whose pages
+    /// are there already (an auxiliary one may be new to the system, mapped,
+    /// zeroed, then taken back: more than the second move of a slice whose
+    /// refuge becomes a home). `None`: none listed, the stock is empty.
     pub(super) fn take(&mut self) -> Option<u32> {
-        (0..2).rev().find_map(|kind| {
+        (0..2).find_map(|kind| {
             let own = &mut self.own[kind];
             if own.is_empty() && self.all.listed[kind].load(Relaxed) > 0 {
                 let batch = self.all.batch;
