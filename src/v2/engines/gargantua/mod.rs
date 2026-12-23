@@ -39,6 +39,7 @@ mod pairs;
 mod place;
 mod plateaus;
 mod prefetch;
+mod records;
 mod runs;
 mod scatter;
 mod share;
@@ -55,10 +56,12 @@ mod vacant;
 
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_mt;
+#[cfg(test)] mod tests_records;
 #[cfg(test)] mod tests_types;
 
 pub(crate) use digits::Key;
 pub(crate) use mt::sort_mt_cfg;
+#[cfg(feature = "ab")] pub(crate) use records::sort_by_key_cfg;
 use digits::{active_digits, histograms, Hist, BUCKETS};
 use scatter::{whole, Scatter};
 use slots::Slots;

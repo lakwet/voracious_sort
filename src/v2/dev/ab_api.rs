@@ -85,6 +85,18 @@ gargantua_mt!(
     ab_gargantua_mt_four: [u64; 4], of_arrays
 );
 
+/// Dev only (feature `ab`): records sorted by `key`, stably, by gargantua's variant `name` on
+/// `threads` threads; false (records untouched) for an unknown name, or keys too far apart to
+/// be packed with an index in 128 bits.
+#[doc(hidden)]
+pub fn ab_gargantua_mt_by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
+    name: &str, records: &mut [T], key: F, threads: usize,
+) -> bool {
+    use v2::engines::gargantua::{sort_by_key_cfg, Config};
+    let sort = |c| sort_by_key_cfg(records, &|record: &T| key(record).encode(), threads, c);
+    Config::parse(name).is_some_and(sort)
+}
+
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.
 pub fn ab_gargantua_unscramble_ns() -> u64 {
     v2::engines::gargantua::UNSCRAMBLE_NS.load(std::sync::atomic::Ordering::Relaxed)
