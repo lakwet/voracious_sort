@@ -19,6 +19,30 @@ use super::simd32;
 /// with 64, 128 or 256 the sort is slower at every size (Core Ultra 185H: x1.03 to x1.3).
 const NETWORK: usize = simd32::SIMD_MAX;
 
+/// Keys of the buffer on the stack through which small pieces are partitioned (64 KiB).
+const ROOM: usize = 16384;
+
+/// The largest piece partitioned through the buffer, and the largest one left to one
+/// network then: with 4096 and 128 the sort takes x0.89 of its time with the networks from
+/// 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower.
+const TOP: usize = 4096;
+const BLOCK: usize = 128;
+
+/// Trial switches (feature `ab`): `VQ_TOP`, the largest piece partitioned through the
+/// buffer instead of `TOP` (0: none, the networks from `NETWORK` keys); `VQ_BLOCK`, the
+/// largest piece left to one network then, instead of `BLOCK`.
+fn trial(name: &str, default: usize) -> usize {
+    #[cfg(feature = "ab")]
+    {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    }
+    #[cfg(not(feature = "ab"))]
+    {
+        let _ = name;
+        default
+    }
+}
+
 /// Partitions of a piece before the fallback: twice what even splits take for any length,
 /// so that keys chosen against the pivots cost n log n at most.
 const DEPTH: u32 = 2 * usize::BITS;
@@ -43,8 +67,9 @@ pub(crate) fn available() -> bool {
 pub(crate) fn sort(keys: &mut [u32], flip: u32) {
     #[cfg(target_arch = "x86_64")]
     if available() {
-        // SAFETY: AVX2 and POPCNT were detected.
-        return unsafe { avx2::quick(keys, flip, DEPTH) };
+        let mut room = std::mem::MaybeUninit::<[u32; ROOM]>::uninit();
+        // SAFETY: AVX2 and POPCNT were detected; `room` holds `ROOM` keys.
+        return unsafe { avx2::quick(keys, flip, DEPTH, room.as_mut_ptr().cast()) };
     }
     fallback(keys, flip);
 }
@@ -93,7 +118,7 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, pivot, simd32, NETWORK, SPLIT};
+    use super::{fallback, pivot, simd32, trial, NETWORK, ROOM, SPLIT};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -109,8 +134,16 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT (`available`).
     #[target_feature(enable = "avx2,popcnt")]
-    pub(super) unsafe fn quick(mut keys: &mut [u32], flip: u32, mut depth: u32) {
+    pub(super) unsafe fn quick(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
+        static TOP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        static BLOCK: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let top = (*TOP.get_or_init(|| trial("VQ_TOP", super::TOP))).min(ROOM);
+        let block = (*BLOCK.get_or_init(|| trial("VQ_BLOCK", super::BLOCK))).clamp(16, 512);
         loop {
+            if keys.len() <= top {
+                // SAFETY: AVX2 and POPCNT (contract); `room` holds `ROOM` keys or more.
+                return unsafe { small(keys, flip, depth, room, block) };
+            }
             if keys.len() <= NETWORK {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
             }
@@ -132,9 +165,104 @@ mod avx2 {
             let (short, long) =
                 if small.len() <= large.len() { (small, large) } else { (large, small) };
             // SAFETY: AVX2 (contract).
-            unsafe { quick(short, flip, depth) };
+            unsafe { quick(short, flip, depth, room) };
             keys = long;
         }
+    }
+
+    /// `quick` for a piece of at most `ROOM` keys: partitioned through `room`, down to
+    /// pieces of `block` keys or fewer, each sorted by one network.
+    ///
+    /// # Safety
+    /// The CPU has AVX2 and POPCNT; `room` holds `ROOM` keys or more, `keys` no more.
+    #[target_feature(enable = "avx2,popcnt")]
+    unsafe fn small(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, block: usize) {
+        loop {
+            if keys.len() <= block {
+                return if keys.len() > 1 { simd32::sort(keys, flip) };
+            }
+            if depth == 0 {
+                return fallback(keys, flip);
+            }
+            depth -= 1;
+            let p = pivot(keys, flip);
+            // SAFETY (both calls): the contract.
+            let under = unsafe { through(keys, p, flip, false, room) };
+            if under == 0 {
+                let equal = unsafe { through(keys, p, flip, true, room) };
+                keys = &mut keys[equal..];
+                continue;
+            }
+            let (first, last) = keys.split_at_mut(under);
+            let (short, long) =
+                if first.len() <= last.len() { (first, last) } else { (last, first) };
+            // SAFETY: the contract.
+            unsafe { small(short, flip, depth, room, block) };
+            keys = long;
+        }
+    }
+
+    /// `partition` of a small piece, through `room`: its keys read in sequence, each
+    /// register's first keys written forwards from the start of `room` and its last ones
+    /// backwards from the end, then all copied back. No choice of a side, nothing kept
+    /// aside: only the counts go from a register to the next.
+    ///
+    /// # Safety
+    /// The CPU has AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
+    #[target_feature(enable = "avx2,popcnt")]
+    unsafe fn through(keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32)
+    -> usize {
+        let n = keys.len();
+        let bias = flip ^ (1 << 31);
+        let (mut small, mut large) = (0, n);
+        // SAFETY: the stores are of `LANES` keys between `small` and `large`, inside the `n`
+        // places of `room`: the keys left to place are a multiple of `LANES` once the odd
+        // ones are placed, so the room left is the same store twice (one register left) or
+        // two apart.
+        unsafe {
+            let odd = n % LANES;
+            let (ordered_pivot, ordered) = (pivot ^ flip, |k: u32| k ^ flip);
+            for &k in &keys[..odd] {
+                if ordered(k) < ordered_pivot || equal && ordered(k) == ordered_pivot {
+                    *room.add(small) = k;
+                    small += 1;
+                } else {
+                    large -= 1;
+                    *room.add(large) = k;
+                }
+            }
+            let bias_v = _mm256_set1_epi32(bias as i32);
+            let pivot_v = _mm256_set1_epi32((pivot ^ bias) as i32);
+            let at = keys.as_ptr();
+            let mut i = odd;
+            while i < n {
+                let v = _mm256_loadu_si256(at.add(i).cast());
+                let mask = first(v, bias_v, pivot_v, equal);
+                let lanes = _mm256_cvtepu8_epi32(_mm_loadl_epi64(SPLIT[mask].as_ptr().cast()));
+                let split = _mm256_permutevar8x32_epi32(v, lanes);
+                let count = mask.count_ones() as usize;
+                _mm256_storeu_si256(room.add(small).cast(), split);
+                small += count;
+                _mm256_storeu_si256(room.add(large - LANES).cast(), split);
+                large -= LANES - count;
+                i += LANES;
+            }
+            debug_assert_eq!(small, large);
+            std::ptr::copy_nonoverlapping(room, keys.as_mut_ptr(), n);
+        }
+        small
+    }
+
+    /// The lanes of the keys of `v` that go first: under the pivot, or equal to it too.
+    #[target_feature(enable = "avx2,popcnt")]
+    #[inline]
+    fn first(v: __m256i, bias: __m256i, pivot: __m256i, equal: bool) -> usize {
+        let key = _mm256_xor_si256(v, bias);
+        let over = if equal { _mm256_cmpgt_epi32(key, pivot) } else {
+            // Not under the pivot: over it or equal.
+            _mm256_xor_si256(_mm256_cmpgt_epi32(pivot, key), _mm256_set1_epi32(-1))
+        };
+        !(_mm256_movemask_ps(_mm256_castsi256_ps(over)) as usize) & 0xFF
     }
 
     /// Moves the keys under `pivot` (or equal to it too, with `equal`) to the start of
@@ -155,19 +283,10 @@ mod avx2 {
         unsafe {
             let bias_v = _mm256_set1_epi32(bias as i32);
             let pivot_v = _mm256_set1_epi32((pivot ^ bias) as i32);
-            // The lanes of the keys that go first.
-            let first = |v: __m256i| {
-                let key = _mm256_xor_si256(v, bias_v);
-                let over = if equal { _mm256_cmpgt_epi32(key, pivot_v) } else {
-                    // Not under the pivot: over it or equal.
-                    _mm256_xor_si256(_mm256_cmpgt_epi32(pivot_v, key), _mm256_set1_epi32(-1))
-                };
-                !(_mm256_movemask_ps(_mm256_castsi256_ps(over)) as usize) & 0xFF
-            };
             // A register's keys split: the first ones written at the start, the last ones at
             // the end; what the two stores write beside them is free room.
             let put = |v: __m256i, small: &mut usize, large: &mut usize| {
-                let mask = first(v);
+                let mask = first(v, bias_v, pivot_v, equal);
                 let lanes = _mm256_cvtepu8_epi32(_mm_loadl_epi64(SPLIT[mask].as_ptr().cast()));
                 let split = _mm256_permutevar8x32_epi32(v, lanes);
                 let count = mask.count_ones() as usize;
