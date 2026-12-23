@@ -94,6 +94,22 @@ pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
     })
 }
 
+/// The threads of a sort whose caller names no number: one per core, and no more
+/// than its rayon pool has with `pool` (a pool of 2 threads asks for a sort
+/// on 2).
+pub(super) fn default_threads(pool: bool) -> usize {
+    let cores = crate::v2::cache::core_threads();
+    if pool { cores.min(pool_threads()) } else { cores }
+}
+
+/// The threads of the caller's rayon pool (the global one outside of any).
+#[cfg(any(test, feature = "voracious_multithread"))]
+fn pool_threads() -> usize { rayon::current_num_threads() }
+
+/// Without rayon: no limit.
+#[cfg(not(any(test, feature = "voracious_multithread")))]
+fn pool_threads() -> usize { usize::MAX }
+
 /// Without rayon: `with`.
 #[cfg(not(any(test, feature = "voracious_multithread")))]
 pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }

@@ -434,6 +434,26 @@ fn gargantua_mt_e2e_defaults() {
     check_mt_all(&[k - 1, 7 * k + 5, 300_000, 1_500_000], k, w, k64, w64);
 }
 
+/// The threads by default: one per core, no more than the caller's pool when it is
+/// the one they come from; the sort inside such a pool.
+#[test]
+fn gargantua_default_threads() {
+    use super::crew::default_threads;
+    let cores = crate::v2::cache::core_threads();
+    let mut rng = Rng(61);
+    let mut keys: Vec<u64> = (0..200_000).map(|_| rng.next()).collect();
+    for threads in [1, 2, cores + 3] {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+        let cfg = Config::parse("a24slmgbonewAR").unwrap();
+        pool.install(|| {
+            assert_eq!((default_threads(true), default_threads(false)), (cores.min(threads), cores));
+            keys.rotate_left(7);
+            sort_mt_cfg(&mut keys, 0, cfg, true);
+        });
+        assert!(keys.is_sorted());
+    }
+}
+
 #[test]
 fn gargantua_mt_entry() {
     let mut rng = Rng(59);
@@ -756,7 +776,8 @@ fn gargantua_gather_known() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64, u64) -> T, bit: u32) {
         let mut rng = Rng(79);
-        for (n, low, passes) in [(255, !0, false), (256, !0, true), (5000, !0, true),
+        let small = T::small_max();
+        for (n, low, passes) in [(small, !0, false), (small + 1, !0, true), (5000, !0, true),
                                  (70_000, !0, true), (5000, 1, false), (5000, 0, false)] {
             for t in [1, 3] {
                 let mut keys: Vec<T> =

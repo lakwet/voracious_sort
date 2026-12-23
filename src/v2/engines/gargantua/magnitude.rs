@@ -75,5 +75,6 @@ impl<T: Key<Plain = T>> Key for Magnitude<T> {
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) {
         T::chain_with(plain(keys), &|keys| engine(of(keys)))
     }
+    fn small_max() -> usize { T::small_max() }
     fn settle_blocks(keys: &mut [Self]) -> usize { T::settle_blocks(plain(keys)) }
 }

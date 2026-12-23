@@ -30,7 +30,7 @@ use super::apart::Bucket;
 use super::crew::Crew;
 use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
-use super::known::{room, TwoPasses};
+use super::known::{room, Scratch, TwoPasses};
 use super::prefetch;
 use super::slots::{Space, NONE};
 use super::stream;
@@ -316,7 +316,7 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
     crew.run(threads, &|i| {
         let mut buf = bufs[i].lock().expect("gargantua: lock");
         let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
-                              group: Vec::new(), scratch: Vec::new(), bucket: None };
+                              group: Vec::new(), scratch: Scratch::new(), bucket: None };
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
@@ -338,7 +338,7 @@ struct Hand<'h, T> {
     groups: Groups,
     /// A group sorted, on its way home.
     group: Vec<T>,
-    scratch: Vec<T>,
+    scratch: Scratch<T>,
     /// The bucket its part is, if a gap is to be left in it.
     bucket: Option<&'h Bucket<T>>,
 }
@@ -348,13 +348,15 @@ struct Hand<'h, T> {
 /// is the last time): by `known`'s two passes, the first one straight from the pieces, if asked
 /// and if they take these keys; else copied and given to `work`.
 pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T])),
-                                  out: &mut [T], below: Below, scratch: &mut Vec<T>,
+                                  out: &mut [T], below: Below, scratch: &mut Scratch<T>,
                                   work: &impl Fn(&mut [T])) {
     let Below { bit, known, .. } = below;
-    if let Some(mut passes) = known.then(|| TwoPasses::new(out.len(), bit)).flatten() {
+    let Scratch { buf, counted } = scratch;
+    let passes = known.then(|| TwoPasses::new::<T>(out.len(), bit, counted)).flatten();
+    if let Some(mut passes) = passes {
         read(false, &mut |piece| passes.count(piece));
         if passes.start() {
-            let buf = room(scratch, out.len());
+            let buf = room(buf, out.len());
             read(true, &mut |piece| passes.first(piece, buf));
             return passes.second(buf, out);
         }

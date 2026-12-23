@@ -729,10 +729,10 @@ fn gargantua_known_sorts() {
     use super::gather::{sort_pieces, Below};
     fn case<T: Key + std::fmt::Debug>(from: impl Fn(u64) -> T, belows: &[u32]) {
         let mut rng = Rng(73);
-        let mut scratch = Vec::new();
+        let mut scratch = super::known::Scratch::new();
         for &below in belows {
             let low = (1u64 << below) - 1;
-            for n in [0, 1, 2, 255, 256, 257, 1000, 1 << 14, 20_000] {
+            for n in [0, 1, 2, 64, 65, 255, 256, 257, 512, 513, 1000, 1 << 14, 20_000] {
                 let top = 0x5A5A_5A5A_5A5A_5A5A & !low;
                 for shape in 0..5 {
                     let keys: Vec<T> = (0..n as u64)
@@ -803,7 +803,9 @@ fn gargantua_tight_sample() {
     let crowded = |keys: &[u64], low: u32| {
         let mut verdicts = Vec::new();
         for piece in [keys.len().max(1), 1000, 7] {
-            let mut sample = Sample::new(keys.len());
+            let mut sample = Sample::new(5000);
+            sample.take(&keys[..keys.len().min(3000)]); // of another group
+            sample.restart(keys.len());
             keys.chunks(piece).for_each(|p| sample.take(p));
             verdicts.push(sample.crowded(low));
         }
@@ -836,7 +838,7 @@ fn gargantua_tight_groups() {
         let mut rng = Rng(101);
         let mut heads = [[7; 1 << MAX_WIDTH]; 2]; // left by another use
         let mut taken = 0;
-        for n in [0, 1, 2, 31, 32, 33, 200, 1023, 1024, 5000] {
+        for n in [0, 1, 2, 64, 65, 200, 512, 513, 1023, 1024, 5000] {
             for under in [0u32, 1, 2, 10, 11, 20, 22, 23, 30] {
                 for step in [1, 1 << (under / 2)] {
                     let top = 0x5A5A_5A5Au64 >> under << under;
@@ -847,7 +849,7 @@ fn gargantua_tight_groups() {
                     let (mut got, mut buf) = (keys.clone(), vec![T::default(); n]);
                     let yes = two_tight(&mut got, &mut buf, &mut heads);
                     assert_eq!(got, if yes { want } else { keys }, "{} keys, {} bits", n, under);
-                    assert!(!yes || n >= 32 && under > 1);
+                    assert!(!yes || n > T::small_max() && under > 1);
                     taken += yes as usize;
                 }
             }
@@ -877,8 +879,8 @@ fn gargantua_tight_groups() {
 #[test]
 fn gargantua_tight_adversaries() {
     use super::gather::{sort_pieces, Below};
-    let mut scratch = Vec::new();
-    for n in [256usize, 1000, 1 << 14, 100_000] {
+    let mut scratch = super::known::Scratch::new();
+    for n in [65usize, 256, 1000, 1 << 14, 100_000] {
         let step = n.div_ceil((n / 4).isqrt());
         for (below, low) in [(56, 10), (56, 30), (40, 4)] {
             for crowd in [false, true] {

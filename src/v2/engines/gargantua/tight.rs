@@ -14,13 +14,9 @@ const SAMPLE_MAX: usize = 256;
 
 /// The pairs of unequal neighbours of a sorted sample that share their prefix
 /// from which the keys are called crowded: what groups of 32 keys leave
-/// (`Sample`), `MIN_TIGHT`. Uniform keys, 5 bits of prefix beyond log2(n),
+/// (`Sample`), hardly fewer than two passes take. Uniform keys, 5 bits of prefix beyond log2(n),
 /// leave 1 / 256 of a pair.
 const PAIRS: usize = 4;
-
-/// Under this many keys a group goes to the crate's sort, whose networks end
-/// there.
-const MIN_TIGHT: usize = 32;
 
 /// Keys taken at a regular step while they are counted: sqrt(n / 4) of them,
 /// so that groups of g keys with the same prefix leave about g / 8 pairs of
@@ -36,9 +32,16 @@ pub(super) struct Sample {
 impl Sample {
     /// For `n` keys.
     pub(super) fn new(n: usize) -> Self {
+        let mut sample = Self { keys: [0; SAMPLE_MAX], len: 0, step: 1, next: 0 };
+        sample.restart(n);
+        sample
+    }
+
+    /// Emptied, for `n` other keys.
+    pub(super) fn restart(&mut self, n: usize) {
         let size = (n / 4).isqrt().clamp(1, SAMPLE_MAX);
-        let step = n.div_ceil(size).max(1);
-        Self { keys: [0; SAMPLE_MAX], len: 0, step, next: step / 2 }
+        self.step = n.div_ceil(size).max(1);
+        (self.len, self.next) = (0, self.step / 2);
     }
 
     /// Takes its keys of `piece`, the next ones of the `n`.
@@ -82,7 +85,7 @@ pub(super) fn sort_tight<T: Key>(keys: &mut [T], buf: &mut [T], low: u32, heads:
 /// one with a single value.
 pub(super) fn two_tight<T: Key>(group: &mut [T], buf: &mut [T], heads: &mut Heads) -> bool {
     let n = group.len();
-    if n < MIN_TIGHT || n > u32::MAX as usize {
+    if n <= T::small_max() || n > u32::MAX as usize {
         return false;
     }
     let Some((lo, hi)) = T::extremes(group) else { return false };

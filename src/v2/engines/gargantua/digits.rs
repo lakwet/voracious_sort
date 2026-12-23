@@ -1,6 +1,8 @@
 //! The keys' digits: the key trait, the histograms of every digit in one
 //! read, the digits worth a pass, the buckets' offsets.
 
+use crate::v2::engines::small::MERGE_MAX;
+
 /// Buckets of a pass: one per value of an 8-bit digit.
 pub(super) const BUCKETS: usize = 256;
 
@@ -34,6 +36,12 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Sorts `keys` with the crate's single-thread sort (the partition
     /// mode's buckets).
     fn leaf_sort(keys: &mut [Self]);
+    /// The largest group better left to the crate's small sorts than to two
+    /// passes in cache (`known`): their vectors sort u32 keys on x86 up to the end
+    /// of their networks (80 to 320 keys x0.4 to x0.8 of two passes' time, Core Ultra
+    /// 185H), elsewhere two passes win from 80 keys on (x0.5 to x0.9, Snapdragon X
+    /// and, u64, the same Core Ultra).
+    fn small_max() -> usize;
     /// The order steps, the detectors and the merges of the crate's sort,
     /// `engine` in place of its engines, which take a buffer as large as `keys`.
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self]));
@@ -44,7 +52,7 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
 }
 
 macro_rules! key_impl {
-    ($($t:ty, $blocks:expr, $chain:ident :: $cu:ident);*) => {$(
+    ($($t:ty, $blocks:expr, $small:expr, $chain:ident :: $cu:ident);*) => {$(
         impl Key for $t {
             const BYTES: usize = size_of::<$t>();
             const MANTISSA: u32 = 8 - <$t>::BITS.trailing_zeros();
@@ -69,12 +77,20 @@ macro_rules! key_impl {
             fn leaf_sort(keys: &mut [Self]) {
                 crate::v2::pipelines::devour::devour_sort(keys)
             }
+            fn small_max() -> usize { $small }
             fn settle_blocks(keys: &mut [Self]) -> usize { $blocks(keys) }
         }
     )*};
 }
 // 64-bit keys: two per vector, no gain over the insertion sort (Snapdragon X).
-key_impl!(u32, super::pairs::blocks_u32, chain32::cu32; u64, |_| 0, chain64::cu64);
+key_impl!(u32, super::pairs::blocks_u32, small_max_32(), chain32::cu32;
+          u64, |_| 0, MERGE_MAX, chain64::cu64);
+
+/// `Key::small_max` of 32-bit keys.
+fn small_max_32() -> usize {
+    use crate::v2::engines::simd32::{available, SIMD_MAX};
+    if cfg!(target_arch = "x86_64") && available() { SIMD_MAX } else { MERGE_MAX }
+}
 
 /// The histograms of every digit, in one read of the keys.
 #[inline(never)]
