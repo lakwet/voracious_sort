@@ -168,6 +168,19 @@ pub fn ab_vquick_i32(keys: &mut [i32]) {
     v2::engines::vquick::sort(bits, 1 << 31)
 }
 
+/// Dev only (feature `ab`): the vectorised quicksort alone on u64 keys (the standard sort
+/// where the CPU has no such registers).
+#[doc(hidden)]
+pub fn ab_vquick_u64(keys: &mut [u64]) { v2::engines::vquick64::sort(keys, 0) }
+
+/// Dev only (feature `ab`): the vectorised quicksort alone on i64 keys.
+#[doc(hidden)]
+pub fn ab_vquick_i64(keys: &mut [i64]) {
+    // SAFETY: `i64` and `u64` have the same size and alignment; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [i64] as *mut [u64]) };
+    v2::engines::vquick64::sort(bits, 1 << 63)
+}
+
 /// Dev only (feature `ab`): u32 engines alone, by name (`dlsd`, `roller`;
 /// i32 through their signed codec).
 #[doc(hidden)]
