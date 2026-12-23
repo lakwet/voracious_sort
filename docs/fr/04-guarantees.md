@@ -45,4 +45,4 @@ macOS).
 
 ## Version minimale de Rust
 
-Rust 1.88.
+Rust 1.89.

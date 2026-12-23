@@ -43,4 +43,4 @@ Tested on x86-64 (Linux, Windows) and ARM64 (Windows, macOS).
 
 ## Minimum Rust version
 
-Rust 1.88.
+Rust 1.89.

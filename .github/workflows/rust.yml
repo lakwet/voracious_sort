@@ -117,12 +117,12 @@ jobs:
         run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy -- --ignored
 
   msrv:
-    name: Minimum Rust version (1.88)
+    name: Minimum Rust version (1.89)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.88 --profile minimal
-      - run: cargo +1.88 build --release --features "voracious_multithread"
+      - run: rustup toolchain install 1.89 --profile minimal
+      - run: cargo +1.89 build --release --features "voracious_multithread"
 
   miri:
     name: Miri (${{ matrix.name }})
