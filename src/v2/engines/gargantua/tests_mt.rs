@@ -1984,9 +1984,9 @@ fn gargantua_sort_ranges() {
     at.iter().for_each(|r| want[r.clone()].sort_unstable());
     for t in [1, 4] {
         let mut got = keys.clone();
-        with(t, |crew| super::leaves::sort_ranges(&mut got, &at, crew));
+        with(t, |crew| super::leaves::sort_ranges(&mut got, &at, crew, |_| panic!("small")));
         assert_eq!(got, want);
-        with(t, |crew| super::leaves::sort_ranges(&mut got, &[], crew));
+        with(t, |crew| super::leaves::sort_ranges(&mut got, &[], crew, |_| panic!("none")));
         assert_eq!(got, want);
     }
 }
@@ -2008,7 +2008,8 @@ fn miri_gargantua_again() {
     assert_eq!(keys, want);
 
     let mut keys: Vec<u32> = (0..60).rev().collect();
-    with(2, |crew| super::leaves::sort_ranges(&mut keys, &[2..20, 20..21, 40..60], crew));
+    let at = [2..20, 20..21, 40..60];
+    with(2, |crew| super::leaves::sort_ranges(&mut keys, &at, crew, |_| panic!("small")));
     let of = |r: std::ops::Range<u32>| r.collect::<Vec<u32>>();
     assert_eq!(keys[2..20], of(40..58));
     assert_eq!(keys[21..40], (20..39).rev().collect::<Vec<u32>>());
@@ -2078,6 +2079,131 @@ fn gargantua_plateaus_adversary() {
             assert!(!done || n < 100_000, "{} n {}: short plateaus taken", name, n);
             sort_mt_cfg(&mut got, 4, Config::parse("a24slmgbonewA").unwrap(), true);
             assert!(got == want, "{} n {}", name, n);
+        }
+    }
+}
+
+/// `leaves::sort_ranges`: the ranges over the caches, and those alone, go to the
+/// sort given for them.
+#[test]
+fn gargantua_sort_ranges_over_caches() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    let whole = super::gather::whole_bytes() / 8;
+    let mut keys: Vec<u64> = (0..3 * whole as u64 + 1).rev().collect();
+    let mut want = keys.clone();
+    let at = [0..whole, whole..2 * whole + 1, 2 * whole + 1..3 * whole + 1];
+    at.iter().for_each(|r| want[r.clone()].sort_unstable());
+    let calls = AtomicUsize::new(0);
+    with(3, |crew| super::leaves::sort_ranges(&mut keys, &at, crew, |part| {
+        assert_eq!(part.len(), whole + 1);
+        calls.fetch_add(1, Relaxed);
+        part.sort_unstable();
+    }));
+    assert!(keys == want && calls.into_inner() == 1);
+}
+
+/// The digit of the magnitude: in the keys' order, below 256, its keys equal from
+/// the bit said, over every power of two and its neighbours.
+#[test]
+fn gargantua_magnitude_digit() {
+    use super::magnitude::{digit, equal_from};
+    let mut rng = Rng(91);
+    for (bits, m) in [(32, 3), (64, 2)] {
+        let around = |b: u32| (0..9u64).map(move |i| (1u64 << b).wrapping_add(i).wrapping_sub(4));
+        let mut keys: Vec<u64> = (0..bits).flat_map(around).collect();
+        keys.extend((0..5000).map(|_| rng.next() >> (rng.next() % 64)));
+        keys.iter_mut().for_each(|k| *k &= u64::MAX >> (64 - bits));
+        keys.extend([0, u64::MAX >> (64 - bits)]);
+        keys.sort_unstable();
+        for pair in keys.windows(2) {
+            let (a, b) = (digit(pair[0], m), digit(pair[1], m));
+            assert!(a <= b && b < 256, "{:?}: {} {}", pair, a, b);
+            if a == b {
+                let bit = equal_from(a, m);
+                assert_eq!(pair[0] >> bit, pair[1] >> bit, "{:?} digit {}", pair, a);
+            }
+        }
+        assert_eq!((digit(0, m), digit(1 << m, m), equal_from(1 << m, m)), (0, 1 << m, 0));
+    }
+    assert_eq!((equal_from(digit(u64::MAX, 2), 2), equal_from(digit(1 << 31, 3), 3)), (61, 28));
+}
+
+/// `magnitude::pays`: keys over many magnitudes, not even ones nor those of one
+/// magnitude, nor when no bucket is too large.
+#[test]
+fn gargantua_magnitude_pays() {
+    use super::magnitude::pays;
+    let (mut rng, n) = (Rng(93), 1 << 20);
+    let mut of = |key: fn(u64, u64) -> u64| -> Vec<u64> {
+        (0..256).map(|_| key(rng.next(), rng.next())).collect()
+    };
+    let (spread, even) = (of(|x, y| x >> (y % 64)), of(|x, _| x));
+    let one = of(|x, _| x | 1 << 63);
+    let most = n / 32;
+    assert!(pays(&spread, 56, most, n) && !pays(&spread, 56, n, n));
+    assert!(!pays(&even, 56, most, n) && !pays(&one, 56, most, n) && !pays::<u64>(&[], 56, 1, 1));
+    let half = of(|x, _| x >> 1 | (x & 1) << 63); // two halves: a value of the byte holds few
+    assert!(!pays(&half, 56, most, n));
+}
+
+/// End to end: keys over many magnitudes, small values repeated (their buckets,
+/// all equal, too large to be gathered), the adversary of the choice; u32
+/// and u64, one thread and four, caches forced small and as they are.
+#[test]
+fn gargantua_magnitude_sorted() {
+    fn check<T: Key + std::fmt::Debug>(name: &str, keys: &[T]) {
+        let mut want = keys.to_vec();
+        want.sort_unstable();
+        for t in [1, 4] {
+            let mut got = keys.to_vec();
+            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+            assert!(got == want, "{} {} keys, t {}", name, keys.len(), t);
+        }
+    }
+    fn cases(n: usize) {
+        let mut rng = Rng(95);
+        let spread: Vec<u64> = (0..n).map(|_| rng.next() >> (rng.next() % 64)).collect();
+        let small: Vec<u64> =
+            spread.iter().map(|&k| if k % 3 == 0 { k % 7 } else { k }).collect();
+        let sampled = crate::adversarial::magnitude_sampled(n, 64, 5);
+        let sampled = sampled.iter().map(|(name, a)| {
+            (*name, a.iter().map(|&k| k as u64).collect::<Vec<_>>())
+        });
+        for (name, keys) in vec![("spread", spread), ("small", small)].into_iter().chain(sampled) {
+            check(name, &keys);
+            check(name, &keys.iter().map(|&k| (k >> 32) as u32).collect::<Vec<_>>());
+            check(name, &keys.iter().map(|&k| k as u32).collect::<Vec<_>>());
+        }
+    }
+    cases(700_000);
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    vec![1500, 40_000, 300_000].into_iter().for_each(cases);
+}
+
+/// One thread, parts over the (small) caches: runs, a frequent value, both beside
+/// disorder, every key in one group: sorted through `sort_alone`.
+#[test]
+fn gargantua_parts_over_caches() {
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    let (mut rng, n) = (Rng(97), 200_000usize);
+    let mut of = |key: &dyn Fn(usize, u64) -> u64| -> Vec<u64> {
+        (0..n).map(|i| key(i, rng.next())).collect()
+    };
+    let inputs = [
+        of(&|i, x| if i < n / 2 { i as u64 } else { x }),
+        of(&|_, x| if x % 40 == 0 { x } else { 7 << 40 }),
+        of(&|i, x| (i / 50_000) as u64 % 2 * x + (i % 50_000) as u64),
+        of(&|_, x| (5 << 60) | (x % (1 << 30))),
+        of(&|i, x| if x % 50 == 0 { x } else { i as u64 * 1000 }),
+    ];
+    for (i, keys) in inputs.iter().enumerate() {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for t in [1, 3] {
+            let mut got = keys.clone();
+            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+            assert!(got == want, "input {} t {}", i, t);
         }
     }
 }

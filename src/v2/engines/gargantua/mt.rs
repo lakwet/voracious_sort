@@ -38,6 +38,7 @@ use super::count::count_chains;
 use super::crew::{self, Crew};
 use super::dense::Window;
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
+use super::magnitude;
 use super::place::SharedPlaces;
 use super::scatter::{read_chains, Piece, Scatter};
 use super::share::PARTS_PER_THREAD;
@@ -53,6 +54,19 @@ pub(super) fn a0(n: usize) -> usize { 1 + BUCKETS.min(n) }
 
 /// Auxiliary slots of a sort of n keys on t threads.
 pub(super) fn aux_mt(n: usize, t: usize) -> usize { t * a0(n) + 2 * (t * BUCKETS).min(n) }
+
+/// What is known of keys before their sort.
+#[derive(Clone, Copy)]
+struct Known {
+    /// They are equal from this bit up.
+    bit: u32,
+    /// Their order was looked at: neither runs nor nearly sorted.
+    looked: bool,
+}
+
+impl From<u32> for Known {
+    fn from(bit: u32) -> Self { Self { bit, looked: false } }
+}
 
 /// One thread's buckets after a pass: sub-bucket (d, p) is `chains.lists[d]`
 /// holding `counts[d]` keys (one row before the first pass: the input).
@@ -140,21 +154,25 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     if keys.len() > 1 {
         let sort = |crew: &Crew| {
-            run_crew(keys, k, w, crew, cfg, par_un, &mut audit, 8 * T::BYTES as u32)
+            run_crew(keys, k, w, crew, cfg, par_un, &mut audit, Known::from(8 * T::BYTES as u32))
         };
         if cfg.pool { crew::with_pool(t, sort) } else { crew::with(t, sort) }
     }
     audit
 }
 
-/// `run` for 2 keys or more, equal from bit `bit` up, on the threads of `crew`.
+/// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config, par_un: bool,
-                    audit: &mut Option<Audit>, bit: u32) {
-    if cfg.again {
+                    audit: &mut Option<Audit>, known: Known) {
+    let bit = known.bit;
+    if bit == 0 {
+        return; // all equal
+    }
+    if cfg.again && !known.looked {
         let slot = super::slot_keys_cfg::<T>(cfg);
         let sort = |keys: &mut [T], parts| {
-            sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, bit)
+            sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit))
         };
         if super::runs::settled(keys, slot, crew, sort) {
             return;
@@ -172,7 +190,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     // from its chains; the placement only if a bucket is too large for that.
     let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
     let mut top = Some(Digit { shift: 8 * last as u32, first: 0 });
-    if chained && cfg.again {
+    if T::MAGNITUDE {
+        // Its digit takes no shift: any but 0, where nothing would be left to sort.
+        top = Some(Digit { shift: 1, first: 0 });
+    } else if chained && cfg.again {
         let counted = |keys: &mut [T], window: Window| {
             let tables = super::dense::tables(window.last, n, t);
             tables > 0 && super::dense::count_sort(keys, window, tables, crew)
@@ -186,6 +207,12 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
             return;
         }
         top = Digit::of_span(lo, hi);
+        let most = super::gather::alone::<T>(n, k, t);
+        let pays = |top: Digit| magnitude::pays(&super::top::sample(keys), top.shift, most, n);
+        if top.is_some_and(pays) {
+            let known = Known { bit, looked: true };
+            return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
+        }
     }
     let Some(Digit { shift: last, first }) = top else { return };
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
@@ -224,7 +251,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         drop(locked);
         drop(sh);
         drop(slots);
-        sort_parts(keys, large, k, w, crew, cfg, par_un, audit, last);
+        sort_parts(keys, large, k, w, crew, cfg, par_un, audit, Known::from(last));
         return super::apart::fill(keys, &buckets, most, crew);
     }
     let (src, hists) = last_pass(sh, crew, cur, &mut global, audit);
@@ -248,20 +275,48 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     }
 }
 
-/// Sorts the `parts` of `keys`, each equal from bit `bit` up: by one thread each,
-/// or the largest by all of them (`by_all`).
+/// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:
+/// told by their digit): by one thread each, or the largest by all of them
+/// (`by_all`).
 #[allow(clippy::too_many_arguments)]
 fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usize, w: usize,
-                      crew: &Crew, cfg: Config, par_un: bool, audit: &mut Option<Audit>, bit: u32) {
+                      crew: &Crew, cfg: Config, par_un: bool, audit: &mut Option<Audit>,
+                      known: Known) {
     let (n, t) = (keys.len(), crew.threads());
     let work: usize = parts.iter().map(|p| p.len()).sum();
+    // What is known of the keys of one part.
+    let known = |part: &[T]| match T::MAGNITUDE {
+        true => Known::from(magnitude::equal_from(part[0].digit(0), T::MANTISSA)),
+        false => known,
+    };
+    let slot = |n, t| {
+        k.min(super::slot_keys_mt::<T>(cfg, n, super::lots::<T>(cfg, n, t))).max(w)
+    };
     let (large, medium): (Vec<_>, Vec<_>) =
         parts.into_iter().partition(|p| by_all::<T>(cfg, p.len(), n, work, t));
-    super::leaves::sort_ranges(keys, &medium, crew);
+    super::leaves::sort_ranges(keys, &medium, crew, |part| {
+        let (known, k) = (known(part), slot(part.len(), 1));
+        sort_alone(T::plain(part), k, w, cfg, par_un, known);
+    });
     for part in large {
-        let slot = super::slot_keys_mt::<T>(cfg, part.len(), super::lots::<T>(cfg, part.len(), t));
-        run_crew(&mut keys[part], k.min(slot).max(w), w, crew, cfg, par_un, audit, bit);
+        let (k, part) = (slot(part.len(), t), &mut keys[part]);
+        let known = known(part);
+        run_crew(T::plain(part), k, w, crew, cfg, par_un, audit, known);
     }
+}
+
+/// Sorts a part over the caches on the calling thread, without a buffer as large
+/// as it is: the detectors of the crate's sort, then this one for what is
+/// left in disorder.
+fn sort_alone<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config, par_un: bool,
+                      known: Known) {
+    let known = Known { looked: true, ..known };
+    T::chain_with(keys, &|piece| match size_of_val(piece) <= super::gather::whole_bytes() {
+        true => T::leaf_sort(piece),
+        false => crew::with(1, |one| {
+            run_crew(piece, k, w, one, cfg, par_un, &mut None, known)
+        }),
+    });
 }
 
 /// Whether all of the `t` threads sort a part of `m` of the `n` keys together,

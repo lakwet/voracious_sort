@@ -57,7 +57,7 @@ impl Groups {
     pub(super) fn add<T: Key>(&mut self, input: &[T], buf: &mut [T]) {
         let last = chunk::<T>() - 1;
         for &k in input {
-            let g = k.digit(self.shift) & self.mask & (BUCKETS - 1);
+            let g = k.high(self.shift) as usize & self.mask & (BUCKETS - 1);
             let at = self.heads[g];
             buf[at] = k;
             self.heads[g] = at + 1;

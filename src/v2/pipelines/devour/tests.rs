@@ -1481,3 +1481,40 @@ fn short_tail_8_16_bits() {
     }
     check!(u8, i8, u16, i16);
 }
+
+/// `sort_with`: ordered, equal and mostly equal keys never reach the engine; random
+/// ones do, whole; a sorted half beside random keys: these alone; always
+/// sorted.
+#[test]
+fn chains_with_another_engine() {
+    use std::cell::Cell;
+    let n = 300_000u64;
+    let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29) ^ i << 7;
+    let inputs: [(Vec<u64>, u64); 6] = [
+        ((0..n).collect(), 0),
+        ((0..n).rev().collect(), 0),
+        (vec![7; n as usize], 0),
+        ((0..n).map(|i| if mix(i) % 40 == 0 { mix(i) } else { 1 << 31 }).collect(), 0),
+        ((0..n).map(mix).collect(), n),
+        ((0..n).map(|i| if i < n / 2 { i } else { mix(i) }).collect(), n / 2),
+    ];
+    for (i, (keys, left)) in inputs.iter().enumerate() {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        let (mut got, given) = (keys.clone(), Cell::new(0));
+        super::chain64::cu64::sort_with(&mut got, &|part| {
+            given.set(given.get() + part.len() as u64);
+            part.sort_unstable();
+        });
+        assert!(got == want && given.get().abs_diff(*left) < 10, "u64 {}: {:?}", i, given);
+        let keys: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+        let mut want = keys.clone();
+        want.sort_unstable();
+        let (mut got, given) = (keys, Cell::new(0));
+        super::chain32::cu32::sort_with(&mut got, &|part| {
+            given.set(given.get() + part.len() as u64);
+            part.sort_unstable();
+        });
+        assert!(got == want && given.get().abs_diff(*left) < 10, "u32 {}: {:?}", i, given);
+    }
+}

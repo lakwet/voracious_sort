@@ -128,6 +128,8 @@ pub(super) struct Part {
     /// The bucket it is, in the order of `sort_home`'s, if some of its keys
     /// were counted.
     bucket: Option<usize>,
+    /// The bit from which its keys are equal, if not that of all (`Below::bit`).
+    bit: Option<u32>,
 }
 
 /// Copies of the keys of an array out of its slots of `k` keys, before the
@@ -161,7 +163,7 @@ impl Source {
         let parts = ranges(ends).into_iter().map(|(a, b)| {
             let (home, len, mut from) = (a + sp.first(), b - a, Vec::new());
             pieces(home, len, sp.slot_keys(), |j, at, r| from.push((j as u32, at..at + r.len())));
-            Part { home, len, from, sort: true, bucket: None }
+            Part { home, len, from, sort: true, bucket: None, bit: None }
         });
         let spans = (0..src.len()).map(|j| sp.slice(j)).collect();
         Self { slots: src.to_vec(), spans, parts: parts.collect() }
@@ -193,7 +195,8 @@ impl Source {
                 out.push_unsorted(home, from, share);
             } else if len > 0 {
                 let bucket = (bucket.counted > 0).then_some(i);
-                out.parts.push(Part { home, len, from, sort: true, bucket });
+                let bit = T::MAGNITUDE.then(|| super::magnitude::equal_from(d, T::MANTISSA));
+                out.parts.push(Part { home, len, from, sort: true, bucket, bit });
             }
         }
         out.parts.sort_by_key(|p| p.len);
@@ -229,7 +232,7 @@ impl Source {
                 });
             }
             let len = ranges.iter().map(|r| r.len()).sum();
-            Part { home: home + sp.first(), len, from, sort: true, bucket: None }
+            Part { home: home + sp.first(), len, from, sort: true, bucket: None, bit: None }
         }).filter(|p| p.len > 0).collect();
         // Taken from the end.
         parts.reverse();
@@ -246,7 +249,7 @@ impl Source {
             part.push(slice);
             if len >= share || i + 1 == left {
                 self.parts.push(Part { home, len, from: std::mem::take(&mut part), sort: false,
-                                       bucket: None });
+                                       bucket: None, bit: None });
                 home += std::mem::take(&mut len);
             }
         }
@@ -291,19 +294,20 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
     }
     let threads = crew.threads().min(source.parts.len());
     let most = |sort| source.parts.iter().filter(|p| p.sort == sort).map(|p| p.len).max();
-    let (sorted, moved) = (most(true).unwrap_or(0), most(false).unwrap_or(0));
+    let moved = most(false).unwrap_or(0);
     let homes = Homes::new(sp, &source, threads);
     let whole = if below.split { whole_bytes() } else { usize::MAX };
-    let list = Mutex::new(source.parts);
     // No more bits than those left to sort.
-    let bits = |len| split_bits(len * size_of::<T>(), whole).min(below.bit);
+    let bit = |p: &Part| p.bit.unwrap_or(below.bit);
+    let bits = |p: &Part| split_bits(p.len * size_of::<T>(), whole).min(bit(p));
     // One allocation for the threads' buffers: a large page each needs them
     // together.
-    let room = match bits(sorted) {
-        0 => sorted,
-        bits => groups::capacity::<T>(sorted, bits),
-    };
-    let room = room.max(moved.min(sp.slot_keys()));
+    let room = source.parts.iter().filter(|p| p.sort).map(|p| match bits(p) {
+        0 => p.len,
+        bits => groups::capacity::<T>(p.len, bits),
+    }).max();
+    let room = room.unwrap_or(0).max(moved.min(sp.slot_keys()));
+    let list = Mutex::new(source.parts);
     let mut bufs = vec![T::default(); room * threads];
     if below.huge {
         super::huge::hint(bufs.as_ptr(), bufs.len());
@@ -317,7 +321,8 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
             hand.bucket = part.bucket.map(|b| &buckets[b]);
-            match bits(part.len) {
+            let below = Below { bit: bit(&part), ..below };
+            match bits(&part) {
                 _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
                 0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
                 bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, &work),

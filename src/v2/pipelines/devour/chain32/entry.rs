@@ -12,6 +12,16 @@ pub(crate) fn sort(arr: &mut [Key]) {
     }
 }
 
+/// The chain of the large arrays with `engine` in place of its own engines (which
+/// take a buffer as large as the array): the order steps, the detectors, the runs
+/// merged.
+#[allow(dead_code)] // the 32-bit and 64-bit types that need it only
+pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
+    if let Some(known) = order_steps(arr) {
+        path(arr, known, &detect, engine);
+    }
+}
+
 /// Arrays beyond the sorting network.
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {

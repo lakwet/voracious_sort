@@ -12,6 +12,16 @@ pub(super) type Hist = [usize; BUCKETS];
 pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Bytes (digits) of a key.
     const BYTES: usize;
+    /// The bits after the first one in the digit of a key's magnitude.
+    const MANTISSA: u32;
+    /// Whether `digit` is that one, whatever the shift (`magnitude`).
+    const MAGNITUDE: bool = false;
+    /// The key itself, and the key split on its magnitude.
+    type Plain: Key<Plain = Self::Plain>;
+    type Split: Key<Plain = Self::Plain>;
+    /// The same keys, as the one or the other.
+    fn plain(keys: &mut [Self]) -> &mut [Self::Plain];
+    fn split(keys: &mut [Self]) -> &mut [Self::Split];
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
     /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
@@ -24,6 +34,9 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Sorts `keys` with the crate's single-thread sort (the partition
     /// mode's buckets).
     fn leaf_sort(keys: &mut [Self]);
+    /// The order steps, the detectors and the merges of the crate's sort,
+    /// `engine` in place of its engines, which take a buffer as large as `keys`.
+    fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self]));
     /// Puts the neighbours of the longest start of `keys` made of whole
     /// blocks of vectors in order (`pairs::settle`), and its length: 0 where
     /// vectors do it no faster than the insertion sort.
@@ -31,9 +44,14 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
 }
 
 macro_rules! key_impl {
-    ($($t:ty, $blocks:expr);*) => {$(
+    ($($t:ty, $blocks:expr, $chain:ident :: $cu:ident);*) => {$(
         impl Key for $t {
             const BYTES: usize = size_of::<$t>();
+            const MANTISSA: u32 = 8 - <$t>::BITS.trailing_zeros();
+            type Plain = Self;
+            type Split = super::magnitude::Magnitude<Self>;
+            fn plain(keys: &mut [Self]) -> &mut [Self] { keys }
+            fn split(keys: &mut [Self]) -> &mut [Self::Split] { super::magnitude::of(keys) }
             #[inline(always)]
             fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
             #[inline(always)]
@@ -45,6 +63,9 @@ macro_rules! key_impl {
                 let first = *keys.first()?;
                 Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
             }
+            fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) {
+                crate::v2::pipelines::devour::$chain::$cu::sort_with(keys, engine)
+            }
             fn leaf_sort(keys: &mut [Self]) {
                 crate::v2::pipelines::devour::devour_sort(keys)
             }
@@ -53,7 +74,7 @@ macro_rules! key_impl {
     )*};
 }
 // 64-bit keys: two per vector, no gain over the insertion sort (Snapdragon X).
-key_impl!(u32, super::pairs::blocks_u32; u64, |_| 0);
+key_impl!(u32, super::pairs::blocks_u32, chain32::cu32; u64, |_| 0, chain64::cu64);
 
 /// The histograms of every digit, in one read of the keys.
 #[inline(never)]

@@ -251,3 +251,23 @@ pub fn out_of_window(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<
     };
     vec![("out of window", made(0)), ("out of window late", made(n / 2))]
 }
+
+/// Keys over every order of magnitude where a sample of 256 keys reads
+/// (`spread_position`), all of one magnitude elsewhere, then the reverse. Attacks a
+/// split on the magnitude chosen on that sample: most keys stay in a few
+/// buckets of it, or of the split it was left for.
+pub fn magnitude_sampled(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 1024 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let any = |r: &mut Rng| (mask(width) >> r.below(width as u128)) & r.below(mask(width));
+    let one = |r: &mut Rng| 1 << (width - 1) | r.below(1 << (width - 1));
+    let mut made = |spread: bool| -> Vec<u128> {
+        let mut key = |sampled: bool| if sampled == spread { any(&mut r) } else { one(&mut r) };
+        let mut a: Vec<u128> = (0..n).map(|_| key(false)).collect();
+        (0..256).for_each(|i| a[spread_position(i, n)] = key(true));
+        a
+    };
+    vec![("magnitudes in the sample", made(true)), ("magnitudes out of it", made(false))]
+}

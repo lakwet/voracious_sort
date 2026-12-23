@@ -29,11 +29,17 @@ pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, crew: &Crew) {
 }
 
 /// Sorts the ranges `at` of `keys` (disjoint, in order), each by one thread of
-/// `crew`, largest first.
-pub(super) fn sort_ranges<T: Key>(keys: &mut [T], at: &[Range<usize>], crew: &Crew) {
+/// `crew`, largest first: with `over_caches` those of more than `whole_bytes`,
+/// for which the crate's sort may take a buffer as large as they are.
+pub(super) fn sort_ranges<T: Key>(keys: &mut [T], at: &[Range<usize>], crew: &Crew,
+                                  over_caches: impl Fn(&mut [T]) + Sync) {
     let mut parts = super::share::ranges(keys, at);
     parts.sort_by_key(|p| p.len());
-    share(parts, crew, T::leaf_sort);
+    let whole = super::gather::whole_bytes();
+    share(parts, crew, |part| match size_of_val(part) <= whole {
+        true => T::leaf_sort(part),
+        false => over_caches(part),
+    });
 }
 
 /// The partition depth for `n` keys (the rollercoaster's rule): the fewest

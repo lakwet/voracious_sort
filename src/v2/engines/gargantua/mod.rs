@@ -29,6 +29,7 @@ mod groups;
 mod huge;
 mod known;
 mod leaves;
+mod magnitude;
 mod mt;
 mod near;
 mod pairs;

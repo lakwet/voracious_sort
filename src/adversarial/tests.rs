@@ -705,3 +705,15 @@ fn out_of_window_holds_what_it_says() {
     }
     assert!(out_of_window(1023, 32, 3).is_empty());
 }
+
+#[test]
+fn magnitude_sampled_holds_what_it_says() {
+    let n = 100_000;
+    let cases = magnitude_sampled(n, 64, 3);
+    let top = |a: &[u128]| a.iter().filter(|&&k| k >> 63 == 1).count();
+    let sample = |a: &[u128]| (0..256).map(|i| a[spread_position(i, n)]).collect::<Vec<_>>();
+    let [(_, sampled), (_, out)] = &cases[..] else { panic!("two cases") };
+    assert!(top(sampled) >= n - 256 && top(&sample(sampled)) < 16);
+    assert!(top(out) < n / 16 && top(&sample(out)) == 256);
+    assert!(magnitude_sampled(1023, 64, 3).is_empty());
+}
