@@ -807,7 +807,9 @@ fn gargantua_tight_sample() {
             sample.take(&keys[..keys.len().min(3000)]); // of another group
             sample.restart(keys.len());
             keys.chunks(piece).for_each(|p| sample.take(p));
-            verdicts.push(sample.crowded(low));
+            let near = sample.near(low);
+            assert!(near == sample.near(low), "asked twice");
+            verdicts.push(near.crowded());
         }
         assert!(verdicts.iter().all(|&v| v == verdicts[0]), "pieces of {} keys", keys.len());
         verdicts[0]
@@ -873,16 +875,77 @@ fn gargantua_tight_groups() {
     case(|x| x);
 }
 
+/// How the two passes find that a group is to be sorted: uniform keys, groups on
+/// their digits with the bits under them in reach of a third one or not, a
+/// digit of one value, equal keys, the counts deceived (`halves_apart`); then the
+/// group sorted, given in two pieces, by each way but the crate's.
+#[test]
+fn gargantua_known_ways() {
+    use super::known::{layout, Scratch, TwoPasses, Way, MAX_WIDTH};
+    let mut rng = Rng(103);
+    let mut scratch = Scratch::<u64>::new();
+    for n in [100usize, 1000, 5000, 100_000] {
+        for below in [20u32, 24, 28, 56] {
+            let (low, w0, _) = layout(n, below);
+            let third = low <= MAX_WIDTH;
+            let mut any = || rng.next() & ((1 << below) - 1);
+            let centres: Vec<u64> = (0..n / 40 + 1).map(|_| any() >> low << low).collect();
+            let of = |third, way| if third { Way::Whole } else { way };
+            // Two bits under the digits: most of a group's keys are equal.
+            let two = |low: u32| if low == 0 { Way::Two } else { of(third, Way::Two) };
+            let tops = crate::adversarial::halves_apart(n, below, low + w0, 7);
+            let shapes: [(&str, Vec<u64>, Option<Way>); 6] = [
+                ("uniform", (0..n).map(|_| any()).collect(), Some(Way::Two)),
+                ("groups", (0..n).map(|_| {
+                    centres[any() as usize % centres.len()] | any() & ((1 << low) - 1)
+                }).collect(), if n < 1000 || low == 2 { None } else { Some(two(low)) }),
+                ("one top", (0..n).map(|_| any() & ((1 << (low + w0)) - 1)).collect(),
+                 Some(of(third, Way::Crate))),
+                ("one value", vec![any(); n], Some(of(third, Way::Crate))),
+                ("equal", (0..n).map(|_| centres[any() as usize % centres.len()]).collect(),
+                 if n < 5000 { None } else { Some(Way::Two) }),
+                ("halves", tops.iter().map(|&k| k as u64).collect(), None),
+            ];
+            for (name, keys, want) in &shapes {
+                let Scratch { buf, counted } = &mut scratch;
+                let mut passes = TwoPasses::new::<u64>(n, below, counted).unwrap();
+                let (a, b) = keys.split_at(n / 3);
+                passes.count(a);
+                passes.count(b);
+                let way = passes.way();
+                assert!(want.is_none_or(|w| w == way), "{} {} below {}: {:?}", name, n, below, way);
+                let (mut out, buf) = (vec![0; n], super::known::room(buf, n));
+                let read = |f: &mut dyn FnMut(&[u64])| [a, b].iter().for_each(|p| f(p));
+                match way {
+                    Way::Crate => continue,
+                    Way::Whole => {
+                        passes.count_under(read);
+                        passes.whole(read, buf, &mut out);
+                    }
+                    Way::Two => {
+                        passes.start();
+                        read(&mut |piece| passes.first(piece, buf));
+                        passes.second(buf, &mut out);
+                    }
+                }
+                let mut sorted = keys.clone();
+                sorted.sort_unstable();
+                assert!(out == sorted, "{} {} below {}", name, n, below);
+            }
+        }
+    }
+}
+
 /// The two passes when their sample is deceived either way
 /// (`adversarial::tight_sampled`, at the sample's own step), and on groups
-/// it sees: sorted all the same.
+/// it sees, a third digit in reach (24 bits) or not: sorted all the same.
 #[test]
 fn gargantua_tight_adversaries() {
     use super::gather::{sort_pieces, Below};
     let mut scratch = super::known::Scratch::new();
     for n in [65usize, 256, 1000, 1 << 14, 100_000] {
         let step = n.div_ceil((n / 4).isqrt());
-        for (below, low) in [(56, 10), (56, 30), (40, 4)] {
+        for (below, low) in [(56, 10), (56, 30), (40, 4), (24, 6), (24, 10)] {
             for crowd in [false, true] {
                 let keys = crate::adversarial::tight_sampled(n, below, low, step, crowd, 11);
                 let keys: Vec<u64> = keys.iter().map(|&k| k as u64).collect();

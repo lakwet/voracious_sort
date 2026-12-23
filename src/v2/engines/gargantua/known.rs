@@ -2,9 +2,10 @@
 //! equal from a bit up (`Config::known`): no detector, no sample, no bounds;
 //! two passes on the bits right under it, as many as tell most keys apart
 //! (the diverting mode's prefix, at the group's scale), then its finish.
-//! Keys whose bits there do not vary go to the crate's sort instead: seen on
-//! the counts, before any key moves. Keys in tight groups, equal on the
-//! passes' bits too: seen on a sample or by the finish, sorted by `tight`.
+//! Keys in tight groups, equal on the passes' bits too, are seen on the counts
+//! and on a sample, before any key moves: a third pass sorts the bits left when
+//! one digit holds them (`Way::Whole`), else the finish or `tight` does. Keys
+//! whose bits there do not vary go to the crate's sort if that digit cannot.
 
 use super::digits::Key;
 use super::finish::{insertion_within, INSERTION_BUDGET};
@@ -39,6 +40,7 @@ pub(super) struct Scratch<T> {
 impl<T> Scratch<T> {
     pub(super) fn new() -> Self {
         let counted = Counted { heads: [[0; 1 << MAX_WIDTH]; PASSES as usize],
+                                under: [0; 1 << MAX_WIDTH],
                                 sample: Sample::new(0) };
         Self { buf: Vec::new(), counted: Box::new(counted) }
     }
@@ -47,8 +49,28 @@ impl<T> Scratch<T> {
 /// What the read of a group fills.
 pub(super) struct Counted {
     heads: Heads,
+    /// The counters of the bits under both digits (`Way::Whole`).
+    under: [u32; 1 << MAX_WIDTH],
     sample: Sample,
 }
+
+/// How a counted group is sorted (`TwoPasses::way`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Way {
+    /// The two passes, then the finish.
+    Two,
+    /// On every bit left, a third digit under the two: no finish.
+    Whole,
+    /// By the crate's sort: a digit does not vary, and one more cannot hold the
+    /// bits under it.
+    Crate,
+}
+
+/// The keys equal on the two digits, on average, from which a third pass costs
+/// less than the finish: 1M to 5M u32 keys whose groups hold 4 to 8 (64 values of
+/// the high half) take x0.53 to x0.72 of the finish's time with it, and the same
+/// with 2 here, x0.75 to x0.9 with 8 (Snapdragon X).
+const GROUP: f64 = 4.0;
 
 /// The two digits sorted for a group of `n` keys equal from bit `below` up:
 /// the lower one's shift, the lower one's and the upper one's widths. Every
@@ -67,7 +89,7 @@ pub(super) struct TwoPasses<'c> {
     low: u32,
     w0: u32,
     w1: u32,
-    /// Whether the sample shows tight groups (`start`).
+    /// Whether the sample shows groups too tight for the finish (`way`).
     crowded: bool,
     counted: &'c mut Counted,
 }
@@ -94,12 +116,69 @@ impl<'c> TwoPasses<'c> {
         }
     }
 
-    /// Once every key is counted: whether both digits vary (else the passes
-    /// are not to be run).
-    pub(super) fn start(&mut self) -> bool {
-        self.crowded = self.low > 0 && self.counted.sample.crowded(self.low);
+    /// Once every key is counted, how to sort them.
+    pub(super) fn way(&mut self) -> Way {
+        let n = self.n as u64;
+        let Counted { heads: [h0, h1], sample, .. } = &mut *self.counted;
+        let (s0, s1) = (squares(&h0[..1 << self.w0]), squares(&h1[..1 << self.w1]));
+        let flat = s0 == n * n || s1 == n * n;
+        let mut tight = false;
+        if self.low > 0 && !flat {
+            // The keys that share a key's prefix, if its digits were independent.
+            let group = (s0 as f64 / n as f64) * (s1 as f64 / n as f64) / n as f64;
+            let near = sample.near(self.low);
+            self.crowded = near.crowded();
+            // Equal keys cost the finish nothing.
+            tight = near.differ >= near.equal && (near.differ > 0 || group >= GROUP);
+        }
+        match self.low <= MAX_WIDTH && (flat || tight) {
+            true => Way::Whole,
+            false if flat => Way::Crate,
+            false => Way::Two,
+        }
+    }
+
+    /// `Way::Whole`: counts the bits under both digits in the group that `read`
+    /// hands out.
+    pub(super) fn count_under<T: Key>(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T]))) {
+        let (low, under) = (self.low, &mut self.counted.under);
+        under[..1 << low].fill(0);
+        read(&mut |piece| count_one(piece, low, under));
+    }
+
+    /// `Way::Whole`: the group that `read` hands out sorted into `out`, a pass for
+    /// each digit that varies, the first one from the pieces.
+    pub(super) fn whole<T: Key>(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T])),
+                                buf: &mut [T], out: &mut [T]) {
+        let (n, low, up) = (self.n, self.low, self.low + self.w0);
+        let Counted { heads: [h0, h1], under, .. } = &mut *self.counted;
+        let mut digits = [(0, low, under), (low, self.w0, h0), (up, self.w1, h1)];
+        // Those that vary, the others last; no allocation for a small group.
+        let mut passes = 0;
+        for i in 0..digits.len() {
+            let (_, w, h) = &mut digits[i];
+            if starts(&mut h[..1 << *w], n) {
+                digits.swap(passes, i);
+                passes += 1;
+            }
+        }
+        // The last pass writes `out`.
+        let (mut to, mut other) = if passes % 2 == 0 { (buf, out) } else { (out, buf) };
+        let Some(((shift, w, h), next)) = digits[..passes].split_first_mut() else {
+            return copy(read, other);
+        };
+        read(&mut |piece| scatter(piece, to, *shift, *w, h));
+        for (shift, w, h) in next {
+            std::mem::swap(&mut to, &mut other);
+            scatter(other, to, *shift, *w, h);
+        }
+    }
+
+    /// Before the two passes (`Way::Two`): the counts to start positions.
+    pub(super) fn start(&mut self) {
         let [h0, h1] = &mut self.counted.heads;
-        starts(&mut h0[..1 << self.w0], self.n) && starts(&mut h1[..1 << self.w1], self.n)
+        starts(&mut h0[..1 << self.w0], self.n);
+        starts(&mut h1[..1 << self.w1], self.n);
     }
 
     /// The first pass over `piece`, the next keys of the group, into `buf`.
@@ -121,6 +200,19 @@ impl<'c> TwoPasses<'c> {
         }
         sort_tight(keys, buf, self.low, &mut self.counted.heads);
     }
+}
+
+/// The sum of the squares of the counts `h`: n^2 when one value holds all n keys.
+#[inline(never)]
+fn squares(h: &[u32]) -> u64 { h.iter().map(|&c| c as u64 * c as u64).sum() }
+
+/// The pieces that `read` hands out, one after the other in `out`.
+pub(super) fn copy<T: Key>(read: impl FnOnce(&mut dyn FnMut(&[T])), out: &mut [T]) {
+    let mut at = 0;
+    read(&mut |piece| {
+        out[at..at + piece.len()].copy_from_slice(piece);
+        at += piece.len();
+    });
 }
 
 /// The first `n` keys of `scratch`, grown when needed.
@@ -167,6 +259,12 @@ pub(super) fn starts(h: &mut [u32], n: usize) -> bool {
         sum += std::mem::replace(c, sum);
     }
     true
+}
+
+/// Counts the `w` lowest bits of the keys, added to `h`.
+#[inline(never)]
+fn count_one<T: Key>(keys: &[T], w: u32, h: &mut [u32; 1 << MAX_WIDTH]) {
+    keys.iter().for_each(|k| h[k.high(0) as usize & mask(w)] += 1);
 }
 
 /// One pass over the keys of `src`: each to its digit's head in `dst`; four

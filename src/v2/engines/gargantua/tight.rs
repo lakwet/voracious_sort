@@ -54,13 +54,29 @@ impl Sample {
         self.next -= piece.len();
     }
 
-    /// Whether many keys share their bits from `low` up without being equal.
-    pub(super) fn crowded(&mut self, low: u32) -> bool {
+    /// The pairs of neighbours of the sorted sample that share their bits from
+    /// `low` up.
+    pub(super) fn near(&mut self, low: u32) -> Near {
         let keys = &mut self.keys[..self.len];
         keys.sort_unstable();
-        let near = |w: &&[u64]| w[0] != w[1] && w[0] >> low == w[1] >> low;
-        keys.windows(2).filter(near).count() >= PAIRS
+        let same = || keys.windows(2).filter(|w| w[0] >> low == w[1] >> low);
+        let equal = same().filter(|w| w[0] == w[1]).count();
+        Near { differ: same().count() - equal, equal }
     }
+}
+
+/// Pairs of neighbours of a sample with one prefix (`Sample::near`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Near {
+    /// Those that differ under it.
+    pub(super) differ: usize,
+    /// Those that are equal.
+    pub(super) equal: usize,
+}
+
+impl Near {
+    /// Whether many keys share their prefix without being equal.
+    pub(super) fn crowded(self) -> bool { self.differ >= PAIRS }
 }
 
 /// Sorts `keys`, sorted on their bits from `low` up: each group equal there by

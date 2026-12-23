@@ -30,7 +30,7 @@ use super::apart::Bucket;
 use super::crew::Crew;
 use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
-use super::known::{room, Scratch, TwoPasses};
+use super::known::{copy, room, Scratch, TwoPasses, Way};
 use super::prefetch;
 use super::slots::{Space, NONE};
 use super::stream;
@@ -355,17 +355,19 @@ pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T]
     let passes = known.then(|| TwoPasses::new::<T>(out.len(), bit, counted)).flatten();
     if let Some(mut passes) = passes {
         read(false, &mut |piece| passes.count(piece));
-        if passes.start() {
+        let way = passes.way();
+        if way != Way::Crate {
             let buf = room(buf, out.len());
+            if way == Way::Whole {
+                passes.count_under(|f| read(false, f));
+                return passes.whole(|f| read(true, f), buf, out);
+            }
+            passes.start();
             read(true, &mut |piece| passes.first(piece, buf));
             return passes.second(buf, out);
         }
     }
-    let mut at = 0;
-    read(true, &mut |piece| {
-        out[at..at + piece.len()].copy_from_slice(piece);
-        at += piece.len();
-    });
+    copy(|f| read(true, f), out);
     if bit > 0 {
         work(out);
     }

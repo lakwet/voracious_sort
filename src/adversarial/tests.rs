@@ -629,6 +629,23 @@ fn float_half_prefix_stops_short_of_half() {
     assert!(float_half_prefix(3, 64, 7).is_empty());
 }
 
+/// `halves_apart`: each half has one value in one key of two, and the keys with
+/// their own values in the other half are nearly all different.
+#[test]
+fn halves_apart_counts() {
+    for (n, width, half) in [(2, 24, 12), (1000, 24, 10), (5000, 64, 40)] {
+        let a = halves_apart(n, width, half, 3);
+        assert!(a.len() == n && a.iter().all(|&k| k <= mask(width)), "{} keys", n);
+        let high = a.iter().skip(1).step_by(2).all(|&k| k >> half == a[1] >> half);
+        let under = |k: u128| k & mask(half);
+        assert!(high && a.iter().step_by(2).all(|&k| under(k) == under(a[0])), "{} keys", n);
+        let mut b = a.clone();
+        b.sort_unstable();
+        b.dedup();
+        assert!(b.len() >= n / 2, "{} keys, {} values", n, b.len());
+    }
+}
+
 /// `tight_sampled`: the keys at the sample's positions and the others are of
 /// opposite kinds: in groups sharing their bits from `low` up, or far apart.
 #[test]
