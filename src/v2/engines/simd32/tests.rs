@@ -208,3 +208,27 @@ fn miri_simd32_columns() {
         }
     }
 }
+
+/// The networks written out are Batcher's merge exchange, and each sorts every input of
+/// zeros and ones (so every input) for 8 and 16 registers.
+#[test]
+fn simd32_written_networks() {
+    for n in [8usize, 16, 32] {
+        let Some((written, computed)) = column_networks(n) else { return };
+        assert_eq!(written, computed, "{} registers", n);
+        assert!(written.iter().all(|&(a, b)| a < b && (b as usize) < n));
+        if n <= 16 {
+            for input in 0u32..1 << n {
+                let mut bits = input;
+                for &(a, b) in &written {
+                    if bits >> a & 1 > bits >> b & 1 {
+                        bits ^= 1 << a | 1 << b;
+                    }
+                }
+                let ones = input.count_ones();
+                let sorted = !0u32 << (n as u32 - ones) & (u32::MAX >> (32 - n));
+                assert_eq!(bits, sorted, "{:b}", input);
+            }
+        }
+    }
+}

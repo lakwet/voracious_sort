@@ -121,3 +121,18 @@ fn vquick_frequent_values() {
         check("hidden", &hidden);
     }
 }
+
+/// One value everywhere but at one place, which the sample does not read: every place of a
+/// block of the check and around its limits, a key under and a key over the value.
+#[test]
+fn vquick_one_value_but_one() {
+    for n in [129usize, 191, 192, 193, 1000, 4097] {
+        for at in (0..n).filter(|at| *at < 70 || at % 64 < 2 || at % 64 > 61 || n - at < 70) {
+            for other in [0, u32::MAX] {
+                let mut keys = vec![7u32; n];
+                keys[at] = other;
+                check("one value but one", &keys);
+            }
+        }
+    }
+}

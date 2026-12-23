@@ -18,12 +18,14 @@
 /// Keys of the buffer on the stack through which small pieces are partitioned (16 KiB).
 const ROOM: usize = TOP;
 
-/// The largest piece partitioned through the buffer, and the largest one left to one
-/// network then: with 4096 and 128 the sort takes x0.89 of its time with merged networks
-/// from 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower,
-/// 16384 and blocks of 192 or 256 the same within the noise.
+/// The largest piece partitioned through the buffer: with 4096 the sort takes x0.89 of its
+/// time without the buffer (Core Ultra 185H, cold, 500 keys to 10M); 1024 is slower, 16384
+/// the same within the noise.
 const TOP: usize = 4096;
-const BLOCK: usize = 128;
+/// The largest piece left to one network: what the networks on columns hold in registers
+/// (`simd32`: 32 registers of 8 keys). With pieces of 128 keys the sort takes x1.04 to x1.15
+/// of that time from 1000 to 100k keys (Core Ultra 185H, cold).
+const BLOCK: usize = 256;
 
 /// Partitions of a piece before the fallback: twice what even splits take for any length,
 /// so that keys chosen against the pivots cost n log n at most.
@@ -139,7 +141,7 @@ mod avx2 {
             }
             depth -= 1;
             let (p, same) = pivot(keys, flip);
-            if same == SAMPLE && keys.iter().all(|&k| k == p) {
+            if same == SAMPLE && one_value(keys, p) {
                 return;
             }
             // SAFETY (the three calls): the contract.
@@ -156,6 +158,14 @@ mod avx2 {
             unsafe { quick(short, flip, depth, room) };
             keys = long;
         }
+    }
+
+    /// Whether every key equals `p`.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn one_value(keys: &[u32], p: u32) -> bool {
+        // No exit inside a block of `2 * U` keys: its keys are compared by registers.
+        keys.chunks(2 * U).all(|block| block.iter().fold(0, |any, &k| any | (k ^ p)) == 0)
     }
 
     /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of

@@ -22,18 +22,6 @@ pub(crate) const SIMD_MAX: usize = 512;
 /// Largest array sorted here (the buffers).
 const BUF: usize = 4096;
 
-/// Trial (`VQ_COL=1`, feature `ab`): `sort` up to 256 keys by the networks on columns.
-#[cfg(target_arch = "x86_64")]
-fn trial_columns() -> bool {
-    #[cfg(feature = "ab")]
-    {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var("VQ_COL").is_ok_and(|v| v == "1"))
-    }
-    #[cfg(not(feature = "ab"))]
-    false
-}
-
 /// `bits` (256 keys at most) sorted by the networks on columns; false, nothing done, where
 /// they do not exist (no AVX2).
 #[cfg(test)]
@@ -47,6 +35,25 @@ pub(crate) fn sort_columns(bits: &mut [u32], flip: u32) -> bool {
     }
     let _ = flip;
     false
+}
+
+/// The compare-exchanges of a network: the two registers of each.
+#[cfg(test)]
+pub(crate) type Pairs = Vec<(u8, u8)>;
+
+/// The network written for `n` registers and the one computed for them; nothing where they
+/// do not exist (other targets).
+#[cfg(test)]
+pub(crate) fn column_networks(n: usize) -> Option<(Pairs, Pairs)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        Some(avx2::networks(n))
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = n;
+        None
+    }
 }
 
 /// Whether this CPU runs the AVX2 networks.
@@ -417,8 +424,92 @@ mod avx2 {
         unsafe { _mm256_storeu_si256(out.add(o) as *mut V, hi) };
     }
 
+    /// The compare-exchanges of `exchanges(8)`, handed to the macro `$m` with the registers
+    /// `$r`: written out, so that the code is a straight line whatever the compiler unrolls.
+    macro_rules! net8 {
+        ($m:ident, $r:ident) => {
+            $m!($r:
+                0 1, 2 3, 4 5, 6 7, 0 2, 1 3, 4 6, 5 7, 1 2, 5 6, 0 4, 1 5, 2 6, 3 7, 2 4, 3 5,
+                1 2, 3 4, 5 6,
+            )
+        };
+    }
+
+    /// The compare-exchanges of `exchanges(16)`, handed to the macro `$m` with the registers
+    /// `$r`: written out, so that the code is a straight line whatever the compiler unrolls.
+    macro_rules! net16 {
+        ($m:ident, $r:ident) => {
+            $m!($r:
+                0 1, 2 3, 4 5, 6 7, 8 9, 10 11, 12 13, 14 15, 0 2, 1 3, 4 6, 5 7, 8 10, 9 11,
+                12 14, 13 15, 1 2, 5 6, 9 10, 13 14, 0 4, 1 5, 2 6, 3 7, 8 12, 9 13, 10 14, 11 15,
+                2 4, 3 5, 10 12, 11 13, 1 2, 3 4, 5 6, 9 10, 11 12, 13 14, 0 8, 1 9, 2 10, 3 11,
+                4 12, 5 13, 6 14, 7 15, 4 8, 5 9, 6 10, 7 11, 2 4, 3 5, 6 8, 7 9, 10 12, 11 13,
+                1 2, 3 4, 5 6, 7 8, 9 10, 11 12, 13 14,
+            )
+        };
+    }
+
+    /// The compare-exchanges of `exchanges(32)`, handed to the macro `$m` with the registers
+    /// `$r`: written out, so that the code is a straight line whatever the compiler unrolls.
+    macro_rules! net32 {
+        ($m:ident, $r:ident) => {
+            $m!($r:
+                0 1, 2 3, 4 5, 6 7, 8 9, 10 11, 12 13, 14 15, 16 17, 18 19, 20 21, 22 23, 24 25,
+                26 27, 28 29, 30 31, 0 2, 1 3, 4 6, 5 7, 8 10, 9 11, 12 14, 13 15, 16 18, 17 19,
+                20 22, 21 23, 24 26, 25 27, 28 30, 29 31, 1 2, 5 6, 9 10, 13 14, 17 18, 21 22,
+                25 26, 29 30, 0 4, 1 5, 2 6, 3 7, 8 12, 9 13, 10 14, 11 15, 16 20, 17 21, 18 22,
+                19 23, 24 28, 25 29, 26 30, 27 31, 2 4, 3 5, 10 12, 11 13, 18 20, 19 21, 26 28,
+                27 29, 1 2, 3 4, 5 6, 9 10, 11 12, 13 14, 17 18, 19 20, 21 22, 25 26, 27 28,
+                29 30, 0 8, 1 9, 2 10, 3 11, 4 12, 5 13, 6 14, 7 15, 16 24, 17 25, 18 26, 19 27,
+                20 28, 21 29, 22 30, 23 31, 4 8, 5 9, 6 10, 7 11, 20 24, 21 25, 22 26, 23 27, 2 4,
+                3 5, 6 8, 7 9, 10 12, 11 13, 18 20, 19 21, 22 24, 23 25, 26 28, 27 29, 1 2, 3 4,
+                5 6, 7 8, 9 10, 11 12, 13 14, 17 18, 19 20, 21 22, 23 24, 25 26, 27 28, 29 30,
+                0 16, 1 17, 2 18, 3 19, 4 20, 5 21, 6 22, 7 23, 8 24, 9 25, 10 26, 11 27, 12 28,
+                13 29, 14 30, 15 31, 8 16, 9 17, 10 18, 11 19, 12 20, 13 21, 14 22, 15 23, 4 8,
+                5 9, 6 10, 7 11, 12 16, 13 17, 14 18, 15 19, 20 24, 21 25, 22 26, 23 27, 2 4, 3 5,
+                6 8, 7 9, 10 12, 11 13, 14 16, 15 17, 18 20, 19 21, 22 24, 23 25, 26 28, 27 29,
+                1 2, 3 4, 5 6, 7 8, 9 10, 11 12, 13 14, 15 16, 17 18, 19 20, 21 22, 23 24, 25 26,
+                27 28, 29 30,
+            )
+        };
+    }
+
+    /// The compare-exchanges listed by `$m`: the smaller register of each pair first.
+    macro_rules! exchange {
+        ($r:ident: $($a:literal $b:literal,)*) => {{
+            $(
+                let (x, y) = ($r[$a], $r[$b]);
+                $r[$a] = _mm256_min_epu32(x, y);
+                $r[$b] = _mm256_max_epu32(x, y);
+            )*
+        }};
+    }
+
+    /// The pairs of the written networks, to compare with `exchanges`.
+    #[cfg(test)]
+    macro_rules! listed {
+        ($r:ident: $($a:literal $b:literal,)*) => {
+            vec![$(($a as u8, $b as u8),)*]
+        };
+    }
+
+    /// The network written for `n` registers (`net8`, `net16`, `net32`) and the one
+    /// `exchanges` computes.
+    #[cfg(test)]
+    pub(super) fn networks(n: usize) -> (super::Pairs, super::Pairs) {
+        let (list, len) = exchanges(n);
+        let written = match n {
+            8 => net8!(listed, n),
+            16 => net16!(listed, n),
+            _ => net32!(listed, n),
+        };
+        (written, list[..len].to_vec())
+    }
+
     /// Compare-exchanges of a sorting network on `n` inputs (a power of two, 32 at most):
-    /// Batcher's merge exchange, layer after layer; how many they are.
+    /// Batcher's merge exchange, layer after layer; how many they are. The written networks
+    /// come from it.
+    #[cfg(test)]
     const fn exchanges(n: usize) -> ([(u8, u8); 192], usize) {
         let (mut list, mut len) = ([(0u8, 0u8); 192], 0);
         let mut p = 1;
@@ -484,31 +575,75 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     fn merge_lanes<const R: usize, const W: usize>(r: &mut [V; R]) {
-        for i in 0..R / 2 {
-            let (x, y) = (r[i], mirror::<W>(r[R - 1 - i]));
-            let (mn, mx) = (_mm256_min_epu32(x, y), _mm256_max_epu32(x, y));
-            r[i] = halves::<W>(mn, mx);
-            r[R - 1 - i] = mirror::<W>(halves::<W>(mx, mn));
+        // By groups of 4 and 8 registers, each a short straight line: one loop over all the
+        // registers is left as a loop over memory from 32 registers on.
+        let (low, high) = r.split_at_mut(R / 2);
+        let (low, high) = (low.as_chunks_mut::<4>().0, high.as_chunks_mut::<4>().0);
+        for (a, b) in low.iter_mut().zip(high.iter_mut().rev()) {
+            fold::<W>(a, b);
         }
+        let groups = r.as_chunks_mut::<8>().0;
+        for g in groups.iter_mut() {
+            within::<W>(g);
+        }
+        let mut d = groups.len() / 2;
+        while d > 0 {
+            for i in (0..groups.len()).filter(|i| i & d == 0) {
+                let (x, y) = groups.split_at_mut(i + d);
+                order(&mut x[i], &mut y[0]);
+            }
+            d /= 2;
+        }
+        for g in groups.iter_mut() {
+            let (x, y) = g.as_chunks_mut::<4>().0.split_at_mut(1);
+            order(&mut x[0], &mut y[0]);
+            for h in g.as_chunks_mut::<4>().0 {
+                let (x, y) = h.as_chunks_mut::<2>().0.split_at_mut(1);
+                order(&mut x[0], &mut y[0]);
+                for q in h.as_chunks_mut::<2>().0 {
+                    let (x, y) = q.as_chunks_mut::<1>().0.split_at_mut(1);
+                    order(&mut x[0], &mut y[0]);
+                }
+            }
+        }
+    }
+
+    /// First step of `merge_lanes`: register `i` of `a` against register `3 - i` of `b` read
+    /// backwards, the smaller key of each pair to `a`'s run.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn fold<const W: usize>(a: &mut [V; 4], b: &mut [V; 4]) {
+        for i in 0..4 {
+            let (x, y) = (a[i], mirror::<W>(b[3 - i]));
+            let (mn, mx) = (_mm256_min_epu32(x, y), _mm256_max_epu32(x, y));
+            a[i] = halves::<W>(mn, mx);
+            b[3 - i] = mirror::<W>(halves::<W>(mx, mn));
+        }
+    }
+
+    /// Second step of `merge_lanes`: inside each register, lanes `W / 2` apart, then `W / 4`.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn within<const W: usize>(g: &mut [V; 8]) {
         let mut k = W / 2;
         while k > 0 {
-            for v in r.iter_mut() {
+            for v in g.iter_mut() {
                 let x = if k == 1 { swapped::<1>(*v) } else { swapped::<2>(*v) };
                 let (mn, mx) = (_mm256_min_epu32(*v, x), _mm256_max_epu32(*v, x));
                 *v = if k == 1 { halves::<1>(mn, mx) } else { halves::<2>(mn, mx) };
             }
             k /= 2;
         }
-        let mut d = R / 2;
-        while d > 0 {
-            for i in 0..R {
-                if i & d == 0 {
-                    let (a, b) = (r[i], r[i + d]);
-                    r[i] = _mm256_min_epu32(a, b);
-                    r[i + d] = _mm256_max_epu32(a, b);
-                }
-            }
-            d /= 2;
+    }
+
+    /// Lane by lane, the smaller key of `a[i]` and `b[i]` to `a`, the larger to `b`.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn order<const N: usize>(a: &mut [V; N], b: &mut [V; N]) {
+        for i in 0..N {
+            let (x, y) = (a[i], b[i]);
+            a[i] = _mm256_min_epu32(x, y);
+            b[i] = _mm256_max_epu32(x, y);
         }
     }
 
@@ -526,11 +661,10 @@ mod avx2 {
         let mut r: [V; R] = std::array::from_fn(|i| unsafe {
             load(p.wrapping_add(8 * i), n.saturating_sub(8 * i), f)
         });
-        let (list, len) = const { exchanges(R) };
-        for &(a, b) in &list[..len] {
-            let (x, y) = (r[a as usize], r[b as usize]);
-            r[a as usize] = _mm256_min_epu32(x, y);
-            r[b as usize] = _mm256_max_epu32(x, y);
+        match R {
+            8 => net8!(exchange, r),
+            16 => net16!(exchange, r),
+            _ => net32!(exchange, r),
         }
         merge_lanes::<R, 1>(&mut r);
         merge_lanes::<R, 2>(&mut r);
@@ -565,10 +699,10 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn sort(bits: &mut [u32], flip: u32) {
         let n = bits.len();
-        // Up to 128 keys: the networks on columns (64 keys: x0.6 of the time of the networks
-        // on groups of 8 registers, 128 keys: x0.85; Core Ultra 185H). In 32 registers they
-        // are slower than two blocks merged from 129 to about 200 keys: a trial yet.
-        if n <= 128 || n <= 256 && super::trial_columns() {
+        // Up to 256 keys: the networks on columns, against blocks of 64 keys sorted on
+        // groups of 8 registers then merged: 64 keys x0.6 of the time, 128 keys x0.85, 256
+        // keys x0.65 (Core Ultra 185H, cold).
+        if n <= 256 {
             return unsafe { columns(bits, flip) };
         }
         let f = _mm256_set1_epi32(flip as i32);
