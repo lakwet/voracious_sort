@@ -12,8 +12,9 @@ use super::digits::{Key, BUCKETS};
 /// large next to the cost of taking one.
 const CHUNK_BYTES: usize = 1 << 10;
 
-/// Keys of a chunk.
-fn chunk<T>() -> usize { CHUNK_BYTES / size_of::<T>() }
+/// Keys of a chunk: a power of two (`add` tells a full chunk by the low bits of its position),
+/// fewer than `CHUNK_BYTES` hold when a key's size is none (24 bytes: 32 keys).
+fn chunk<T>() -> usize { super::keys_in::<T>(CHUNK_BYTES) }
 
 /// The keys a buffer holds for a bucket of `n` split on `bits` bits: each
 /// group leaves at most one chunk unused.

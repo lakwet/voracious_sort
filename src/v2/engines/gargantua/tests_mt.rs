@@ -980,6 +980,35 @@ fn gargantua_groups() {
     assert_eq!((capacity::<u32>(0, 3), capacity::<u64>(129, 3)), (8 * 256, 10 * 128));
 }
 
+/// `groups::Groups` on keys whose size is no power of two (three words): chunks of a power of
+/// two of keys, every key in its group, in the input's order, within the buffer's capacity
+/// (a chunk of 42 keys was told full by the low bits of a position: writes past the buffer).
+#[test]
+fn gargantua_groups_three_words() {
+    use super::groups::{capacity, Groups};
+    use super::words::Words;
+    let (mut rng, mut groups) = (Rng(91), Groups::new());
+    for bits in [1, 4, 8] {
+        for n in [1usize, 31, 32, 33, 42, 43, 5000, 1 << 16] {
+            let keys: Vec<Words<3>> =
+                (0..n as u64).map(|i| Words([7, rng.next() & 0xFF, i])).collect();
+            let mut buf = vec![Words::default(); capacity::<Words<3>>(n, bits)];
+            assert_eq!(buf.len() % 32, 0);
+            groups.start::<Words<3>>(64, bits);
+            let (a, b) = keys.split_at(n / 3);
+            groups.add(a, &mut buf);
+            groups.add(b, &mut buf);
+            for g in 0..groups.count() {
+                let mut got = Vec::new();
+                groups.read(g, &buf, &mut |piece| got.extend_from_slice(piece));
+                let of = |k: &Words<3>| k.high(64) as usize & (groups.count() - 1) == g;
+                let want: Vec<_> = keys.iter().copied().filter(of).collect();
+                assert!(got == want && groups.len::<Words<3>>(g) == want.len(), "{} {}", n, g);
+            }
+        }
+    }
+}
+
 /// `gather::split_bits`: none up to the largest bucket kept whole, then the
 /// fewest bits that bring the groups to `SPLIT_BYTES`, 8 at most.
 #[test]
