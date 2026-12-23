@@ -53,7 +53,7 @@ pub(crate) fn sort(keys: &mut [u32], flip: u32) {
     if available() {
         let mut room = std::mem::MaybeUninit::<[u32; ROOM]>::uninit();
         // SAFETY: AVX2 and POPCNT were detected; `room` holds `ROOM` keys.
-        return unsafe { avx2::quick(keys, flip, DEPTH, room.as_mut_ptr().cast()) };
+        return unsafe { avx2::quick(keys, flip, DEPTH, room.as_mut_ptr().cast(), None) };
     }
     fallback(keys, flip);
 }
@@ -79,12 +79,6 @@ fn pivot(keys: &[u32], flip: u32) -> (u32, usize) {
     let p = median(of(0), of(3), of(6), flip);
     (p, (0..SAMPLE).filter(|&i| at(i) == p).count())
 }
-
-/// Sampled keys equal to the pivot from which its value is taken for a frequent one: the
-/// keys equal to it are then set in place at once, by a second cut. A third of the sample:
-/// with distinct keys, two equal ones are a chance of a few per thousand at most. 16 values
-/// from 100k keys: x0.85 to x0.9 of the time without it (Core Ultra 185H), the rest equal.
-const FREQUENT: usize = SAMPLE / 3;
 
 /// For each mask of a register's keys under the pivot: the lanes of these keys, then the
 /// lanes of the others.
@@ -113,7 +107,7 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, pivot, simd32, BLOCK, FREQUENT, SAMPLE, SPLIT, TOP};
+    use super::{fallback, pivot, simd32, BLOCK, SAMPLE, SPLIT, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -126,12 +120,20 @@ mod avx2 {
 
     /// Sorts `keys`; `depth` cuts left before the fallback. A piece of `BLOCK` keys or fewer
     /// goes to one network; a larger one is cut by a pivot: through `room` up to `TOP` keys,
-    /// in place beyond.
+    /// in place beyond. `low`: a key that no key of the piece is under, when one is known.
+    ///
+    /// The keys equal to a pivot stay with the larger ones, whose smallest key is then known:
+    /// they are set in place, by one cut, only when a later pivot is that key (no key is
+    /// under it, so those that go first equal it). With 16 values this takes x0.86 to x0.93
+    /// of the time of a second cut after each pivot met several times in its sample (Core
+    /// Ultra 185H, 10k to 1M keys); other inputs the same.
     ///
     /// # Safety
     /// The CPU has AVX2 and POPCNT (`available`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx2,popcnt")]
-    pub(super) unsafe fn quick(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
+    pub(super) unsafe fn quick(
+        mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, mut low: Option<u32>,
+    ) {
         loop {
             if keys.len() <= BLOCK {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
@@ -144,19 +146,29 @@ mod avx2 {
             if same == SAMPLE && one_value(keys, p) {
                 return;
             }
-            // SAFETY (the three calls): the contract.
-            let under = unsafe { cut(keys, p, flip, false, room) };
-            let (first, mut last) = keys.split_at_mut(under);
-            if under == 0 || same >= FREQUENT {
-                // The keys equal to the pivot: in place once they are first.
-                let equal = unsafe { cut(last, p, flip, true, room) };
-                last = &mut last[equal..];
+            if low == Some(p) {
+                // SAFETY: the contract.
+                let equal = unsafe { cut(keys, p, flip, true, room) };
+                (keys, low) = (&mut std::mem::take(&mut keys)[equal..], None);
+                continue;
             }
+            // SAFETY: the contract.
+            let under = unsafe { cut(keys, p, flip, false, room) };
+            if under == 0 {
+                // The pivot is the smallest key: the next cut sets its equals in place.
+                low = Some(p);
+                continue;
+            }
+            let (first, last) = std::mem::take(&mut keys).split_at_mut(under);
             // The shorter side by a call, the longer one here: a stack of log n calls.
-            let (short, long) =
-                if first.len() <= last.len() { (first, last) } else { (last, first) };
-            unsafe { quick(short, flip, depth, room) };
-            keys = long;
+            let (short, long) = if first.len() <= last.len() {
+                ((first, low), (last, Some(p)))
+            } else {
+                ((last, Some(p)), (first, low))
+            };
+            // SAFETY: the contract.
+            unsafe { quick(short.0, flip, depth, room, short.1) };
+            (keys, low) = long;
         }
     }
 

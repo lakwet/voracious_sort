@@ -136,3 +136,50 @@ fn vquick_one_value_but_one() {
         }
     }
 }
+
+/// A piece given with a key that none of its keys is under: its smallest key (present or
+/// not in the pivots' samples), a smaller key that the piece does not hold, none; pieces
+/// cut through the buffer and in place, few values and distinct ones.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_low_key() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(23);
+    for n in [257usize, 1000, 4096, 4097, 60_000] {
+        for values in [1u32, 2, 3, 16, u32::MAX] {
+            for flip in [0, 1 << 31] {
+                let key = |_| (rng.next() as u32 % values).wrapping_mul(0x1000_0001);
+                let keys: Vec<u32> = (0..n).map(key).collect();
+                let mut want = keys.clone();
+                want.sort_unstable_by_key(|k| k ^ flip);
+                // Under every key of the piece in its order, without being one of them.
+                let below = want[0].wrapping_sub(u32::from(want[0] ^ flip != 0));
+                for low in [None, Some(want[0]), Some(below)] {
+                    let mut got = keys.clone();
+                    let mut room = vec![0u32; ROOM];
+                    // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
+                    unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), low) };
+                    assert!(got == want, "{} keys, {} values, {:x}, {:?}", n, values, flip, low);
+                }
+            }
+        }
+    }
+}
+
+/// The smallest key met by the pivots again and again: a constant start, then larger keys;
+/// the keys equal to it are set once, whatever the side they come from.
+#[test]
+fn vquick_smallest_frequent() {
+    let mut rng = Rng(29);
+    for n in [300usize, 5000, 100_000] {
+        for share in [2, 10, 100] {
+            let keys: Vec<u32> = (0..n)
+                .map(|_| if rng.next().is_multiple_of(share) { rng.next() as u32 | 1 } else { 0 })
+                .collect();
+            check("smallest frequent", &keys);
+            check("largest frequent", &keys.iter().map(|k| !k).collect::<Vec<_>>());
+        }
+    }
+}
