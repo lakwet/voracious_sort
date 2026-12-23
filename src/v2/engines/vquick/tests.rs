@@ -44,8 +44,10 @@ fn vquick_pivot() {
     let (minus, sign) = (u32::MAX, 1 << 31);
     assert_eq!((median(minus, 0, 5, 0), median(minus, 0, 5, sign)), (5, 0));
     let keys: Vec<u32> = (0..900).collect();
-    assert!((300..600).contains(&pivot(&keys, 0)));
-    assert_eq!(pivot(&[7; 9], 0), 7);
+    let (p, same) = pivot(&keys, 0);
+    assert!((300..600).contains(&p) && same == 1);
+    assert_eq!(pivot(&[7; 9], 0), (7, 9));
+    assert_eq!(pivot(&[5, 7, 9, 7, 7, 1, 7, 2, 3], 0), (7, 4));
 }
 
 /// Random keys, few values, one value, sorted, reversed, saws, an organ pipe; lengths
@@ -99,5 +101,23 @@ fn miri_vquick() {
     for n in [0usize, 17, 600, 700] {
         let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32 % 1000).collect();
         check("miri", &keys);
+    }
+}
+
+/// Frequent values: one value in most places, a few values in blocks and mixed, a constant
+/// piece with other keys where the sample misses them; every key set once.
+#[test]
+fn vquick_frequent_values() {
+    let mut rng = Rng(17);
+    for n in [129usize, 500, 4096, 4097, 20_000, 300_000] {
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        let mostly = |k: &u32| if k % 10 < 7 { 42 } else { *k };
+        check("mostly one", &random.iter().map(mostly).collect::<Vec<_>>());
+        check("sixteen", &random.iter().map(|k| k % 16 * 0x1111_1111).collect::<Vec<_>>());
+        check("blocks", &(0..n).map(|i| (i * 16 / n) as u32 ^ 5).collect::<Vec<_>>());
+        let mut hidden = vec![9u32; n];
+        hidden[1] = 3;
+        hidden[n - 2] = u32::MAX;
+        check("hidden", &hidden);
     }
 }

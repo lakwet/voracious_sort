@@ -4,8 +4,8 @@
 //!
 //! One step: a pivot from a sample; each register is compared with it at once, a table
 //! gives the permutation that puts its smaller keys first and the others last, and the
-//! register is written at both ends of the free room. No branch on a key. Pieces of at
-//! most `NETWORK` keys go to the networks.
+//! register is written at both ends of the free room. No branch on a key. Small pieces are
+//! cut the same way through a buffer on the stack, down to pieces for one network.
 //!
 //! Idea: the partition by registers with a compress (Bramas, 2017; Blacher et al., vqsort,
 //! 2022; x86-simd-sort, Intel, 2022); the two-ended in-place writes as in these.
@@ -13,18 +13,14 @@
 // Elsewhere than on x86-64 only the fallback is reached, for now.
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
-use super::simd32;
-
-/// Pieces up to this many keys are sorted by the networks: their own limit in the chains;
-/// with 64, 128 or 256 the sort is slower at every size (Core Ultra 185H: x1.03 to x1.3).
-const NETWORK: usize = simd32::SIMD_MAX;
+#[cfg(target_arch = "x86_64")] use super::simd32;
 
 /// Keys of the buffer on the stack through which small pieces are partitioned (16 KiB).
 const ROOM: usize = TOP;
 
 /// The largest piece partitioned through the buffer, and the largest one left to one
-/// network then: with 4096 and 128 the sort takes x0.89 of its time with the networks from
-/// 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower,
+/// network then: with 4096 and 128 the sort takes x0.89 of its time with merged networks
+/// from 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower,
 /// 16384 and blocks of 192 or 256 the same within the noise.
 const TOP: usize = 4096;
 const BLOCK: usize = 128;
@@ -69,13 +65,24 @@ fn median(a: u32, b: u32, c: u32, flip: u32) -> u32 {
     (x.max(y).min(x.min(y).max(z))) ^ flip
 }
 
-/// A pivot: the median of the medians of three triples spread over `keys` (9 or more).
-fn pivot(keys: &[u32], flip: u32) -> u32 {
-    let step = keys.len() / 9;
+/// Keys of the pivot's sample.
+const SAMPLE: usize = 9;
+
+/// A pivot: the median of the medians of three triples spread over `keys` (`SAMPLE` or
+/// more), and how many of the sampled keys equal it.
+fn pivot(keys: &[u32], flip: u32) -> (u32, usize) {
+    let step = keys.len() / SAMPLE;
     let at = |i: usize| keys[i * step + step / 2];
     let of = |i: usize| median(at(i), at(i + 1), at(i + 2), flip);
-    median(of(0), of(3), of(6), flip)
+    let p = median(of(0), of(3), of(6), flip);
+    (p, (0..SAMPLE).filter(|&i| at(i) == p).count())
 }
+
+/// Sampled keys equal to the pivot from which its value is taken for a frequent one: the
+/// keys equal to it are then set in place at once, by a second cut. A third of the sample:
+/// with distinct keys, two equal ones are a chance of a few per thousand at most. 16 values
+/// from 100k keys: x0.85 to x0.9 of the time without it (Core Ultra 185H), the rest equal.
+const FREQUENT: usize = SAMPLE / 3;
 
 /// For each mask of a register's keys under the pivot: the lanes of these keys, then the
 /// lanes of the others.
@@ -104,7 +111,7 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, pivot, simd32, BLOCK, NETWORK, SPLIT, TOP};
+    use super::{fallback, pivot, simd32, BLOCK, FREQUENT, SAMPLE, SPLIT, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -115,50 +122,14 @@ mod avx2 {
     /// Keys of a round.
     const U: usize = ROUND * LANES;
 
-    /// Sorts `keys`; `depth` partitions left before the fallback.
+    /// Sorts `keys`; `depth` cuts left before the fallback. A piece of `BLOCK` keys or fewer
+    /// goes to one network; a larger one is cut by a pivot: through `room` up to `TOP` keys,
+    /// in place beyond.
     ///
     /// # Safety
-    /// The CPU has AVX2 and POPCNT (`available`).
+    /// The CPU has AVX2 and POPCNT (`available`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx2,popcnt")]
     pub(super) unsafe fn quick(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
-        loop {
-            if keys.len() <= TOP {
-                // SAFETY: AVX2 and POPCNT (contract); `room` holds `ROOM` keys or more.
-                return unsafe { small(keys, flip, depth, room) };
-            }
-            if keys.len() <= NETWORK {
-                return if keys.len() > 1 { simd32::sort(keys, flip) };
-            }
-            if depth == 0 {
-                return fallback(keys, flip);
-            }
-            depth -= 1;
-            let p = pivot(keys, flip);
-            // SAFETY (both calls): AVX2 (contract); more than `NETWORK` keys.
-            let under = unsafe { partition(keys, p, flip, false) };
-            if under == 0 {
-                // The pivot is the smallest key: those equal to it are in place.
-                let equal = unsafe { partition(keys, p, flip, true) };
-                keys = &mut keys[equal..];
-                continue;
-            }
-            let (small, large) = keys.split_at_mut(under);
-            // The shorter side by a call, the longer one here: a stack of log n calls.
-            let (short, long) =
-                if small.len() <= large.len() { (small, large) } else { (large, small) };
-            // SAFETY: AVX2 (contract).
-            unsafe { quick(short, flip, depth, room) };
-            keys = long;
-        }
-    }
-
-    /// `quick` for a piece of at most `ROOM` keys: partitioned through `room`, down to
-    /// pieces of `BLOCK` keys or fewer, each sorted by one network.
-    ///
-    /// # Safety
-    /// The CPU has AVX2 and POPCNT; `room` holds `ROOM` keys or more, `keys` no more.
-    #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn small(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
         loop {
             if keys.len() <= BLOCK {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
@@ -167,20 +138,39 @@ mod avx2 {
                 return fallback(keys, flip);
             }
             depth -= 1;
-            let p = pivot(keys, flip);
-            // SAFETY (both calls): the contract.
-            let under = unsafe { through(keys, p, flip, false, room) };
-            if under == 0 {
-                let equal = unsafe { through(keys, p, flip, true, room) };
-                keys = &mut keys[equal..];
-                continue;
+            let (p, same) = pivot(keys, flip);
+            if same == SAMPLE && keys.iter().all(|&k| k == p) {
+                return;
             }
-            let (first, last) = keys.split_at_mut(under);
+            // SAFETY (the three calls): the contract.
+            let under = unsafe { cut(keys, p, flip, false, room) };
+            let (first, mut last) = keys.split_at_mut(under);
+            if under == 0 || same >= FREQUENT {
+                // The keys equal to the pivot: in place once they are first.
+                let equal = unsafe { cut(last, p, flip, true, room) };
+                last = &mut last[equal..];
+            }
+            // The shorter side by a call, the longer one here: a stack of log n calls.
             let (short, long) =
                 if first.len() <= last.len() { (first, last) } else { (last, first) };
-            // SAFETY: the contract.
-            unsafe { small(short, flip, depth, room) };
+            unsafe { quick(short, flip, depth, room) };
             keys = long;
+        }
+    }
+
+    /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of
+    /// `keys`; how many they are.
+    ///
+    /// # Safety
+    /// As `quick`.
+    #[target_feature(enable = "avx2,popcnt")]
+    #[inline]
+    unsafe fn cut(keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32) -> usize {
+        // SAFETY: the contract; `partition` gets more than four rounds of keys.
+        unsafe {
+            if keys.len() <= TOP { through(keys, pivot, flip, equal, room) } else {
+                partition(keys, pivot, flip, equal)
+            }
         }
     }
 
