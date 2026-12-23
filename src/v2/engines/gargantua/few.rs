@@ -58,7 +58,8 @@ impl<T: Key> Values<T> {
         }
         often.sort_unstable_by(|a, b| b.cmp(a));
         // Odd multiples of the golden ratio's bits.
-        let tried = (0..HASHES).map(|i| Self::placed(&often, 0x9E37_79B9_7F4A_7C15 * (2 * i + 1)));
+        let factor = |i: u64| 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(2 * i + 1);
+        let tried = (0..HASHES).map(|i| Self::placed(&often, factor(i)));
         let (held, values) = tried.max_by_key(|(held, _)| *held)?;
         enough(held).then_some(values)
     }
