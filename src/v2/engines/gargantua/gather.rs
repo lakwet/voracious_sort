@@ -32,6 +32,7 @@ use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
 use super::known::{copy, room, varying, Passes, Scratch, Way};
 use super::prefetch;
+use super::top::Digit;
 use super::slots::{Space, NONE};
 use super::stream;
 use super::vacant::{Stock, Vacant};
@@ -174,13 +175,13 @@ impl Source {
     /// chains and their keys). A bucket of more than `most` keys is not to be
     /// sorted, but written home by several threads: in parts of an even share of
     /// the array (n / 256), so at most as many more parts as there are buckets.
-    /// The first of `buckets` is that of the digit's value `first`, the next
+    /// The first of `buckets` is that of the value `first` of the `digit`, the next
     /// ones follow modulo 256.
     pub(super) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
-                                  buckets: &[Bucket<T>], first: usize, most: usize) -> Self {
+                                  buckets: &[Bucket<T>], digit: Digit, most: usize) -> Self {
         let share = sp.len().div_ceil(BUCKETS);
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
-        for (i, (d, bucket)) in from_first(first).zip(buckets).enumerate() {
+        for (i, (d, bucket)) in from_first(digit.first).zip(buckets).enumerate() {
             let mut from = Vec::new();
             for (chain, count) in rows.iter().map(|(c, n)| (&c[d], n[d])) {
                 for (i, &s) in chain.iter().enumerate() {
@@ -195,7 +196,7 @@ impl Source {
                 out.push_unsorted(home, from, share);
             } else if len > 0 {
                 let bucket = (bucket.counted > 0).then_some(i);
-                let bit = T::MAGNITUDE.then(|| super::magnitude::equal_from(d, T::MANTISSA));
+                let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift));
                 out.parts.push(Part { home, len, from, sort: true, bucket, bit });
             }
         }

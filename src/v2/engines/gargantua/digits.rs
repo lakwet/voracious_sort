@@ -1,7 +1,11 @@
 //! The keys' digits: the key trait, the histograms of every digit in one
 //! read, the digits worth a pass, the buckets' offsets.
 
+use std::convert::identity;
+
+use super::pairs::{blocks_i32, blocks_u32};
 use crate::v2::engines::small::MERGE_MAX;
+use crate::v2::pipelines::devour::{chain32, chain64, devour_sort};
 
 /// Buckets of a pass: one per value of an 8-bit digit.
 pub(super) const BUCKETS: usize = 256;
@@ -9,14 +13,12 @@ pub(super) const BUCKETS: usize = 256;
 /// A histogram of one digit.
 pub(super) type Hist = [usize; BUCKETS];
 
-/// Unsigned keys sorted by gargantua: digit b is byte b, from the least
-/// significant (`shift` = 8 b).
+/// Keys sorted by gargantua as the unsigned integers of their order (their bits): digit b
+/// is byte b of these, from the least significant (`shift` = 8 b).
 pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Bytes (digits) of a key.
     const BYTES: usize;
-    /// The bits after the first one in the digit of a key's magnitude.
-    const MANTISSA: u32;
-    /// Whether `digit` is that one, whatever the shift (`magnitude`).
+    /// Whether `digit` is that of the key's magnitude, whatever the shift.
     const MAGNITUDE: bool = false;
     /// The key itself, and the key split on its magnitude.
     type Plain: Key<Plain = Self::Plain>;
@@ -29,6 +31,13 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     fn digit(self, shift: u32) -> usize;
     /// The key's bits from `shift` up (`shift` below the key's width).
     fn high(self, shift: u32) -> u64;
+    /// The digit of the key's magnitude (`magnitude`, `float`) in the form `form`, below
+    /// `BUCKETS`, and the bit from which the keys of that digit are equal.
+    fn magnitude(self, form: u32) -> usize;
+    fn equal_from(digit: usize, form: u32) -> u32;
+    /// The form of that digit (over 0) if a sample says that `t` threads gain from it
+    /// against the digit at `shift`, of `n` keys, buckets over `most` being split again.
+    fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32>;
     /// The key whose bits are `bits` (`high(0)`).
     fn from_bits(bits: u64) -> Self;
     /// The smallest and the largest of `keys`; `None` if there are none.
@@ -51,43 +60,76 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     fn settle_blocks(keys: &mut [Self]) -> usize;
 }
 
+/// `Key` for a type sorted as the unsigned `$u`: its bits by `$enc`, the key back by
+/// `$dec` (small inline functions), its magnitude by the module `$mag`.
 macro_rules! key_impl {
-    ($($t:ty, $blocks:expr, $small:expr, $chain:ident :: $cu:ident);*) => {$(
+    ($($t:ty as $u:ty: $enc:expr, $dec:expr, $mag:path, $blocks:expr, $small:expr,
+       $leaf:expr, $chain:expr);*) => {$(
         impl Key for $t {
             const BYTES: usize = size_of::<$t>();
-            const MANTISSA: u32 = 8 - <$t>::BITS.trailing_zeros();
             type Plain = Self;
             type Split = super::magnitude::Magnitude<Self>;
             fn plain(keys: &mut [Self]) -> &mut [Self] { keys }
             fn split(keys: &mut [Self]) -> &mut [Self::Split] { super::magnitude::of(keys) }
             #[inline(always)]
-            fn digit(self, shift: u32) -> usize { (self >> shift) as usize & (BUCKETS - 1) }
+            fn digit(self, shift: u32) -> usize { ($enc(self) >> shift) as usize & (BUCKETS - 1) }
             #[inline(always)]
-            fn high(self, shift: u32) -> u64 { (self >> shift) as u64 }
+            fn high(self, shift: u32) -> u64 { ($enc(self) >> shift) as u64 }
             #[inline(always)]
-            fn from_bits(bits: u64) -> Self { bits as $t }
+            fn from_bits(bits: u64) -> Self { $dec(bits as $u) }
+            #[inline(always)]
+            fn magnitude(self, form: u32) -> usize {
+                use $mag as magnitude;
+                magnitude::digit(self.high(0), <$u>::BITS, form) & (BUCKETS - 1)
+            }
+            fn equal_from(d: usize, form: u32) -> u32 {
+                use $mag as magnitude;
+                magnitude::equal_from(d, <$u>::BITS, form)
+            }
+            fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32> {
+                use $mag as magnitude;
+                magnitude::form(sample, shift, most, n, t)
+            }
             #[inline(never)]
             fn extremes(keys: &[Self]) -> Option<(Self, Self)> {
                 let first = *keys.first()?;
                 Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
             }
-            fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) {
-                crate::v2::pipelines::devour::$chain::$cu::sort_with(keys, engine)
-            }
-            fn leaf_sort(keys: &mut [Self]) {
-                crate::v2::pipelines::devour::devour_sort(keys)
-            }
+            fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) { $chain(keys, engine) }
+            fn leaf_sort(keys: &mut [Self]) { $leaf(keys) }
             fn small_max() -> usize { $small }
             fn settle_blocks(keys: &mut [Self]) -> usize { $blocks(keys) }
         }
     )*};
 }
+pub(super) use key_impl;
+
+/// A signed integer's bits in its order: the sign bit flipped; and the integer back.
+macro_rules! flipped {
+    ($bits:ident, $key:ident, $t:ty, $u:ty) => {
+        #[inline(always)]
+        fn $bits(k: $t) -> $u { k as $u ^ 1 << (<$u>::BITS - 1) }
+        #[inline(always)]
+        fn $key(bits: $u) -> $t { (bits ^ 1 << (<$u>::BITS - 1)) as $t }
+    };
+}
+flipped!(i32_bits, i32_key, i32, u32);
+flipped!(i64_bits, i64_key, i64, u64);
+
 // 64-bit keys: two per vector, no gain over the insertion sort (Snapdragon X).
-key_impl!(u32, super::pairs::blocks_u32, small_max_32(), chain32::cu32;
-          u64, |_| 0, MERGE_MAX, chain64::cu64);
+key_impl!(
+    u32 as u32: identity, identity, super::magnitude::unsigned, blocks_u32,
+        small_max_32(), devour_sort, chain32::cu32::sort_with;
+    i32 as u32: i32_bits, i32_key, super::magnitude::signed, blocks_i32,
+        small_max_32(), devour_sort, chain32::ci32::sort_with;
+    u64 as u64: identity, identity, super::magnitude::unsigned, |_| 0,
+        MERGE_MAX, devour_sort, chain64::cu64::sort_with;
+    i64 as u64: i64_bits, i64_key, super::magnitude::signed, |_| 0,
+        MERGE_MAX, devour_sort, chain64::ci64::sort_with
+);
 
 /// `Key::small_max` of 32-bit keys.
-fn small_max_32() -> usize {
+pub(super) fn small_max_32() -> usize {
     use crate::v2::engines::simd32::{available, SIMD_MAX};
     if cfg!(target_arch = "x86_64") && available() { SIMD_MAX } else { MERGE_MAX }
 }

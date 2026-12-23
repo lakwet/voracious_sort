@@ -15,17 +15,54 @@ use super::digits::{Key, BUCKETS};
 #[repr(transparent)]
 pub(crate) struct Magnitude<T>(T);
 
-/// The digit of `key` of 2^`log` bits: the place of its first bit above the
-/// `m` next ones (`m` = 8 - `log`, so that it stays under 256), then those.
-/// Keys under 2^m are their own digit.
+/// The digit of `key`: the place of its first bit above the `m` next ones, then
+/// those. Keys under 2^m are their own digit.
 #[inline(always)]
-pub(super) fn digit(key: u64, m: u32) -> usize {
+fn float(key: u64, m: u32) -> usize {
     let down = 63 - (key | 1 << m).leading_zeros() - m;
     ((down << m) as usize) + (key >> down) as usize
 }
 
-/// The bit from which the keys of digit `d` are equal.
-pub(super) fn equal_from(d: usize, m: u32) -> u32 { ((d >> m) as u32).saturating_sub(1) }
+/// The bit from which the keys of `float` digit `d` are equal.
+fn float_equal_from(d: usize, m: u32) -> u32 { ((d >> m) as u32).saturating_sub(1) }
+
+/// Keys of `bits` (a power of two) bits, small ones near 0: `m` = 8 - log2(`bits`), so
+/// that the digit stays under 256.
+pub(super) mod unsigned {
+    pub(in super::super) use super::form;
+
+    #[inline(always)]
+    pub(in super::super) fn digit(key: u64, bits: u32, _: u32) -> usize {
+        super::float(key, 8 - bits.trailing_zeros())
+    }
+
+    pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
+        super::float_equal_from(d, 8 - bits.trailing_zeros())
+    }
+}
+
+/// Keys of `bits` bits whose first one says the sign, set from 0 up: small ones on both
+/// sides of the middle. Half of the digits for each sign, a bit less after the first.
+pub(super) mod signed {
+    pub(in super::super) use super::form;
+
+    const HALF: usize = super::BUCKETS / 2;
+
+    #[inline(always)]
+    pub(in super::super) fn digit(key: u64, bits: u32, _: u32) -> usize {
+        let sign = 1 << (bits - 1);
+        // Below the middle, as far from it: the same digits downwards.
+        let negative = (key & sign == 0) as u64;
+        let far = (key ^ negative.wrapping_neg()) & (sign - 1);
+        let d = super::float(far, 7 - bits.trailing_zeros());
+        (HALF + d) ^ (negative as usize).wrapping_neg() & (super::BUCKETS - 1)
+    }
+
+    pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
+        let far = if d >= HALF { d - HALF } else { HALF - 1 - d };
+        super::float_equal_from(far, 7 - bits.trailing_zeros())
+    }
+}
 
 /// The slice as keys split on their magnitude.
 pub(super) fn of<T>(keys: &mut [T]) -> &mut [Magnitude<T>] {
@@ -56,22 +93,34 @@ pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: u
     if 8 * by_value <= sample.len() {
         return false;
     }
-    let by_magnitude = left(&|k| digit(k.high(0), T::MANTISSA));
+    let by_magnitude = left(&|k| k.magnitude(FORM));
     8 * by_magnitude + sample.len() < 8 * by_value && (t == 1 || 2 * by_magnitude <= by_value)
+}
+
+/// The only form of the integers' digit.
+const FORM: u32 = 1;
+
+/// `Key::form` of the integers (`pays`).
+pub(super) fn form<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: usize)
+-> Option<u32> {
+    pays(sample, shift, most, n, t).then_some(FORM)
 }
 
 impl<T: Key<Plain = T>> Key for Magnitude<T> {
     const BYTES: usize = T::BYTES;
-    const MANTISSA: u32 = T::MANTISSA;
     const MAGNITUDE: bool = true;
     type Plain = T;
     type Split = Self;
     fn plain(keys: &mut [Self]) -> &mut [T] { plain(keys) }
     fn split(keys: &mut [Self]) -> &mut [Self] { keys }
     #[inline(always)]
-    fn digit(self, _: u32) -> usize { digit(self.0.high(0), T::MANTISSA) & (BUCKETS - 1) }
+    fn digit(self, shift: u32) -> usize { self.0.magnitude(shift) }
     #[inline(always)]
     fn high(self, shift: u32) -> u64 { self.0.high(shift) }
+    #[inline(always)]
+    fn magnitude(self, form: u32) -> usize { self.0.magnitude(form) }
+    fn equal_from(d: usize, form: u32) -> u32 { T::equal_from(d, form) }
+    fn form(_: &[Self], _: u32, _: usize, _: usize, _: usize) -> Option<u32> { None }
     #[inline(always)]
     fn from_bits(bits: u64) -> Self { Self(T::from_bits(bits)) }
     fn extremes(keys: &[Self]) -> Option<(Self, Self)> {

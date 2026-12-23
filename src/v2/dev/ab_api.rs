@@ -54,18 +54,30 @@ pub fn ab_gargantua_cfg_u64(name: &str, keys: &mut [u64]) -> bool {
 /// Dev only (feature `ab`): gargantua's variant `name` (as `ab_gargantua_cfg_u32`) on `threads`
 /// threads (0: the available parallelism), the un-scramble on the threads if `par_un`, else on
 /// the calling thread; false (keys untouched) for an unknown name.
-#[doc(hidden)]
-pub fn ab_gargantua_mt_u32(name: &str, keys: &mut [u32], threads: usize, par_un: bool) -> bool {
-    use v2::engines::gargantua::{sort_mt_cfg, Config};
-    Config::parse(name).map(|c| sort_mt_cfg(keys, threads, c, par_un)).is_some()
+macro_rules! gargantua_mt {
+    ($($name:ident: $t:ty, $keys:expr);*) => {$(
+        #[doc(hidden)]
+        pub fn $name(name: &str, keys: &mut [$t], threads: usize, par_un: bool) -> bool {
+            use v2::engines::gargantua::{sort_mt_cfg, Config};
+            Config::parse(name).map(|c| sort_mt_cfg($keys(keys), threads, c, par_un)).is_some()
+        }
+    )*};
 }
-
-/// Dev only (feature `ab`): gargantua multithread on u64 keys (as `ab_gargantua_mt_u32`).
-#[doc(hidden)]
-pub fn ab_gargantua_mt_u64(name: &str, keys: &mut [u64], threads: usize, par_un: bool) -> bool {
-    use v2::engines::gargantua::{sort_mt_cfg, Config};
-    Config::parse(name).map(|c| sort_mt_cfg(keys, threads, c, par_un)).is_some()
-}
+use v2::engines::gargantua::float::{of_f32, of_f64};
+gargantua_mt!(
+    ab_gargantua_mt_u32: u32, std::convert::identity;
+    ab_gargantua_mt_u64: u64, std::convert::identity;
+    ab_gargantua_mt_i32: i32, std::convert::identity;
+    ab_gargantua_mt_i64: i64, std::convert::identity;
+    ab_gargantua_mt_f32: f32, of_f32;
+    ab_gargantua_mt_f64: f64, of_f64;
+    ab_gargantua_mt_u8: u8, std::convert::identity;
+    ab_gargantua_mt_i8: i8, std::convert::identity;
+    ab_gargantua_mt_u16: u16, std::convert::identity;
+    ab_gargantua_mt_i16: i16, std::convert::identity;
+    ab_gargantua_mt_bool: bool, std::convert::identity;
+    ab_gargantua_mt_char: char, std::convert::identity
+);
 
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.
 pub fn ab_gargantua_unscramble_ns() -> u64 {

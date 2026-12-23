@@ -756,7 +756,8 @@ fn gargantua_gather_chained() {
                 }
                 let rows: Vec<_> =
                     chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
-                let source = Source::chained(&slots.space(), &rows, &places, 0, usize::MAX);
+                let top = super::top::Digit { shift: 24, first: 0 };
+                let source = Source::chained(&slots.space(), &rows, &places, top, usize::MAX);
                 let below = Below { bit: 24, split: false, huge: false, known: false };
                 with(t, |c| {
                     sort_home(slots.space(), source, &places, c, below, |k| k.sort_unstable())
@@ -2445,32 +2446,6 @@ fn gargantua_sort_ranges_over_caches() {
     assert!(keys == want && calls.into_inner() == 1);
 }
 
-/// The digit of the magnitude: in the keys' order, below 256, its keys equal from
-/// the bit said, over every power of two and its neighbours.
-#[test]
-fn gargantua_magnitude_digit() {
-    use super::magnitude::{digit, equal_from};
-    let mut rng = Rng(91);
-    for (bits, m) in [(32, 3), (64, 2)] {
-        let around = |b: u32| (0..9u64).map(move |i| (1u64 << b).wrapping_add(i).wrapping_sub(4));
-        let mut keys: Vec<u64> = (0..bits).flat_map(around).collect();
-        keys.extend((0..5000).map(|_| rng.next() >> (rng.next() % 64)));
-        keys.iter_mut().for_each(|k| *k &= u64::MAX >> (64 - bits));
-        keys.extend([0, u64::MAX >> (64 - bits)]);
-        keys.sort_unstable();
-        for pair in keys.windows(2) {
-            let (a, b) = (digit(pair[0], m), digit(pair[1], m));
-            assert!(a <= b && b < 256, "{:?}: {} {}", pair, a, b);
-            if a == b {
-                let bit = equal_from(a, m);
-                assert_eq!(pair[0] >> bit, pair[1] >> bit, "{:?} digit {}", pair, a);
-            }
-        }
-        assert_eq!((digit(0, m), digit(1 << m, m), equal_from(1 << m, m)), (0, 1 << m, 0));
-    }
-    assert_eq!((equal_from(digit(u64::MAX, 2), 2), equal_from(digit(1 << 31, 3), 3)), (61, 28));
-}
-
 /// `magnitude::pays`: keys over many magnitudes, not even ones nor those of one
 /// magnitude, nor when no bucket is too large.
 #[test]
@@ -2552,6 +2527,45 @@ fn gargantua_parts_over_caches() {
             let mut got = keys.clone();
             sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
             assert!(got == want, "input {} t {}", i, t);
+        }
+    }
+}
+
+/// `mt::by_values`: which keys are counted at each turn. In a narrow window: before the
+/// look at the order, not again after; in a wide one: after only; a value that holds
+/// most keys, the others far apart: before, these left to the sort.
+#[test]
+fn gargantua_by_values_turns() {
+    use super::dense::Window;
+    use super::mt::{by_values, Known, Turn};
+    // The last window whose table lies in 32 KiB, the first that does not.
+    let wide = [8190, 8191, 8192].map(|last| Window::exact(5, 5 + last).wide());
+    assert_eq!(wide, [false, false, true]);
+    let (n, mut rng) = (300_000, Rng(17));
+    let mut made = |below: u64, rare: u64| -> Vec<u32> {
+        (0..n).map(|_| if rng.next() % rare == 0 { rng.next() % below } else { 7 } as u32).collect()
+    };
+    let (narrow, wide, one) = (made(900, 1), made(60_000, 1), made(60_000, 20));
+    // Sorted, how many keys were left to the sort.
+    let turns = [(Turn::Before, [Some(0), None, Some(1)]), (Turn::After, [None, Some(0), Some(0)]),
+                 (Turn::Once, [Some(0), Some(0), Some(1)])];
+    for (turn, answers) in turns {
+        for (keys, answer) in [&narrow, &wide, &one].iter().zip(answers) {
+            for t in [1, 3] {
+                let (mut got, mut left) = (keys.to_vec(), 0);
+                let done = with(t, |crew| {
+                    by_values(&mut got, Known::from(32), turn, crew, &mut |others, _, _| {
+                        others.sort_unstable();
+                        left += 1;
+                    })
+                });
+                assert_eq!(done.then_some(left), answer, "t {}", t);
+                let mut want = keys.to_vec();
+                if done {
+                    want.sort_unstable();
+                }
+                assert!(got == want, "t {}", t);
+            }
         }
     }
 }

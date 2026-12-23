@@ -1,0 +1,316 @@
+//! Tests of the key types: their bits, their order, the digits of their magnitude,
+//! each type end to end.
+
+use super::digits::{Key, BUCKETS};
+use super::float::{of_f32, of_f64, window, F32, F64};
+use super::tests::{shapes, Rng};
+use super::{magnitude, sort_mt_cfg, Config};
+use crate::v2::pipelines::ravenous::{f32_bits, f64_bits};
+
+/// Random bits, small numbers on both sides of 0 in every type, the types' ends; for
+/// the floats: both zeros, the infinities, NaNs of both signs, subnormals, whole
+/// numbers and numbers from -1 to 1.
+fn bits(n: usize, seed: u64) -> Vec<u64> {
+    let mut rng = Rng(seed);
+    let mut all: Vec<u64> = (0..n as u64).map(|i| match (i % 8, rng.next()) {
+        (0, x) => x >> (rng.next() % 64),
+        (1, x) => !(x >> (rng.next() % 64)),
+        (2, x) => (x as i64 as f64 / i64::MAX as f64).to_bits(),
+        (3, x) => u64::from((x as i64 as f32 / i64::MAX as f32).to_bits()),
+        (4, x) => (x % 1000) as f64 as u64,
+        (5, x) => u64::from(((x % 1000) as f32 - 500.0).to_bits()),
+        (6, x) => ((x % 1000) as f64 - 500.0).to_bits(),
+        (_, x) => x,
+    }).collect();
+    all.extend([0, 1, u64::MAX, 1 << 63, 1 << 31, i64::MAX as u64, i32::MAX as u64]);
+    all.extend([f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, 5e-324].map(f64::to_bits));
+    let singles = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-45];
+    all.extend(singles.map(|x| u64::from(x.to_bits())));
+    all
+}
+
+/// `Key` against the type's own order: the bits in this order, the key back from them,
+/// the digits those of the bits, the smallest and the largest.
+#[test]
+fn gargantua_types_bits() {
+    fn check<T: Key + std::fmt::Debug>(mut keys: Vec<T>) {
+        let ends = T::extremes(&keys);
+        assert_eq!(T::extremes(&[]), None);
+        keys.sort_unstable();
+        assert_eq!(ends, Some((keys[0], keys[keys.len() - 1])));
+        assert!(keys.windows(2).all(|w| (w[0] < w[1]) == (w[0].high(0) < w[1].high(0))));
+        for &k in &keys {
+            assert_eq!(T::from_bits(k.high(0)), k);
+            for shift in 0..8 * T::BYTES as u32 {
+                assert_eq!(k.high(shift), k.high(0) >> shift);
+                assert_eq!(k.digit(shift) as u64, k.high(shift) % 256);
+            }
+        }
+    }
+    let bits = bits(3000, 1);
+    check::<u32>(bits.iter().map(|&b| b as u32).collect());
+    check::<i32>(bits.iter().map(|&b| b as i32).collect());
+    check::<u64>(bits.clone());
+    check::<i64>(bits.iter().map(|&b| b as i64).collect());
+    check::<F32>(bits.iter().map(|&b| F32(b as u32)).collect());
+    check::<F64>(bits.iter().map(|&b| F64(b)).collect());
+    check::<u8>(bits.iter().map(|&b| b as u8).collect());
+    check::<i8>(bits.iter().map(|&b| b as i8).collect());
+    check::<u16>(bits.iter().map(|&b| b as u16).collect());
+    check::<i16>(bits.iter().map(|&b| b as i16).collect());
+    check::<bool>(bits.iter().map(|&b| b % 2 == 1).collect());
+    check::<char>(bits.iter().map(|&b| char_of(b)).collect());
+}
+
+/// A char from random bits: ASCII, or any code point.
+fn char_of(bits: u64) -> char {
+    let point = if bits % 3 == 0 { bits % 128 } else { bits % 0x11_0000 };
+    char::from_u32(point as u32).unwrap_or('\u{10FFFF}')
+}
+
+/// The floats' keys: `total_cmp`, by every operator.
+#[test]
+fn gargantua_floats_order() {
+    let bits = bits(60, 2);
+    for (&a, &b) in bits.iter().flat_map(|a| bits.iter().map(move |b| (a, b))) {
+        let want = f64::from_bits(a).total_cmp(&f64::from_bits(b));
+        let (x, y) = (F64(a), F64(b));
+        assert_eq!((x.cmp(&y), x.partial_cmp(&y)), (want, Some(want)));
+        assert_eq!((x < y, x <= y, x > y, x >= y),
+                   (want.is_lt(), want.is_le(), want.is_gt(), want.is_ge()));
+        let want = f32::from_bits(a as u32).total_cmp(&f32::from_bits(b as u32));
+        let (x, y) = (F32(a as u32), F32(b as u32));
+        assert_eq!((x.cmp(&y), x < y, x <= y), (want, want.is_lt(), want.is_le()));
+        assert_eq!((x > y, x >= y), (want.is_gt(), want.is_ge()));
+    }
+}
+
+/// A digit of the magnitude over `keys`: in their order, below 256, its keys equal
+/// from the bit said.
+fn check_digit(mut keys: Vec<u64>, digit: impl Fn(u64) -> usize,
+               equal_from: impl Fn(usize) -> u32) {
+    keys.sort_unstable();
+    for pair in keys.windows(2) {
+        let (a, b) = (digit(pair[0]), digit(pair[1]));
+        assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
+        if a == b {
+            let bit = equal_from(a);
+            let above = |k: u64| k.checked_shr(bit).unwrap_or(0);
+            assert_eq!(above(pair[0]), above(pair[1]), "{:x?} digit {}", pair, a);
+        }
+    }
+}
+
+/// Keys of `bits` bits: every power of two and its neighbours, `offset` further, and
+/// random ones over every magnitude.
+fn magnitudes(bits: u32, offset: u64) -> Vec<u64> {
+    let mut rng = Rng(91);
+    let around = |b: u32| (0..9u64).map(move |i| (1u64 << b).wrapping_add(i).wrapping_sub(4));
+    let mut keys: Vec<u64> = (0..bits).flat_map(around).collect();
+    keys.extend((0..5000).map(|_| rng.next() >> (rng.next() % 64)));
+    keys.extend([0, u64::MAX]);
+    let negated: Vec<u64> = keys.iter().map(|k| k.wrapping_neg()).collect();
+    keys.extend(negated);
+    keys.iter().map(|k| k.wrapping_add(offset) & u64::MAX >> (64 - bits)).collect()
+}
+
+/// The integers' digits, unsigned and signed: small keys near 0 and near the middle.
+#[test]
+fn gargantua_magnitude_digit() {
+    use magnitude::{signed, unsigned};
+    for bits in [32, 64] {
+        let middle = 1 << (bits - 1);
+        for offset in [0, middle] {
+            let keys = magnitudes(bits, offset);
+            check_digit(keys.clone(), |k| unsigned::digit(k, bits, 1),
+                        |d| unsigned::equal_from(d, bits, 1));
+            check_digit(keys, |k| signed::digit(k, bits, 1), |d| signed::equal_from(d, bits, 1));
+        }
+        let at = |k: u64| signed::digit(middle.wrapping_add(k), bits, 1);
+        assert_eq!((at(0), at(1), at(1u64.wrapping_neg()), at(2u64.wrapping_neg())),
+                   (128, 129, 127, 126));
+        let ends = if bits == 32 { (8, 247) } else { (2, 253) };
+        assert_eq!((signed::digit(0, bits, 1), at(middle - 1)), ends);
+    }
+    assert_eq!((unsigned::digit(0, 64, 1), unsigned::digit(8, 32, 1)), (0, 8));
+    let from = |k, bits| unsigned::equal_from(unsigned::digit(k, bits, 1), bits, 1);
+    assert_eq!((from(8, 32), from(u64::MAX, 64), from(1 << 31, 32)), (0, 61, 28));
+}
+
+/// The floats' window: in order and equal from the bit said for every form, on keys that its
+/// sample did not show: larger, of the other sign, infinite, not numbers.
+#[test]
+fn gargantua_window_digit() {
+    let all = bits(4000, 3);
+    let samples: [&dyn Fn(f64) -> f64; 3] = [&|x| x, &|x| x.abs(), &|x| -x.abs()];
+    for near in samples {
+        let mut rng = Rng(5);
+        let mut unit = || near(rng.next() as i64 as f64 / i64::MAX as f64);
+        let (f64s, f32s): (Vec<_>, Vec<_>) = (0..256).map(|_| unit()).map(|x| {
+            (F64(x.to_bits()), F32((x as f32).to_bits()))
+        }).unzip();
+        let form = window::form(&f64s, 56, 1, 1, 8).expect("f64: even in the window");
+        let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
+        check_digit(keys.collect(), |k| window::digit(k, 64, form),
+                    |d| window::equal_from(d, 64, form));
+        let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: even in the window");
+        let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
+        let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
+        check_digit(keys.collect(), |k| window::digit(k, 32, form),
+                    |d| window::equal_from(d, 32, form));
+        let mut counts = [0; BUCKETS];
+        f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
+        assert!(counts.iter().all(|&c| c < 256 / 8), "{:?}", counts);
+    }
+}
+
+/// `window::form`: none where the first byte is as even (every exponent as likely), nor
+/// without keys.
+#[test]
+fn gargantua_window_form() {
+    let mut rng = Rng(7);
+    let random: Vec<F64> = (0..256).map(|_| F64(rng.next())).collect();
+    assert_eq!(window::form(&random, 56, 1, 1, 8), None);
+    assert_eq!(window::form::<F64>(&[], 56, 1, 1, 8), None);
+    assert_eq!(window::form(&[F32(7); 256], 24, 1, 1, 8), None);
+}
+
+/// Every type end to end: random bits, the shapes of the integers' tests around 0 and
+/// around the middle, keys over many magnitudes, a sample that hides others, one thread and
+/// four, small caches and those of the machine.
+#[test]
+fn gargantua_types_sorted() {
+    fn check<T: Key + std::fmt::Debug>(name: &str, keys: Vec<T>) {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for t in [1, 4] {
+            let mut got = keys.clone();
+            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+            assert!(got == want, "{} {} keys, t {}", name, keys.len(), t);
+        }
+    }
+    fn cases(n: usize) {
+        let mut inputs = shapes(n, 64, 11);
+        inputs.extend(shapes(n, 32, 12));
+        inputs.push(bits(n, 13));
+        inputs.push(magnitudes(64, 1 << 63).into_iter().cycle().take(n).collect());
+        let mut rng = Rng(15);
+        let unit: Vec<f64> = (0..n).map(|_| rng.next() as i64 as f64 / i64::MAX as f64).collect();
+        inputs.push(unit.iter().map(|x| x.to_bits()).collect());
+        inputs.push(unit.iter().map(|x| u64::from((*x as f32).to_bits())).collect());
+        inputs.push(unit.iter().map(|x| (x * 1000.0).round().to_bits()).collect());
+        let sampled = crate::adversarial::magnitude_sampled(n, 64, 5);
+        inputs.extend(sampled.iter().map(|(_, a)| a.iter().map(|&k| k as u64).collect()));
+        let float = crate::adversarial::float_order_plant(n, 64, 5);
+        inputs.extend(float.iter().map(|(_, a)| a.iter().map(|&k| k as u64).collect()));
+        for (i, input) in inputs.into_iter().enumerate() {
+            let name = format!("input {i}");
+            check::<i32>(&name, input.iter().map(|&b| b as i32).collect());
+            check::<i64>(&name, input.iter().map(|&b| b as i64).collect());
+            check::<F32>(&name, input.iter().map(|&b| F32(b as u32)).collect());
+            check::<F64>(&name, input.iter().map(|&b| F64(b)).collect());
+            check::<char>(&name, input.iter().map(|&b| char_of(b)).collect());
+        }
+    }
+    cases(400_000);
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    vec![0, 1, 2, 3, 1500, 100_000].into_iter().for_each(cases);
+}
+
+/// The narrow types: random keys, few and two values, one that a sample misses, sorted,
+/// reversed, long plateaus; over and under the size worth several threads.
+#[test]
+fn gargantua_narrow_sorted() {
+    fn check<T: Key + std::fmt::Debug>(of: fn(u64) -> T) {
+        for n in [0, 1, 2, 1000, 700_000, 6_000_000] {
+            let mut rng = Rng(n as u64);
+            let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+            let few = |values: u64| random.iter().map(|k| k % values * 11).collect::<Vec<_>>();
+            let mut late = few(3);
+            late.iter_mut().skip(n / 2).step_by(977).for_each(|k| *k = u64::MAX);
+            let plateaus = (0..n).map(|i| random[i / 9000]).collect();
+            let runs = (0..n as u64).map(|i| i / 40 % 50_000).collect();
+            for (i, keys) in [few(1), few(2), late, plateaus, runs, random].iter().enumerate() {
+                let keys: Vec<T> = keys.iter().map(|&k| of(k)).collect();
+                let mut want = keys.clone();
+                want.sort_unstable();
+                let reversed = want.iter().rev().copied().collect();
+                for (j, keys) in vec![keys, want.clone(), reversed].into_iter().enumerate() {
+                    for t in [1, 4] {
+                        let mut got = keys.clone();
+                        sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+                        assert!(got == want, "{} keys, input {} order {} t {}", n, i, j, t);
+                    }
+                }
+            }
+        }
+    }
+    check(|k| k as u8);
+    check(|k| k as i8);
+    check(|k| k as u16);
+    check(|k| k as i16);
+    check(|k| k % 2 == 1);
+}
+
+/// The counts of the narrow keys: every byte value in its place, any length, the bytes
+/// of `i8` and `bool` too; two values and others among them.
+#[test]
+fn gargantua_narrow_counts() {
+    use super::dense::{count_sort, Window};
+    fn check<T: Key + std::fmt::Debug>(keys: Vec<T>, window: Window, sorted: bool) {
+        for t in [1, 3] {
+            let (mut want, mut got) = (keys.clone(), keys.clone());
+            if sorted {
+                want.sort_unstable();
+            }
+            let done = super::crew::with(t, |crew| count_sort(&mut got, window, t, crew));
+            assert_eq!(done, sorted);
+            assert!(got == want, "{} keys, t {}", keys.len(), t);
+        }
+    }
+    let bits = bits(9000, 21);
+    let bytes = Window::exact(0, 255);
+    for n in [1, 7, 8, 9, 256, 9000] {
+        check::<u8>(bits[..n].iter().map(|&b| b as u8).collect(), bytes, true);
+        check::<i8>(bits[..n].iter().map(|&b| b as i8).collect(), bytes, true);
+        check::<bool>(bits[..n].iter().map(|&b| b % 2 == 0).collect(), Window::exact(0, 1), true);
+        let two = |i: usize| if i % 3 == 0 { 700u32 } else { 701 };
+        check::<u32>((0..n).map(two).collect(), Window::exact(700, 701), true);
+    }
+    // One key in 100 elsewhere: aside; one in 8: said not to be.
+    for (rare, sorted) in [(100, true), (8, false)] {
+        let two = |i: usize| if i % rare == 1 { i as u32 } else { 5000 + i as u32 % 2 };
+        check::<u32>((0..9000).map(two).collect(), Window::exact(5000, 5001), sorted);
+    }
+}
+
+/// The floats' slices as keys: the same bits, sorted as `total_cmp` does.
+#[test]
+fn gargantua_floats_slices() {
+    let bits = bits(50_000, 17);
+    let mut f64s: Vec<f64> = bits.iter().map(|&b| f64::from_bits(b)).collect();
+    let mut f32s: Vec<f32> = bits.iter().map(|&b| f32::from_bits(b as u32)).collect();
+    let (mut want64, mut want32) = (f64s.clone(), f32s.clone());
+    want64.sort_unstable_by(f64::total_cmp);
+    want32.sort_unstable_by(f32::total_cmp);
+    let variant = || Config::parse("a24slmgbonewA").unwrap();
+    sort_mt_cfg(of_f64(&mut f64s), 4, variant(), true);
+    sort_mt_cfg(of_f32(&mut f32s), 4, variant(), true);
+    assert!(f64s.iter().zip(&want64).all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(f32s.iter().zip(&want32).all(|(a, b)| a.to_bits() == b.to_bits()));
+}
+
+/// The sort of a part by the crate's steps: the engine given decoded keys.
+#[test]
+fn gargantua_floats_chain() {
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    let mut keys: Vec<F64> = bits(60_000, 19).into_iter().map(F64).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    let called = std::cell::Cell::new(0);
+    F64::chain_with(&mut keys, &|piece| {
+        called.set(called.get() + piece.len());
+        F64::leaf_sort(piece);
+    });
+    assert!(keys == want && called.get() > 0);
+}

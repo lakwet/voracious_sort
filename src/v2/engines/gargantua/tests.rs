@@ -1583,6 +1583,7 @@ fn gargantua_pairs_settle() {
     }
     assert_eq!(u32::settle_blocks(&mut [0; 23]), if cfg!(target_arch = "aarch64") { 16 } else { 0 });
     case(|x| x as u32);
+    case(|x| x as i32);
     case(|x| x);
 }
 
@@ -1591,8 +1592,11 @@ fn gargantua_pairs_settle() {
 fn miri_gargantua_pairs() {
     for n in [7, 8, 9, 16, 17, 33] {
         let mut keys: Vec<u32> = (0..n).rev().collect();
+        let mut signed: Vec<i32> = (0..n as i32).rev().map(|k| k - 8).collect();
         super::pairs::settle(&mut keys);
+        super::pairs::settle(&mut signed);
         keys.sort_unstable();
-        assert!(keys.into_iter().eq(0..n));
+        signed.sort_unstable();
+        assert!(keys.into_iter().eq(0..n) && signed.into_iter().eq(-8..n as i32 - 8));
     }
 }

@@ -24,6 +24,9 @@ const BLOCK: usize = 1 << 10;
 /// cost about what the read of the others does.
 const ASIDE: usize = 64;
 
+/// The data an L1 holds on every core measured (32 KiB: Zen 2, Haswell; 48 to 128 others).
+const L1: usize = 32 << 10;
+
 /// The values counted: `last` + 1 of them from `lo` on, 2^`shift` apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
@@ -51,6 +54,9 @@ impl Window {
         let last = ((hi - lo) >> shift) + under + over;
         Some(Self { lo: lo - (under << shift), shift, last })
     }
+
+    /// Whether a table of its values is over the smallest L1 of today's cores.
+    pub(super) fn wide(self) -> bool { self.last as usize >= L1 / size_of::<u32>() }
 
     /// The value `key` is, from 0; more than `last` when it is none.
     #[inline(always)]
@@ -94,7 +100,13 @@ pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
     // Four counters per value when keys repeat nearby: each increment of one would
     // wait for the one before (0 and 1 alone: 1.5 to 0.5 ns per key).
     let near = repeats_near_by(n, |i| keys[i].high(0));
-    let lanes = if near { lanes_for(values, n / threads) } else { 1 };
+    let lanes = match near {
+        // Of 16-bit keys near each other, sorted ones: they read one place of the tables
+        // after the other, however wide these are.
+        true if T::BYTES <= 2 => 4,
+        true => lanes_for(values, n / threads),
+        false => 1,
+    };
     let Some((tables, mut aside)) = tally(keys, window, threads, lanes, crew) else {
         return false;
     };
@@ -137,9 +149,12 @@ fn tally<T: Key>(keys: &[T], window: Window, threads: usize, lanes: usize, crew:
         let Tally { table, aside } = &mut *tally;
         table.resize(values * lanes, 0);
         let before = aside.len();
+        let keys = &keys[range];
         match lanes {
-            1 => count::<T, 1>(&keys[range], window, table, aside, most),
-            _ => count::<T, 4>(&keys[range], window, table, aside, most),
+            _ if values == 2 => count_two(keys, window, lanes, table, aside, most),
+            _ if T::BYTES == 1 && values == BYTES => count_bytes(keys, lanes, table),
+            1 => count::<T, 1>(keys, window, table, aside, most),
+            _ => count::<T, 4>(keys, window, table, aside, most),
         }
         let new = aside.len() - before;
         let out = out.fetch_add(new, Relaxed) + new;
@@ -187,6 +202,54 @@ fn count<T: Key, const LANES: usize>(keys: &[T], window: Window, table: &mut [u3
     }
     count_some(rest, window, table, aside, most);
 }
+
+/// Values of a byte.
+const BYTES: usize = 1 << u8::BITS;
+
+/// `count` for one-byte keys in the window of all their values: 8 keys per load, in 4
+/// tables on the stack.
+#[inline(never)]
+fn count_bytes<T: Key>(keys: &[T], lanes: usize, table: &mut [u32]) {
+    assert!(size_of::<T>() == 1 && table.len() == BYTES * lanes, "gargantua: bytes");
+    // SAFETY: a key is one initialized byte (the types of `narrow`); same borrow.
+    let bytes = unsafe { &*(keys as *const [T] as *const [u8]) };
+    let mut counts = [[0u32; BYTES]; 4];
+    let (blocks, rest) = bytes.as_chunks::<8>();
+    for block in blocks {
+        let eight = u64::from_le_bytes(*block);
+        for i in 0..8 {
+            counts[i % 4][(eight >> (8 * i)) as usize % BYTES] += 1;
+        }
+    }
+    rest.iter().for_each(|&b| counts[0][b as usize] += 1);
+    // What the order of the keys flips in their byte.
+    let flip = T::default().high(0) as usize;
+    for (value, counters) in table.chunks_mut(lanes).enumerate() {
+        counters[0] += counts.iter().map(|c| c[value ^ flip]).sum::<u32>();
+    }
+}
+
+/// `count` for a window of two values: compared with each, in a loop of vectors, by
+/// blocks counted again as others if a key is neither.
+fn count_two<T: Key>(keys: &[T], window: Window, lanes: usize, table: &mut [u32],
+                     aside: &mut Vec<T>, most: usize) {
+    let two = [0, 1].map(|i| T::from_bits(window.value(i)));
+    for block in keys.chunks(1 << 12) {
+        let found = two.map(|value| equal(block, value));
+        if (found[0] + found[1]) as usize == block.len() {
+            table[0] += found[0];
+            table[lanes] += found[1];
+        } else if lanes == 1 {
+            count::<T, 1>(block, window, table, aside, most);
+        } else {
+            count::<T, 4>(block, window, table, aside, most);
+        }
+    }
+}
+
+/// How many of `keys` are `value`.
+#[inline(never)]
+fn equal<T: Key>(keys: &[T], value: T) -> u32 { keys.iter().map(|&k| u32::from(k == value)).sum() }
 
 /// `count` key by key; `false` once too many are put aside.
 #[cold]

@@ -25,6 +25,7 @@ mod dense;
 mod digits;
 mod few;
 mod finish;
+pub(crate) mod float;
 mod gather;
 mod groups;
 mod huge;
@@ -32,6 +33,7 @@ mod known;
 mod leaves;
 mod magnitude;
 mod mt;
+mod narrow;
 mod near;
 mod pairs;
 mod place;
@@ -51,6 +53,7 @@ mod vacant;
 
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_mt;
+#[cfg(test)] mod tests_types;
 
 pub(crate) use digits::Key;
 pub(crate) use mt::sort_mt_cfg;

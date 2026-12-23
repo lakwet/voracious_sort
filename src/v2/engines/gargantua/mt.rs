@@ -38,7 +38,6 @@ use super::count::count_chains;
 use super::crew::{self, Crew};
 use super::dense::Window;
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
-use super::magnitude;
 use super::place::SharedPlaces;
 use super::scatter::{read_chains, Piece, Scatter};
 use super::share::PARTS_PER_THREAD;
@@ -67,17 +66,19 @@ pub(super) fn aux_gather(n: usize, t: usize) -> usize { t * a0(n) + 2 }
 
 /// What is known of keys before their sort.
 #[derive(Clone, Copy)]
-struct Known {
+pub(super) struct Known {
     /// They are equal from this bit up.
     bit: u32,
     /// Their order was looked at: neither runs nor nearly sorted.
     looked: bool,
     /// No few values hold most of them, as far as a sample can tell (`few`).
     varied: bool,
+    /// The form of the digit of their magnitude, if they are split on it.
+    form: u32,
 }
 
 impl From<u32> for Known {
-    fn from(bit: u32) -> Self { Self { bit, looked: false, varied: false } }
+    fn from(bit: u32) -> Self { Self { bit, looked: false, varied: false, form: 0 } }
 }
 
 /// One thread's buckets after a pass: sub-bucket (d, p) is `chains.lists[d]`
@@ -166,6 +167,9 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     if keys.len() > 1 {
         let sort = |crew: &Crew| {
+            if T::BYTES <= 2 {
+                return super::narrow::sort(keys, crew);
+            }
             run_crew(keys, k, w, crew, cfg, par_un, &mut audit, Known::from(8 * T::BYTES as u32))
         };
         if cfg.pool { crew::with_pool(t, sort) } else { crew::with(t, sort) }
@@ -191,7 +195,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     // Before the look at the order, which such keys make long, unless they may be in
     // a few runs.
     let first = cfg.again && !known.looked && super::top::falls(keys);
-    if first && by_values(keys, known, crew, &mut sort) {
+    if first && by_values(keys, known, Turn::Before, crew, &mut sort) {
         return;
     }
     if cfg.again && !known.looked {
@@ -213,10 +217,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
     let mut top = Some(Digit { shift: 8 * last as u32, first: 0 });
     if T::MAGNITUDE {
-        // Its digit takes no shift: any but 0, where nothing would be left to sort.
-        top = Some(Digit { shift: 1, first: 0 });
+        top = Some(Digit { shift: known.form, first: 0 });
     } else if chained && cfg.again {
-        if !first && by_values(keys, known, crew, &mut sort) {
+        let turn = if first { Turn::After } else { Turn::Once };
+        if by_values(keys, known, turn, crew, &mut sort) {
             return;
         }
         // In disorder: all of them have work, soon.
@@ -227,13 +231,14 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         }
         top = Digit::of_span(lo, hi);
         let most = super::gather::alone::<T>(n, k, t);
-        let pays = |top: Digit| magnitude::pays(&super::top::sample(keys), top.shift, most, n, t);
-        if top.is_some_and(pays) {
-            let known = Known { bit, looked: true, varied: true };
+        let form = |top: Digit| T::form(&super::top::sample(keys), top.shift, most, n, t);
+        if let Some(form) = top.and_then(form) {
+            let known = Known { bit, looked: true, varied: true, form };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
         }
     }
-    let Some(Digit { shift: last, first }) = top else { return };
+    let Some(top) = top else { return };
+    let Digit { shift: last, first } = top;
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
     let splits = splits.iter().map(|&b| 8 * b as u32);
     let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
@@ -262,7 +267,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         let rows: Vec<_> =
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
         let buckets = buckets(&locked, sh.values.as_ref(), first);
-        let source = || super::gather::Source::chained(&sh.sp, &rows, &buckets, first, most);
+        let source = || super::gather::Source::chained(&sh.sp, &rows, &buckets, top, most);
         super::gather_home(cfg, sh.sp, last, &buckets, crew, source);
         let large = buckets.iter().filter(|b| last > 0 && b.moved > most);
         let large = large.map(|b| b.home..b.home + b.moved).collect();
@@ -295,25 +300,35 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     }
 }
 
+/// When the values of the keys are asked for: before the look at their order (all but
+/// a wide window, dearer than that look), after it (what is left), or once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Turn {
+    Before,
+    After,
+    Once,
+}
+
 /// Sorts `keys` if they take few values, as a sample shows, and says so: counted in
 /// the window it spans, or those of the values that hold most of them (`few`),
-/// the others left to `sort`.
-fn by_values<T: Key>(keys: &mut [T], known: Known, crew: &Crew,
-                     sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
+/// the others left to `sort`. A wide window comes last: its table costs more a key.
+pub(super) fn by_values<T: Key>(keys: &mut [T], known: Known, turn: Turn, crew: &Crew,
+    sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
     let mut sample = super::top::sample(keys);
-    if in_window(keys, &sample, known.bit, crew) {
+    let wide = Window::around(&sample).is_some_and(Window::wide);
+    if !wide && turn != Turn::After && in_window(keys, &sample, known.bit, crew) {
         return true;
     }
-    if known.varied {
-        return false;
+    let asked = known.varied || turn == Turn::After;
+    if let Some(values) = (!asked).then(|| super::few::Values::of(&mut sample)).flatten() {
+        super::few::sort(keys, &values, crew, |others, enough| {
+            let known = Known { varied: !enough, ..Known::from(known.bit) };
+            let all = 0..others.len();
+            sort(others, if all.is_empty() { Vec::new() } else { vec![all] }, known);
+        });
+        return true;
     }
-    let Some(values) = super::few::Values::of(&mut sample) else { return false };
-    super::few::sort(keys, &values, crew, |others, enough| {
-        let known = Known { varied: !enough, ..Known::from(known.bit) };
-        let all = 0..others.len();
-        sort(others, if all.is_empty() { Vec::new() } else { vec![all] }, known);
-    });
-    true
+    wide && turn != Turn::Before && in_window(keys, &sample, known.bit, crew)
 }
 
 /// Counts `keys`, equal from `bit` up, in the window that `sample` spans; when too
@@ -330,14 +345,16 @@ pub(super) fn in_window<T: Key>(keys: &mut [T], sample: &[T], bit: u32, crew: &C
 }
 
 /// Counts `keys` in `window` if that costs less than their sort, and says so.
-fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
+pub(super) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
     let tables = tables(keys, window, crew);
     tables > 0 && super::dense::count_sort(keys, window, tables, crew)
 }
 
 /// The threads that count `keys` in `window`, 0 when it is not worth it.
 fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
-    super::dense::tables(window.last, keys.len(), crew.light(size_of_val(keys)))
+    // A narrow key costs a counter as a 32-bit one does.
+    let threads = crew.light(keys.len() * size_of::<T>().max(size_of::<u32>()));
+    super::dense::tables(window.last, keys.len(), threads)
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:
@@ -351,7 +368,7 @@ fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usi
     let work: usize = parts.iter().map(|p| p.len()).sum();
     // What is known of the keys of one part.
     let known = |part: &[T]| match T::MAGNITUDE {
-        true => Known::from(magnitude::equal_from(part[0].digit(0), T::MANTISSA)),
+        true => Known::from(T::equal_from(part[0].digit(known.bit), known.bit)),
         false => known,
     };
     let slot = |n, t| {
