@@ -112,7 +112,7 @@ fn gargantua_records_lying_key() {
 #[test]
 fn miri_gargantua_records() {
     let mut records: Vec<(u16, String)> =
-        (0..150u16).map(|i| (i * 7919 % 31, i.to_string())).collect();
+        (0..150u32).map(|i| ((i * 7919 % 31) as u16, i.to_string())).collect();
     let mut want = records.clone();
     want.sort_by_key(|r| r.0);
     assert!(sort_by_key_cfg(&mut records, &|r: &(u16, String)| r.0.into(), 2, cfg()));
