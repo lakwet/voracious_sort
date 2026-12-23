@@ -1659,10 +1659,10 @@ fn gargantua_runs_settled() {
 
 /// The digit of `keys`, equal from `bit` up.
 fn digit<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<super::top::Digit> {
-    let (lo, hi) = super::top::span(keys, bit, crew)?;
-    let inside = |k: &T| (lo..=hi).contains(&k.high(0));
+    let span = super::top::span(keys, bit, crew)?;
+    let inside = |k: &T| (span.lo..=span.hi).contains(&k.high(span.base));
     assert!(keys.iter().all(inside));
-    super::top::Digit::of_span(lo, hi)
+    super::top::Digit::of_span(span)
 }
 
 /// The digit against its definition, on ranges anywhere: the lowest one with

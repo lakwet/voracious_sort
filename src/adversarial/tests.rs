@@ -767,3 +767,28 @@ fn float_grid_hides_others() {
         }
     }
 }
+
+/// `far_words`: the spans of the last word, the key elsewhere out of the sample, the groups.
+#[test]
+fn far_words_hide_in_the_last_ones() {
+    for n in [1000usize, 50_000] {
+        let cases = far_words(n, 5);
+        let of = |name: &str| &cases.iter().find(|c| c.0 == name).expect("a case").1;
+        assert!(cases.len() == 8 && cases.iter().all(|(_, a)| a.len() == n));
+        let away = |a: &[[u64; 4]]| a.iter().filter(|k| k[..3] != [9, 9, 9]).count();
+        for (name, others) in [("last word", 0), ("last word, one under", 1),
+                               ("last word, one over", 1)] {
+            let a = of(name);
+            assert_eq!(away(a), others, "{}", name);
+            assert!((0..256).all(|i| a[spread_position(i, n)][..3] == [9, 9, 9]));
+        }
+        let mut firsts: Vec<_> = of("groups").iter().map(|k| [k[0], k[1], k[2]]).collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        assert_eq!(firsts.len(), 5);
+        assert!(of("groups, one bit").iter().all(|k| k[3] == 0 || k[3] == 1 << 40));
+        let carry = of("carry");
+        assert!(carry.iter().any(|k| k[2] == 6) && carry.iter().any(|k| k[2] == 7));
+    }
+    assert!(far_words(0, 5).iter().all(|(_, a)| a.is_empty()));
+}

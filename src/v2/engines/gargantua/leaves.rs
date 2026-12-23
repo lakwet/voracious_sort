@@ -72,8 +72,8 @@ pub(super) fn sort_groups<T: Key>(keys: &mut [T], shift: u32, crew: &Crew, parts
 fn sort_groups_one<T: Key>(keys: &mut [T], shift: u32) {
     let mut i = 0;
     while i < keys.len() {
-        let g = keys[i].high(shift);
-        let j = i + keys[i..].partition_point(|k| k.high(shift) == g);
+        let g = keys[i];
+        let j = i + keys[i..].partition_point(|k| k.apart(g) <= shift);
         if j - i > 1 {
             T::leaf_sort(&mut keys[i..j]);
         }

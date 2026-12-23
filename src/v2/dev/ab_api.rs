@@ -64,6 +64,7 @@ macro_rules! gargantua_mt {
     )*};
 }
 use v2::engines::gargantua::float::{of_f32, of_f64};
+use v2::engines::gargantua::words::of_arrays;
 gargantua_mt!(
     ab_gargantua_mt_u32: u32, std::convert::identity;
     ab_gargantua_mt_u64: u64, std::convert::identity;
@@ -76,7 +77,12 @@ gargantua_mt!(
     ab_gargantua_mt_u16: u16, std::convert::identity;
     ab_gargantua_mt_i16: i16, std::convert::identity;
     ab_gargantua_mt_bool: bool, std::convert::identity;
-    ab_gargantua_mt_char: char, std::convert::identity
+    ab_gargantua_mt_char: char, std::convert::identity;
+    ab_gargantua_mt_u128: u128, std::convert::identity;
+    ab_gargantua_mt_i128: i128, std::convert::identity;
+    ab_gargantua_mt_pair: [u64; 2], of_arrays;
+    ab_gargantua_mt_three: [u64; 3], of_arrays;
+    ab_gargantua_mt_four: [u64; 4], of_arrays
 );
 
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.

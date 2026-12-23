@@ -2,7 +2,12 @@
 //! the generators, next to `voracious_mt_sort` (`mt`) and the single-thread
 //! sort (`one`).
 //!
-//! Env: T=a primitive type (default u32); SIZES (keys, comma-separated); THREADS;
+//! Env: T=a primitive type, pair ([u64; 2]), three or four words (default u32); RIVALS=1:
+//! rayon's sort (`rayon`) and rdst's (`rdst`) too, each in a pool of THREADS threads made
+//! before the timer starts (always for the arrays, which have no `mt`; their `one`: std's);
+//! SIZES (keys, comma-separated); THREADS;
+//! LIBS=name+name=library,...: sorts of shared libraries too, a C function
+//! `<name>_<T>(keys, n, threads)` each (left out for the types it has not);
 //! VARIANTS (gargantua's letters); REPS (5); GENS=a,b (only these, names as
 //! printed); ONE=0 (no single-thread column); CHECK=full (each result
 //! against `sort_unstable`; default: the order of successive keys).
@@ -14,6 +19,8 @@
 #[path = "../../src/generators/mod.rs"]
 mod generators;
 
+use rayon::slice::ParallelSliceMut;
+use rdst::RadixSort as _;
 use std::time::Instant;
 use voracious_radix_sort::RadixSort;
 
@@ -28,8 +35,134 @@ macro_rules! ordered {
         }
     )*};
 }
-ordered!(cmp: u8, i8, u16, i16, u32, i32, u64, i64, bool, char);
+ordered!(cmp: u8, i8, u16, i16, u32, i32, u64, i64, bool, char, u128, i128);
+impl<const N: usize> Ordered for [u64; N] {
+    fn order(&self, other: &Self) -> std::cmp::Ordering { self.cmp(other) }
+}
 ordered!(total_cmp: f32, f64);
+
+/// The other multithread sorts.
+trait Rivals: Ordered + Send + Sync {
+    /// `par_sort_unstable`, in the keys' order.
+    fn rayon(keys: &mut [Self]) { keys.par_sort_unstable_by(Self::order) }
+    /// `rdst`'s sort, `None` if it has no such keys.
+    const RDST: Option<fn(&mut [Self])>;
+}
+macro_rules! rivals {
+    ($($t:ty),*) => {$(
+        impl Rivals for $t {
+            fn rayon(keys: &mut [Self]) { keys.par_sort_unstable() }
+            const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+        }
+    )*};
+}
+rivals!(u8, i8, u16, i16, u32, i32, u64, i64, u128, i128);
+impl Rivals for f32 {
+    const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+}
+impl Rivals for f64 {
+    const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+}
+impl Rivals for bool {
+    const RDST: Option<fn(&mut [Self])> = None;
+}
+impl Rivals for char {
+    const RDST: Option<fn(&mut [Self])> = None;
+}
+
+/// An array of words as a key of rdst's.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Words<const N: usize>([u64; N]);
+impl<const N: usize> rdst::RadixKey for Words<N> {
+    const LEVELS: usize = 8 * N;
+    #[inline]
+    fn get_level(&self, level: usize) -> u8 { (self.0[N - 1 - level / 8] >> (level % 8 * 8)) as u8 }
+}
+impl<const N: usize> Rivals for [u64; N]
+where
+    [u64; N]: Ordered,
+{
+    fn rayon(keys: &mut [Self]) { keys.par_sort_unstable() }
+    const RDST: Option<fn(&mut [Self])> = Some(|keys| {
+        // SAFETY: a transparent array of the same type; same borrow.
+        unsafe { &mut *(keys as *mut [[u64; N]] as *mut [Words<N>]) }.radix_sort_unstable()
+    });
+}
+
+/// Shared libraries (`LIBS`), kept loaded to the end.
+mod libs {
+    use std::ffi::{c_char, c_void, CString};
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        #[link_name = "LoadLibraryA"]
+        fn open(path: *const c_char) -> *mut c_void;
+        #[link_name = "GetProcAddress"]
+        fn symbol(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    #[cfg(unix)]
+    extern "C" {
+        fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
+        #[link_name = "dlsym"]
+        fn symbol(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    /// RTLD_NOW.
+    #[cfg(unix)]
+    unsafe fn open(path: *const c_char) -> *mut c_void { unsafe { dlopen(path, 2) } }
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn TerminateProcess(process: *mut c_void, code: u32) -> i32;
+    }
+    #[cfg(unix)]
+    extern "C" {
+        fn _exit(code: i32) -> !;
+    }
+
+    /// Ends the process without the libraries' destructors, which may wait for threads that
+    /// the system has ended.
+    pub fn leave() {
+        use std::io::Write;
+        std::io::stdout().flush().unwrap();
+        // SAFETY: nothing of the bench is left to do.
+        #[cfg(windows)]
+        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+        #[cfg(unix)]
+        unsafe { _exit(0) };
+    }
+
+    pub type Sort = unsafe extern "C" fn(*mut c_void, usize, usize);
+
+    /// The function `name` of the library at `path`, if it has one.
+    pub fn sort(path: &str, name: &str) -> Option<Sort> {
+        let c = |s: &str| CString::new(s).unwrap();
+        // SAFETY: the libraries are those of the person who runs the bench; a pointer that
+        // is not null is that of a function of this type (`LIBS`).
+        unsafe {
+            let library = open(c(path).as_ptr());
+            assert!(!library.is_null(), "no library {path}");
+            let at = symbol(library, c(name).as_ptr());
+            (!at.is_null()).then(|| std::mem::transmute::<*mut c_void, Sort>(at))
+        }
+    }
+}
+
+/// The columns of `LIBS` for the type `name`.
+fn external<T: Copy + 'static>(name: &str, t: usize) -> Vec<Column<T>> {
+    let list = env("LIBS", "");
+    let libraries = list.split(',').filter_map(|l| l.split_once('='));
+    let sorts = libraries.flat_map(|(names, path)| names.split('+').map(move |n| (n, path)));
+    sorts.filter_map(|(sort, path)| {
+        let f = libs::sort(path, &format!("{sort}_{name}"))?;
+        // SAFETY: the keys of the slice, whose type is that of the function's name.
+        let run = move |a: &mut [T]| unsafe { f(a.as_mut_ptr().cast(), a.len(), t) };
+        Some((sort.to_string(), Box::new(run) as Box<dyn Fn(&mut [T])>))
+    }).collect()
+}
 
 fn same<T: Ordered>(a: &[T], b: &[T]) -> bool { a.iter().zip(b).all(|(x, y)| x.order(y).is_eq()) }
 
@@ -112,8 +245,9 @@ fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -
     ns.into_iter().map(median).collect()
 }
 
-fn run<T: Ordered>(name: &str, gens: Gens<T>,
-    garg: fn(&str, &mut [T], usize, bool) -> bool, mt: fn(&mut [T], usize), one: fn(&mut [T])) {
+fn run<T: Rivals>(name: &str, gens: Gens<T>,
+    garg: fn(&str, &mut [T], usize, bool) -> bool, mt: Option<fn(&mut [T], usize)>,
+    one: fn(&mut [T])) {
     let (reps, only) = (numbers("REPS", "5")[0], env("GENS", ""));
     // A name of no generator would be left out without a word.
     for wanted in only.split(',').filter(|g| !g.is_empty()) {
@@ -135,7 +269,20 @@ fn run<T: Ordered>(name: &str, gens: Gens<T>,
                     let sort = move |a: &mut [T]| assert!(garg(&v, a, t, true));
                     cols.push((format!("garg{}", cols.len()), Box::new(sort)));
                 }
-                cols.push(("mt".into(), Box::new(move |a| mt(a, t))));
+                if let Some(mt) = mt {
+                    cols.push(("mt".into(), Box::new(move |a| mt(a, t))));
+                }
+                if mt.is_none() || env("RIVALS", "0") == "1" {
+                    let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+                    let pool = std::sync::Arc::new(pool);
+                    let of = |sort: fn(&mut [T])| -> Box<dyn Fn(&mut [T])> {
+                        let pool = pool.clone();
+                        Box::new(move |a| pool.install(|| sort(a)))
+                    };
+                    cols.push(("rayon".into(), of(T::rayon)));
+                    cols.extend(T::RDST.map(|sort| ("rdst".into(), of(sort))));
+                }
+                cols.extend(external(name, t));
                 if env("ONE", "1") == "1" {
                     cols.push(("one".into(), Box::new(one)));
                 }
@@ -163,6 +310,16 @@ fn with_own<T: Ordered>(mut gens: Gens<T>, key: fn(u64) -> T, int: fn(u64) -> T)
     gens
 }
 
+/// The generators of 128-bit keys, each key made another one by `of`.
+fn made_of<T: 'static>(gens: Gens<u128>, of: fn(u128) -> T) -> Gens<T> {
+    gens.into_iter().map(|(gen, name)| -> (&'static dyn Fn(usize) -> Vec<T>, _) {
+        (Box::leak(Box::new(move |n| gen(n).into_iter().map(of).collect())), name)
+    }).collect()
+}
+
+/// 128 bits out of 64 random ones.
+fn wide(x: u64) -> u128 { u128::from(x) << 64 | u128::from(x.wrapping_mul(0x9E37_79B9_7F4A_7C15)) }
+
 fn main() {
     use generators::*;
     use voracious_radix_sort as v;
@@ -170,11 +327,33 @@ fn main() {
         ($name:expr, $garg:ident, $first:expr, [$($more:expr),*], $key:expr, $int:expr) => {{
             let mut gens = $first;
             $(gens.extend($more);)*
-            run($name, with_own(gens, $key, $int), v::$garg, |a, t| a.voracious_mt_sort(t),
+            run($name, with_own(gens, $key, $int), v::$garg, Some(|a, t| a.voracious_mt_sort(t)),
                 |a| a.voracious_sort());
         }};
     }
+    let wide_gens = || {
+        let mut gens = unsigned_u128::generators_u128();
+        gens.extend(int128_extra::extra_u128::generators());
+        gens.extend(wide128_extra::generators_u128());
+        with_own(gens, wide, u128::from)
+    };
+    macro_rules! arrays {
+        ($name:expr, $garg:ident, $of:expr) => {
+            run($name, made_of(wide_gens(), $of), v::$garg, None, |a| a.sort_unstable())
+        };
+    }
     match env("T", "u32").as_str() {
+        "u128" => run("u128", wide_gens(), v::ab_gargantua_mt_u128,
+            Some(|a, t| a.voracious_mt_sort(t)),
+            |a| a.voracious_sort()),
+        "i128" => run("i128", made_of(wide_gens(), |x| x as i128),
+            v::ab_gargantua_mt_i128, Some(|a, t| a.voracious_mt_sort(t)), |a| a.voracious_sort()),
+        "pair" => arrays!("pair", ab_gargantua_mt_pair, |x| [(x >> 64) as u64, x as u64]),
+        "three" => arrays!("three", ab_gargantua_mt_three,
+            |x| [(x >> 64) as u64, x as u64, !(x as u64)]),
+        // The words of 128-bit keys around a constant one, a last one that says it again.
+        "four" => arrays!("four", ab_gargantua_mt_four,
+            |x| [(x >> 64) as u64, 7, x as u64, x as u64 ^ (x >> 64) as u64]),
         "u32" => bench!("u32", ab_gargantua_mt_u32, unsigned_u32::generators_u32(),
             [int_extra::extra_u32::generators()], |x| x as u32, |x| x as u32),
         "u64" => bench!("u64", ab_gargantua_mt_u64, unsigned_u64::generators_u64(),
@@ -209,5 +388,8 @@ fn main() {
             |x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a'),
             |x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a')),
         other => panic!("no type {other}"),
+    }
+    if !env("LIBS", "").is_empty() {
+        libs::leave();
     }
 }

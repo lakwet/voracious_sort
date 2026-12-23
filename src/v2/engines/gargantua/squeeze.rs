@@ -40,7 +40,7 @@ impl Squeeze {
             return Self::default();
         }
         // As the margin of `Window::around`.
-        let margin = (most - least) / 32 & !(step - 1);
+        let margin = ((most - least) / 32) & !(step - 1);
         Self { step, cut: (least - step).saturating_sub(margin) }
     }
 

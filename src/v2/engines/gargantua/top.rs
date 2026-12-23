@@ -31,28 +31,46 @@ pub(super) struct Digit {
     pub(super) first: usize,
 }
 
+/// The 64 bits from `base` up of the smallest and the largest keys, which are equal over
+/// them; or bounds of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Span {
+    pub(super) lo: u64,
+    pub(super) hi: u64,
+    pub(super) base: u32,
+}
+
+impl Span {
+    /// From the key `lo` to the key `hi`.
+    pub(super) fn of<T: Key>(lo: T, hi: T) -> Self {
+        let base = lo.apart(hi).saturating_sub(u64::BITS);
+        Self { lo: lo.high(base), hi: hi.high(base), base }
+    }
+}
+
 impl Digit {
-    /// The lowest digit whose values cover `lo` to `hi`, `None` if equal.
-    pub(super) fn of_span(lo: u64, hi: u64) -> Option<Self> {
+    /// The lowest digit whose values cover the span, `None` if its ends are equal.
+    pub(super) fn of_span(Span { lo, hi, base }: Span) -> Option<Self> {
         let bits = 64 - (hi - lo).leading_zeros();
         let shift = bits.saturating_sub(BUCKETS.trailing_zeros());
         // One bit more when the keys start inside a value of the digit and
         // end inside another.
         let shift = shift + u32::from((hi >> shift) - (lo >> shift) >= BUCKETS as u64);
-        (hi > lo).then_some(Self { shift, first: (lo >> shift) as usize % BUCKETS })
+        let first = (lo >> shift) as usize % BUCKETS;
+        (hi > lo).then_some(Self { shift: base + shift, first })
     }
 }
 
-/// The bits of the smallest and of the largest of `keys`, equal from `bit` (1
-/// or more) up, or bounds of them: those of the keys that share the bits from
-/// `bit` up, when the sample already takes more than half of the values of the
-/// first digit under it. `None` without keys.
-pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u64)> {
+/// The span of `keys`, equal from `bit` (1 or more) up, or bounds of it: those of the keys
+/// that share the bits from `bit` up, when the sample already takes more than half of the
+/// values of the first digit under it. `None` without keys.
+pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<Span> {
     let shift = bit.saturating_sub(BUCKETS.trailing_zeros());
     let (lo, hi) = T::extremes(&sample(keys))?;
     if hi.high(shift) - lo.high(shift) > BUCKETS as u64 / 2 {
-        let low = u64::MAX >> (64 - bit);
-        return Some((lo.high(0) & !low, lo.high(0) | low));
+        let base = bit.saturating_sub(u64::BITS);
+        let (lo, low) = (lo.high(base), u64::MAX >> (u64::BITS - (bit - base)));
+        return Some(Span { lo: lo & !low, hi: lo | low, base });
     }
     let all = Mutex::new((lo, hi));
     each_part(keys, crew, |r| if let Some((lo, hi)) = T::extremes(&keys[r]) {
@@ -60,7 +78,7 @@ pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u6
         *all = (all.0.min(lo), all.1.max(hi));
     });
     let (lo, hi) = all.into_inner().expect("gargantua: lock");
-    Some((lo.high(0), hi.high(0)))
+    Some(Span::of(lo, hi))
 }
 
 /// Whether a key of the sample is over the next one of the array: keys in order,

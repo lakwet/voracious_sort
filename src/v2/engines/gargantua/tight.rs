@@ -8,7 +8,7 @@
 use super::digits::Key;
 use super::known::{count_two, scatter, starts, Heads, MAX_WIDTH};
 
-/// Keys of a sample at most: 2 KiB on the stack, what sqrt(n / 4) asks for
+/// Keys of a sample at most (2 KiB of 64-bit keys): what sqrt(n / 4) asks for
 /// up to 2^18 keys, more than a part in cache holds.
 const SAMPLE_MAX: usize = 256;
 
@@ -21,18 +21,18 @@ const PAIRS: usize = 4;
 /// Keys taken at a regular step while they are counted: sqrt(n / 4) of them,
 /// so that groups of g keys with the same prefix leave about g / 8 pairs of
 /// neighbours in the sorted sample, whatever n.
-pub(super) struct Sample {
-    keys: [u64; SAMPLE_MAX],
+pub(super) struct Sample<T> {
+    keys: [T; SAMPLE_MAX],
     len: usize,
     step: usize,
     /// The next one's position in the next piece.
     next: usize,
 }
 
-impl Sample {
+impl<T: Key> Sample<T> {
     /// For `n` keys.
     pub(super) fn new(n: usize) -> Self {
-        let mut sample = Self { keys: [0; SAMPLE_MAX], len: 0, step: 1, next: 0 };
+        let mut sample = Self { keys: [T::default(); SAMPLE_MAX], len: 0, step: 1, next: 0 };
         sample.restart(n);
         sample
     }
@@ -45,9 +45,9 @@ impl Sample {
     }
 
     /// Takes its keys of `piece`, the next ones of the `n`.
-    pub(super) fn take<T: Key>(&mut self, piece: &[T]) {
+    pub(super) fn take(&mut self, piece: &[T]) {
         while self.next < piece.len() {
-            self.keys[self.len] = piece[self.next].high(0);
+            self.keys[self.len] = piece[self.next];
             self.len += 1;
             self.next += self.step;
         }
@@ -59,7 +59,7 @@ impl Sample {
     pub(super) fn near(&mut self, low: u32) -> Near {
         let keys = &mut self.keys[..self.len];
         keys.sort_unstable();
-        let same = || keys.windows(2).filter(|w| w[0] >> low == w[1] >> low);
+        let same = || keys.windows(2).filter(|w| w[0].high(low) == w[1].high(low));
         let equal = same().filter(|w| w[0] == w[1]).count();
         Near { differ: same().count() - equal, equal }
     }
@@ -85,8 +85,8 @@ impl Near {
 pub(super) fn sort_tight<T: Key>(keys: &mut [T], buf: &mut [T], low: u32, heads: &mut Heads) {
     let mut start = 0;
     while start < keys.len() {
-        let prefix = keys[start].high(low);
-        let same = keys[start..].iter().take_while(|k| k.high(low) == prefix).count();
+        let prefix = keys[start];
+        let same = keys[start..].iter().take_while(|k| k.apart(prefix) <= low).count();
         let group = &mut keys[start..start + same];
         start += same;
         if same > 1 && !two_tight(group, buf, heads) {
@@ -105,7 +105,7 @@ pub(super) fn two_tight<T: Key>(group: &mut [T], buf: &mut [T], heads: &mut Head
         return false;
     }
     let Some((lo, hi)) = T::extremes(group) else { return false };
-    let bits = u64::BITS - (lo.high(0) ^ hi.high(0)).leading_zeros();
+    let bits = lo.apart(hi);
     let (w0, w1) = (bits / 2, bits - bits / 2);
     if w0 == 0 || w1 > MAX_WIDTH.min(n.ilog2()) {
         return false;

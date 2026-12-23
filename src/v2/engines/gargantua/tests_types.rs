@@ -4,6 +4,7 @@
 use super::digits::{Key, BUCKETS};
 use super::float::{of_f32, of_f64, window, F32, F64};
 use super::tests::{shapes, Rng};
+use super::words::{of_arrays, Words};
 use super::{magnitude, sort_mt_cfg, Config};
 use crate::v2::pipelines::ravenous::{f32_bits, f64_bits};
 
@@ -335,7 +336,7 @@ fn gargantua_squeeze() {
         assert!(places.windows(2).all(|w| w[0] < w[1] && (w[1] - w[0]) % step == 0));
         // 1 to 2 between a zero and the first key on each side: the margin.
         assert_eq!((places[129] - places[0]) / step, 63 + 2 + 1 + 2 + 63);
-        assert!(keys.iter().zip(&places).all(|(&k, &p)| T::unsqueezed(p, squeeze) == k));
+        assert!(keys.iter().zip(&places).all(|(&k, &p)| T::unsqueezed(p, squeeze, k) == k));
         for far in [1, step - 1, step, 98 * step, 100 * step + 1, 120 * step - 1] {
             let off = [false, true].map(|negative| key(negative, far).squeezed(squeeze) % step);
             assert!(off.iter().all(|&low| low != 0), "{} bits, {}", bits, far);
@@ -344,7 +345,7 @@ fn gargantua_squeeze() {
         assert_eq!(T::squeeze(&[key(false, step), key(true, 3)]), none);
         assert_eq!((T::squeeze(&[]), T::squeeze(&keys[64..66])), (none, none));
         let k = keys[7];
-        assert_eq!((k.squeezed(none), T::unsqueezed(k.high(0), none)), (k.high(0), k));
+        assert_eq!((k.squeezed(none), T::unsqueezed(k.high(0), none, k)), (k.high(0), k));
     }
     check(32, 1 << 16, |negative, far| F32(u32::from(negative) << 31 | far as u32));
     check(64, 1 << 45, |negative, far| F64(u64::from(negative) << 63 | far));
@@ -374,7 +375,7 @@ fn gargantua_floats_counted() {
         let window = Window::around(&sample).unwrap();
         assert!(window.shift == 12 && window.last < 7000, "{} {:?}", name, window);
         let (lo, hi) = F32::extremes(&keys).unwrap();
-        let all = window.from_to::<F32>(lo.high(0), hi.high(0));
+        let all = window.spanning::<F32>(super::top::Span::of(lo, hi));
         assert!((200_000..203_000).contains(&(all.last / 2)) || i == 1 || i == 2, "{:?}", all);
         for t in [1, 3] {
             let mut got = keys.clone();
@@ -387,6 +388,232 @@ fn gargantua_floats_counted() {
             assert!(got == want, "{} t {}", name, t);
         }
     }
+}
+
+/// The wide keys' digits of the magnitude, against the definition of `float` read on the
+/// words: in order, equal from the bit said, every binade apart.
+#[test]
+fn gargantua_words_magnitude() {
+    fn check<T: Wide>(signed: bool) {
+        let wide = 8 * T::BYTES as u32;
+        let mut keys = vec![T::of([0; 4]), T::of([u64::MAX; 4])];
+        for (i, &x) in bits(3000, 41).iter().enumerate() {
+            // A first bit anywhere, on both sides of 0.
+            let (word, down) = (i % 4, x % 64);
+            let mut words = [0, 1, 2, 3].map(|j| x.rotate_left(17 * j));
+            words[word] = x >> down;
+            words[..word].iter_mut().for_each(|w| *w = 0);
+            keys.push(T::of(words));
+            keys.push(T::of(words.map(|w| !w)));
+        }
+        for bit in 0..256 {
+            let mut words = [0; 4];
+            words[3 - bit / 64] = 1u64 << (bit % 64);
+            keys.extend([T::of(words), T::of(words.map(|w| !w))]);
+        }
+        keys.sort_unstable();
+        for pair in keys.windows(2) {
+            let (a, b) = (pair[0].magnitude(1), pair[1].magnitude(1));
+            assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
+            assert!(a < b || pair[0].apart(pair[1]) <= T::equal_from(a, 1), "{:x?} {}", pair, a);
+        }
+        let mut digits: Vec<usize> = keys.iter().map(|k| k.magnitude(1)).collect();
+        digits.dedup();
+        // At least a digit for every place of the first bit.
+        let places = if signed { 2 * (wide - 1) } else { wide } as usize;
+        assert!(digits.len() >= places, "{} digits of {} bits", digits.len(), wide);
+    }
+    check::<u128>(false);
+    check::<i128>(true);
+    check::<Words<2>>(false);
+    check::<Words<3>>(false);
+    check::<Words<4>>(false);
+}
+
+/// The two passes on groups whose keys differ far under the bit known: the window of 64
+/// bits brought down there.
+#[test]
+fn gargantua_words_window() {
+    use super::known::{Passes, Scratch, Way};
+    let mut rng = Rng(43);
+    let n = 20_000;
+    let mut scratch = Scratch::<u128>::new();
+    for (under, over, base) in [(40, 0, 0), (64, 0, 0), (30, 70, 56), (100, 0, 56), (10, 100, 46)] {
+        let mut any = || u128::from(rng.next()) << 64 | u128::from(rng.next());
+        let keys: Vec<u128> = (0..n).map(|_| 5 << 122 | (any() >> (128 - under)) << over).collect();
+        let mut passes = Passes::<u128>::new(n, 120, &mut scratch.counted).unwrap();
+        passes.count(&keys);
+        assert_eq!(passes.way(), Way::Look, "{} bits over {}", under, over);
+        let varying = passes.varying(|f| f(&keys));
+        let want = (((1u128 << under) - 1) << over >> base) as u64;
+        assert_eq!(varying, want, "{} bits over {}", under, over);
+        assert!(passes.place(varying));
+    }
+}
+
+/// The keys of several words as 256 bits, the low ones last.
+trait Wide: Key + std::fmt::Debug {
+    fn of(words: [u64; 4]) -> Self;
+    /// Its words, the first one the most significant, in the keys' order.
+    fn words(self) -> Vec<u64>;
+}
+
+impl Wide for u128 {
+    fn of(words: [u64; 4]) -> Self { u128::from(words[2]) << 64 | u128::from(words[3]) }
+    fn words(self) -> Vec<u64> { vec![(self >> 64) as u64, self as u64] }
+}
+
+impl Wide for i128 {
+    fn of(words: [u64; 4]) -> Self { u128::of(words) as i128 }
+    fn words(self) -> Vec<u64> { (self as u128 ^ 1 << 127).words() }
+}
+
+impl<const N: usize> Wide for Words<N> {
+    fn of(words: [u64; 4]) -> Self { Words(std::array::from_fn(|i| words[4 - N + i])) }
+    fn words(self) -> Vec<u64> { self.0.to_vec() }
+}
+
+/// `Key` for the keys of several words, against a bit after bit reading: the order, the 64
+/// bits from any one up, the bit from which two keys are equal, the last word replaced.
+#[test]
+fn gargantua_words_bits() {
+    fn check<T: Wide>() {
+        let wide = 64 * T::default().words().len() as u32;
+        assert_eq!(8 * T::BYTES as u32, wide);
+        let random = bits(400, 1);
+        let few = |i: usize| [0, 1, u64::MAX, 1 << 63, random[i]][random[i + 1] as usize % 5];
+        let key = |i: usize| T::of([0, 7, 31, 64].map(|j| few(i + j)));
+        let mut keys: Vec<T> = (0..300).map(key).collect();
+        let bit = |k: T, b: u32| {
+            let words = k.words();
+            let word = words.len() - 1 - (b / 64) as usize;
+            words[word] >> (b % 64) & 1
+        };
+        assert_eq!(T::extremes(&[]), None);
+        let ends = keys.iter().min().copied().zip(keys.iter().max().copied());
+        assert_eq!(T::extremes(&keys), ends);
+        for (&a, &b) in keys.iter().zip(&keys[1..]) {
+            let (x, y) = (a.words(), b.words());
+            assert_eq!((a.cmp(&b), a.partial_cmp(&b)), (x.cmp(&y), Some(x.cmp(&y))));
+            assert_eq!((a < b, a <= b, a > b, a >= b), (x < y, x <= y, x > y, x >= y));
+            assert_eq!((a == b, a <= a, a < a), (x == y, true, false));
+            let differ = (0..wide).rev().find(|&i| bit(a, i) != bit(b, i));
+            assert_eq!((a.apart(b), a.apart(a)), (differ.map_or(0, |i| i + 1), 0));
+            let low = a.with_low(5).words();
+            assert_eq!(low.split_last(), Some((&5, &x[..x.len() - 1])));
+            assert_eq!(a.mixed() == b.mixed(), a == b);
+            assert_eq!(T::from_bits(b.high(0)).high(0), b.high(0));
+        }
+        for &k in keys.iter().take(40) {
+            for shift in 0..wide {
+                let want = (0..64).filter(|i| shift + i < wide)
+                    .fold(0, |high, i| high | bit(k, shift + i) << i);
+                assert_eq!((k.high(shift), k.digit(shift) as u64), (want, want % 256));
+            }
+        }
+        keys.sort_unstable();
+        let words: Vec<_> = keys.iter().map(|k| k.words()).collect();
+        assert!(words.is_sorted());
+    }
+    check::<u128>();
+    check::<i128>();
+    check::<Words<2>>();
+    check::<Words<3>>();
+    check::<Words<4>>();
+    assert_eq!((u64::apart(5, 5), u64::apart(4, 5), u32::apart(0, 1 << 31)), (0, 1, 32));
+}
+
+/// The span and the digit of keys of several words: the lowest one that covers them,
+/// wherever they differ; every value of the span only when the last 64 bits hold it.
+#[test]
+fn gargantua_words_span() {
+    use super::{crew::with, dense::Window, top::{span, Digit}};
+    let mut rng = Rng(31);
+    for from in 0..192u32 {
+        // Two keys, equal but for a few values of the digit at `from`.
+        let word = 3 - (from / 64) as usize;
+        let key = |by: u64, low: u64| {
+            let mut words = [0x5A5A, u64::MAX - 5, 77, 9];
+            words[word] = by << (from % 64);
+            words[word + 1..].iter_mut().for_each(|w| *w = low);
+            Words(words)
+        };
+        // The values that fit in the word over the bit `from`.
+        let values = (u64::MAX >> (from % 64)).min(200);
+        let mut keys: Vec<_> = (0..500).map(|_| key(rng.next() % values, rng.next())).collect();
+        keys.extend([key(0, 0), key(values, u64::MAX)]);
+        let got = with(2, |crew| span(&keys, 256, crew)).expect("keys");
+        assert_eq!(Window::all(got).is_some(), from < 64, "{:?}", got);
+        let Digit { shift, first } = Digit::of_span(got).expect("a digit");
+        assert!(shift <= from, "{} {:?}", from, got);
+        keys.sort_unstable();
+        let place = |k: &Words<4>| (k.digit(shift) + 256 - first) % 256;
+        assert!(keys.is_sorted_by_key(place), "from {} {:?}", from, got);
+        let spread = place(&keys[keys.len() - 1]) - place(&keys[0]);
+        assert!(spread >= 127 || shift == 0, "from {} spread {}", from, spread);
+    }
+    let equal = vec![Words([1, 2, 3, 4]); 300];
+    let got = with(2, |crew| span(&equal, 256, crew)).expect("keys");
+    assert_eq!((got.lo, got.hi, Digit::of_span(got)), (4, 4, None));
+    // The window over a sample stays with the keys of one word.
+    assert!(Window::around(&equal).is_none() && Window::around(&[3u64, 5]).is_some());
+}
+
+/// Keys of several words end to end: their adversaries, the integers' shapes in the last
+/// word, in the first one, in both; 1 and 4 threads, small caches and the machine's.
+#[test]
+fn gargantua_words_sorted() {
+    fn check<T: Wide>(name: &str, keys: &[[u64; 4]]) {
+        let keys: Vec<T> = keys.iter().map(|&words| T::of(words)).collect();
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for t in [1, 4] {
+            let mut got = keys.clone();
+            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
+            assert!(got == want, "{} {} keys, t {}", name, keys.len(), t);
+        }
+    }
+    fn cases(n: usize) {
+        let mut inputs = crate::adversarial::far_words(n, 3);
+        for keys in shapes(n, 64, 11) {
+            let last = keys.last().copied().unwrap_or(0);
+            inputs.push(("last", keys.iter().map(|&k| [0, 0, 1, k]).collect()));
+            inputs.push(("first", keys.iter().map(|&k| [k, 0, k, 6]).collect()));
+            inputs.push(("both", keys.iter().map(|&k| [k, last, k % 100, k]).collect()));
+        }
+        let wide = crate::adversarial::halves_apart(n, 128, 64, 7);
+        let halves = wide.iter().map(|&k| [0, 0, (k >> 64) as u64, k as u64]);
+        inputs.push(("halves", halves.collect()));
+        for (name, keys) in &inputs {
+            check::<u128>(name, keys);
+            check::<i128>(name, keys);
+            check::<Words<2>>(name, keys);
+            check::<Words<3>>(name, keys);
+            check::<Words<4>>(name, keys);
+        }
+    }
+    cases(300_000);
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    vec![0, 1, 2, 3, 1500, 60_000].into_iter().for_each(cases);
+}
+
+/// The arrays as keys, the leaves' sort, the steps before the engine: called on disorder
+/// only.
+#[test]
+fn miri_gargantua_words() {
+    let random = bits(200, 9);
+    let mut keys: Vec<[u64; 2]> = random.windows(2).map(|w| [w[0] % 9, w[1]]).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    Words::leaf_sort(of_arrays(&mut keys));
+    assert_eq!(keys, want);
+    Words::chain_with(of_arrays(&mut keys), &|_| panic!("in order"));
+    keys.reverse();
+    Words::chain_with(of_arrays(&mut keys), &|piece| piece.sort_unstable());
+    assert_eq!(keys, want);
+    let mut wide: Vec<i128> = random.iter().map(|&k| i128::of([0, 0, k, k])).collect();
+    i128::leaf_sort(&mut wide);
+    assert!(wide.is_sorted());
 }
 
 /// The casts of the types: bytes read eight at a time, chars as code points, floats as keys,

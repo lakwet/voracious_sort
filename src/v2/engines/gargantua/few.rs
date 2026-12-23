@@ -43,7 +43,7 @@ pub(super) type Counts = [[u32; 4]; PLACES];
 
 #[inline(always)]
 fn place<T: Key>(key: T, factor: u64) -> usize {
-    (key.high(0).wrapping_mul(factor) >> (u64::BITS - PLACES.trailing_zeros())) as usize
+    (key.mixed().wrapping_mul(factor) >> (u64::BITS - PLACES.trailing_zeros())) as usize
 }
 
 impl<T: Key> Values<T> {

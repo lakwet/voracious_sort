@@ -886,7 +886,7 @@ fn gargantua_known_varying() {
     for (bits, most, want) in cases {
         assert_eq!(highest(bits, most), want, "{:b}, {} wide", bits, most);
     }
-    let of = |pieces: &[&[u64]]| varying(|f| pieces.iter().for_each(|p| f(p)));
+    let of = |pieces: &[&[u64]]| varying(|f| pieces.iter().for_each(|p| f(p)), 0);
     assert_eq!((of(&[]), of(&[&[], &[5]]), of(&[&[5, 5], &[5]])), (0, 0, 0));
     assert_eq!(of(&[&[0b100, 0b110], &[], &[0b1100]]), 0b1010);
 }
@@ -932,7 +932,7 @@ fn gargantua_known_ways() {
             ];
             for (name, keys, want, moves) in &shapes {
                 let Scratch { buf, counted } = &mut scratch;
-                let mut passes = Passes::new::<u64>(n, below, counted).unwrap();
+                let mut passes = Passes::<u64>::new(n, below, counted).unwrap();
                 let (a, b) = keys.split_at(n / 3);
                 let read = |f: &mut dyn FnMut(&[u64])| [a, b].iter().for_each(|p| f(p));
                 read(&mut |piece| passes.count(piece));
@@ -940,7 +940,7 @@ fn gargantua_known_ways() {
                 let of = format!("{} {} below {}: {:?}", name, n, below, way);
                 assert!(want.is_none_or(|w| w == way), "{}", of);
                 if way == Way::Look {
-                    let moved = passes.place(varying(read));
+                    let moved = passes.place(varying(read, 0));
                     assert!(moves.is_none_or(|m| m == moved), "{}, moved {}", of, moved);
                     way = passes.unplaced();
                     if moved {
@@ -982,7 +982,7 @@ fn gargantua_known_placed() {
          0x55_5555_FFFF_FFFF, Way::Crate),
     ];
     for (name, keys, bits, want) in &keys {
-        let mut passes = Passes::new::<u64>(n, 56, &mut scratch.counted).unwrap();
+        let mut passes = Passes::<u64>::new(n, 56, &mut scratch.counted).unwrap();
         // No sample taken: only the counts tell.
         passes.recount(keys);
         assert!(passes.place(*bits), "{}", name);

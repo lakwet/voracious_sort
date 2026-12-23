@@ -30,7 +30,7 @@ use super::apart::Bucket;
 use super::crew::Crew;
 use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
-use super::known::{copy, room, varying, Passes, Scratch, Way};
+use super::known::{copy, room, Passes, Scratch, Way};
 use super::prefetch;
 use super::top::Digit;
 use super::slots::{Space, NONE};
@@ -353,12 +353,15 @@ pub(super) fn sort_pieces<T: Key>(mut read: impl FnMut(bool, &mut dyn FnMut(&[T]
                                   work: &impl Fn(&mut [T])) {
     let Below { bit, known, .. } = below;
     let Scratch { buf, counted } = scratch;
-    let passes = known.then(|| Passes::new::<T>(out.len(), bit, counted)).flatten();
+    let passes = known.then(|| Passes::new(out.len(), bit, counted)).flatten();
     if let Some(mut passes) = passes {
         read(false, &mut |piece| passes.count(piece));
         let mut way = passes.way();
         let look = way == Way::Look;
-        let moved = look && passes.place(varying(|f| read(false, f)));
+        let moved = look && {
+            let varying = passes.varying(|f| read(false, f));
+            passes.place(varying)
+        };
         if moved {
             read(false, &mut |piece| passes.recount(piece));
         } else if look {

@@ -39,9 +39,11 @@ pub(super) struct Wc<T> {
     pub(super) stag: Hist,
     /// log2 of W.
     w_log: u32,
-    /// Index of the first buffer's first key in `buf` (0, or the offset that
-    /// aligns the buffers on their size in the lean mode).
+    /// Bytes of `buf` before the first buffer (0, or those that put the buffers' ends on
+    /// multiples of `block` in the lean mode).
     skew: usize,
+    /// Bytes from a buffer to the next one: W keys, up to a power of two in the lean mode.
+    block: usize,
 }
 
 /// The buffers, the buckets' write positions and the per-key loop to use.
@@ -77,8 +79,9 @@ pub(super) struct Scatter<T> {
 }
 
 /// The lean mode's state (as Typhoon's splitter): each bucket's write
-/// pointer into its buffer, the buffers aligned on their size so that a
-/// pointer reaching an aligned address means a full buffer. A key costs a load
+/// pointer into its buffer, the buffers' ends aligned (on their size, up to a
+/// power of two) so that a pointer reaching an aligned address means a full buffer. A key
+/// costs a load
 /// of the pointer, a store, an increment, a test of its low bits and a store
 /// of the pointer; the positions are only computed at a flush and at the end
 /// of the pass.
@@ -139,7 +142,7 @@ impl<T: Key> Scatter<T> {
         } else {
             [0; BUCKETS]
         };
-        let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0 };
+        let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0, block: wc_bytes };
         let (unchecked, prefetch, const_shift) = (false, false, false);
         Self {
             pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None,
@@ -167,18 +170,19 @@ impl<T: Key> Scatter<T> {
     }
 
     /// The lean mode (pair mode without stagger; otherwise no effect): the
-    /// buffers reallocated W keys longer, so that they can start on an
-    /// address aligned on their size.
+    /// buffers reallocated a block longer, so that they can end on an address aligned on
+    /// their size, up to a power of two (three words: 8 keys of 24 bytes, in 256).
     pub(super) fn lean(mut self) -> Self {
         if !self.pair || self.staggered {
             return self;
         }
-        let w = 1usize << self.wc.w_log;
-        self.wc.buf = vec![T::default(); (BUCKETS << self.wc.w_log) + w];
-        let align = w * size_of::<T>();
+        let keys = size_of::<T>() << self.wc.w_log;
+        let block = keys.next_power_of_two();
+        self.wc.buf = vec![T::default(); ((BUCKETS + 1) * block).div_ceil(size_of::<T>())];
         let addr = self.wc.buf.as_ptr() as usize;
-        self.wc.skew = (addr.next_multiple_of(align) - addr) / size_of::<T>();
-        let base = self.wc.buf.as_mut_ptr().wrapping_add(self.wc.skew);
+        self.wc.skew = addr.next_multiple_of(block) - addr + block - keys;
+        self.wc.block = block;
+        let base = self.wc.buf.as_mut_ptr().wrapping_byte_add(self.wc.skew);
         self.lean = Some(Lean {
             ptr: [std::ptr::null_mut(); BUCKETS],
             base,
@@ -216,10 +220,10 @@ impl<T: Key> Scatter<T> {
         self.pos = *off;
         self.with_value = [0; BUCKETS];
         if let Some(l) = &mut self.lean {
-            let (w_log, mask) = (self.wc.w_log, (1usize << self.wc.w_log) - 1);
+            let (block, mask) = (self.wc.block, (1usize << self.wc.w_log) - 1);
             for d in 0..BUCKETS {
                 l.out[d] = Out { dst: std::ptr::null_mut(), run: off[d] & !mask };
-                l.ptr[d] = l.base.wrapping_add((d << w_log) + (off[d] & mask));
+                l.ptr[d] = l.buffer(d, block).wrapping_add(off[d] & mask);
             }
         }
     }
@@ -228,7 +232,7 @@ impl<T: Key> Scatter<T> {
     fn lean_positions(&mut self) {
         if let Some(l) = &self.lean {
             for d in 0..BUCKETS {
-                let start = l.base.wrapping_add(d << self.wc.w_log) as usize;
+                let start = l.buffer(d, self.wc.block) as usize;
                 self.pos[d] = l.out[d].run + (l.ptr[d] as usize - start) / size_of::<T>();
             }
         }
@@ -251,7 +255,7 @@ impl<T: Key> Scatter<T> {
     fn per_key<G: Target<T>>(&self, shift: u32, slots: &Slots<'_, T>) -> Loop<T, G> {
         if self.lean.is_some() {
             let count = self.ahead.is_some() && !self.counts_apart();
-            let wide = slots.wide_lines() && size_of::<T>() << self.wc.w_log >= 64;
+            let wide = slots.wide_lines() && (size_of::<T>() << self.wc.w_log).is_multiple_of(64);
             if self.values.is_some() {
                 return if wide {
                     scatter2l::<T, G, ANY, false, true, true>
@@ -341,7 +345,25 @@ pub(super) fn stagger(wc_bytes: usize, line: usize, way: usize, key_bytes: usize
     stag
 }
 
+impl<T> Lean<T> {
+    /// The buffer of bucket `d`, the buffers `block` bytes apart.
+    #[inline(always)]
+    fn buffer(&self, d: usize, block: usize) -> *mut T { self.base.wrapping_byte_add(d * block) }
+}
+
 impl<T: Copy> Wc<T> {
+    /// The `len` keys of bucket `d`'s buffer from its key `at`, all written.
+    fn held(&self, d: usize, at: usize, len: usize) -> &[T] {
+        assert!(d < BUCKETS && at + len <= 1 << self.w_log, "gargantua: buffer");
+        // SAFETY: W keys of `d < BUCKETS` buffers, `block` bytes apart after `skew`, lie in
+        // `buf` (`Scatter::new`, `Scatter::lean`), at a multiple of a key's alignment (a
+        // key's size is one, `block` is one or whole keys); these were written.
+        unsafe {
+            let first = self.buf.as_ptr().byte_add(self.skew + d * self.block);
+            std::slice::from_raw_parts(first.add(at), len)
+        }
+    }
+
     /// Writes bucket `d`'s buffered run ending at position `end` (exclusive):
     /// one piece, or two when the run wraps around the buffer's end.
     #[inline(never)]
@@ -350,13 +372,12 @@ impl<T: Copy> Wc<T> {
         let w = 1 << self.w_log;
         let run = (end - 1) & !(w - 1);
         let start = run.max(self.off[d]);
-        let base = self.skew + (d << self.w_log);
         let at = (start + self.stag[d]) & (w - 1);
         let len = end - start;
         let first = len.min(w - at);
-        tg.write(slots, d, start, &self.buf[base + at..base + at + first]);
+        tg.write(slots, d, start, self.held(d, at, first));
         if first < len {
-            tg.write(slots, d, start + first, &self.buf[base..base + len - first]);
+            tg.write(slots, d, start + first, self.held(d, 0, len - first));
         }
     }
 }
@@ -479,7 +500,7 @@ fn scatter2l<
         }
         flush_lean(wc, l, d, slots, tg)
     };
-    let full = (size_of::<T>() << wc.w_log) - 1;
+    let full = wc.block - 1;
     // One key further, unless `k` is bucket d's value; whether the buffer is
     // full. From the offset `p` had and the step, not from the comparison, which
     // the compiler then turns into a branch, taken at random.
@@ -549,7 +570,7 @@ fn flush_lean<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
         return flush_first(wc, l, d, slots, tg);
     }
     let w = 1usize << wc.w_log;
-    let buffer = l.base.wrapping_add(d << wc.w_log);
+    let buffer = l.buffer(d, wc.block);
     // SAFETY: `buffer` holds the bucket's W keys (a full buffer); `dst` has
     // room for them in the bucket's slot, written by this thread only
     // (`Out::next`).
@@ -573,7 +594,7 @@ unsafe fn flush_wide<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize
         return flush_first(wc, l, d, slots, tg);
     }
     let w = 1usize << wc.w_log;
-    let buffer = l.base.wrapping_add(d << wc.w_log);
+    let buffer = l.buffer(d, wc.block);
     // SAFETY: as `flush_lean`; `dst` is on a line (the slots are, and the
     // runs before it in the slot were whole lines), so is the buffer.
     unsafe { super::stream::copy_lines(buffer.cast(), out.dst.cast(), w * size_of::<T>()) };
@@ -590,7 +611,7 @@ fn flush_first<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
                                      slots: &mut Slots<'_, T>, tg: &mut G) -> *mut T {
     let w = 1usize << wc.w_log;
     let run = l.out[d].run;
-    let buffer = l.base.wrapping_add(d << wc.w_log);
+    let buffer = l.buffer(d, wc.block);
     let dst = if run >= wc.off[d] { tg.dest(slots, d, run) } else { None };
     l.out[d] = match dst {
         Some(p) => {

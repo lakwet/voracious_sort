@@ -30,7 +30,7 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
     /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
-    /// The key's bits from `shift` up (`shift` below the key's width).
+    /// The key's bits from `shift` up (`shift` below the key's width): the 64 lowest of these.
     fn high(self, shift: u32) -> u64;
     /// The digit of the key's magnitude (`magnitude`, `float`) in the form `form`, below
     /// `BUCKETS`, and the bit from which the keys of that digit are equal.
@@ -39,15 +39,23 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// The form of that digit (over 0) if a sample says that `t` threads gain from it
     /// against the digit at `shift`, of `n` keys, buckets over `most` being split again.
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32>;
-    /// The key whose bits are `bits` (`high(0)`).
+    /// The bit from which the keys are equal up, 0 if they are.
+    fn apart(self, o: Self) -> u32 { u64::BITS - (self.high(0) ^ o.high(0)).leading_zeros() }
+    /// The key whose bits are `bits` (`high(0)`), those over them 0.
     fn from_bits(bits: u64) -> Self;
+    /// This key with `bits` as its 64 lowest.
+    #[inline(always)]
+    fn with_low(self, bits: u64) -> Self { Self::from_bits(bits) }
+    /// All of its bits, mixed in 64.
+    #[inline(always)]
+    fn mixed(self) -> u64 { self.high(0) }
     /// What can be taken out of the keys' bits to count them, as a sample says; a key's
-    /// place without it, and back.
+    /// place without it, and back (its other words, if any, those of `like`).
     fn squeeze(_: &[Self]) -> Squeeze { Squeeze::default() }
     #[inline(always)]
     fn squeezed(self, _: Squeeze) -> u64 { self.high(0) }
     #[inline(always)]
-    fn unsqueezed(place: u64, _: Squeeze) -> Self { Self::from_bits(place) }
+    fn unsqueezed(place: u64, _: Squeeze, like: Self) -> Self { like.with_low(place) }
     /// The smallest and the largest of `keys`; `None` if there are none.
     fn extremes(keys: &[Self]) -> Option<(Self, Self)>;
     /// Sorts `keys` with the crate's single-thread sort (the partition
@@ -88,7 +96,7 @@ macro_rules! key_impl {
             #[inline(always)]
             fn magnitude(self, form: u32) -> usize {
                 use $mag as magnitude;
-                magnitude::digit(self.high(0), <$u>::BITS, form) & (BUCKETS - 1)
+                magnitude::digit($enc(self).into(), <$u>::BITS, form) & (BUCKETS - 1)
             }
             fn equal_from(d: usize, form: u32) -> u32 {
                 use $mag as magnitude;

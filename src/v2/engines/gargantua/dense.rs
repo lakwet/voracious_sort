@@ -15,6 +15,7 @@ use super::crew::Crew;
 use super::digits::Key;
 use super::share::{each_range, each_range_on, share_with, PARTS_PER_THREAD};
 use super::squeeze::Squeeze;
+use super::top::Span;
 use crate::v2::engines::counting::{lanes_for, repeats_near_by};
 
 /// Values whose counts are summed together: the sum of the tables' blocks is
@@ -48,9 +49,14 @@ impl Window {
         Self { lo, shift: 0, last: hi - lo, squeeze: Squeeze::default() }
     }
 
-    /// From the key whose bits are `lo` to that of `hi`: the multiples of the step of this
-    /// window's squeeze, small ones too; without a step, every value.
-    pub(super) fn from_to<T: Key>(self, lo: u64, hi: u64) -> Self {
+    /// Every value of `span`; `None` if the keys may differ over 64 bits.
+    pub(super) fn all(span: Span) -> Option<Self> {
+        (span.base == 0).then(|| Self::exact(span.lo, span.hi))
+    }
+
+    /// The span of keys of 64 bits or fewer: the multiples of the step of this window's
+    /// squeeze, small ones too; without a step, every value.
+    pub(super) fn spanning<T: Key>(self, Span { lo, hi, .. }: Span) -> Self {
         let squeeze = Squeeze { cut: 0, ..self.squeeze };
         let [first, last] = [lo, hi].map(|bits| T::from_bits(bits).squeezed(squeeze));
         if squeeze.step == 0 || (first | last) % squeeze.step != 0 {
@@ -62,8 +68,11 @@ impl Window {
 
     /// The values `sample` spans, squeezed if that leaves half of them or fewer: a squeezed
     /// key takes longer to place (whole floats: x1.3 to x1.5 of the time to count them;
-    /// Snapdragon X).
+    /// Snapdragon X). `None` for keys of several words.
     pub(super) fn around<T: Key>(sample: &[T]) -> Option<Self> {
+        if T::BYTES > size_of::<u64>() {
+            return None;
+        }
         let plain = Self::squeezed(sample, Squeeze::default())?;
         let squeezed = Self::squeezed(sample, T::squeeze(sample))?;
         Some(if squeezed.last <= plain.last / 2 { squeezed } else { plain })
@@ -98,16 +107,16 @@ impl Window {
     /// The sorted keys `aside`, none of its values, by the place they take among these: how many
     /// values are under them. `None` if they take more than `GAPS` places.
     #[allow(clippy::type_complexity)]
-    fn gaps<T: Key>(self, aside: &[T]) -> Option<Vec<(usize, &[T])>> {
+    fn gaps<T: Key>(self, aside: &[T], like: T) -> Option<Vec<(usize, &[T])>> {
         let (mut gaps, mut rest) = (Vec::new(), aside);
         while let Some(&first) = rest.first() {
             let (mut under, mut over) = (0, self.last as usize + 1);
             while under < over {
                 let i = (under + over) / 2;
-                if self.key::<T>(i) < first { under = i + 1 } else { over = i }
+                if self.key(i, like) < first { under = i + 1 } else { over = i }
             }
             let end = match under as u64 <= self.last {
-                true => rest.partition_point(|&k| k < self.key(under)),
+                true => rest.partition_point(|&k| k < self.key(under, like)),
                 false => rest.len(),
             };
             if gaps.len() == GAPS || end == 0 {
@@ -120,10 +129,10 @@ impl Window {
         Some(gaps)
     }
 
-    /// Its value `i`.
+    /// Its value `i`, the other words of a key, if any, those of `like`.
     #[inline(always)]
-    fn key<T: Key>(self, i: usize) -> T {
-        T::unsqueezed(self.lo + ((i as u64) << self.shift), self.squeeze)
+    fn key<T: Key>(self, i: usize, like: T) -> T {
+        T::unsqueezed(self.lo + ((i as u64) << self.shift), self.squeeze, like)
     }
 }
 
@@ -157,6 +166,7 @@ struct Tally<T> {
 pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
                                  crew: &Crew) -> bool {
     let (n, values) = (keys.len(), window.last as usize + 1);
+    let Some(&like) = keys.first() else { return true };
     // Four counters per value when keys repeat nearby: each increment of one would
     // wait for the one before (0 and 1 alone: 1.5 to 0.5 ns per key).
     let near = repeats_near_by(n, |i| keys[i].high(0));
@@ -171,7 +181,7 @@ pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
         return false;
     };
     T::leaf_sort(&mut aside);
-    let Some(gaps) = window.gaps(&aside) else { return false };
+    let Some(gaps) = window.gaps(&aside, like) else { return false };
     let counts = Counts::new(tables, values, crew);
     let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     // The parts of the counted keys, each with how many of them come before it.
@@ -189,7 +199,7 @@ pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
     starts.extend((done..done + rest.len()).step_by(part));
     parts.extend(rest.chunks_mut(part));
     let threads = crew.light(n * size_of::<T>());
-    let write = |out: &mut [T], start: &usize| counts.write(window, *start, out);
+    let write = |out: &mut [T], start: &usize| counts.write(window, like, *start, out);
     share_with(threads, parts, starts, crew, write);
     true
 }
@@ -308,7 +318,7 @@ fn count_bytes<T: Key>(keys: &[T], lanes: usize, table: &mut [u32]) {
 /// blocks counted again as others if a key is neither.
 fn count_two<T: Key>(keys: &[T], window: Window, lanes: usize, table: &mut [u32],
                      aside: &mut Vec<T>, most: usize) {
-    let two = [0, 1].map(|i| window.key(i));
+    let two = [0, 1].map(|i| window.key(i, keys[0]));
     for block in keys.chunks(1 << 12) {
         let found = two.map(|value| equal(block, value));
         if (found[0] + found[1]) as usize == block.len() {
@@ -386,7 +396,7 @@ impl Counts {
 
     /// Writes the sorted keys of `window` from position `start` on into `out`.
     #[inline(never)]
-    fn write<T: Key>(&self, window: Window, start: usize, out: &mut [T]) {
+    fn write<T: Key>(&self, window: Window, like: T, start: usize, out: &mut [T]) {
         // The last block that starts there or before.
         let mut b = self.starts.partition_point(|&s| s <= start) - 1;
         let mut skip = start - self.starts[b];
@@ -397,7 +407,7 @@ impl Counts {
                 let passed = skip.min(count);
                 skip -= passed;
                 let count = (count - passed).min(out.len() - at);
-                at = put(out, at, window.key(b * BLOCK + i), count);
+                at = put(out, at, window.key(b * BLOCK + i, like), count);
             }
             b += 1;
         }

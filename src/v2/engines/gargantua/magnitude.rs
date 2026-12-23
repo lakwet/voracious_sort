@@ -15,54 +15,65 @@ use super::digits::{Key, BUCKETS};
 #[repr(transparent)]
 pub(crate) struct Magnitude<T>(T);
 
-/// The digit of `key`: the place of its first bit above the `m` next ones, then
-/// those. Keys under 2^m are their own digit.
-#[inline(always)]
-fn float(key: u64, m: u32) -> usize {
-    let down = 63 - (key | 1 << m).leading_zeros() - m;
-    ((down << m) as usize) + (key >> down) as usize
-}
-
 /// The bit from which the keys of `float` digit `d` are equal.
-fn float_equal_from(d: usize, m: u32) -> u32 { ((d >> m) as u32).saturating_sub(1) }
+pub(super) fn float_equal_from(d: usize, m: u32) -> u32 { ((d >> m) as u32).saturating_sub(1) }
 
-/// Keys of `bits` (a power of two) bits, small ones near 0: `m` = 8 - log2(`bits`), so
-/// that the digit stays under 256.
-pub(super) mod unsigned {
-    pub(in super::super) use super::form;
+/// Half of the digits: those of each sign.
+const HALF: usize = BUCKETS / 2;
 
-    #[inline(always)]
-    pub(in super::super) fn digit(key: u64, bits: u32, _: u32) -> usize {
-        super::float(key, 8 - bits.trailing_zeros())
-    }
+/// The digits of keys read as `$u`, the modules of `Key::form`, `Key::magnitude` and
+/// `Key::equal_from`: `$unsigned` and `$signed`.
+macro_rules! digits {
+    ($unsigned:ident, $signed:ident, $float:ident, $u:ty) => {
+        /// The digit of `key`: the place of its first bit above the `m` next ones, then
+        /// those. Keys under 2^m are their own digit.
+        #[inline(always)]
+        fn $float(key: $u, m: u32) -> usize {
+            let down = <$u>::BITS - 1 - (key | 1 << m).leading_zeros() - m;
+            ((down << m) as usize) + (key >> down) as usize
+        }
 
-    pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
-        super::float_equal_from(d, 8 - bits.trailing_zeros())
-    }
+        /// Keys of `bits` (a power of two) bits, small ones near 0: `m` = 8 -
+        /// log2(`bits`), so that the digit stays under 256.
+        pub(super) mod $unsigned {
+            pub(in super::super) use super::form;
+
+            #[inline(always)]
+            pub(in super::super) fn digit(key: $u, bits: u32, _: u32) -> usize {
+                super::$float(key, 8 - bits.trailing_zeros())
+            }
+
+            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
+                super::float_equal_from(d, 8 - bits.trailing_zeros())
+            }
+        }
+
+        /// Keys of `bits` bits whose first one says the sign, set from 0 up: small ones on
+        /// both sides of the middle. Half of the digits for each sign, a bit less after the
+        /// first.
+        pub(super) mod $signed {
+            use super::HALF;
+            pub(in super::super) use super::form;
+
+            #[inline(always)]
+            pub(in super::super) fn digit(key: $u, bits: u32, _: u32) -> usize {
+                let sign = 1 << (bits - 1);
+                // Below the middle, as far from it: the same digits downwards.
+                let negative = (key & sign == 0) as $u;
+                let far = (key ^ negative.wrapping_neg()) & (sign - 1);
+                let d = super::$float(far, 7 - bits.trailing_zeros());
+                (HALF + d) ^ (negative as usize).wrapping_neg() & (super::BUCKETS - 1)
+            }
+
+            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
+                let far = if d >= HALF { d - HALF } else { HALF - 1 - d };
+                super::float_equal_from(far, 7 - bits.trailing_zeros())
+            }
+        }
+    };
 }
-
-/// Keys of `bits` bits whose first one says the sign, set from 0 up: small ones on both
-/// sides of the middle. Half of the digits for each sign, a bit less after the first.
-pub(super) mod signed {
-    pub(in super::super) use super::form;
-
-    const HALF: usize = super::BUCKETS / 2;
-
-    #[inline(always)]
-    pub(in super::super) fn digit(key: u64, bits: u32, _: u32) -> usize {
-        let sign = 1 << (bits - 1);
-        // Below the middle, as far from it: the same digits downwards.
-        let negative = (key & sign == 0) as u64;
-        let far = (key ^ negative.wrapping_neg()) & (sign - 1);
-        let d = super::float(far, 7 - bits.trailing_zeros());
-        (HALF + d) ^ (negative as usize).wrapping_neg() & (super::BUCKETS - 1)
-    }
-
-    pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
-        let far = if d >= HALF { d - HALF } else { HALF - 1 - d };
-        super::float_equal_from(far, 7 - bits.trailing_zeros())
-    }
-}
+digits!(unsigned, signed, float, u64);
+digits!(unsigned_wide, signed_wide, float_wide, u128);
 
 /// The slice as keys split on their magnitude.
 pub(super) fn of<T>(keys: &mut [T]) -> &mut [Magnitude<T>] {
@@ -123,6 +134,11 @@ impl<T: Key<Plain = T>> Key for Magnitude<T> {
     fn form(_: &[Self], _: u32, _: usize, _: usize, _: usize) -> Option<u32> { None }
     #[inline(always)]
     fn from_bits(bits: u64) -> Self { Self(T::from_bits(bits)) }
+    fn apart(self, o: Self) -> u32 { self.0.apart(o.0) }
+    #[inline(always)]
+    fn with_low(self, bits: u64) -> Self { Self(self.0.with_low(bits)) }
+    #[inline(always)]
+    fn mixed(self) -> u64 { self.0.mixed() }
     fn extremes(keys: &[Self]) -> Option<(Self, Self)> {
         let first = *keys.first()?;
         Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))

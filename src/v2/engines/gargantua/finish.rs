@@ -86,9 +86,9 @@ fn in_order<T: Ord + Copy>(keys: &[T]) -> bool {
 pub(super) fn sort_groups<T: Key + Ord>(keys: &mut [T], shift: u32) {
     let mut i = 0;
     while i < keys.len() {
-        let group = keys[i].high(shift);
+        let group = keys[i];
         let mut j = i + 1;
-        while j < keys.len() && keys[j].high(shift) == group {
+        while j < keys.len() && keys[j].apart(group) <= shift {
             j += 1;
         }
         keys[i..j].sort_unstable();
@@ -115,8 +115,8 @@ pub(super) fn cuts<T: Key>(keys: &[T], shift: u32, parts: usize) -> Vec<usize> {
         if nominal == 0 || nominal >= n {
             continue;
         }
-        let g = keys[nominal - 1].high(shift);
-        let c = nominal + keys[nominal..].partition_point(|k| k.high(shift) == g);
+        let g = keys[nominal - 1];
+        let c = nominal + keys[nominal..].partition_point(|k| k.apart(g) <= shift);
         if c < n && out.last().is_none_or(|&l| c > l) {
             out.push(c);
         }

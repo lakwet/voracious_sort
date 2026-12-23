@@ -225,11 +225,11 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         }
         // In disorder: all of them have work, soon.
         crew.call(crew.threads());
-        let Some((lo, hi)) = super::top::span(keys, bit, crew) else { return };
-        if counted(keys, Window::exact(lo, hi), crew) {
+        let Some(span) = super::top::span(keys, bit, crew) else { return };
+        if Window::all(span).is_some_and(|window| counted(keys, window, crew)) {
             return;
         }
-        top = Digit::of_span(lo, hi);
+        top = Digit::of_span(span);
         let most = super::gather::alone::<T>(n, k, t);
         let form = |top: Digit| T::form(&super::top::sample(keys), top.shift, most, n, t);
         if let Some(form) = top.and_then(form) {
@@ -341,7 +341,7 @@ pub(super) fn in_window<T: Key>(keys: &mut [T], sample: &[T], bit: u32, crew: &C
     }
     let exact = |keys: &[T]| super::top::span(keys, bit, crew);
     counted(keys, window, crew)
-        || exact(keys).is_some_and(|(lo, hi)| counted(keys, window.from_to::<T>(lo, hi), crew))
+        || exact(keys).is_some_and(|span| counted(keys, window.spanning::<T>(span), crew))
 }
 
 /// Counts `keys` in `window` if that costs less than their sort, and says so.

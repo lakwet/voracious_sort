@@ -48,6 +48,7 @@ mod split;
 mod stream;
 mod tight;
 mod top;
+pub(crate) mod words;
 mod unscramble;
 mod unscramble_mt;
 mod vacant;
@@ -85,8 +86,11 @@ const WC_BYTES: usize = 4 * super::STAGING_LINE;
 /// auxiliary ones always leave one free.
 const AUX_MAX: usize = 3 * BUCKETS + 1;
 
-/// Keys of a slot for key type `T` (a power of two for the primitive keys).
-fn slot_keys<T>() -> usize { SLOT_BYTES / size_of::<T>() }
+/// Keys of a slot for key type `T`.
+fn slot_keys<T>() -> usize { keys_in::<T>(SLOT_BYTES) }
+
+/// Keys of type `T` in `bytes` bytes, down to a power of two (keys of three words).
+fn keys_in<T>(bytes: usize) -> usize { 1 << (bytes / size_of::<T>()).max(1).ilog2() }
 
 /// Keys of a slot for key type `T` in variant `cfg` (`Config::slot_shr`).
 fn slot_keys_cfg<T>(cfg: Config) -> usize { slot_keys::<T>() >> cfg.slot_shr }
@@ -119,19 +123,19 @@ fn slot_keys_mt<T>(cfg: Config, n: usize, t: usize) -> usize {
         return k;
     }
     let share = (n / (BUCKETS * t * cfg.fitted)).max(1);
-    let least = if cfg.gather { PAGE_BYTES / size_of::<T>() } else { wc_keys_cfg::<T>(cfg) };
+    let least = if cfg.gather { keys_in::<T>(PAGE_BYTES) } else { wc_keys_cfg::<T>(cfg) };
     (1 << share.ilog2()).clamp(least.min(k), k)
 }
 
 /// Keys of a bucket's write-combining buffer for key type `T`.
-fn wc_keys<T>() -> usize { WC_BYTES / size_of::<T>() }
+fn wc_keys<T>() -> usize { keys_in::<T>(WC_BYTES) }
 
 /// Keys of a bucket's write-combining buffer for key type `T` in variant
 /// `cfg` (`Config::wc_lines` cache lines, or the default `WC_BYTES`).
 fn wc_keys_cfg<T>(cfg: Config) -> usize {
     match cfg.wc_lines {
         0 => wc_keys::<T>(),
-        l => l * super::STAGING_LINE / size_of::<T>(),
+        l => keys_in::<T>(l * super::STAGING_LINE),
     }
 }
 

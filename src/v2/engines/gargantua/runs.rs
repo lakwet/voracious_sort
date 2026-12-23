@@ -24,6 +24,7 @@ use super::gather::{sort_home, Below, Ends, Source};
 use super::near;
 use super::share::{each_part, each_range};
 use super::slots::Slots;
+use super::top::Span;
 use crate::v2::detectors::records::spread;
 use crate::v2::detectors::verge::{
     explore_forward_asc, explore_forward_desc, explore_forward_plateau,
@@ -107,8 +108,7 @@ pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
             return false;
         }
     }
-    if let Some((lo, hi)) = span(keys, &runs) {
-        let window = dense::Window::exact(lo, hi);
+    if let Some(window) = span(keys, &runs).and_then(dense::Window::all) {
         let threads = crew.light(size_of_val(keys));
         let tables = dense::tables(window.last, keys.len(), threads);
         if tables > 0 {
@@ -184,14 +184,14 @@ fn misplaced<T: Key>(keys: &[T], runs: &[Run]) -> usize {
     limits.sum()
 }
 
-/// The bits of the smallest and of the largest key, from the ends of `runs`;
-/// `None` unless they are all sorted.
-fn span<T: Key>(keys: &[T], runs: &[Run]) -> Option<(u64, u64)> {
+/// The span of the keys, from the ends of `runs`; `None` unless they are all sorted.
+fn span<T: Key>(keys: &[T], runs: &[Run]) -> Option<Span> {
     let ends = runs.iter().map(|(at, way)| {
-        (*way == Way::Up).then(|| (keys[at.start].high(0), keys[at.end - 1].high(0)))
+        (*way == Way::Up).then(|| (keys[at.start], keys[at.end - 1]))
     });
     let ends: Option<Vec<_>> = ends.collect();
-    ends?.into_iter().reduce(|(lo, hi), (low, high)| (lo.min(low), hi.max(high)))
+    let ends = ends?.into_iter().reduce(|(lo, hi), (low, high)| (lo.min(low), hi.max(high)));
+    ends.map(|(lo, hi)| Span::of(lo, hi))
 }
 
 /// Sorts those of `runs` that are not, then merges them.

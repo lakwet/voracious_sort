@@ -141,7 +141,7 @@ key_impl!(
         #[inline(always)]
         fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u32::BITS) },
         #[inline(always)]
-        fn unsqueezed(place: u64, squeeze: Squeeze) -> Self {
+        fn unsqueezed(place: u64, squeeze: Squeeze, _: Self) -> Self {
             Self::from_bits(squeeze.key(place, u32::BITS))
         };
     F64 as u64: |k: F64| f64_bits::encode(k.0), |b| F64(f64_bits::decode(b)), window, |_| 0,
@@ -150,7 +150,7 @@ key_impl!(
         #[inline(always)]
         fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u64::BITS) },
         #[inline(always)]
-        fn unsqueezed(place: u64, squeeze: Squeeze) -> Self {
+        fn unsqueezed(place: u64, squeeze: Squeeze, _: Self) -> Self {
             Self::from_bits(squeeze.key(place, u64::BITS))
         }
 );
