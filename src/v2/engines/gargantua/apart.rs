@@ -94,5 +94,6 @@ pub(super) fn fill_ranges<T: Key>(keys: &mut [T], at: &[(Range<usize>, T)], crew
             values.push(*value);
         }
     }
-    share_with(parts, values, crew, |keys, &value: &T| keys.fill(value));
+    let bytes = parts.iter().map(|p| size_of_val(*p)).sum();
+    share_with(crew.light(bytes), parts, values, crew, |keys, &value: &T| keys.fill(value));
 }

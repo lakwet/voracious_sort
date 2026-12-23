@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use super::crew::Crew;
 use super::digits::Key;
 use super::gather::whole_bytes;
-use super::share::{each_range, ranges, share_with, split_at};
+use super::share::{each_range_on, ranges, share_with, split_at};
 use crate::v2::detectors::inspect::near_sorted::{insert_from_end, set_aside};
 
 /// A part of the array: where the keys it kept are, sorted, and those set
@@ -67,7 +67,8 @@ fn set_all_aside<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, cre
         clean.into_iter().map(|(at, _)| Part { kept: at.clone(), at, aside: Vec::new() });
     let done = Mutex::new(clean.collect::<Vec<_>>());
     let gave_up = AtomicBool::new(false);
-    share_with(ranges(keys, &rough), rough, crew, |slice, at| {
+    let read = rough.iter().map(|at| size_of_val(&keys[at.clone()])).sum();
+    share_with(crew.light(read), ranges(keys, &rough), rough, crew, |slice, at| {
         if !gave_up.load(Relaxed) {
             match Part::trimmed(slice, at.start) {
                 Some(p) => done.lock().expect("gargantua: lock").push(p),
@@ -186,13 +187,15 @@ fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
         taken = comes;
     }
     // What a place's owner will overwrite in others' kept keys, saved first.
-    each_range(places.len(), crew, |r| {
+    let threads = crew.light(size_of_val(keys));
+    each_range_on(threads, places.len(), crew, |_, r| {
         places[r].iter().for_each(|p| p.lock().expect("gargantua: lock").save(keys));
     });
     let places: Vec<_> =
         places.into_iter().map(|p| p.into_inner().expect("gargantua: lock")).collect();
     let cuts: Vec<usize> = places.iter().skip(1).map(|p| p.at.start).collect();
-    share_with(split_at(keys, &cuts), places, crew, |slice, place| place.write(slice));
+    let write = |slice: &mut [T], place: &Place<'_, T>| place.write(slice);
+    share_with(threads, split_at(keys, &cuts), places, crew, write);
 }
 
 impl<T: Key> Place<'_, T> {

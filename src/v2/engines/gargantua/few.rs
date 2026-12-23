@@ -121,13 +121,14 @@ pub(super) fn sort<T: Key>(keys: &mut [T], values: &Values<T>, crew: &Crew,
 /// The keys other than `values` put at the start, by all the threads: how many, and
 /// the number of each value's.
 fn split<T: Key>(keys: &mut [T], values: &Values<T>, crew: &Crew) -> (usize, [usize; PLACES]) {
-    let (n, t) = (keys.len(), crew.threads());
+    // Read and written.
+    let (n, t) = (keys.len(), crew.light(2 * size_of_val(keys)));
     let parts = if t == 1 { 1 } else { t * PARTS_PER_THREAD };
     // Counted in 32 bits.
     let part = n.div_ceil(parts).clamp(1, u32::MAX as usize);
     let left: Vec<_> = (0..n.div_ceil(part)).map(|_| Mutex::new(0)).collect();
     let sums = Mutex::new([0; PLACES]);
-    share_with(keys.chunks_mut(part).collect(), (0..left.len()).collect(), crew, |keys, &i| {
+    share_with(t, keys.chunks_mut(part).collect(), (0..left.len()).collect(), crew, |keys, &i| {
         let mut counts = [[0; 4]; PLACES];
         *left[i].lock().expect("gargantua: lock") = values.count(keys, &mut counts);
         let mut sums = sums.lock().expect("gargantua: lock");

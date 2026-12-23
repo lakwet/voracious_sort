@@ -219,6 +219,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         if !first && by_values(keys, known, crew, &mut sort) {
             return;
         }
+        // In disorder: all of them have work, soon.
+        crew.call(crew.threads());
         let Some((lo, hi)) = super::top::span(keys, bit, crew) else { return };
         if counted(keys, Window::exact(lo, hi), crew) {
             return;
@@ -316,7 +318,8 @@ fn by_values<T: Key>(keys: &mut [T], known: Known, crew: &Crew,
 
 /// Counts `keys` in `window` if that costs less than their sort, and says so.
 fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
-    let tables = super::dense::tables(window.last, keys.len(), crew.threads());
+    let threads = crew.light(size_of_val(keys));
+    let tables = super::dense::tables(window.last, keys.len(), threads);
     tables > 0 && super::dense::count_sort(keys, window, tables, crew)
 }
 

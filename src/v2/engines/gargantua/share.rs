@@ -55,12 +55,12 @@ pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&m
 }
 
 /// Runs `work` on each of `parts` and its companion in `with`, taken in order by
-/// the threads of `crew`.
-pub(super) fn share_with<T: Send, C: Send>(parts: Vec<&mut [T]>, with: Vec<C>, crew: &Crew,
-                                work: impl Fn(&mut [T], &C) + Sync) {
+/// `threads` of the crew's threads at most.
+pub(super) fn share_with<T: Send, C: Send>(threads: usize, parts: Vec<&mut [T]>, with: Vec<C>,
+                                           crew: &Crew, work: impl Fn(&mut [T], &C) + Sync) {
     let list = Mutex::new(parts.into_iter().zip(with));
     let tasks = list.lock().expect("gargantua: lock").len();
-    crew.run(crew.threads().min(tasks), &|_| loop {
+    crew.run(threads.min(tasks), &|_| loop {
         let next = list.lock().expect("gargantua: lock").next();
         let Some((part, with)) = next else { break };
         work(part, &with);
@@ -73,11 +73,19 @@ pub(super) fn each_range(n: usize, crew: &Crew, read: impl Fn(Range<usize>) + Sy
     each_range_on(crew.threads(), n, crew, |_, range| read(range));
 }
 
+/// `each_range` for a `read` that goes once over its range of `keys`, on the
+/// threads that this is worth.
+pub(super) fn each_part<T>(keys: &[T], crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
+    let threads = crew.light(size_of_val(keys));
+    each_range_on(threads, keys.len(), crew, |_, range| read(range));
+}
+
 /// `each_range` on `threads` of the crew's threads only, `read` told the thread's
-/// number, below `threads`.
+/// number, below `threads`. As many ranges as for all of them: a range is also what
+/// one key in disorder costs (`runs`).
 pub(super) fn each_range_on(threads: usize, n: usize, crew: &Crew,
                             read: impl Fn(usize, Range<usize>) + Sync) {
-    let part = n.div_ceil(threads * PARTS_PER_THREAD).max(1);
+    let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let (taken, parts) = (AtomicUsize::new(0), n.div_ceil(part));
     crew.run(threads.min(parts), &|thread| loop {
         let i = taken.fetch_add(1, Relaxed);

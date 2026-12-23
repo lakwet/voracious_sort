@@ -111,7 +111,9 @@ pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
     let part = counted.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let cuts: Vec<usize> = (part..counted.len()).step_by(part).collect();
     let starts = std::iter::once(0).chain(cuts.iter().copied()).collect();
-    share_with(split_at(counted, &cuts), starts, crew, |out, &s| counts.write(window, s, out));
+    let threads = crew.light(size_of_val(counted));
+    let write = |out: &mut [T], start: &usize| counts.write(window, *start, out);
+    share_with(threads, split_at(counted, &cuts), starts, crew, write);
     true
 }
 

@@ -22,7 +22,7 @@ use super::dense;
 use super::digits::Key;
 use super::gather::{sort_home, Below, Ends, Source};
 use super::near;
-use super::share::each_range;
+use super::share::{each_part, each_range};
 use super::slots::Slots;
 use crate::v2::detectors::records::spread;
 use crate::v2::detectors::verge::{
@@ -109,7 +109,8 @@ pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
     }
     if let Some((lo, hi)) = span(keys, &runs) {
         let window = dense::Window::exact(lo, hi);
-        let tables = dense::tables(window.last, keys.len(), crew.threads());
+        let threads = crew.light(size_of_val(keys));
+        let tables = dense::tables(window.last, keys.len(), threads);
         if tables > 0 {
             return dense::count_sort(keys, window, tables, crew);
         }
@@ -223,7 +224,7 @@ fn joined<T: Key>(keys: &[T], ends: impl Iterator<Item = usize>) -> Vec<usize> {
 pub(super) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Run>> {
     let disorder = AtomicUsize::new(0);
     let found = Mutex::new(Vec::new());
-    each_range(keys.len(), crew, |r| {
+    each_part(keys, crew, |r| {
         if disorder.load(Relaxed) > keys.len() / 2 {
             return;
         }
@@ -429,7 +430,8 @@ pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
     let broken = AtomicBool::new(false);
     // In 32 bits, for as many keys per vector as the loop can take.
     let breaks = |keys: &[T]| -> u32 { keys.windows(2).map(|w| u32::from(w[0] > w[1])).sum() };
-    mirrored_parts(keys, crew, |low, high| {
+    let (half, part) = halves(keys, crew);
+    mirrored_parts(keys, part, crew, |low, high| {
         let len = low.len();
         for start in (0..len).step_by(SWAPS) {
             let end = len.min(start + SWAPS);
@@ -443,7 +445,6 @@ pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
         }
     });
     // And where the parts meet.
-    let (half, part) = halves(keys.len(), crew);
     let inside = (0..half).step_by(part).flat_map(|at| [at, keys.len() - at]);
     let mut limits = inside.chain([half, keys.len() - half]);
     !broken.into_inner()
@@ -453,7 +454,7 @@ pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
 /// Reverses `keys`, the threads each swapping a part of the first half with
 /// its mirror in the second.
 pub(super) fn reverse<T: Key>(keys: &mut [T], crew: &Crew) {
-    mirrored_parts(keys, crew, swap_mirrored);
+    mirrored_parts(keys, halves(keys, crew).1, crew, swap_mirrored);
 }
 
 /// Swaps each key of `low` with its mirror in `high`, as long.
@@ -461,16 +462,17 @@ fn swap_mirrored<T>(low: &mut [T], high: &mut [T]) {
     low.iter_mut().zip(high.iter_mut().rev()).for_each(|(a, b)| std::mem::swap(a, b));
 }
 
-/// Half of `n` keys, and the keys of it a thread swaps.
-fn halves(n: usize, crew: &Crew) -> (usize, usize) {
-    let half = n / 2;
-    (half, half.div_ceil(crew.threads()).max(SWAPS))
+/// Half of the number of `keys`, and how many of them a thread swaps.
+fn halves<T>(keys: &[T], crew: &Crew) -> (usize, usize) {
+    let (half, threads) = (keys.len() / 2, crew.light(size_of_val(keys)));
+    (half, half.div_ceil(threads).max(SWAPS))
 }
 
-/// Runs `work` on each part of the first half of `keys` and its mirror in the
-/// second, one per thread.
-fn mirrored_parts<T: Key>(keys: &mut [T], crew: &Crew, work: impl Fn(&mut [T], &mut [T]) + Sync) {
-    let (half, part) = halves(keys.len(), crew);
+/// Runs `work` on each `part` keys of the first half of `keys` and their mirror in
+/// the second, one part per thread at most (`halves`).
+fn mirrored_parts<T: Key>(keys: &mut [T], part: usize, crew: &Crew,
+                          work: impl Fn(&mut [T], &mut [T]) + Sync) {
+    let half = keys.len() / 2;
     let (low, high) = keys.split_at_mut(half);
     let high_half = high.len() - half;
     let pairs: Vec<_> = low.chunks_mut(part).zip(high[high_half..].rchunks_mut(part)).collect();

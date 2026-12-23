@@ -64,6 +64,80 @@ fn gargantua_crew_pool() {
 #[test]
 fn gargantua_crew_tasks() { check_crew(&[0, 1, 2, 3, 8, 40], &[0, 1, 40, 2, 7, 3], 600); }
 
+/// The helpers are created by the first job with a task for them, each once: none for
+/// a job of one task, no more than the tasks, on new threads and on a pool's.
+#[test]
+fn gargantua_crew_on_demand() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    let check = |crew: &Crew| {
+        let mut most = 1;
+        for tasks in [0, 1, 3, 2, 1, 5, 4, 8, 1] {
+            most = most.max(tasks);
+            crew.run(tasks, &|_| ());
+            assert_eq!(crew.there(), most, "{} tasks", tasks);
+        }
+    };
+    with(8, check);
+    with_pool(8, check);
+    // A job of one task: on the calling thread.
+    with(8, |crew| {
+        let seen = Mutex::new(HashSet::new());
+        crew.run(1, &|_| { seen.lock().unwrap().insert(std::thread::current().id()); });
+        assert_eq!(seen.into_inner().unwrap(), HashSet::from([std::thread::current().id()]));
+    });
+}
+
+/// `crew::halved`: started by one another, each helper comes once, after a few starts in
+/// a row at most.
+#[test]
+fn gargantua_crew_halved() {
+    use super::crew::halved;
+    fn starts(helpers: std::ops::Range<usize>, before: u32, seen: &mut Vec<(usize, u32)>) {
+        for ((me, others), rank) in halved(helpers).zip(1..) {
+            seen.push((me, before + rank));
+            starts(others, before + rank, seen);
+        }
+    }
+    for t in 1..40usize {
+        let mut seen = Vec::new();
+        starts(1..t, 0, &mut seen);
+        let last = seen.iter().map(|&(_, rank)| rank).max().unwrap_or(0);
+        assert_eq!(last, t.next_power_of_two().ilog2(), "{} threads", t);
+        seen.sort_unstable();
+        assert!(seen.iter().map(|&(me, _)| me).eq(1..t), "{} threads", t);
+    }
+    assert_eq!(halved(5..5).count(), 0);
+}
+
+/// `Crew::light`: one thread for little work, more as it grows, never more than the
+/// crew's; those that are there, whatever the work.
+#[test]
+fn gargantua_crew_light() {
+    with(8, |crew| {
+        let light = |kib: usize| crew.light(kib << 10);
+        assert_eq!([0, 1, 512, 2047].map(light), [1; 4]);
+        assert_eq!([2048, 4607, 4608, 8 << 10].map(light), [2, 2, 3, 4]);
+        assert_eq!([32 << 10, 1 << 20].map(light), [8, 8]);
+        crew.run(5, &|_| ());
+        assert_eq!([0, 2048, 32 << 10].map(|kib: usize| crew.light(kib << 10)), [5, 5, 8]);
+    });
+    with(1, |crew| assert_eq!(crew.light(usize::MAX), 1));
+}
+
+/// A panic while the helpers are called: it comes out once the job is done.
+#[test]
+fn gargantua_crew_call_panics() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let done = AtomicUsize::new(0);
+    let desk = super::crew::Desk::new(4);
+    let work = |_: usize| { done.fetch_add(1, Relaxed); };
+    let ran = catch_unwind(AssertUnwindSafe(|| desk.run(4, &work, || panic!("no thread"))));
+    assert_eq!(*ran.unwrap_err().downcast::<&str>().unwrap(), "no thread");
+    assert_eq!(done.into_inner(), 4);
+}
+
 /// More tasks than threads: refused.
 #[test]
 #[should_panic(expected = "3 tasks for 2 threads")]
@@ -1128,7 +1202,7 @@ fn gargantua_share_with() {
     let cuts: Vec<usize> = (1..20).map(|i| i * 5).collect();
     for t in [1, 4] {
         let parts = super::share::split_at(&mut keys, &cuts);
-        with(t, |crew| super::share::share_with(parts, (0..20u32).collect(), crew, |p, &c| {
+        with(t, |crew| super::share::share_with(t, parts, (0..20u32).collect(), crew, |p, &c| {
             p.iter_mut().for_each(|k| *k += c);
         }));
     }

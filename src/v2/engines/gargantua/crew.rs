@@ -1,5 +1,7 @@
-//! The threads of one sort: the calling thread and helpers created once,
-//! which run one job after another. A job is a list of tasks, one per thread
+//! The threads of one sort: the calling thread and helpers, each created once,
+//! by the first job with a task for it (keys in order are read by a few
+//! threads, or one, before eight have started), which run one job after
+//! another. A job is a list of tasks, one per thread
 //! at most: thread i does task i first (what it left in its caches from the
 //! job before serves again), then any task nobody has begun, and the job ends
 //! when every task is done, not when every thread has come. A thread the
@@ -9,15 +11,22 @@
 //! calling thread alone can finish any job.
 
 use std::any::Any;
+use std::ops::Range;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, RwLock};
-use std::thread::Thread;
+use std::thread::{Scope, Thread};
 
 /// Turns of a waiting thread's loop before it goes to sleep: about 20 to 50
 /// us, longer than the steps the calling thread does alone between two jobs
 /// (a few us), of the order of a wake-up by the system.
 const SPINS: u32 = 1 << 10;
+
+/// Bytes read once, or written, for a second thread to be worth starting
+/// (`Crew::light`): with k threads the calling one waits for a k-th of the time of
+/// one, after k - 1 starts one by one, the least when k^2 is that time over the
+/// one of a start, 15 to 40 us on Windows and Linux: 512 KiB at 10 to 30 GB/s.
+const START_BYTES: usize = 1 << 19;
 
 /// A job: `work` called once with each number below `tasks`.
 #[derive(Clone, Copy)]
@@ -33,7 +42,16 @@ unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 /// The threads of a sort (`with`).
-pub(super) struct Crew {
+pub(super) struct Crew<'s> {
+    desk: &'s Desk,
+    /// Starts the helpers of a range, called once with each.
+    start: &'s (dyn Fn(Range<usize>) + Sync),
+    /// The threads there, the calling one among them.
+    started: AtomicUsize,
+}
+
+/// Where the threads of a crew find their work.
+pub(super) struct Desk {
     t: usize,
     /// The job's number (high half) and its tasks (low half).
     news: AtomicU64,
@@ -54,7 +72,7 @@ pub(super) struct Crew {
 }
 
 /// Sends the helpers home when dropped, also when the sort panics.
-struct End<'c>(&'c Crew);
+struct End<'d>(&'d Desk);
 
 impl Drop for End<'_> {
     fn drop(&mut self) {
@@ -64,16 +82,37 @@ impl Drop for End<'_> {
 }
 
 /// Runs `work` with a crew of `t` threads, the calling thread among them, the
-/// others created for it.
+/// others created for it, when a job needs them.
 pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
-    let crew = Crew::new(t);
+    let desk = &Desk::new(t);
     std::thread::scope(|s| {
-        let _end = End(&crew);
-        for me in 1..crew.t {
-            let crew = &crew;
-            s.spawn(move || crew.helper(me));
-        }
-        work(&crew)
+        let _end = End(desk);
+        work(&Crew::new(desk, &|helpers| start(s, desk, helpers)))
+    })
+}
+
+/// Starts `helpers`, half of them left to the first one started, and so on: a
+/// start costs its caller tens of microseconds. Without a thread that the system
+/// refuses, the others do its tasks.
+fn start<'s>(s: &'s Scope<'s, '_>, desk: &'s Desk, helpers: Range<usize>) {
+    for (me, others) in halved(helpers) {
+        let _ = std::thread::Builder::new().spawn_scoped(s, move || {
+            start(s, desk, others);
+            desk.helper(me);
+        });
+    }
+}
+
+/// The upper half of `helpers`, that of the others, and so on: the first helper of
+/// each, and those it starts.
+pub(super) fn halved(helpers: Range<usize>) -> impl Iterator<Item = (usize, Range<usize>)> {
+    let mut left = helpers;
+    std::iter::from_fn(move || {
+        let first = left.start + left.len() / 2;
+        let others = first + 1..left.end;
+        let some = !left.is_empty();
+        left.end = first;
+        some.then_some((first, others))
     })
 }
 
@@ -83,14 +122,10 @@ pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
 /// each to have seen that it is over.
 #[cfg(any(test, feature = "voracious_multithread"))]
 pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
-    let crew = Crew::new(t);
+    let desk = &Desk::new(t);
     rayon::in_place_scope(|s| {
-        let _end = End(&crew);
-        for me in 1..crew.t {
-            let crew = &crew;
-            s.spawn(move |_| crew.helper(me));
-        }
-        work(&crew)
+        let _end = End(desk);
+        work(&Crew::new(desk, &|helpers| helpers.for_each(|me| s.spawn(move |_| desk.helper(me)))))
     })
 }
 
@@ -114,8 +149,45 @@ fn pool_threads() -> usize { usize::MAX }
 #[cfg(not(any(test, feature = "voracious_multithread")))]
 pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }
 
-impl Crew {
-    fn new(t: usize) -> Self {
+impl<'s> Crew<'s> {
+    fn new(desk: &'s Desk, start: &'s (dyn Fn(Range<usize>) + Sync)) -> Self {
+        Self { desk, start, started: AtomicUsize::new(1) }
+    }
+
+    /// The threads, the calling one among them.
+    pub(super) fn threads(&self) -> usize { self.desk.t }
+
+    /// The threads worth calling to read or write `bytes` once: those there already,
+    /// or more if the work is worth starting them.
+    pub(super) fn light(&self, bytes: usize) -> usize {
+        let worth = (bytes / START_BYTES).isqrt();
+        worth.max(self.there()).min(self.desk.t)
+    }
+
+    /// The threads there, the calling one among them.
+    pub(super) fn there(&self) -> usize { self.started.load(Ordering::Relaxed) }
+
+    /// Calls `work` once with each number below `tasks` (the threads at
+    /// most), on the threads that come; returns when every call has returned.
+    /// A panic of `work` goes on here, once the other tasks are done. Called
+    /// by the crew's calling thread, never from a task.
+    pub(super) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync)) {
+        if tasks <= 1 {
+            return (0..tasks).for_each(work);
+        }
+        self.desk.run(tasks, work, || self.call(tasks));
+    }
+
+    /// Starts the helpers that are not there yet, up to `threads` threads: ahead of a
+    /// job, while the calling one prepares it.
+    pub(super) fn call(&self, threads: usize) {
+        let there = self.started.fetch_max(threads, Ordering::Relaxed);
+        (self.start)(there..threads.max(there));
+    }
+}
+
+impl Desk {
+    pub(super) fn new(t: usize) -> Self {
         Self {
             t: t.max(1),
             news: AtomicU64::new(0),
@@ -130,18 +202,10 @@ impl Crew {
         }
     }
 
-    /// The threads, the calling one among them.
-    pub(super) fn threads(&self) -> usize { self.t }
-
-    /// Calls `work` once with each number below `tasks` (the threads at
-    /// most), on the threads that come; returns when every call has returned.
-    /// A panic of `work` goes on here, once the other tasks are done. Called
-    /// by the crew's calling thread, never from a task.
-    pub(super) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync)) {
+    /// `Crew::run` for two tasks or more; `call` brings the helpers that are not there
+    /// yet, the job known.
+    pub(super) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync), call: impl FnOnce()) {
         assert!(tasks <= self.t, "gargantua: {} tasks for {} threads", tasks, self.t);
-        if tasks <= 1 {
-            return (0..tasks).for_each(work);
-        }
         // SAFETY: only the lifetime changes. The pointer is followed by the
         // takers of this job's tasks alone (`help`), and this function
         // returns only once each of them is done with it.
@@ -154,6 +218,10 @@ impl Crew {
         let news = number << 32 | tasks as u64;
         self.news.store(news, Ordering::Release);
         self.wake();
+        // The job goes on whatever happens: its tasks may have begun.
+        if let Err(p) = catch_unwind(AssertUnwindSafe(call)) {
+            self.panic.lock().expect("gargantua: lock").get_or_insert(p);
+        }
         self.help(news, 0);
         let mut spins = 0;
         while self.done.load(Ordering::Acquire) < tasks {

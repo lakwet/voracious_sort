@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::Key;
-use super::share::{each_range, share_with, split_at, PARTS_PER_THREAD};
+use super::share::{each_part, share_with, split_at, PARTS_PER_THREAD};
 use crate::v2::detectors::records::spread;
 
 /// Keys per plateau at least, on average: the list then holds a fourth of a
@@ -68,7 +68,7 @@ fn all_are<T: Key>(keys: &[T], key: T) -> bool { keys.iter().fold(true, |ok, &k|
 pub(super) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Plateau<T>>> {
     let short = AtomicBool::new(false);
     let found = Mutex::new(Vec::new());
-    each_range(keys.len(), crew, |r| {
+    each_part(keys, crew, |r| {
         if short.load(Relaxed) {
             return;
         }
@@ -116,7 +116,8 @@ fn write<T: Key>(keys: &mut [T], plateaus: &[Plateau<T>], crew: &Crew) {
     let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let cuts: Vec<usize> = (part..keys.len()).step_by(part).collect();
     let starts = std::iter::once(0).chain(cuts.iter().copied()).collect();
-    share_with(split_at(keys, &cuts), starts, crew, |keys, &start| {
+    let threads = crew.light(size_of_val(keys));
+    share_with(threads, split_at(keys, &cuts), starts, crew, |keys, &start| {
         let mut at = 0;
         let mut next = ends.partition_point(|&end| end <= start);
         while at < keys.len() {

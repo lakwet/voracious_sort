@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
-use super::share::each_range;
+use super::share::each_part;
 use crate::v2::detectors::special::spread_at;
 
 /// Keys of the sample: as many as a pass has buckets, a few cache misses per
@@ -55,7 +55,7 @@ pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<(u64, u6
         return Some((lo.high(0) & !low, lo.high(0) | low));
     }
     let all = Mutex::new((lo, hi));
-    each_range(keys.len(), crew, |r| if let Some((lo, hi)) = T::extremes(&keys[r]) {
+    each_part(keys, crew, |r| if let Some((lo, hi)) = T::extremes(&keys[r]) {
         let mut all = all.lock().expect("gargantua: lock");
         *all = (all.0.min(lo), all.1.max(hi));
     });
