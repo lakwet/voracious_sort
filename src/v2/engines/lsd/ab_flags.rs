@@ -15,6 +15,16 @@ pub(crate) static FORCE_BYTES: std::sync::atomic::AtomicBool =
 /// same lines flushed by ordinary stores (write-combining alone).
 pub(crate) static NT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// Dev only (feature `ab`), trial for wide cores (`lsdwN`): bit 0 the plain scatter by
+/// blocks of 8 keys (4 in the library), bit 1 the 11-bit digits counted in 4 tables (2).
+pub(crate) static WIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the trial `bit` of `WIDE` is on.
+#[inline]
+pub(crate) fn trial_wide(bit: u8) -> bool {
+    WIDE.load(std::sync::atomic::Ordering::Relaxed) & bit != 0
+}
+
 /// Dev only (feature `ab`): one 64-byte line copied from `src` to the
 /// 64-byte aligned `dst` by non-temporal stores (`STNP` on ARM,
 /// `MOVNTDQ` on x86-64; elsewhere an ordinary copy).

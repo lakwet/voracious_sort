@@ -102,6 +102,56 @@ macro_rules! lsd_scatters {
             }
         }
 
+        /// Trial for wide cores (`trial_wide`): `scatter` by blocks of 8 keys, all read and
+        /// their digits taken before the first write; 8 keys of one bucket written at once.
+        /// Without the position resolution of the top digit.
+        ///
+        /// # Safety
+        /// As `scatter`.
+        #[inline(always)]
+        unsafe fn scatter8<C, const R: usize, const FIRST: bool, const LAST: bool, D>(
+            src: &[$uint],
+            dst: *mut $uint,
+            heads: &mut [C; R],
+            dig: D,
+        ) where
+            C: Counter,
+            D: Digit<$uint>,
+        {
+            let key = |v: $uint| if FIRST { encode(v) } else { v };
+            let out = |k: $uint| if LAST { decode(k) } else { k };
+            let mut blocks = src.chunks_exact(8);
+            // SAFETY (all writes): as `scatter`.
+            for block in &mut blocks {
+                let k: [$uint; 8] = std::array::from_fn(|i| key(block[i]));
+                let d: [usize; 8] = std::array::from_fn(|i| dig.get::<R>(k[i]));
+                if d.iter().fold(true, |same, &x| same & (x == d[0])) {
+                    let p = heads[d[0]].get();
+                    heads[d[0]] += C::FOUR;
+                    heads[d[0]] += C::FOUR;
+                    for i in 0..8 {
+                        unsafe { dst.add(p + i).write(out(k[i])) };
+                    }
+                    continue;
+                }
+                let mut p = [0usize; 8];
+                for i in 0..8 {
+                    p[i] = heads[d[i]].get();
+                    heads[d[i]] += C::ONE;
+                }
+                for i in 0..8 {
+                    unsafe { dst.add(p[i]).write(out(k[i])) };
+                }
+            }
+            for &v in blocks.remainder() {
+                let k = key(v);
+                let dk = dig.get::<R>(k);
+                let p = heads[dk].get();
+                heads[dk] += C::ONE;
+                unsafe { dst.add(p).write(out(k)) };
+            }
+        }
+
         /// Blocks of 4 keys read by `shortcut_unpredictable`, spread over
         /// the pass, at most: the rule's quarter of mixed blocks then has a
         /// resolution of 1 / 64, and the sample stays at 256 keys at every

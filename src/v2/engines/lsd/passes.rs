@@ -194,6 +194,16 @@ macro_rules! lsd_passes {
                     } else {
                         (std::slice::from_raw_parts(buffer_ptr, size), bits.as_mut_ptr())
                     };
+                    if crate::v2::engines::lsd::trial_wide(1) {
+                        let (h, d) = (heads, shift);
+                        match (ENC && pass == 0, pass == last) {
+                            (true, true) => scatter8::<C, R, true, true, D>(src, dst, h, d),
+                            (true, false) => scatter8::<C, R, true, false, D>(src, dst, h, d),
+                            (false, true) => scatter8::<C, R, false, true, D>(src, dst, h, d),
+                            (false, false) => scatter8::<C, R, false, false, D>(src, dst, h, d),
+                        }
+                        continue;
+                    }
                     match (ENC && pass == 0, pass == last) {
                         (true, true) => scatter::<C, R, true, true, D>(src, dst, heads, shift),
                         (true, false) => scatter::<C, R, true, false, D>(src, dst, heads, shift),
@@ -292,7 +302,11 @@ macro_rules! lsd_passes {
             // holds 128 KiB, the Haswell's 32).
             // SAFETY (twin): reached from its BMI2 functions only.
             let mut tables = unsafe {
-                hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32))
+                if crate::v2::engines::lsd::trial_wide(2) {
+                    hist_const::<C, 2048, P, 4, ENC, _, _>(bits, |t| Shift(11 * t as u32))
+                } else {
+                    hist_const::<C, 2048, P, 2, ENC, _, _>(bits, |t| Shift(11 * t as u32))
+                }
             };
             if wide_aliased(&tables, bits.len()) {
                 return false;

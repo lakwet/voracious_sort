@@ -173,7 +173,7 @@ fn columns_sort_every_length() {
         seed ^= seed << 17;
         seed as u32
     };
-    for n in 0..=256usize {
+    for n in 0..=COLUMNS_MAX {
         let random: Vec<u32> = (0..n).map(|_| next()).collect();
         let shapes: [Vec<u32>; 6] = [
             random.clone(),
@@ -199,7 +199,7 @@ fn columns_sort_every_length() {
 /// The networks on columns on a few lengths, for Miri (x86-64 with AVX2).
 #[test]
 fn miri_simd32_columns() {
-    for n in [0usize, 1, 7, 64, 65, 129, 256] {
+    for n in [0usize, 1, 7, 64, 65, 129, 256].iter().copied().filter(|&n| n <= COLUMNS_MAX) {
         let mut keys: Vec<u32> = (0..n as u32).map(|i| i.wrapping_mul(2_654_435_761)).collect();
         let mut want = keys.clone();
         want.sort_unstable();

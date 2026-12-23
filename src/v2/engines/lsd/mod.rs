@@ -191,3 +191,8 @@ mod ab_flags;
 #[cfg(feature = "ab")]
 #[allow(unused_imports)]
 pub(crate) use ab_flags::*;
+
+/// Without the dev feature: no trial.
+#[cfg(not(feature = "ab"))]
+#[inline(always)]
+pub(crate) fn trial_wide(_: u8) -> bool { false }

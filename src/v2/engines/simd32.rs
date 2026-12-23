@@ -22,19 +22,32 @@ pub(crate) const SIMD_MAX: usize = 512;
 /// Largest array sorted here (the buffers).
 const BUF: usize = 4096;
 
-/// `bits` (256 keys at most) sorted by the networks on columns; false, nothing done, where
-/// they do not exist (no AVX2).
-#[cfg(test)]
+/// The largest array the networks on columns sort: 32 registers.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) const COLUMNS_MAX: usize = if cfg!(target_arch = "aarch64") { 128 } else { 256 };
+
+/// `bits` (`COLUMNS_MAX` keys at most) sorted by the networks on columns; false, nothing
+/// done, where they do not exist (no AVX2, no NEON).
+#[cfg(any(test, feature = "ab"))]
 pub(crate) fn sort_columns(bits: &mut [u32], flip: u32) -> bool {
-    assert!(bits.len() <= 256, "simd32::sort_columns: {} keys", bits.len());
+    assert!(bits.len() <= COLUMNS_MAX, "simd32::sort_columns: {} keys", bits.len());
     #[cfg(target_arch = "x86_64")]
     if available() {
         // SAFETY: AVX2 was detected.
         unsafe { avx2::columns(bits, flip) };
         return true;
     }
-    let _ = flip;
-    false
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is part of AArch64.
+        unsafe { neon::columns(bits, flip) };
+        true
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = flip;
+        false
+    }
 }
 
 /// The compare-exchanges of a network: the two registers of each.
@@ -721,6 +734,8 @@ mod avx2 {
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::BUF;
+    #[cfg(any(test, feature = "ab"))]
+    use crate::v2::engines::nets::{net16, net32, net8};
     use std::arch::aarch64::*;
 
     type V = uint32x4_t;
@@ -865,6 +880,143 @@ mod neon {
             let mut t = [0u32; 4];
             vst1q_u32(t.as_mut_ptr(), v);
             std::ptr::copy_nonoverlapping(t.as_ptr(), p, m);
+        }
+    }
+
+    /// The compare-exchanges listed by a written network: the smaller register of each pair
+    /// first.
+    #[cfg(any(test, feature = "ab"))]
+    macro_rules! exchange {
+        ($r:ident: $($a:literal $b:literal,)*) => {{
+            $(
+                ($r[$a], $r[$b]) = sorted($r[$a], $r[$b]);
+            )*
+        }};
+    }
+
+    /// Lane by lane, the smaller key of `x` and `y`, then the larger.
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    fn sorted(x: V, y: V) -> (V, V) { unsafe { (vminq_u32(x, y), vmaxq_u32(x, y)) } }
+
+    /// The lanes of `v` reversed within each group of `2 * W` lanes (`W` = 1 or 2).
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    fn mirror<const W: usize>(v: V) -> V { if W == 1 { unsafe { vrev64q_u32(v) } } else { rev(v) } }
+
+    /// In each group of `2 * W` lanes: the first `W` lanes of `low`, the last `W` of `high`.
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    fn halves<const W: usize>(low: V, high: V) -> V {
+        unsafe {
+            if W == 1 {
+                // The odd lanes of `high` over the even lanes of `low`.
+                let odd = vreinterpretq_u32_u64(vdupq_n_u64(0xFFFF_FFFF_0000_0000));
+                vbslq_u32(odd, high, low)
+            } else {
+                vcombine_u32(vget_low_u32(low), vget_high_u32(high))
+            }
+        }
+    }
+
+    /// The registers of `r` hold sorted runs down the lanes, each run `W` lanes side by
+    /// side; every two neighbour runs are merged into one of `2 * W` lanes (as the AVX2
+    /// form: a bitonic merge, by groups of 4 and 8 registers).
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    fn merge_lanes<const R: usize, const W: usize>(r: &mut [V; R]) {
+        let (low, high) = r.split_at_mut(R / 2);
+        let (low, high) = (low.as_chunks_mut::<4>().0, high.as_chunks_mut::<4>().0);
+        for (a, b) in low.iter_mut().zip(high.iter_mut().rev()) {
+            for i in 0..4 {
+                let (mn, mx) = sorted(a[i], mirror::<W>(b[3 - i]));
+                a[i] = halves::<W>(mn, mx);
+                b[3 - i] = mirror::<W>(halves::<W>(mx, mn));
+            }
+        }
+        let groups = r.as_chunks_mut::<8>().0;
+        if W == 2 {
+            // Inside each register, the neighbour lanes.
+            for v in groups.iter_mut().flatten() {
+                let (mn, mx) = sorted(*v, mirror::<1>(*v));
+                *v = halves::<1>(mn, mx);
+            }
+        }
+        let mut d = groups.len() / 2;
+        while d > 0 {
+            for i in (0..groups.len()).filter(|i| i & d == 0) {
+                let (x, y) = groups.split_at_mut(i + d);
+                order(&mut x[i], &mut y[0]);
+            }
+            d /= 2;
+        }
+        for g in groups.iter_mut() {
+            let (x, y) = g.as_chunks_mut::<4>().0.split_at_mut(1);
+            order(&mut x[0], &mut y[0]);
+            for h in g.as_chunks_mut::<4>().0 {
+                let (x, y) = h.as_chunks_mut::<2>().0.split_at_mut(1);
+                order(&mut x[0], &mut y[0]);
+                for q in h.as_chunks_mut::<2>().0 {
+                    let (x, y) = q.as_chunks_mut::<1>().0.split_at_mut(1);
+                    order(&mut x[0], &mut y[0]);
+                }
+            }
+        }
+    }
+
+    /// Lane by lane, the smaller key of `a[i]` and `b[i]` to `a`, the larger to `b`.
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    fn order<const N: usize>(a: &mut [V; N], b: &mut [V; N]) {
+        for i in 0..N {
+            (a[i], b[i]) = sorted(a[i], b[i]);
+        }
+    }
+
+    /// Sorts the `n` keys at `p` (at most `4 * R`; `R` = 8, 16 or 32) in `R` registers: each
+    /// lane sorted down the registers by a network on `R` inputs, then the 4 lanes merged,
+    /// two, then four; the keys then read lane after lane.
+    ///
+    /// Idea: the columns of all the registers sorted first, then merged (x86-simd-sort,
+    /// Intel, 2022).
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(never)]
+    unsafe fn sort_columns<const R: usize>(p: *mut u32, n: usize, f: V) {
+        const { assert!(R == 8 || R == 16 || R == 32) };
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(4 * i), n.saturating_sub(4 * i), f)
+        });
+        match R {
+            8 => net8!(exchange, r),
+            16 => net16!(exchange, r),
+            _ => net32!(exchange, r),
+        }
+        merge_lanes::<R, 1>(&mut r);
+        merge_lanes::<R, 2>(&mut r);
+        for g in 0..R / 4 {
+            let mut q: [V; 4] = std::array::from_fn(|i| r[4 * g + i]);
+            transpose(&mut q);
+            // Lane `j` of these 4 registers: the keys from `j * R + 4 * g` on.
+            for (j, &v) in q.iter().enumerate() {
+                let at = j * R + 4 * g;
+                if at < n {
+                    unsafe { store(p.add(at), n - at, v, f) };
+                }
+            }
+        }
+    }
+
+    /// `bits` (128 keys at most) sorted by `sort_columns`, in the fewest registers.
+    #[cfg(any(test, feature = "ab"))]
+    pub(super) unsafe fn columns(bits: &mut [u32], flip: u32) {
+        let (n, p, f) = (bits.len(), bits.as_mut_ptr(), unsafe { vdupq_n_u32(flip) });
+        // SAFETY: `n` keys at `p`, no more than the registers hold.
+        unsafe {
+            match n {
+                0..=32 => sort_columns::<8>(p, n, f),
+                33..=64 => sort_columns::<16>(p, n, f),
+                _ => sort_columns::<32>(p, n, f),
+            }
         }
     }
 

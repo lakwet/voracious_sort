@@ -194,6 +194,11 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             assert!(simd32::available() && keys.len() <= simd32::SIMD_MAX, "nw_simd");
             simd32::sort(keys, 0);
         },
+        // The networks on columns alone (`COLUMNS_MAX` keys at most).
+        "nw_col" => {
+            use v2::engines::simd32;
+            assert!(simd32::sort_columns(keys, 0), "nw_col");
+        },
         nw if nw.starts_with("nw_") => assert!(ab_small(nw, keys), "unknown small sort {}", nw),
         // x86 generic builds: the library's sort without the BMI2 twins of
         // the 32-bit LSDs (`AB_NO_BMI2_LSD`).
@@ -202,6 +207,14 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             v2::engines::lsd::AB_NO_BMI2_LSD.store(true, Relaxed);
             v2::pipelines::devour::chain32::cu32::sort(keys);
             v2::engines::lsd::AB_NO_BMI2_LSD.store(false, Relaxed);
+        },
+        // The LSD with the wide-core trials (`lsdw1` scatter by 8, `lsdw2` 4 tables for the
+        // 11-bit count, `lsdw3` both).
+        w if w.starts_with("lsdw") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::lsd::WIDE.store(w[4..].parse().unwrap_or(0), Relaxed);
+            v2::engines::lsd::wu32::lsd(keys);
+            v2::engines::lsd::WIDE.store(0, Relaxed);
         },
         "lsd8" => {
             use std::sync::atomic::Ordering::Relaxed;

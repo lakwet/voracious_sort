@@ -399,3 +399,37 @@ fn short16_put_byte_sorts_one_byte() {
         assert!(a == want, "n={}", n);
     }
 }
+
+/// The wide-core trials (scatter by blocks of 8 keys, 4 tables for the 11-bit count, both):
+/// random keys, few values, runs of one bucket, lengths around the blocks of 8.
+#[cfg(feature = "ab")]
+#[test]
+fn lsd_wide_trials_sort() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as u32
+    };
+    for n in [0usize, 1, 7, 8, 9, 15, 16, 17, 1000, 4099, 70_001] {
+        let random: Vec<u32> = (0..n).map(|_| next()).collect();
+        let shapes = [
+            random.clone(),
+            random.iter().map(|k| k % 3 * 0x0101_0101).collect(),
+            (0..n as u32).map(|i| i / 5).collect(),
+        ];
+        for keys in &shapes {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            for trial in 1..=3 {
+                let mut got = keys.clone();
+                super::WIDE.store(trial, Relaxed);
+                super::wu32::lsd(&mut got);
+                super::WIDE.store(0, Relaxed);
+                assert!(got == want, "{} keys, trial {}", n, trial);
+            }
+        }
+    }
+}
