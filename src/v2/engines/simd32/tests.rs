@@ -161,3 +161,50 @@ fn scalar_build_hides_avx2() {
         assert_eq!(available(), std::arch::is_x86_feature_detected!("avx2"));
     }
 }
+
+/// The networks on columns: every length up to 256, both orders, random keys, few values,
+/// one value, sorted, reversed, the extremes; as the standard sort.
+#[test]
+fn columns_sort_every_length() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as u32
+    };
+    for n in 0..=256usize {
+        let random: Vec<u32> = (0..n).map(|_| next()).collect();
+        let shapes: [Vec<u32>; 6] = [
+            random.clone(),
+            random.iter().map(|k| k % 3 * 0x7FFF_FFFF).collect(),
+            vec![u32::MAX; n],
+            (0..n as u32).collect(),
+            (0..n as u32).rev().map(|i| i << 24 | i).collect(),
+            random.iter().map(|k| [0, u32::MAX, 1 << 31, *k][*k as usize % 4]).collect(),
+        ];
+        for (shape, keys) in shapes.iter().enumerate() {
+            for flip in [0, 1 << 31] {
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable_by_key(|k| k ^ flip);
+                if !sort_columns(&mut got, flip) {
+                    return;
+                }
+                assert!(got == want, "{} keys, shape {}, flip {:x}", n, shape, flip);
+            }
+        }
+    }
+}
+
+/// The networks on columns on a few lengths, for Miri (x86-64 with AVX2).
+#[test]
+fn miri_simd32_columns() {
+    for n in [0usize, 1, 7, 64, 65, 129, 256] {
+        let mut keys: Vec<u32> = (0..n as u32).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+        let mut want = keys.clone();
+        want.sort_unstable();
+        if sort_columns(&mut keys, 0) {
+            assert_eq!(keys, want);
+        }
+    }
+}

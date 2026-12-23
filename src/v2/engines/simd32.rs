@@ -22,6 +22,33 @@ pub(crate) const SIMD_MAX: usize = 512;
 /// Largest array sorted here (the buffers).
 const BUF: usize = 4096;
 
+/// Trial (`VQ_COL=1`, feature `ab`): `sort` up to 256 keys by the networks on columns.
+#[cfg(target_arch = "x86_64")]
+fn trial_columns() -> bool {
+    #[cfg(feature = "ab")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("VQ_COL").is_ok_and(|v| v == "1"))
+    }
+    #[cfg(not(feature = "ab"))]
+    false
+}
+
+/// `bits` (256 keys at most) sorted by the networks on columns; false, nothing done, where
+/// they do not exist (no AVX2).
+#[cfg(test)]
+pub(crate) fn sort_columns(bits: &mut [u32], flip: u32) -> bool {
+    assert!(bits.len() <= 256, "simd32::sort_columns: {} keys", bits.len());
+    #[cfg(target_arch = "x86_64")]
+    if available() {
+        // SAFETY: AVX2 was detected.
+        unsafe { avx2::columns(bits, flip) };
+        return true;
+    }
+    let _ = flip;
+    false
+}
+
 /// Whether this CPU runs the AVX2 networks.
 #[inline]
 pub(crate) fn available() -> bool {
@@ -254,23 +281,8 @@ mod avx2 {
         }
     }
 
-    /// Sorts the `n` keys at `p` (at most `8 * R`) in `R` registers, read
-    /// and written in place.
-    #[target_feature(enable = "avx2")]
-    #[inline]
-    unsafe fn sort_direct<const R: usize>(p: *mut u32, n: usize, f: V) {
-        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
-            load(p.wrapping_add(8 * i), n.saturating_sub(8 * i), f)
-        });
-        sort_regs::<R>(&mut r);
-        for (i, &v) in r.iter().enumerate() {
-            if 8 * i < n {
-                unsafe { store(p.add(8 * i), n - 8 * i, v, f) };
-            }
-        }
-    }
-
-    /// `sort_direct` with the range check of `sort_or_range`.
+    /// The `n` keys at `p` (at most `8 * R`) sorted in `R` registers, with the range check of
+    /// `sort_or_range`.
     #[target_feature(enable = "avx2")]
     #[inline]
     unsafe fn direct_or_range<const R: usize>(
@@ -405,19 +417,162 @@ mod avx2 {
         unsafe { _mm256_storeu_si256(out.add(o) as *mut V, hi) };
     }
 
+    /// Compare-exchanges of a sorting network on `n` inputs (a power of two, 32 at most):
+    /// Batcher's merge exchange, layer after layer; how many they are.
+    const fn exchanges(n: usize) -> ([(u8, u8); 192], usize) {
+        let (mut list, mut len) = ([(0u8, 0u8); 192], 0);
+        let mut p = 1;
+        while p < n {
+            let mut k = p;
+            while k >= 1 {
+                let mut j = k % p;
+                while j + k < n {
+                    let mut i = 0;
+                    while i < k && i + j + k < n {
+                        if (i + j) / (2 * p) == (i + j + k) / (2 * p) {
+                            list[len] = ((i + j) as u8, (i + j + k) as u8);
+                            len += 1;
+                        }
+                        i += 1;
+                    }
+                    j += 2 * k;
+                }
+                k /= 2;
+            }
+            p *= 2;
+        }
+        (list, len)
+    }
+
+    /// The lanes of `v` reversed within each group of `2 * W` lanes (`W` = 1, 2 or 4).
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn mirror<const W: usize>(v: V) -> V {
+        match W {
+            1 => _mm256_shuffle_epi32(v, 0b10_11_00_01),
+            2 => _mm256_shuffle_epi32(v, 0b00_01_10_11),
+            _ => rev(v),
+        }
+    }
+
+    /// In each group of `2 * W` lanes: the first `W` lanes of `low`, the last `W` of `high`.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn halves<const W: usize>(low: V, high: V) -> V {
+        match W {
+            1 => _mm256_blend_epi32(low, high, 0b1010_1010),
+            2 => _mm256_blend_epi32(low, high, 0b1100_1100),
+            _ => _mm256_blend_epi32(low, high, 0b1111_0000),
+        }
+    }
+
+    /// The lanes of `v` exchanged with those `K` lanes away (`K` = 1 or 2), in pairs.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn swapped<const K: usize>(v: V) -> V {
+        if K == 1 { _mm256_shuffle_epi32(v, 0b10_11_00_01) } else {
+            _mm256_shuffle_epi32(v, 0b01_00_11_10)
+        }
+    }
+
+    /// The registers of `r` hold sorted runs down the lanes, each run `W` lanes side by
+    /// side (lane after lane); every two neighbour runs are merged into one of `2 * W`
+    /// lanes. A bitonic merge: the second run is read backwards against the first one (the
+    /// smaller key of each pair to the first run), then each half is cleaned: lanes `K`
+    /// apart inside each register, then registers `d` apart, which costs a minimum and a
+    /// maximum of whole registers.
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn merge_lanes<const R: usize, const W: usize>(r: &mut [V; R]) {
+        for i in 0..R / 2 {
+            let (x, y) = (r[i], mirror::<W>(r[R - 1 - i]));
+            let (mn, mx) = (_mm256_min_epu32(x, y), _mm256_max_epu32(x, y));
+            r[i] = halves::<W>(mn, mx);
+            r[R - 1 - i] = mirror::<W>(halves::<W>(mx, mn));
+        }
+        let mut k = W / 2;
+        while k > 0 {
+            for v in r.iter_mut() {
+                let x = if k == 1 { swapped::<1>(*v) } else { swapped::<2>(*v) };
+                let (mn, mx) = (_mm256_min_epu32(*v, x), _mm256_max_epu32(*v, x));
+                *v = if k == 1 { halves::<1>(mn, mx) } else { halves::<2>(mn, mx) };
+            }
+            k /= 2;
+        }
+        let mut d = R / 2;
+        while d > 0 {
+            for i in 0..R {
+                if i & d == 0 {
+                    let (a, b) = (r[i], r[i + d]);
+                    r[i] = _mm256_min_epu32(a, b);
+                    r[i + d] = _mm256_max_epu32(a, b);
+                }
+            }
+            d /= 2;
+        }
+    }
+
+    /// Sorts the `n` keys at `p` (at most `8 * R`; `R` = 8, 16 or 32) in `R` registers: each
+    /// lane sorted down the registers by a network on `R` inputs (minima and maxima of whole
+    /// registers, no key moved inside one), then the 8 lanes merged, two, four, eight; the
+    /// keys then read lane after lane.
+    ///
+    /// Idea: the columns of all the registers sorted first, then merged (x86-simd-sort,
+    /// Intel, 2022).
+    #[target_feature(enable = "avx2")]
+    #[inline(never)]
+    unsafe fn sort_columns<const R: usize>(p: *mut u32, n: usize, f: V) {
+        const { assert!(R == 8 || R == 16 || R == 32) };
+        let mut r: [V; R] = std::array::from_fn(|i| unsafe {
+            load(p.wrapping_add(8 * i), n.saturating_sub(8 * i), f)
+        });
+        let (list, len) = const { exchanges(R) };
+        for &(a, b) in &list[..len] {
+            let (x, y) = (r[a as usize], r[b as usize]);
+            r[a as usize] = _mm256_min_epu32(x, y);
+            r[b as usize] = _mm256_max_epu32(x, y);
+        }
+        merge_lanes::<R, 1>(&mut r);
+        merge_lanes::<R, 2>(&mut r);
+        merge_lanes::<R, 4>(&mut r);
+        for g in 0..R / 8 {
+            let mut q: [V; 8] = std::array::from_fn(|i| r[8 * g + i]);
+            transpose(&mut q);
+            // Lane `j` of these 8 registers: the keys from `j * R + 8 * g` on.
+            for (j, &v) in q.iter().enumerate() {
+                let at = j * R + 8 * g;
+                if at < n {
+                    unsafe { store(p.add(at), n - at, v, f) };
+                }
+            }
+        }
+    }
+
+    /// `bits` (256 keys at most) sorted by `sort_columns`, in the fewest registers.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn columns(bits: &mut [u32], flip: u32) {
+        let (n, p, f) = (bits.len(), bits.as_mut_ptr(), _mm256_set1_epi32(flip as i32));
+        // SAFETY: `n` keys at `p`, no more than the registers hold.
+        unsafe {
+            match n {
+                0..=64 => sort_columns::<8>(p, n, f),
+                65..=128 => sort_columns::<16>(p, n, f),
+                _ => sort_columns::<32>(p, n, f),
+            }
+        }
+    }
+
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn sort(bits: &mut [u32], flip: u32) {
         let n = bits.len();
+        // Up to 128 keys: the networks on columns (64 keys: x0.6 of the time of the networks
+        // on groups of 8 registers, 128 keys: x0.85; Core Ultra 185H). In 32 registers they
+        // are slower than two blocks merged from 129 to about 200 keys: a trial yet.
+        if n <= 128 || n <= 256 && super::trial_columns() {
+            return unsafe { columns(bits, flip) };
+        }
         let f = _mm256_set1_epi32(flip as i32);
         let p = bits.as_mut_ptr();
-        if n <= 64 {
-            unsafe { sort_direct::<8>(p, n, f) };
-            return;
-        }
-        if n <= 128 {
-            unsafe { sort_direct::<16>(p, n, f) };
-            return;
-        }
         // Blocks of 128 keys sorted into a buffer (padded with the
         // maximum), then merged pairwise, ping-pong between two buffers.
         let mut xb = std::mem::MaybeUninit::<[u32; BUF]>::uninit();
@@ -642,7 +797,8 @@ mod neon {
         }
     }
 
-    /// `sort_direct` with the range check of `sort_or_range`.
+    /// The `n` keys at `p` (at most `8 * R`) sorted in `R` registers, with the range check of
+    /// `sort_or_range`.
     #[inline(always)]
     unsafe fn direct_or_range<const R: usize>(
         p: *mut u32,
