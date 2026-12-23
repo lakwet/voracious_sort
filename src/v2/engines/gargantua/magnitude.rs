@@ -39,18 +39,25 @@ pub(super) fn plain<T>(keys: &mut [Magnitude<T>]) -> &mut [T] {
     unsafe { &mut *(keys as *mut [Magnitude<T>] as *mut [T]) }
 }
 
-/// Whether the digit of the magnitude leaves fewer keys of `sample` in buckets of
-/// more than `most` of the `n` keys than the digit at `shift`: an eighth of
-/// the keys at least (each is one more pass over them).
-pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize) -> bool {
+/// Whether the digit of the magnitude is worth it for `t` threads: of the keys of
+/// `sample` that the digit at `shift` leaves in buckets of more than `most` of
+/// the `n` keys (one more pass over each), it saves that pass on an eighth of all
+/// keys at least. Several threads also need buckets they can share out: it must
+/// leave half of those keys or fewer. Keys at both ends of the range, of which it
+/// splits one end only, gain 1.2 on one thread (Core Ultra 185H, Snapdragon X)
+/// but lose as much on 16 (the Core Ultra).
+pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: usize) -> bool {
     let left = |digit: &dyn Fn(T) -> usize| {
         let mut counts = [0usize; BUCKETS];
         sample.iter().for_each(|&k| counts[digit(k)] += 1);
         counts.iter().filter(|&&c| c * n > most * sample.len()).sum::<usize>()
     };
     let by_value = left(&|k| k.digit(shift));
-    8 * by_value > sample.len()
-        && 8 * left(&|k| digit(k.high(0), T::MANTISSA)) + sample.len() < 8 * by_value
+    if 8 * by_value <= sample.len() {
+        return false;
+    }
+    let by_magnitude = left(&|k| digit(k.high(0), T::MANTISSA));
+    8 * by_magnitude + sample.len() < 8 * by_value && (t == 1 || 2 * by_magnitude <= by_value)
 }
 
 impl<T: Key<Plain = T>> Key for Magnitude<T> {

@@ -2162,10 +2162,16 @@ fn gargantua_magnitude_pays() {
     let (spread, even) = (of(|x, y| x >> (y % 64)), of(|x, _| x));
     let one = of(|x, _| x | 1 << 63);
     let most = n / 32;
-    assert!(pays(&spread, 56, most, n) && !pays(&spread, 56, n, n));
-    assert!(!pays(&even, 56, most, n) && !pays(&one, 56, most, n) && !pays::<u64>(&[], 56, 1, 1));
     let half = of(|x, _| x >> 1 | (x & 1) << 63); // two halves: a value of the byte holds few
-    assert!(!pays(&half, 56, most, n));
+    let ends = of(|x, y| if y % 2 == 0 { x >> 44 } else { !(x >> 44) }); // one end split only
+    let ends: Vec<u32> = ends.iter().map(|&k| if k >> 63 == 0 { k as u32 } else { !(!k as u32) })
+        .collect();
+    for t in [1, 2, 16] {
+        assert!(pays(&spread, 56, most, n, t) && !pays(&spread, 56, n, n, t));
+        assert!(!pays(&even, 56, most, n, t) && !pays(&one, 56, most, n, t));
+        assert!(!pays(&half, 56, most, n, t) && !pays::<u64>(&[], 56, 1, 1, t));
+        assert_eq!(pays(&ends, 24, most, n, t), t == 1, "{} threads", t);
+    }
 }
 
 /// End to end: keys over many magnitudes, small values repeated (their buckets,

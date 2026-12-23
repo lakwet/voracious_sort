@@ -208,7 +208,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         }
         top = Digit::of_span(lo, hi);
         let most = super::gather::alone::<T>(n, k, t);
-        let pays = |top: Digit| magnitude::pays(&super::top::sample(keys), top.shift, most, n);
+        let pays = |top: Digit| magnitude::pays(&super::top::sample(keys), top.shift, most, n, t);
         if top.is_some_and(pays) {
             let known = Known { bit, looked: true };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
