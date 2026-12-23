@@ -19,29 +19,15 @@ use super::simd32;
 /// with 64, 128 or 256 the sort is slower at every size (Core Ultra 185H: x1.03 to x1.3).
 const NETWORK: usize = simd32::SIMD_MAX;
 
-/// Keys of the buffer on the stack through which small pieces are partitioned (64 KiB).
-const ROOM: usize = 16384;
+/// Keys of the buffer on the stack through which small pieces are partitioned (16 KiB).
+const ROOM: usize = TOP;
 
 /// The largest piece partitioned through the buffer, and the largest one left to one
 /// network then: with 4096 and 128 the sort takes x0.89 of its time with the networks from
-/// 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower.
+/// 512 keys (Core Ultra 185H, cold, 500 keys to 10M); 1024 and blocks of 64 are slower,
+/// 16384 and blocks of 192 or 256 the same within the noise.
 const TOP: usize = 4096;
 const BLOCK: usize = 128;
-
-/// Trial switches (feature `ab`): `VQ_TOP`, the largest piece partitioned through the
-/// buffer instead of `TOP` (0: none, the networks from `NETWORK` keys); `VQ_BLOCK`, the
-/// largest piece left to one network then, instead of `BLOCK`.
-fn trial(name: &str, default: usize) -> usize {
-    #[cfg(feature = "ab")]
-    {
-        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        let _ = name;
-        default
-    }
-}
 
 /// Partitions of a piece before the fallback: twice what even splits take for any length,
 /// so that keys chosen against the pivots cost n log n at most.
@@ -118,7 +104,7 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, pivot, simd32, trial, NETWORK, ROOM, SPLIT};
+    use super::{fallback, pivot, simd32, BLOCK, NETWORK, SPLIT, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -135,14 +121,10 @@ mod avx2 {
     /// The CPU has AVX2 and POPCNT (`available`).
     #[target_feature(enable = "avx2,popcnt")]
     pub(super) unsafe fn quick(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
-        static TOP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        static BLOCK: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let top = (*TOP.get_or_init(|| trial("VQ_TOP", super::TOP))).min(ROOM);
-        let block = (*BLOCK.get_or_init(|| trial("VQ_BLOCK", super::BLOCK))).clamp(16, 512);
         loop {
-            if keys.len() <= top {
+            if keys.len() <= TOP {
                 // SAFETY: AVX2 and POPCNT (contract); `room` holds `ROOM` keys or more.
-                return unsafe { small(keys, flip, depth, room, block) };
+                return unsafe { small(keys, flip, depth, room) };
             }
             if keys.len() <= NETWORK {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
@@ -171,14 +153,14 @@ mod avx2 {
     }
 
     /// `quick` for a piece of at most `ROOM` keys: partitioned through `room`, down to
-    /// pieces of `block` keys or fewer, each sorted by one network.
+    /// pieces of `BLOCK` keys or fewer, each sorted by one network.
     ///
     /// # Safety
     /// The CPU has AVX2 and POPCNT; `room` holds `ROOM` keys or more, `keys` no more.
     #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn small(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, block: usize) {
+    unsafe fn small(mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32) {
         loop {
-            if keys.len() <= block {
+            if keys.len() <= BLOCK {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
             }
             if depth == 0 {
@@ -197,7 +179,7 @@ mod avx2 {
             let (short, long) =
                 if first.len() <= last.len() { (first, last) } else { (last, first) };
             // SAFETY: the contract.
-            unsafe { small(short, flip, depth, room, block) };
+            unsafe { small(short, flip, depth, room) };
             keys = long;
         }
     }
