@@ -301,7 +301,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
 fn by_values<T: Key>(keys: &mut [T], known: Known, crew: &Crew,
                      sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
     let mut sample = super::top::sample(keys);
-    if Window::around(&sample).is_some_and(|window| counted(keys, window, crew)) {
+    if in_window(keys, &sample, known.bit, crew) {
         return true;
     }
     if known.varied {
@@ -316,11 +316,28 @@ fn by_values<T: Key>(keys: &mut [T], known: Known, crew: &Crew,
     true
 }
 
+/// Counts `keys`, equal from `bit` up, in the window that `sample` spans; when too
+/// many are out of it (a sample at the same places in each array may miss
+/// the ends of keys that come back periodically), from the smallest to the largest.
+pub(super) fn in_window<T: Key>(keys: &mut [T], sample: &[T], bit: u32, crew: &Crew) -> bool {
+    let Some(window) = Window::around(sample) else { return false };
+    if tables(keys, window, crew) == 0 {
+        return false;
+    }
+    let exact = |keys: &[T]| super::top::span(keys, bit, crew);
+    counted(keys, window, crew)
+        || exact(keys).is_some_and(|(lo, hi)| counted(keys, Window::exact(lo, hi), crew))
+}
+
 /// Counts `keys` in `window` if that costs less than their sort, and says so.
 fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
-    let threads = crew.light(size_of_val(keys));
-    let tables = super::dense::tables(window.last, keys.len(), threads);
+    let tables = tables(keys, window, crew);
     tables > 0 && super::dense::count_sort(keys, window, tables, crew)
+}
+
+/// The threads that count `keys` in `window`, 0 when it is not worth it.
+fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
+    super::dense::tables(window.last, keys.len(), crew.light(size_of_val(keys)))
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:

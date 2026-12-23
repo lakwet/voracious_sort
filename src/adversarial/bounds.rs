@@ -252,6 +252,16 @@ pub fn out_of_window(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<
     vec![("out of window", made(0)), ("out of window late", made(n / 2))]
 }
 
+/// Values below 600 where a sample of 256 keys reads (`spread_position`), below 1000
+/// elsewhere. Attacks a count of the values that a sample spans: too narrow a
+/// window, on an array whose own span is as easily counted.
+pub fn narrow_sampled(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(1000) & mask(width)).collect();
+    (0..256.min(n)).for_each(|i| a[spread_position(i, n)] %= 600);
+    a
+}
+
 /// Keys over every order of magnitude where a sample of 256 keys reads
 /// (`spread_position`), all of one magnitude elsewhere, then the reverse. Attacks a
 /// split on the magnitude chosen on that sample: most keys stay in a few

@@ -2105,6 +2105,34 @@ fn gargantua_count_window() {
     assert_eq!((top.lo, top.shift, top.last), (u64::MAX - 331, 0, 331));
 }
 
+/// `mt::in_window`: keys in the window of the sample, some in a wider one of
+/// their own (counted all the same), one in 80 anywhere else (set aside), one in 40
+/// (left as they were).
+#[test]
+fn gargantua_in_window() {
+    use super::mt::in_window;
+    use crate::adversarial::{narrow_sampled, out_of_window};
+    let n = 100_000;
+    let narrow = narrow_sampled(n, 64, 3);
+    let within: Vec<u128> = narrow.iter().map(|k| k % 600).collect();
+    let mut cases = vec![(within, true), (narrow, true)];
+    let out = out_of_window(n, 64, 3);
+    cases.extend(out.into_iter().map(|(name, keys)| (keys, name == "out of window late")));
+    for (i, (keys, counted)) in cases.into_iter().enumerate() {
+        let keys: Vec<u64> = keys.into_iter().map(|k| k as u64).collect();
+        for t in [1, 4] {
+            let mut got = keys.clone();
+            let sample = super::top::sample(&keys);
+            assert_eq!(with(t, |crew| in_window(&mut got, &sample, 64, crew)), counted, "{}", i);
+            let mut want = keys.clone();
+            if counted {
+                want.sort_unstable();
+            }
+            assert!(got == want, "case {} t {}", i, t);
+        }
+    }
+}
+
 /// `dense::count_sort` with keys out of the window: sorted while they are few
 /// and out of it by an end; else said not to be, the array as it was.
 #[test]

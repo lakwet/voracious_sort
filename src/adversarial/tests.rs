@@ -734,3 +734,16 @@ fn magnitude_sampled_holds_what_it_says() {
     assert!(top(out) < n / 16 && top(&sample(out)) == 256);
     assert!(magnitude_sampled(1023, 64, 3).is_empty());
 }
+
+/// `narrow_sampled`: the sampled keys all under 600, four keys in ten over it.
+#[test]
+fn narrow_sampled_misses_the_top() {
+    for n in [2000usize, 100_000] {
+        let a = narrow_sampled(n, 32, 7);
+        assert_eq!(a.len(), n);
+        assert!((0..256).all(|i| a[spread_position(i, n)] < 600));
+        let over = a.iter().filter(|&&k| k >= 600).count();
+        assert!(3 * over > n - 256 && a.iter().all(|&k| k < 1000), "n {} over {}", n, over);
+    }
+    assert!(narrow_sampled(0, 64, 7).is_empty());
+}
