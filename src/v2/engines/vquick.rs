@@ -15,7 +15,8 @@
 
 use super::simd32;
 
-/// Pieces up to this many keys are sorted by the networks (their own limit in the chains).
+/// Pieces up to this many keys are sorted by the networks: their own limit in the chains;
+/// with 64, 128 or 256 the sort is slower at every size (Core Ultra 185H: x1.03 to x1.3).
 const NETWORK: usize = simd32::SIMD_MAX;
 
 /// Partitions of a piece before the fallback: twice what even splits take for any length,
@@ -100,6 +101,8 @@ mod avx2 {
     /// Registers read at once on one side: their loads and compares do not wait for one
     /// another.
     const ROUND: usize = 4;
+    /// Keys of a round.
+    const U: usize = ROUND * LANES;
 
     /// Sorts `keys`; `depth` partitions left before the fallback.
     ///
@@ -138,11 +141,11 @@ mod avx2 {
     /// `keys`, the others after them; returns how many they are.
     ///
     /// # Safety
-    /// The CPU has AVX2 and POPCNT; `keys` holds `2 * ROUND` registers or more.
+    /// The CPU has AVX2 and POPCNT; `keys` holds four rounds or more.
     #[target_feature(enable = "avx2,popcnt")]
     unsafe fn partition(keys: &mut [u32], pivot: u32, flip: u32, equal: bool) -> usize {
         let n = keys.len();
-        assert!(n >= 2 * ROUND * LANES, "vquick: {} keys", n);
+        assert!(n >= 4 * U, "vquick: {} keys", n);
         // Signed compares: the keys' order as that of signed integers.
         let bias = flip ^ (1 << 31);
         let at = keys.as_mut_ptr();
@@ -174,31 +177,32 @@ mod avx2 {
                 *large -= LANES - count;
             };
             let load = |i: usize| _mm256_loadu_si256(at.add(i).cast());
-            // `ROUND` registers of each end are kept aside: their places are the first free
-            // room, `2 * ROUND` registers, and stay that much before every read.
-            let aside: [__m256i; 2 * ROUND] = std::array::from_fn(|i| {
-                load(if i < ROUND { i * LANES } else { n - (2 * ROUND - i) * LANES })
+            // `2 * ROUND` registers of each end are kept aside: their places are the first
+            // free room, four rounds, and stay that much before every read.
+            let aside: [__m256i; 4 * ROUND] = std::array::from_fn(|i| {
+                load(if i < 2 * ROUND { i * LANES } else { n - (4 * ROUND - i) * LANES })
             });
-            let (mut left, mut right) = (ROUND * LANES, n - ROUND * LANES);
+            let (mut left, mut right) = (2 * U, n - 2 * U);
             let (mut small, mut large) = (0, n);
-            // Read on the side with less free room: both sides then hold what was read or
-            // more, so no store reaches keys not read yet, whatever the registers' shares.
-            // One choice for `ROUND` registers: it follows the keys, and the address of a
-            // read that waited for the counts of the last one would chain every register to
-            // the one before (x1.5 slower, measured); here only the counts are chained.
-            while right - left >= ROUND * LANES {
-                let from = if left - small <= large - right {
-                    left += ROUND * LANES;
-                    left - ROUND * LANES
-                } else {
-                    right -= ROUND * LANES;
-                    right
-                };
+            // A round is read on a side whose other side keeps a round of room or more: no
+            // store then reaches keys not read yet, whatever the registers' shares. That
+            // side is chosen one round ahead, from the room as it is before the round in
+            // hand is written (two rounds of room on the other side: one is left whatever
+            // these keys are), and without a branch: a choice that follows the keys is
+            // mistaken half of the time (a branch per round: 2.5 cycles per register), and
+            // an address that waited for the last counts would chain the rounds (measured).
+            let mut from_left = 1;
+            while right - left >= U {
+                let from = [right - U, left][from_left];
+                left += U * from_left;
+                right -= U * (1 - from_left);
                 let round: [__m256i; ROUND] = std::array::from_fn(|i| load(from + i * LANES));
+                from_left = usize::from(large - right >= 2 * U);
                 round.iter().for_each(|&v| put(v, &mut small, &mut large));
             }
+            // Under a round left: by registers, on the left while the right keeps one's room.
             while right - left >= LANES {
-                let v = if left - small <= large - right {
+                let v = if large - right >= LANES {
                     left += LANES;
                     load(left - LANES)
                 } else {
@@ -208,17 +212,25 @@ mod avx2 {
                 put(v, &mut small, &mut large);
             }
             // Left: the registers aside and the keys between `left` and `right`, as many as
-            // the free places from `small` to `large`: one by one.
-            let mut rest = [0u32; (2 * ROUND + 1) * LANES];
-            for (i, &v) in aside.iter().enumerate() {
-                _mm256_storeu_si256(rest.as_mut_ptr().add(i * LANES).cast(), v);
-            }
+            // the free places from `small` to `large`. The keys between are taken out first:
+            // their places are free room too. A register aside is split as the others while
+            // the room holds two registers or more (its two stores then cannot reach each
+            // other's keys); the last one and the keys between go one by one.
+            let mut rest = [0u32; 3 * LANES];
             let between = right - left;
-            let middle = rest.as_mut_ptr().add(2 * ROUND * LANES);
-            std::ptr::copy_nonoverlapping(at.add(left), middle, between);
-            debug_assert_eq!(large - small, 2 * ROUND * LANES + between);
+            std::ptr::copy_nonoverlapping(at.add(left), rest.as_mut_ptr(), between);
+            let mut pending = between;
+            for &v in &aside {
+                if large - small >= 2 * LANES {
+                    put(v, &mut small, &mut large);
+                } else {
+                    _mm256_storeu_si256(rest.as_mut_ptr().add(pending).cast(), v);
+                    pending += LANES;
+                }
+            }
+            debug_assert_eq!(large - small, pending);
             let (pivot, ordered) = (pivot ^ flip, |k: u32| k ^ flip);
-            for &k in &rest[..2 * ROUND * LANES + between] {
+            for &k in &rest[..pending] {
                 if ordered(k) < pivot || equal && ordered(k) == pivot {
                     *at.add(small) = k;
                     small += 1;
