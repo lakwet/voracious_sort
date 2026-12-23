@@ -4,6 +4,7 @@
 use std::convert::identity;
 
 use super::pairs::{blocks_i32, blocks_u32};
+use super::squeeze::Squeeze;
 use crate::v2::engines::small::MERGE_MAX;
 use crate::v2::pipelines::devour::{chain32, chain64, devour_sort};
 
@@ -40,6 +41,13 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32>;
     /// The key whose bits are `bits` (`high(0)`).
     fn from_bits(bits: u64) -> Self;
+    /// What can be taken out of the keys' bits to count them, as a sample says; a key's
+    /// place without it, and back.
+    fn squeeze(_: &[Self]) -> Squeeze { Squeeze::default() }
+    #[inline(always)]
+    fn squeezed(self, _: Squeeze) -> u64 { self.high(0) }
+    #[inline(always)]
+    fn unsqueezed(place: u64, _: Squeeze) -> Self { Self::from_bits(place) }
     /// The smallest and the largest of `keys`; `None` if there are none.
     fn extremes(keys: &[Self]) -> Option<(Self, Self)>;
     /// Sorts `keys` with the crate's single-thread sort (the partition
@@ -64,7 +72,7 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
 /// `$dec` (small inline functions), its magnitude by the module `$mag`.
 macro_rules! key_impl {
     ($($t:ty as $u:ty: $enc:expr, $dec:expr, $mag:path, $blocks:expr, $small:expr,
-       $leaf:expr, $chain:expr);*) => {$(
+       $leaf:expr, $chain:expr $(, $squeezed:item)*);*) => {$(
         impl Key for $t {
             const BYTES: usize = size_of::<$t>();
             type Plain = Self;
@@ -99,6 +107,7 @@ macro_rules! key_impl {
             fn leaf_sort(keys: &mut [Self]) { $leaf(keys) }
             fn small_max() -> usize { $small }
             fn settle_blocks(keys: &mut [Self]) -> usize { $blocks(keys) }
+            $($squeezed)*
         }
     )*};
 }

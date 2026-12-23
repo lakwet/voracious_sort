@@ -747,3 +747,23 @@ fn narrow_sampled_misses_the_top() {
     }
     assert!(narrow_sampled(0, 64, 7).is_empty());
 }
+
+/// `float_grid`: the sampled keys all multiples of the step, 0 or large; the others as named.
+#[test]
+fn float_grid_hides_others() {
+    for (width, step) in [(32, 1u128 << 12), (64, 1 << 40)] {
+        for (n, sampled) in [(100_000usize, 256), (0, 0)] {
+            let made = float_grid(n, width, 7);
+            let rare = [0, n / 200, n / 20, n / 200, n / 20];
+            assert_eq!(made.len(), rare.len());
+            for ((name, a), rare) in made.iter().zip(rare) {
+                let far = |k: u128| k & ((1 << (width - 1)) - 1);
+                let on = |k: u128| far(k) == 0 || far(k) % step == 0 && far(k) >= 200_000 * step;
+                assert!((0..sampled).all(|i| on(a[spread_position(i, n)])), "{}", name);
+                let others = a.iter().filter(|&&k| !on(k)).count();
+                assert!(others <= 2 * rare && others >= rare / 2, "{} {}", name, others);
+                assert!(a.len() == n && a.iter().all(|&k| k >> width == 0));
+            }
+        }
+    }
+}

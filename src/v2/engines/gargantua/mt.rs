@@ -341,7 +341,7 @@ pub(super) fn in_window<T: Key>(keys: &mut [T], sample: &[T], bit: u32, crew: &C
     }
     let exact = |keys: &[T]| super::top::span(keys, bit, crew);
     counted(keys, window, crew)
-        || exact(keys).is_some_and(|(lo, hi)| counted(keys, Window::exact(lo, hi), crew))
+        || exact(keys).is_some_and(|(lo, hi)| counted(keys, window.from_to::<T>(lo, hi), crew))
 }
 
 /// Counts `keys` in `window` if that costs less than their sort, and says so.

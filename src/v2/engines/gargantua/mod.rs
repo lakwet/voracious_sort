@@ -43,6 +43,7 @@ mod runs;
 mod scatter;
 mod share;
 mod slots;
+mod squeeze;
 mod split;
 mod stream;
 mod tight;

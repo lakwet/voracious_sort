@@ -262,6 +262,37 @@ pub fn narrow_sampled(n: usize, width: u32, seed: u64) -> Vec<u128> {
     a
 }
 
+/// Floats of `width` bits (their raw bits) with 3000 magnitudes a power of two apart, and both
+/// zeros, where a sample of 256 keys reads (`spread_position`); elsewhere the same; or one key in
+/// 200, or in 20, between two of these, or far under them. Attacks a count of the values a
+/// sample shows, without the low bits that are 0 in it nor the magnitudes under its own.
+pub fn float_grid(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let mut r = Rng(seed | 1);
+    let step = 1u128 << (if width == 32 { 12 } else { 40 });
+    let mut made = |rare: u128, far: &dyn Fn(u128) -> u128| -> Vec<u128> {
+        let mut key = |sampled: bool| {
+            let on = (200_000 + r.below(3000)) * step;
+            let far = match r.below(rare) {
+                0 if !sampled => far(on),
+                _ if r.below(500) == 0 => 0,
+                _ => on,
+            };
+            r.below(2) << (width - 1) | far
+        };
+        let mut a: Vec<u128> = (0..n).map(|_| key(false)).collect();
+        (0..256.min(n)).for_each(|i| a[spread_position(i, n)] = key(true));
+        a
+    };
+    let (off, small) = (|far: u128| far + 1, |far: u128| (far / step % 3000 + 1) * step);
+    vec![
+        ("float grid", made(1 << 40, &off)),
+        ("float grid, few between", made(200, &off)),
+        ("float grid, between", made(20, &off)),
+        ("float grid, few small", made(200, &small)),
+        ("float grid, small", made(20, &small)),
+    ]
+}
+
 /// Keys over every order of magnitude where a sample of 256 keys reads
 /// (`spread_position`), all of one magnitude elsewhere, then the reverse. Attacks a
 /// split on the magnitude chosen on that sample: most keys stay in a few

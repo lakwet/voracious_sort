@@ -2134,14 +2134,14 @@ fn gargantua_in_window() {
     }
 }
 
-/// `dense::count_sort` with keys out of the window: sorted while they are few
-/// and out of it by an end; else said not to be, the array as it was.
+/// `dense::count_sort` with keys out of the window: sorted while they are few and in four
+/// places at most among its values; else said not to be, the array as it was.
 #[test]
 fn gargantua_count_aside() {
     use super::dense::{count_sort, Window};
     let mut rng = Rng(173);
     let n = 64_000;
-    let window = Window { lo: 1 << 20, shift: 4, last: 999 };
+    let window = Window { lo: 1 << 20, shift: 4, last: 999, squeeze: Default::default() };
     let inside: Vec<u64> = (0..n).map(|_| (1 << 20) + rng.next() % 1000 * 16).collect();
     let ends = [0, (1 << 20) - 1, (1 << 20) + 16 * 1000, u64::MAX];
     let between = (1u64 << 20) + 16 * 500 + 1;
@@ -2165,8 +2165,11 @@ fn gargantua_count_aside() {
         check(&many(n / 64), t, true);
         check(&many(n / 64 + 200), t, false);
         check(&many(n), t, false);
-        check(&[between], t, false);
-        check(&[0, between, u64::MAX], t, false);
+        check(&[between], t, true);
+        check(&[0, between, between + 1, u64::MAX], t, true);
+        let places = [between, between + 16, between + 64, 3, u64::MAX];
+        check(&places[..4], t, true);
+        check(&places, t, false);
     }
 }
 

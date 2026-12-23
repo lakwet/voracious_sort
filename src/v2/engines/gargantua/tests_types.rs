@@ -203,6 +203,8 @@ fn gargantua_types_sorted() {
         inputs.extend(sampled.iter().map(|(_, a)| a.iter().map(|&k| k as u64).collect()));
         let float = crate::adversarial::float_order_plant(n, 64, 5);
         inputs.extend(float.iter().map(|(_, a)| a.iter().map(|&k| k as u64).collect()));
+        let grids = [32, 64].map(|width| crate::adversarial::float_grid(n, width, 5));
+        inputs.extend(grids.iter().flatten().map(|(_, a)| a.iter().map(|&k| k as u64).collect()));
         for (i, input) in inputs.into_iter().enumerate() {
             let name = format!("input {i}");
             check::<i32>(&name, input.iter().map(|&b| b as i32).collect());
@@ -313,4 +315,99 @@ fn gargantua_floats_chain() {
         F64::leaf_sort(piece);
     });
     assert!(keys == want && called.get() > 0);
+}
+
+/// `squeeze`: places in the keys' order, a step apart, and the keys back; keys off the grid or
+/// under the cut are no multiple of the step; no step without low bits in common.
+#[test]
+fn gargantua_squeeze() {
+    use super::squeeze::Squeeze;
+    fn check<T: Key + std::fmt::Debug>(bits: u32, step: u64, key: impl Fn(bool, u64) -> T) {
+        let mut keys = vec![key(true, 0), key(false, 0)];
+        for negative in [false, true] {
+            keys.extend((100..164).map(|i| key(negative, i * step)));
+        }
+        keys.sort_unstable();
+        let squeeze = T::squeeze(&keys);
+        // The margin: a thirty-second of 63 steps.
+        assert_eq!(squeeze, Squeeze { step, cut: 98 * step });
+        let places: Vec<u64> = keys.iter().map(|k| k.squeezed(squeeze)).collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1] && (w[1] - w[0]) % step == 0));
+        // 1 to 2 between a zero and the first key on each side: the margin.
+        assert_eq!((places[129] - places[0]) / step, 63 + 2 + 1 + 2 + 63);
+        assert!(keys.iter().zip(&places).all(|(&k, &p)| T::unsqueezed(p, squeeze) == k));
+        for far in [1, step - 1, step, 98 * step, 100 * step + 1, 120 * step - 1] {
+            let off = [false, true].map(|negative| key(negative, far).squeezed(squeeze) % step);
+            assert!(off.iter().all(|&low| low != 0), "{} bits, {}", bits, far);
+        }
+        let none = Squeeze::default();
+        assert_eq!(T::squeeze(&[key(false, step), key(true, 3)]), none);
+        assert_eq!((T::squeeze(&[]), T::squeeze(&keys[64..66])), (none, none));
+        let k = keys[7];
+        assert_eq!((k.squeezed(none), T::unsqueezed(k.high(0), none)), (k.high(0), k));
+    }
+    check(32, 1 << 16, |negative, far| F32(u32::from(negative) << 31 | far as u32));
+    check(64, 1 << 45, |negative, far| F64(u64::from(negative) << 63 | far));
+    // Squeezed only when that halves the values: not whole numbers of one sign.
+    let window = |keys: &[f32]| {
+        let keys: Vec<F32> = keys.iter().map(|k| F32(k.to_bits())).collect();
+        super::dense::Window::around(&keys).unwrap().squeeze.step > 0
+    };
+    assert_eq!((window(&[1.0, 2.0, 1000.0]), window(&[-1.0, 2.0, 1000.0])), (false, true));
+    // The integers have none.
+    assert_eq!(i32::squeeze(&[16, 32]), Squeeze::default());
+}
+
+/// `dense::Window` on a grid of floats: the sample's keys in it, a second one with the
+/// small magnitudes; sorted by `mt::in_window` with keys between and under them, few.
+#[test]
+fn gargantua_floats_counted() {
+    use super::{crew::with, dense::Window, mt::in_window};
+    let n = 200_000;
+    // Keys between the values are in too many places; many small ones would take a table of
+    // every magnitude.
+    let counted = [true, false, false, true, false];
+    let cases = crate::adversarial::float_grid(n, 32, 9);
+    for (i, ((name, keys), counted)) in cases.iter().zip(counted).enumerate() {
+        let keys: Vec<F32> = keys.iter().map(|&k| F32(k as u32)).collect();
+        let sample = super::top::sample(&keys);
+        let window = Window::around(&sample).unwrap();
+        assert!(window.shift == 12 && window.last < 7000, "{} {:?}", name, window);
+        let (lo, hi) = F32::extremes(&keys).unwrap();
+        let all = window.from_to::<F32>(lo.high(0), hi.high(0));
+        assert!((200_000..203_000).contains(&(all.last / 2)) || i == 1 || i == 2, "{:?}", all);
+        for t in [1, 3] {
+            let mut got = keys.clone();
+            let done = with(t, |crew| in_window(&mut got, &sample, 32, crew));
+            let mut want = keys.clone();
+            if done {
+                want.sort_unstable();
+            }
+            assert_eq!(done, counted, "{}", name);
+            assert!(got == want, "{} t {}", name, t);
+        }
+    }
+}
+
+/// The casts of the types: bytes read eight at a time, chars as code points, floats as keys,
+/// each with the crate's steps around an engine.
+#[test]
+fn miri_gargantua_types() {
+    use super::dense::{count_sort, Window};
+    fn chain<T: Key + std::fmt::Debug>(mut keys: Vec<T>) {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        T::chain_with(&mut keys, &|piece| piece.sort_unstable());
+        assert_eq!(keys, want);
+    }
+    let bits = bits(150, 5);
+    let mut bytes: Vec<i8> = bits.iter().map(|&b| b as i8).collect();
+    assert!(super::crew::with(2, |c| count_sort(&mut bytes, Window::exact(0, 255), 2, c)));
+    assert!(bytes.is_sorted());
+    chain::<char>(bits.iter().map(|&b| char_of(b)).collect());
+    let mut floats: Vec<f32> = bits.iter().map(|&b| f32::from_bits(b as u32)).collect();
+    chain::<F32>(super::float::of_f32(&mut floats).to_vec());
+    let mut floats: Vec<f64> = bits.iter().map(|&b| f64::from_bits(b)).collect();
+    F64::leaf_sort(super::float::of_f64(&mut floats));
+    assert!(floats.is_sorted_by(|a, b| a.total_cmp(b).is_le()));
 }

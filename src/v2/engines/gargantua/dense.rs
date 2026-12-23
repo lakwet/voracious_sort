@@ -5,15 +5,16 @@
 //! the counts alone. Nothing is moved: a read and a write of the array.
 //!
 //! The values counted are those a sample spans. No bet: keys out of them are
-//! put aside, sorted and written before and after the others; too many, or
-//! one between two values, and the array is left as it was, one read lost.
+//! put aside, sorted and written between the others; too many, or in too many places
+//! between the values, and the array is left as it was, one read lost.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::Key;
-use super::share::{each_range, each_range_on, share_with, split_at, PARTS_PER_THREAD};
+use super::share::{each_range, each_range_on, share_with, PARTS_PER_THREAD};
+use super::squeeze::Squeeze;
 use crate::v2::engines::counting::{lanes_for, repeats_near_by};
 
 /// Values whose counts are summed together: the sum of the tables' blocks is
@@ -24,35 +25,65 @@ const BLOCK: usize = 1 << 10;
 /// cost about what the read of the others does.
 const ASIDE: usize = 64;
 
+/// The places among the values that keys out of the window may take: under and over them,
+/// and, of floats, on both sides of 0 (`Squeeze::cut`).
+const GAPS: usize = 4;
+
 /// The data an L1 holds on every core measured (32 KiB: Zen 2, Haswell; 48 to 128 others).
 const L1: usize = 32 << 10;
 
-/// The values counted: `last` + 1 of them from `lo` on, 2^`shift` apart.
+/// The values counted: `last` + 1 of them from `lo` on, 2^`shift` apart, once squeezed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
     pub(super) lo: u64,
     pub(super) shift: u32,
     pub(super) last: u64,
+    /// Taken out of the keys first.
+    pub(super) squeeze: Squeeze,
 }
 
 impl Window {
     /// Every value from `lo` to `hi`.
-    pub(super) fn exact(lo: u64, hi: u64) -> Self { Self { lo, shift: 0, last: hi - lo } }
+    pub(super) fn exact(lo: u64, hi: u64) -> Self {
+        Self { lo, shift: 0, last: hi - lo, squeeze: Squeeze::default() }
+    }
+
+    /// From the key whose bits are `lo` to that of `hi`: the multiples of the step of this
+    /// window's squeeze, small ones too; without a step, every value.
+    pub(super) fn from_to<T: Key>(self, lo: u64, hi: u64) -> Self {
+        let squeeze = Squeeze { cut: 0, ..self.squeeze };
+        let [first, last] = [lo, hi].map(|bits| T::from_bits(bits).squeezed(squeeze));
+        if squeeze.step == 0 || (first | last) % squeeze.step != 0 {
+            return Self::exact(lo, hi);
+        }
+        let shift = squeeze.step.trailing_zeros();
+        Self { lo: first, shift, last: (last - first) >> shift, squeeze }
+    }
+
+    /// The values `sample` spans, squeezed if that leaves half of them or fewer: a squeezed
+    /// key takes longer to place (whole floats: x1.3 to x1.5 of the time to count them;
+    /// Snapdragon X).
+    pub(super) fn around<T: Key>(sample: &[T]) -> Option<Self> {
+        let plain = Self::squeezed(sample, Squeeze::default())?;
+        let squeezed = Self::squeezed(sample, T::squeeze(sample))?;
+        Some(if squeezed.last <= plain.last / 2 { squeezed } else { plain })
+    }
 
     /// The values `sample` spans, as far apart as its keys let them be, and a
     /// thirty-second more on both sides: of keys as likely all over their span, a
     /// sample of 256 has one so close to each end but once in 3000 arrays.
-    pub(super) fn around<T: Key>(sample: &[T]) -> Option<Self> {
+    fn squeezed<T: Key>(sample: &[T], squeeze: Squeeze) -> Option<Self> {
         let (lo, hi) = T::extremes(sample)?;
-        let (lo, hi) = (lo.high(0), hi.high(0));
-        let differ = sample.iter().fold(0, |bits, k| bits | (k.high(0) ^ lo));
+        let (lo, hi) = (lo.squeezed(squeeze), hi.squeezed(squeeze));
+        let differ = sample.iter().fold(0, |bits, k| bits | (k.squeezed(squeeze) ^ lo));
         let shift = if differ == 0 { 0 } else { differ.trailing_zeros() };
         let margin = ((hi - lo) >> shift) / 32;
-        let largest = u64::MAX >> (64 - 8 * T::BYTES);
+        let bits = if squeeze.step > 0 { 64 } else { 8 * T::BYTES };
+        let largest = u64::MAX >> (64 - bits);
         let under = margin.min(lo >> shift);
         let over = margin.min((largest - hi) >> shift);
         let last = ((hi - lo) >> shift) + under + over;
-        Some(Self { lo: lo - (under << shift), shift, last })
+        Some(Self { lo: lo - (under << shift), shift, last, squeeze })
     }
 
     /// Whether a table of its values is over the smallest L1 of today's cores.
@@ -61,10 +92,39 @@ impl Window {
     /// The value `key` is, from 0; more than `last` when it is none.
     #[inline(always)]
     fn place<T: Key>(self, key: T) -> u64 {
-        key.high(0).wrapping_sub(self.lo).rotate_right(self.shift)
+        key.squeezed(self.squeeze).wrapping_sub(self.lo).rotate_right(self.shift)
     }
 
-    fn value(self, i: usize) -> u64 { self.lo + ((i as u64) << self.shift) }
+    /// The sorted keys `aside`, none of its values, by the place they take among these: how many
+    /// values are under them. `None` if they take more than `GAPS` places.
+    #[allow(clippy::type_complexity)]
+    fn gaps<T: Key>(self, aside: &[T]) -> Option<Vec<(usize, &[T])>> {
+        let (mut gaps, mut rest) = (Vec::new(), aside);
+        while let Some(&first) = rest.first() {
+            let (mut under, mut over) = (0, self.last as usize + 1);
+            while under < over {
+                let i = (under + over) / 2;
+                if self.key::<T>(i) < first { under = i + 1 } else { over = i }
+            }
+            let end = match under as u64 <= self.last {
+                true => rest.partition_point(|&k| k < self.key(under)),
+                false => rest.len(),
+            };
+            if gaps.len() == GAPS || end == 0 {
+                return None;
+            }
+            let (group, after) = rest.split_at(end);
+            gaps.push((under, group));
+            rest = after;
+        }
+        Some(gaps)
+    }
+
+    /// Its value `i`.
+    #[inline(always)]
+    fn key<T: Key>(self, i: usize) -> T {
+        T::unsqueezed(self.lo + ((i as u64) << self.shift), self.squeeze)
+    }
 }
 
 /// The threads that count `n` keys of `last` + 1 values, each in a table of its
@@ -92,8 +152,8 @@ struct Tally<T> {
 }
 
 /// Sorts `keys`, counted in `window` by `threads` of the threads, and says so;
-/// `false`, the keys left as they were, when too many are out of it or one is
-/// between two of its values.
+/// `false`, the keys left as they were, when too many are out of it or they take too many places
+/// between its values.
 pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
                                  crew: &Crew) -> bool {
     let (n, values) = (keys.len(), window.last as usize + 1);
@@ -111,21 +171,26 @@ pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
         return false;
     };
     T::leaf_sort(&mut aside);
-    let under = aside.partition_point(|k| k.high(0) < window.lo);
-    if aside.get(under).is_some_and(|k| k.high(0) <= window.value(values - 1)) {
-        return false;
-    }
+    let Some(gaps) = window.gaps(&aside) else { return false };
     let counts = Counts::new(tables, values, crew);
-    let (first, rest) = keys.split_at_mut(under);
-    let (counted, end) = rest.split_at_mut(n - aside.len());
-    first.copy_from_slice(&aside[..under]);
-    end.copy_from_slice(&aside[under..]);
-    let part = counted.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
-    let cuts: Vec<usize> = (part..counted.len()).step_by(part).collect();
-    let starts = std::iter::once(0).chain(cuts.iter().copied()).collect();
-    let threads = crew.light(size_of_val(counted));
+    let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
+    // The parts of the counted keys, each with how many of them come before it.
+    let (mut parts, mut starts) = (Vec::new(), Vec::new());
+    let (mut rest, mut done) = (keys, 0);
+    for (under, group) in gaps {
+        let before = counts.before(under).unwrap_or(n - aside.len());
+        let (counted, tail) = rest.split_at_mut(before - done);
+        let (gap, tail) = tail.split_at_mut(group.len());
+        starts.extend((done..before).step_by(part));
+        parts.extend(counted.chunks_mut(part));
+        gap.copy_from_slice(group);
+        (rest, done) = (tail, before);
+    }
+    starts.extend((done..done + rest.len()).step_by(part));
+    parts.extend(rest.chunks_mut(part));
+    let threads = crew.light(n * size_of::<T>());
     let write = |out: &mut [T], start: &usize| counts.write(window, *start, out);
-    share_with(threads, split_at(counted, &cuts), starts, crew, write);
+    share_with(threads, parts, starts, crew, write);
     true
 }
 
@@ -182,15 +247,25 @@ fn tally<T: Key>(keys: &[T], window: Window, threads: usize, lanes: usize, crew:
 /// Adds to the counters of `table`, `LANES` (1 or 4) per value
 /// (`counting::lanes_for`), the number of `keys` of each value of `window`, the
 /// others added to `aside`; stops once it holds more than `most`. Four keys per
-/// step, one branch for their four places.
-#[inline(never)]
+/// step, one branch for their four places. A loop for the squeezed keys, one for the others.
 fn count<T: Key, const LANES: usize>(keys: &[T], window: Window, table: &mut [u32],
                                      aside: &mut Vec<T>, most: usize) {
+    if window.squeeze.step > 0 {
+        return count_by::<T, LANES>(keys, window, |k| window.place(k), table, aside, most);
+    }
+    let plain = Window { squeeze: Squeeze::default(), ..window };
+    count_by::<T, LANES>(keys, window, |k| plain.place(k), table, aside, most)
+}
+
+/// `count` with the keys' places in `window` by `place`.
+#[inline(never)]
+fn count_by<T: Key, const LANES: usize>(keys: &[T], window: Window, place: impl Fn(T) -> u64,
+                                        table: &mut [u32], aside: &mut Vec<T>, most: usize) {
     let table = table.as_chunks_mut::<LANES>().0;
     let values = table.len();
     let (blocks, rest) = keys.as_chunks::<4>();
     for block in blocks {
-        let [a, b, c, d] = block.map(|k| window.place(k) as usize);
+        let [a, b, c, d] = block.map(|k| place(k) as usize);
         if (a < values) & (b < values) & (c < values) & (d < values) {
             table[a][0] += 1;
             table[b][1 % LANES] += 1;
@@ -233,7 +308,7 @@ fn count_bytes<T: Key>(keys: &[T], lanes: usize, table: &mut [u32]) {
 /// blocks counted again as others if a key is neither.
 fn count_two<T: Key>(keys: &[T], window: Window, lanes: usize, table: &mut [u32],
                      aside: &mut Vec<T>, most: usize) {
-    let two = [0, 1].map(|i| T::from_bits(window.value(i)));
+    let two = [0, 1].map(|i| window.key(i));
     for block in keys.chunks(1 << 12) {
         let found = two.map(|value| equal(block, value));
         if (found[0] + found[1]) as usize == block.len() {
@@ -302,6 +377,13 @@ impl Counts {
         sums
     }
 
+    /// How many keys have one of the first `values` values; `None`: all of them.
+    fn before(&self, values: usize) -> Option<usize> {
+        let start = self.starts.get(values / BLOCK)?;
+        let counts = &self.block(values / BLOCK)[..values % BLOCK];
+        Some(start + counts.iter().map(|&c| c as usize).sum::<usize>())
+    }
+
     /// Writes the sorted keys of `window` from position `start` on into `out`.
     #[inline(never)]
     fn write<T: Key>(&self, window: Window, start: usize, out: &mut [T]) {
@@ -315,7 +397,7 @@ impl Counts {
                 let passed = skip.min(count);
                 skip -= passed;
                 let count = (count - passed).min(out.len() - at);
-                at = put(out, at, T::from_bits(window.value(b * BLOCK + i)), count);
+                at = put(out, at, window.key(b * BLOCK + i), count);
             }
             b += 1;
         }

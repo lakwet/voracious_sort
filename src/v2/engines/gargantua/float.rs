@@ -2,6 +2,7 @@
 //! (`total_cmp`: -NaN, -inf, ..., -0.0, +0.0, ..., +inf, +NaN), written in no other form.
 
 use super::digits::{key_impl, small_max_32, Key, BUCKETS};
+use super::squeeze::Squeeze;
 use crate::v2::engines::small::MERGE_MAX;
 use crate::v2::pipelines::devour::{chain32, chain64};
 use crate::v2::pipelines::ravenous::{f32_bits, f64_bits, ravenous_sort};
@@ -81,6 +82,7 @@ float!(F64, f64, u64, f64_bits, of_f64, leaf_f64, chain_f64, chain64::cu64::sort
 /// then the largest value.
 pub(super) mod window {
     use super::super::digits::{Key, BUCKETS};
+    use super::super::squeeze::sides;
 
     /// The signs of the sample's keys, and the values next to 0 of the negative then
     /// the positive ones: a key of the sign not sampled gets that value.
@@ -90,14 +92,6 @@ pub(super) mod window {
     /// The values per exponent tried, as powers of two: 16 leave 16 exponents of one sign, 8 of
     /// both, in the window.
     const TRIED: std::ops::Range<u32> = 2..7;
-
-    /// Whether `key` (its bits in the floats' order) is negative, its bits without its sign.
-    #[inline(always)]
-    fn sides(key: u64, bits: u32) -> (bool, u64) {
-        let sign = 1 << (bits - 1);
-        let negative = key & sign == 0;
-        (negative, (if negative { !key } else { key }) & (sign - 1))
-    }
 
     #[inline(always)]
     pub(in super::super) fn digit(key: u64, bits: u32, form: u32) -> usize {
@@ -142,7 +136,21 @@ pub(super) mod window {
 
 key_impl!(
     F32 as u32: |k: F32| f32_bits::encode(k.0), |b| F32(f32_bits::decode(b)), window, |_| 0,
-        small_max_32(), leaf_f32, chain_f32;
+        small_max_32(), leaf_f32, chain_f32,
+        fn squeeze(sample: &[Self]) -> Squeeze { Squeeze::of(sample, u32::BITS) },
+        #[inline(always)]
+        fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u32::BITS) },
+        #[inline(always)]
+        fn unsqueezed(place: u64, squeeze: Squeeze) -> Self {
+            Self::from_bits(squeeze.key(place, u32::BITS))
+        };
     F64 as u64: |k: F64| f64_bits::encode(k.0), |b| F64(f64_bits::decode(b)), window, |_| 0,
-        MERGE_MAX, leaf_f64, chain_f64
+        MERGE_MAX, leaf_f64, chain_f64,
+        fn squeeze(sample: &[Self]) -> Squeeze { Squeeze::of(sample, u64::BITS) },
+        #[inline(always)]
+        fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u64::BITS) },
+        #[inline(always)]
+        fn unsqueezed(place: u64, squeeze: Squeeze) -> Self {
+            Self::from_bits(squeeze.key(place, u64::BITS))
+        }
 );
