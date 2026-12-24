@@ -237,7 +237,13 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         return;
     }
     if cfg.again && Step::Runs.on() && !known.looked {
-        let sort = |keys: &mut [T], parts| sort(keys, parts, Known::from(bit));
+        // A stretch that is the whole array (nearly in order, too many keys out of place
+        // to repair it) comes back as it is: its order is not looked at again, or it
+        // would come back for ever.
+        let sort = |keys: &mut [T], parts: Vec<std::ops::Range<usize>>| {
+            let looked = parts.iter().any(|part| part.len() == keys.len());
+            sort(keys, parts, Known { looked, ..Known::from(bit) })
+        };
         if super::runs::settled(keys, slot, crew, sort) {
             return;
         }

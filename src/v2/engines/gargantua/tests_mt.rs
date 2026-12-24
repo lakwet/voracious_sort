@@ -88,6 +88,55 @@ fn gargantua_crew_on_demand() {
     });
 }
 
+/// A value for most keys, the others on both sides of it (nearly in order as a whole, too
+/// many out of place to be repaired), and no key of the order's sample over the next one,
+/// so that the values are not counted before the look at the runs: the whole array came
+/// back to the sort as one stretch, for ever (a stack overflow). On a 1 MiB stack, with
+/// and without the step that counts the values first.
+#[test]
+fn gargantua_whole_stretch_once() {
+    use super::mt::STEPS_OFF;
+    use crate::v2::detectors::special::spread_at;
+    let sorted = |n: usize, one_in: u64, mask: u32| {
+        // The keys that first showed it (a bench generator): splitmix64 from the seed
+        // `one_in`.
+        let mut state = one_in;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let z = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let heavy = 0x7654_3210_7654_3210u64;
+        let mut keys: Vec<u64> =
+            (0..n).map(|_| if next() % one_in == 0 { next() } else { heavy }).collect();
+        let mut signed: Vec<i64> = keys.iter().map(|&k| k as i64).collect();
+        // No descent where the sample looks, in either order.
+        for p in (0..256).map(|i| spread_at(i, n)).filter(|&p| p + 1 < n) {
+            if keys[p + 1] < keys[p] {
+                keys.swap(p, p + 1);
+            }
+            if signed[p + 1] < signed[p] {
+                signed.swap(p, p + 1);
+            }
+        }
+        let (mut want, mut want_signed) = (keys.clone(), signed.clone());
+        want.sort_unstable();
+        want_signed.sort_unstable();
+        STEPS_OFF.with(|off| off.set(mask));
+        let cfg = Config::parse("a24slmgbonewA").unwrap();
+        sort_mt_cfg(&mut keys, 4, cfg, true);
+        sort_mt_cfg(&mut signed, 4, cfg, true);
+        keys == want && signed == want_signed
+    };
+    for (n, one_in, mask) in [(1_000_000, 40, 0), (1_000_000, 40, 2), (300_000, 35, 0),
+                              (300_000, 200, 2), (1_000_000, 20, 2), (100_000, 33, 0)] {
+        let run = move || sorted(n, one_in, mask);
+        let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(run).unwrap();
+        assert!(thread.join().expect("stack"), "n {} one in {} mask {}", n, one_in, mask);
+    }
+}
+
 /// `STEPS_OFF` (dev builds): with any step in front of the engine left out, and with all
 /// of them, the keys are sorted all the same; the mask is this thread's only.
 #[test]
