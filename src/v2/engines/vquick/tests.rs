@@ -164,7 +164,9 @@ fn vquick_low_key() {
                         let room = room.as_mut_ptr();
                         // SAFETY: the form's instruction sets detected; `ROOM` keys of room.
                         unsafe {
-                            if form == 0 { avx2::quick(&mut got, flip, DEPTH, room, low) } else {
+                            if form == 0 {
+                                avx2::quick::<true>(&mut got, flip, DEPTH, room, low)
+                            } else {
                                 avx512::quick(&mut got, flip, DEPTH, room, low)
                             }
                         }
@@ -200,7 +202,7 @@ fn vquick_narrow_form_sorts() {
                 want.sort_unstable_by_key(|k| k ^ flip);
                 let mut room = vec![0u32; ROOM];
                 // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
-                unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), None) };
+                unsafe { avx2::quick::<true>(&mut got, flip, DEPTH, room.as_mut_ptr(), None) };
                 assert!(got == want, "{} keys, flip {:x}", n, flip);
             }
         }
@@ -517,5 +519,335 @@ fn vquick_stream_values() {
             assert!(keys[offset..offset + n] == want[..], "offset {}, {:?}", offset, counts);
             assert!(keys[..offset].iter().all(|&k| k == 99) && keys[offset + n] == 99);
         }
+    }
+}
+
+/// `tally` then `weave`, both widths: every count of values, lengths around the registers
+/// and the chunks, other keys from none to all of them (under, between and over the
+/// values, both orders); the counts, the other keys in their order, then the sorted keys.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_tally_weave() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(84);
+    for n in [1, 7, 8, 9, 100, 511, 512, 513, 1030, 9001] {
+        for count in [1, 3, 8, 9, MANY] {
+            for share in [0u64, 1, 50, 100] {
+                for flip in [0u32, 1 << 31] {
+                    let mut given: Vec<u32> =
+                        (0..count as u32).map(|i| i * 1000 + (1 << 31) - 4000).collect();
+                    given.sort_unstable_by_key(|k| k ^ flip);
+                    let keys: Vec<u32> = (0..n)
+                        .map(|_| {
+                            if rng.next() % 100 < share {
+                                // Never one of the values (they are multiples of 1000 off).
+                                (rng.next() as u32 % 40_000 / 1000 * 1000 + 7)
+                                    .wrapping_add((1 << 31) - 20_000)
+                            } else {
+                                given[(rng.next() % count as u64) as usize]
+                            }
+                        })
+                        .collect();
+                    let mut got = keys.clone();
+                    // SAFETY: AVX2 and POPCNT detected.
+                    let (counts, others) = unsafe {
+                        if count <= MANY / 2 {
+                            let (c, o) = avx2::tally::<{ MANY / 2 }>(&mut got, &given);
+                            (c.to_vec(), o)
+                        } else {
+                            let (c, o) = avx2::tally::<MANY>(&mut got, &given);
+                            (c.to_vec(), o)
+                        }
+                    };
+                    let tag = format!("{n} keys, {count} values, {share} %, flip {flip:x}");
+                    for (value, counted) in given.iter().zip(&counts) {
+                        let met = keys.iter().filter(|k| *k == value).count();
+                        assert_eq!(met, *counted, "{}", tag);
+                    }
+                    let want: Vec<u32> =
+                        keys.iter().copied().filter(|k| !given.contains(k)).collect();
+                    assert!(got[..others] == want[..], "{}", tag);
+                    got[..others].sort_unstable_by_key(|k| k ^ flip);
+                    // SAFETY: AVX2 detected; the counts and the others add up to the keys.
+                    unsafe { avx2::weave(&mut got, others, &given, &counts[..count], flip) };
+                    let mut sorted = keys.clone();
+                    sorted.sort_unstable_by_key(|k| k ^ flip);
+                    assert!(got == sorted, "{}", tag);
+                }
+            }
+        }
+    }
+}
+
+/// `tally` and `weave` under Miri: a few other keys, a tail after the registers.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn miri_vquick_tally_weave() {
+    if !available() {
+        return;
+    }
+    let keys: Vec<u32> =
+        (0..107u32).map(|i| if i % 10 == 3 { 100 + i } else { i * 7 % 5 }).collect();
+    let mut got = keys.clone();
+    let values: Vec<u32> = (0..5).collect();
+    // SAFETY: AVX2 and POPCNT detected.
+    let (counts, others) = unsafe { avx2::tally::<{ MANY / 2 }>(&mut got, &values) };
+    assert_eq!(others, 11);
+    got[..others].sort_unstable();
+    // SAFETY: AVX2 detected; the counts and the others add up to the keys.
+    unsafe { avx2::weave(&mut got, others, &values, &counts[..5], 0) };
+    let mut want = keys;
+    want.sort_unstable();
+    assert!(got == want);
+}
+
+/// The whole sort with pieces larger than the L2 (a small one forced): frequent values
+/// with few or many other keys (set apart), a value the sample misses, signs that follow
+/// a period, few values only, random keys.
+#[test]
+fn vquick_other_keys_apart() {
+    let mut rng = Rng(85);
+    let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+    {
+        for n in [5000, 70_000, 400_000] {
+            let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            check("apart random", &random);
+            // A value missed by the sample is learnt; rare other keys are set apart.
+            let missed: Vec<u32> = (0..n)
+                .map(|i| if i % 5000 == 77 { 3 } else { (rng.next() % 15) as u32 * 64 })
+                .collect();
+            check("apart missed value", &missed);
+            // Signs that alternate (a period of two): a regular step sees one sign only.
+            let period: Vec<u32> = (0..n as u32)
+                .map(|i| ((rng.next() % 16) as u32).wrapping_mul(if i % 2 == 0 { 1 } else { !0 }))
+                .collect();
+            check("apart period", &period);
+            for (values, share) in [(5u64, 0u64), (12, 1), (16, 10), (16, 60), (40, 30)] {
+                let keys: Vec<u32> = (0..n)
+                    .map(|_| {
+                        if rng.next() % 100 < share { rng.next() as u32 } else {
+                            (rng.next() % values) as u32 * 0x0FFF_FFFF
+                        }
+                    })
+                    .collect();
+                check("apart frequent", &keys);
+            }
+        }
+    }
+}
+
+/// `counted_or_where`: where the count was given up is the start of the keys checked
+/// together that hold the other key.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_counted_or_where() {
+    if !available() {
+        return;
+    }
+    for at in [0, 511, 512, 1500, 2999] {
+        let mut keys: Vec<u32> = (0..3000u32).map(|i| i % 5).collect();
+        keys[at] = 9;
+        // SAFETY: AVX2 detected.
+        let tried = unsafe { avx2::counted_or_where::<{ MANY / 2 }>(&mut keys, &[0, 1, 2, 3, 4]) };
+        assert_eq!(tried, Err(at / 512 * 512), "other key at {}", at);
+    }
+    let mut keys: Vec<u32> = (0..3000u32).map(|i| i % 5).collect();
+    // SAFETY: AVX2 detected.
+    assert_eq!(unsafe { avx2::counted_or_where::<MANY>(&mut keys, &[0, 1, 2, 3, 4]) }, Ok(()));
+    assert!(keys.is_sorted());
+}
+
+/// `sort_floats` against `total_cmp`: random bits (NaN of both signs, infinities,
+/// subnormals among them), both zeros, one sign only, few values; lengths around the
+/// networks' and the buffer's limits.
+#[test]
+fn vquick_sort_floats() {
+    let mut rng = Rng(86);
+    let special = [0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-45];
+    for n in [0, 1, 2, 255, 256, 257, 1000, TOP, TOP + 1, 50_000] {
+        let random: Vec<f32> = (0..n).map(|_| f32::from_bits(rng.next() as u32)).collect();
+        let mixed: Vec<f32> = (0..n)
+            .map(|i| {
+                if i % 7 == 0 { special[i / 7 % 7] } else { (rng.next() % 2000) as f32 - 1000.0 }
+            })
+            .collect();
+        let negative: Vec<f32> = random.iter().map(|k| -k.abs()).collect();
+        let positive: Vec<f32> = random.iter().map(|k| k.abs()).collect();
+        let few: Vec<f32> = (0..n).map(|_| special[(rng.next() % 7) as usize]).collect();
+        let cases = [
+            ("random", random),
+            ("mixed", mixed),
+            ("negative", negative),
+            ("positive", positive),
+            ("few", few),
+        ];
+        for (name, keys) in cases {
+            let (mut got, mut want): (Vec<u32>, Vec<f32>) =
+                (keys.iter().map(|k| k.to_bits()).collect(), keys);
+            want.sort_unstable_by(f32::total_cmp);
+            sort_floats(&mut got);
+            let want: Vec<u32> = want.iter().map(|k| k.to_bits()).collect();
+            assert!(got == want, "{} {} keys", name, n);
+        }
+    }
+}
+
+/// `spot`: a place inside each stretch, and not the same residue of two for all of them.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_spot() {
+    for step in [1usize, 2, 7, 1000, 1 << 20] {
+        let places: Vec<usize> = (0..128).map(|i| spot(i, step)).collect();
+        assert!(places.iter().enumerate().all(|(i, &p)| (i * step..(i + 1) * step).contains(&p)));
+        if step >= 7 {
+            assert!(places.iter().any(|p| p % 2 == 0) && places.iter().any(|p| p % 2 == 1));
+        }
+    }
+}
+
+/// The AVX-512 trial's cut, every variant (rounds of 4 or 8, joined register or not),
+/// called directly: both orders, with and without the pivot's equals, pieces around the
+/// buffer's size and around four rounds, pivots at the ends of both orders.
+#[cfg(all(target_arch = "x86_64", feature = "ab"))]
+#[test]
+fn vquick_cut2_wide() {
+    if !(available() && wide()) {
+        return;
+    }
+    let mut rng = Rng(87);
+    let mut room = vec![0u32; TOP];
+    for n in [513, 600, TOP - 1, TOP, TOP + 1, TOP + 77, 3 * TOP + 5] {
+        for span in [u64::MAX, 16, 3] {
+            let keys: Vec<u32> = (0..n)
+                .map(|_| {
+                    let k = (rng.next() % span.min(1 << 32)) as u32;
+                    if span < 1 << 32 { k.wrapping_sub(span as u32 / 2) ^ (1 << 31) } else { k }
+                })
+                .collect();
+            for flip in [0u32, 1 << 31] {
+                for pivot in [keys[0], keys[n / 2], flip, !flip] {
+                    for (equal, long, joined) in [
+                        (false, false, false),
+                        (true, false, true),
+                        (false, true, false),
+                        (true, true, true),
+                        (false, true, true),
+                    ] {
+                        let mut got = keys.clone();
+                        // SAFETY: AVX-512F, AVX2 and POPCNT detected; `room` holds `TOP` keys.
+                        let first = unsafe {
+                            let top = if n % 2 == 0 { TOP } else { TOP / 4 };
+                            avx512::cut2(
+                                &mut got, pivot, flip, equal, room.as_mut_ptr(), long, joined, top,
+                            )
+                        };
+                        let goes = |k: u32| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
+                        let tag = format!(
+                            "{n} keys, flip {flip:x}, pivot {pivot:x}, {equal} {long} {joined}"
+                        );
+                        assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);
+                        assert!(got[..first].iter().all(|&k| goes(k)), "{}", tag);
+                        assert!(!got[first..].iter().any(|&k| goes(k)), "{}", tag);
+                        let (mut a, mut b) = (got, keys.clone());
+                        a.sort_unstable();
+                        b.sort_unstable();
+                        assert!(a == b, "{}", tag);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The whole sort under the AVX-512 trial's variants (on a CPU without AVX-512: the AVX2
+/// form, unchanged by these bits).
+#[cfg(all(target_arch = "x86_64", feature = "ab"))]
+#[test]
+fn vquick_wide_trial_sorts() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut rng = Rng(88);
+    for level in [8, 24, 40, 56, 72, 88, 120, 128, 216] {
+        TRIAL.store(level, Relaxed);
+        for n in [600, 5000, 70_000] {
+            let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            check("wide random", &random);
+            for values in [5u64, 16, 100] {
+                let few: Vec<u32> = (0..n).map(|_| (rng.next() % values) as u32).collect();
+                check("wide few", &few);
+                let high: Vec<u32> = few.iter().map(|k| u32::MAX - k).collect();
+                check("wide few high", &high);
+                let middle: Vec<u32> = few.iter().map(|k| (1u32 << 31) - 3 + k).collect();
+                check("wide few middle", &middle);
+            }
+        }
+    }
+    TRIAL.store(0, Relaxed);
+}
+
+/// Dev measure (not a test of correctness): the cost per key of each step of the AVX-512
+/// form on random keys in the cache: one cut through the buffer, one cut in place, the
+/// networks at their sizes; each with the copy of its input, whose own cost is printed.
+#[cfg(all(target_arch = "x86_64", feature = "ab"))]
+#[test]
+#[ignore]
+fn vquick_steps_wide() {
+    if !(available() && wide()) {
+        return;
+    }
+    let mut rng = Rng(89);
+    let mut time = |name: &str, n: usize, reps: usize, step: &mut dyn FnMut(&mut [u32])| {
+        let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        let mut work = keys.clone();
+        let mut best = f64::MAX;
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for _ in 0..reps {
+                work.copy_from_slice(&keys);
+                step(&mut work);
+            }
+            best = best.min(start.elapsed().as_secs_f64() * 1e9 / (reps * n) as f64);
+        }
+        println!("{name:<28} {n:>7} keys {best:6.3} ns/key");
+    };
+    let mut room = vec![0u32; TOP];
+    let room = room.as_mut_ptr();
+    for n in [1024, 4096] {
+        time("copy", n, 4000, &mut |_| {});
+        for (name, long, joined, top) in [
+            ("cut through (plain)", false, false, TOP),
+            ("cut in place r4 (plain)", false, false, 512),
+            ("cut in place r8 (plain)", true, false, 512),
+            ("cut through (joined)", false, true, TOP),
+        ] {
+            time(name, n, 4000, &mut |k| {
+                // SAFETY: AVX-512F, AVX2 and POPCNT detected; `room` holds `TOP` keys.
+                unsafe { avx512::cut2(k, 1 << 31, 0, false, room, long, joined, top) };
+            });
+        }
+    }
+    for n in [65_536, 1 << 20] {
+        time("copy", n, 30, &mut |_| {});
+        time("cut in place r4 (plain)", n, 30, &mut |k| {
+            // SAFETY: as above.
+            unsafe { avx512::cut2(k, 1 << 31, 0, false, room, false, false, TOP) };
+        });
+        time("cut in place r8 (plain)", n, 30, &mut |k| {
+            // SAFETY: as above.
+            unsafe { avx512::cut2(k, 1 << 31, 0, false, room, true, false, TOP) };
+        });
+    }
+    for n in [64, 128, 256, 512] {
+        time("copy", n, 20_000, &mut |_| {});
+        time("network (wide columns)", n, 20_000, &mut |k| {
+            simd32::sort_columns_wide(k, 0);
+        });
+        if n <= 256 {
+            time("network (AVX2 columns)", n, 20_000, &mut |k| simd32::sort(k, 0));
+        }
+    }
+    for n in [1000, 10_000, 100_000] {
+        time("whole sort", n, 2_000_000 / n, &mut |k| sort(k, 0));
     }
 }

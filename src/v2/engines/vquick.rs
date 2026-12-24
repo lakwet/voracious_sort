@@ -61,11 +61,21 @@ pub(crate) fn sort(keys: &mut [u32], flip: u32) {
         // SAFETY: the instruction sets of each form were detected; `room` holds `ROOM` keys.
         return unsafe {
             if wide() { avx512::quick(keys, flip, DEPTH, room, None) } else {
-                avx2::quick(keys, flip, DEPTH, room, None)
+                avx2::quick::<true>(keys, flip, DEPTH, room, None)
             }
         };
     }
     fallback(keys, flip);
+}
+
+/// Sorts the bits of `f32` keys in the `total_cmp` order: as signed integers the keys of
+/// each sign are together, the negative ones first but in the reverse order (a larger
+/// magnitude is a larger integer), so they are sorted as signed integers (no bias, see
+/// `avx2::cut`) and the negative ones are then reversed. No conversion of a key.
+pub(crate) fn sort_floats(bits: &mut [u32]) {
+    sort(bits, 1 << 31);
+    let negative = bits.partition_point(|b| b >> 31 == 1);
+    bits[..negative].reverse();
 }
 
 /// The standard sort in the keys' order.
@@ -84,6 +94,15 @@ const SAMPLE: usize = 9;
 fn sample(keys: &[u32]) -> [u32; SAMPLE] {
     let step = keys.len() / SAMPLE;
     std::array::from_fn(|i| keys[i * step + step / 2])
+}
+
+/// The place sampled in the `i`-th stretch of `step` keys: anywhere in it, by a hash of
+/// `i`. Places at a regular step see one residue only of keys that follow a period (signs
+/// that alternate: every sampled key of one sign).
+#[cfg(target_arch = "x86_64")]
+fn spot(i: usize, step: usize) -> usize {
+    let hash = (i as u32).wrapping_add(1).wrapping_mul(0x9E37_79B9);
+    i * step + ((u64::from(hash) * step as u64) >> 32) as usize
 }
 
 /// A pivot: the median of the medians of the three triples of a sample, and how many of the
@@ -135,9 +154,12 @@ fn distinct<const S: usize, const M: usize>(s: &[u32; S], flip: u32)
 #[cfg(target_arch = "x86_64")]
 const MANY: usize = 16;
 
-/// Keys of the sample that looks for `MANY` values: four per value.
+/// Keys of the sample that looks for `MANY` values: eight per value, so that 16 values
+/// of equal shares are all met but once in 300 (four per value: one missed once in four).
+/// With it inputs of 16 values take x0.88 to x1.02 of the time from 600k keys (Core Ultra
+/// 185H, cold, two rounds). Taken at places off a regular step (`spot`).
 #[cfg(target_arch = "x86_64")]
-const WIDE_SAMPLE: usize = 4 * MANY;
+const WIDE_SAMPLE: usize = 8 * MANY;
 
 /// Whether a piece of `n` keys with the sample `s` is looked at for `MANY` values: larger
 /// than the L2, and a value met twice in its sample (16 values: 94 % of the samples).
@@ -146,6 +168,12 @@ const WIDE_SAMPLE: usize = 4 * MANY;
 fn many(n: usize, s: &[u32; SAMPLE]) -> bool {
     large(n) && (1..SAMPLE).any(|i| s[..i].contains(&s[i]))
 }
+
+/// Trials (dev builds) of the AVX-512 form. Bits 3 to 6: its cut (`avx512::cut2`). Bit 7:
+/// the AVX-512 networks take pieces of half their largest size at most (a larger piece
+/// is cut once more).
+#[cfg(feature = "ab")]
+pub(crate) static TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Whether `n` keys take more than the L2.
 #[cfg(target_arch = "x86_64")]
@@ -157,7 +185,7 @@ fn large(n: usize) -> bool { n * std::mem::size_of::<u32>() > crate::v2::cache::
 #[cfg(target_arch = "x86_64")]
 fn many_of(keys: &[u32], flip: u32) -> Option<([u32; MANY], usize)> {
     let step = keys.len() / WIDE_SAMPLE;
-    let s: [u32; WIDE_SAMPLE] = std::array::from_fn(|i| keys[i * step + step / 2]);
+    let s: [u32; WIDE_SAMPLE] = std::array::from_fn(|i| keys[spot(i, step)]);
     distinct(&s, flip)
 }
 
@@ -214,7 +242,7 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT (`available`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx2,popcnt")]
-    pub(super) unsafe fn quick(
+    pub(super) unsafe fn quick<const APART: bool>(
         mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, mut low: Option<u32>,
     ) {
         loop {
@@ -245,6 +273,18 @@ mod avx2 {
                     if done {
                         return;
                     }
+                    if APART {
+                        // The count met a key with another value: these keys are few, as
+                        // far as the sample tells, and are set apart in one read.
+                        // SAFETY: the contract.
+                        return unsafe {
+                            if count <= MANY / 2 {
+                                apart::<{ MANY / 2 }>(keys, &values[..count], flip, depth, room)
+                            } else {
+                                apart::<MANY>(keys, &values[..count], flip, depth, room)
+                            }
+                        };
+                    }
                 }
             }
             let p = pivot_of(&sampled, flip).0;
@@ -269,9 +309,128 @@ mod avx2 {
                 ((last, Some(p)), (first, low))
             };
             // SAFETY: the contract.
-            unsafe { quick(short.0, flip, depth, room, short.1) };
+            unsafe { quick::<APART>(short.0, flip, depth, room, short.1) };
             (keys, low) = long;
         }
+    }
+
+    /// Sorts `keys`, most of which hold one of `values` (`K` at most, in order): one read
+    /// counts each value and packs the other keys at the start (`tally`), these are
+    /// sorted, then the values' runs are written between them from the end (`weave`).
+    /// When the other keys are more than half (the sample was wrong), they are sorted
+    /// without a further try (`quick::<false>`): a wrong sample costs one read. Inputs of a
+    /// few frequent values among rare others take x0.77 to x0.97 of the time from 600k
+    /// keys to 10M, others the same (Core Ultra 185H, cold, two rounds); set apart before
+    /// any count, inputs of 16 values alone took x1.2 to x1.3: hence after the count.
+    ///
+    /// # Safety
+    /// As `quick`.
+    #[target_feature(enable = "avx2,popcnt")]
+    unsafe fn apart<const K: usize>(
+        keys: &mut [u32], values: &[u32], flip: u32, depth: u32, room: *mut u32,
+    ) {
+        // SAFETY: the contract.
+        unsafe {
+            let (counts, others) = tally::<K>(keys, values);
+            if others <= keys.len() / 2 {
+                quick::<true>(&mut keys[..others], flip, depth, room, None);
+            } else {
+                quick::<false>(&mut keys[..others], flip, depth, room, None);
+            }
+            weave(keys, others, values, &counts[..values.len()], flip);
+        }
+    }
+
+    /// Counts the keys equal to each of `values` (`K` at most) and moves the other keys to
+    /// the start of `keys`, in their order; returns the counts and how many the others
+    /// are. What follows them in `keys` is then unspecified.
+    ///
+    /// # Safety
+    /// The CPU has AVX2 and POPCNT.
+    #[target_feature(enable = "avx2,popcnt")]
+    pub(super) unsafe fn tally<const K: usize>(keys: &mut [u32], values: &[u32])
+    -> ([usize; K], usize) {
+        let (n, given) = (keys.len(), values.len());
+        assert!((1..=K).contains(&given));
+        let (mut counts, mut others) = ([0usize; K], 0);
+        let at = keys.as_mut_ptr();
+        let mut i = 0;
+        // SAFETY: the loads are of `LANES` keys from `i`, inside `keys`; the stores are of
+        // `LANES` keys from `others`, which is `i` at most: inside the keys already read
+        // and the register in hand.
+        unsafe {
+            let wanted: [__m256i; K] =
+                std::array::from_fn(|i| _mm256_set1_epi32(values[i.min(given - 1)] as i32));
+            while i + LANES <= n {
+                // The counts by lanes are added up every `CHECKED` keys (no lane overflows).
+                let stop = (i + CHECKED).min(n);
+                let mut lanes = [_mm256_setzero_si256(); K];
+                while i + LANES <= stop {
+                    let v = _mm256_loadu_si256(at.add(i).cast());
+                    let mut known = _mm256_setzero_si256();
+                    for (count, &value) in lanes.iter_mut().zip(&wanted) {
+                        let equal = _mm256_cmpeq_epi32(v, value);
+                        // An equal lane is -1.
+                        *count = _mm256_sub_epi32(*count, equal);
+                        known = _mm256_or_si256(known, equal);
+                    }
+                    let other = !_mm256_movemask_ps(_mm256_castsi256_ps(known)) as usize & 0xFF;
+                    let first = _mm_loadl_epi64(SPLIT[other].as_ptr().cast());
+                    let packed = _mm256_permutevar8x32_epi32(v, _mm256_cvtepu8_epi32(first));
+                    _mm256_storeu_si256(at.add(others).cast(), packed);
+                    others += other.count_ones() as usize;
+                    i += LANES;
+                }
+                for (count, lane) in counts.iter_mut().zip(&lanes).take(given) {
+                    let mut each = [0u32; LANES];
+                    _mm256_storeu_si256(each.as_mut_ptr().cast(), *lane);
+                    *count += each.iter().sum::<u32>() as usize;
+                }
+            }
+        }
+        for j in i..n {
+            let k = keys[j];
+            match values.iter().position(|&v| v == k) {
+                Some(at) => counts[at] += 1,
+                None => {
+                    keys[others] = k;
+                    others += 1;
+                }
+            }
+        }
+        (counts, others)
+    }
+
+    /// Writes the sorted keys from the `others` first keys of `keys`, sorted, and the
+    /// `counts` of `values` (in order, none of them among the others): from the end, each
+    /// value's run after the other keys over it. A place is written only once the key it
+    /// held is moved: the places left are as many as the keys left to write.
+    ///
+    /// # Safety
+    /// The CPU has AVX2; `others` and the counts add up to the keys.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn weave(
+        keys: &mut [u32], others: usize, values: &[u32], counts: &[usize], flip: u32,
+    ) {
+        let stream = super::large(keys.len());
+        let (mut out, mut left) = (keys.len(), others);
+        assert_eq!(out, others + counts.iter().sum::<usize>());
+        for (&value, &count) in values.iter().zip(counts).rev() {
+            while left > 0 && keys[left - 1] ^ flip > value ^ flip {
+                out -= 1;
+                left -= 1;
+                keys[out] = keys[left];
+            }
+            let run = &mut keys[out - count..out];
+            if stream {
+                // SAFETY: the contract.
+                unsafe { stream_values(run, &[value], &[count]) };
+            } else {
+                run.fill(value);
+            }
+            out -= count;
+        }
+        debug_assert_eq!(out, left);
     }
 
     /// Whether every key equals `p`.
@@ -342,6 +501,18 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u32], values: &[u32])
     -> bool {
+        // SAFETY: the contract.
+        unsafe { counted_or_where::<K>(keys, values) }.is_ok()
+    }
+
+    /// `counted_many`; when given up: the start of the `CHECKED` keys that hold a key with
+    /// another value.
+    ///
+    /// # Safety
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn counted_or_where<const K: usize>(keys: &mut [u32], values: &[u32])
+    -> Result<(), usize> {
         let given = values.len();
         assert!((1..=K).contains(&given));
         let mut counts = [0usize; K];
@@ -349,7 +520,7 @@ mod avx2 {
         unsafe {
             let wanted: [__m256i; K] =
                 std::array::from_fn(|i| _mm256_set1_epi32(values[i.min(given - 1)] as i32));
-            for chunk in keys.chunks(CHECKED) {
+            for (nth, chunk) in keys.chunks(CHECKED).enumerate() {
                 let (registers, tail) = chunk.as_chunks::<LANES>();
                 let mut lanes = [_mm256_setzero_si256(); K];
                 for register in registers {
@@ -370,18 +541,18 @@ mod avx2 {
                 for &k in tail {
                     match values.iter().position(|&v| v == k) {
                         Some(at) => counts[at] += 1,
-                        None => return false,
+                        None => return Err(nth * CHECKED),
                     }
                     seen += 1;
                 }
                 if seen != chunk.len() {
-                    return false;
+                    return Err(nth * CHECKED);
                 }
             }
         }
         // SAFETY: the contract (AVX2).
         unsafe { fill_values(keys, values, &counts[..given]) };
-        true
+        Ok(())
     }
 
     /// Writes each of `values` as many times as its count, in order, over `keys` (as many
@@ -665,7 +836,15 @@ mod avx512 {
             if keys.len() <= NARROW {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
             }
-            if keys.len() <= WIDE {
+            #[cfg(feature = "ab")]
+            let wide = if super::TRIAL.load(std::sync::atomic::Ordering::Relaxed) & 128 != 0 {
+                WIDE / 2
+            } else {
+                WIDE
+            };
+            #[cfg(not(feature = "ab"))]
+            let wide = WIDE;
+            if keys.len() <= wide {
                 simd32::sort_columns_wide(keys, flip);
                 return;
             }
@@ -732,9 +911,234 @@ mod avx512 {
     unsafe fn cut(keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32) -> usize {
         // SAFETY: the contract; `partition` gets more than four rounds of keys.
         unsafe {
+            #[cfg(feature = "ab")]
+            {
+                let trial = super::TRIAL.load(std::sync::atomic::Ordering::Relaxed);
+                if trial & 8 != 0 {
+                    let top = if trial & 64 != 0 { TOP / 4 } else { TOP };
+                    return cut2(
+                        keys, pivot, flip, equal, room, trial & 16 != 0, trial & 32 != 0, top,
+                    );
+                }
+            }
             if keys.len() <= TOP { through(keys, pivot, flip, equal, room) } else {
                 partition(keys, pivot, flip, equal)
             }
+        }
+    }
+
+    /// `cut` (trial, bit 3 of `TRIAL`): as the AVX2 form's cut, the keys equal to the pivot
+    /// too are those under the next value, and the keys are compared as they are (signed
+    /// or unsigned compares, no flip applied). `long` (bit 4): rounds of 8 registers in
+    /// place. `joined` (bit 5): a register's keys joined in one register, written whole at
+    /// both ends (no masked store). `top` (bit 6: a quarter of `TOP`): the largest piece cut
+    /// through the buffer; a larger one is cut in place (it holds four rounds of 8).
+    ///
+    /// # Safety
+    /// As `quick`; `flip` is 0 or the sign bit.
+    #[cfg(feature = "ab")]
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    pub(super) unsafe fn cut2(
+        keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32, long: bool,
+        joined: bool, top: usize,
+    ) -> usize {
+        assert!(flip == 0 || flip == 1 << 31);
+        let mut under = pivot;
+        if equal {
+            // No value after the largest one: every key is under it or equal.
+            let Some(next) = (pivot ^ flip).checked_add(1) else { return keys.len() };
+            under = next ^ flip;
+        }
+        // SAFETY: the contract; `partition2` gets more than four rounds of keys.
+        unsafe {
+            match (keys.len() <= top, flip != 0, joined, long) {
+                (true, false, false, _) => through2::<false, false>(keys, under, flip, room),
+                (true, false, true, _) => through2::<false, true>(keys, under, flip, room),
+                (true, true, false, _) => through2::<true, false>(keys, under, flip, room),
+                (true, true, true, _) => through2::<true, true>(keys, under, flip, room),
+                (false, false, false, false) => partition2::<false, false, 4>(keys, under, flip),
+                (false, false, true, false) => partition2::<false, true, 4>(keys, under, flip),
+                (false, true, false, false) => partition2::<true, false, 4>(keys, under, flip),
+                (false, true, true, false) => partition2::<true, true, 4>(keys, under, flip),
+                (false, false, false, true) => partition2::<false, false, 8>(keys, under, flip),
+                (false, false, true, true) => partition2::<false, true, 8>(keys, under, flip),
+                (false, true, false, true) => partition2::<true, false, 8>(keys, under, flip),
+                (false, true, true, true) => partition2::<true, true, 8>(keys, under, flip),
+            }
+        }
+    }
+
+    /// For each count of a register's first keys: the lanes of a register that joins them
+    /// (packed at the start of a first source) with the others (packed at the start of a
+    /// second source, whose lanes are numbered from `LANES`).
+    #[cfg(feature = "ab")]
+    static JOIN: [[u32; LANES]; LANES + 1] = {
+        let mut table = [[0u32; LANES]; LANES + 1];
+        let mut count = 0;
+        while count <= LANES {
+            let mut lane = 0;
+            while lane < LANES {
+                table[count][lane] =
+                    if lane < count { lane as u32 } else { (LANES + lane - count) as u32 };
+                lane += 1;
+            }
+            count += 1;
+        }
+        table
+    };
+
+    /// The lanes of the keys of `v` under the pivot, compared as they are.
+    #[cfg(feature = "ab")]
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    #[inline]
+    fn under<const SIGNED: bool>(v: __m512i, pivot: __m512i) -> u16 {
+        if SIGNED { _mm512_cmplt_epi32_mask(v, pivot) } else { _mm512_cmplt_epu32_mask(v, pivot) }
+    }
+
+    /// `put`, or with `JOINED` the keys of `v` in one register, the first ones then the
+    /// others, written whole from `small` and whole up to `large` (as the AVX2 form: what
+    /// the two stores write beside the keys is free room).
+    ///
+    /// # Safety
+    /// As `put`; with `JOINED` the places from `small` to `large` are a register or
+    /// more, or exactly the keys of `v`.
+    #[cfg(feature = "ab")]
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    #[inline]
+    unsafe fn put2<const JOINED: bool>(
+        v: __m512i, mask: u16, to: *mut u32, small: &mut usize, large: &mut usize,
+    ) {
+        // SAFETY: the contract.
+        unsafe {
+            if !JOINED {
+                return put(v, mask, to, small, large);
+            }
+            let count = mask.count_ones() as usize;
+            let lanes = _mm512_loadu_si512(JOIN[count].as_ptr().cast());
+            let all = _mm512_permutex2var_epi32(
+                _mm512_maskz_compress_epi32(mask, v),
+                lanes,
+                _mm512_maskz_compress_epi32(!mask, v),
+            );
+            _mm512_storeu_si512(to.add(*small).cast(), all);
+            *small += count;
+            _mm512_storeu_si512(to.add(*large - LANES).cast(), all);
+            *large -= LANES - count;
+        }
+    }
+
+    /// `through` for the keys under `pivot`, compared as they are (trial).
+    ///
+    /// # Safety
+    /// As `through`.
+    #[cfg(feature = "ab")]
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    unsafe fn through2<const SIGNED: bool, const JOINED: bool>(
+        keys: &mut [u32], pivot: u32, flip: u32, room: *mut u32,
+    ) -> usize {
+        let n = keys.len();
+        let (mut small, mut large) = (0, n);
+        // SAFETY: as `through`.
+        unsafe {
+            let odd = n % LANES;
+            for &k in &keys[..odd] {
+                if k ^ flip < pivot ^ flip {
+                    *room.add(small) = k;
+                    small += 1;
+                } else {
+                    large -= 1;
+                    *room.add(large) = k;
+                }
+            }
+            let pivot_v = _mm512_set1_epi32(pivot as i32);
+            let at = keys.as_ptr();
+            let mut i = odd;
+            while i < n {
+                let v = _mm512_loadu_si512(at.add(i).cast());
+                put2::<JOINED>(v, under::<SIGNED>(v, pivot_v), room, &mut small, &mut large);
+                i += LANES;
+            }
+            debug_assert_eq!(small, large);
+            std::ptr::copy_nonoverlapping(room, keys.as_mut_ptr(), n);
+        }
+        small
+    }
+
+    /// `partition` for the keys under `pivot`, compared as they are, by rounds of `R`
+    /// registers (8 at most) (trial).
+    ///
+    /// # Safety
+    /// As `partition`; `keys` holds four rounds of `R` registers or more.
+    #[cfg(feature = "ab")]
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    unsafe fn partition2<const SIGNED: bool, const JOINED: bool, const R: usize>(
+        keys: &mut [u32], pivot: u32, flip: u32,
+    ) -> usize {
+        let (n, u) = (keys.len(), R * LANES);
+        assert!(R <= 8 && n >= 4 * u, "vquick (AVX-512): {} keys", n);
+        let at = keys.as_mut_ptr();
+        // SAFETY: as `partition`.
+        unsafe {
+            let pivot_v = _mm512_set1_epi32(pivot as i32);
+            let put = |v: __m512i, small: &mut usize, large: &mut usize| {
+                put2::<JOINED>(v, under::<SIGNED>(v, pivot_v), at, small, large)
+            };
+            let load = |i: usize| _mm512_loadu_si512(at.add(i).cast());
+            // The `4 * R` first registers of the array are the ones kept aside.
+            let aside: [__m512i; 32] = std::array::from_fn(|i| {
+                if i >= 4 * R {
+                    _mm512_setzero_si512()
+                } else {
+                    load(if i < 2 * R { i * LANES } else { n - (4 * R - i) * LANES })
+                }
+            });
+            let (mut left, mut right) = (2 * u, n - 2 * u);
+            let (mut small, mut large) = (0, n);
+            let mut from_left = 1;
+            while right - left >= u {
+                let from = [right - u, left][from_left];
+                left += u * from_left;
+                right -= u * (1 - from_left);
+                let round: [__m512i; R] = std::array::from_fn(|i| load(from + i * LANES));
+                from_left = usize::from(large - right >= 2 * u);
+                for &v in &round {
+                    put(v, &mut small, &mut large);
+                }
+            }
+            while right - left >= LANES {
+                let v = if large - right >= LANES {
+                    left += LANES;
+                    load(left - LANES)
+                } else {
+                    right -= LANES;
+                    load(right)
+                };
+                put(v, &mut small, &mut large);
+            }
+            let mut rest = [0u32; 3 * LANES];
+            let between = right - left;
+            std::ptr::copy_nonoverlapping(at.add(left), rest.as_mut_ptr(), between);
+            let mut pending = between;
+            for &v in &aside[..4 * R] {
+                if large - small >= 2 * LANES {
+                    put(v, &mut small, &mut large);
+                } else {
+                    _mm512_storeu_si512(rest.as_mut_ptr().add(pending).cast(), v);
+                    pending += LANES;
+                }
+            }
+            debug_assert_eq!(large - small, pending);
+            for &k in &rest[..pending] {
+                if k ^ flip < pivot ^ flip {
+                    *at.add(small) = k;
+                    small += 1;
+                } else {
+                    large -= 1;
+                    *at.add(large) = k;
+                }
+            }
+            debug_assert_eq!(small, large);
+            small
         }
     }
 
