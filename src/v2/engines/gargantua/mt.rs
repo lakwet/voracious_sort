@@ -177,6 +177,41 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     audit
 }
 
+#[cfg(any(test, feature = "ab"))]
+thread_local! {
+    /// Dev builds: the steps in front of the engine left out by the sorts this thread
+    /// calls, one bit each (`Step`): to measure what each one costs and brings.
+    pub(crate) static STEPS_OFF: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A step in front of the engine.
+#[derive(Clone, Copy)]
+enum Step {
+    /// The look at the keys' order (`runs::plain`).
+    Order = 1,
+    /// The values counted before the look at the runs (`by_values`, `Turn::Before`).
+    ValuesFirst = 2,
+    /// The runs (`runs::settled`).
+    Runs = 4,
+    /// The values counted after it (`by_values`, `Turn::After` or `Turn::Once`).
+    Values = 8,
+    /// Every value of the span counted (`counted`).
+    Span = 16,
+    /// The digit of the magnitude (`Key::form`).
+    Magnitude = 32,
+}
+
+impl Step {
+    /// Whether it is taken (always, but in dev builds where `STEPS_OFF` leaves it out).
+    #[inline(always)]
+    fn on(self) -> bool {
+        #[cfg(any(test, feature = "ab"))]
+        return STEPS_OFF.with(|off| off.get()) & self as u32 == 0;
+        #[cfg(not(any(test, feature = "ab")))]
+        true
+    }
+}
+
 /// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config, par_un: bool,
@@ -189,21 +224,25 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let mut sort = |keys: &mut [T], parts, known| {
         sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, known)
     };
-    if cfg.again && !known.looked && super::runs::plain(keys, crew) {
+    crew::mark("start");
+    if cfg.again && Step::Order.on() && !known.looked && super::runs::plain(keys, crew) {
         return;
     }
+    crew::mark("plain");
     // Before the look at the order, which such keys make long, unless they may be in
     // a few runs.
     let first = cfg.again && !known.looked && super::top::falls(keys);
+    let first = first && Step::ValuesFirst.on();
     if first && by_values(keys, known, Turn::Before, crew, &mut sort) {
         return;
     }
-    if cfg.again && !known.looked {
+    if cfg.again && Step::Runs.on() && !known.looked {
         let sort = |keys: &mut [T], parts| sort(keys, parts, Known::from(bit));
         if super::runs::settled(keys, slot, crew, sort) {
             return;
         }
     }
+    crew::mark("order");
     let (n, t) = (keys.len(), crew.threads());
     let lots = super::lots::<T>(cfg, n, t);
     let digits = match cfg.workflow {
@@ -220,23 +259,27 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         top = Some(Digit { shift: known.form, first: 0 });
     } else if chained && cfg.again {
         let turn = if first { Turn::After } else { Turn::Once };
-        if by_values(keys, known, turn, crew, &mut sort) {
+        if Step::Values.on() && by_values(keys, known, turn, crew, &mut sort) {
             return;
         }
+        crew::mark("values");
         // In disorder: all of them have work, soon.
         crew.call(crew.threads());
         let Some(span) = super::top::span(keys, bit, crew) else { return };
-        if Window::all(span).is_some_and(|window| counted(keys, window, crew)) {
+        let all = Window::all(span).filter(|_| Step::Span.on());
+        if all.is_some_and(|window| counted(keys, window, crew)) {
             return;
         }
+        crew::mark("span");
         top = Digit::of_span(span);
         let most = super::gather::alone::<T>(n, k, t);
         let form = |top: Digit| T::form(&super::top::sample(keys), top.shift, most, n, t);
-        if let Some(form) = top.and_then(form) {
+        if let Some(form) = top.filter(|_| Step::Magnitude.on()).and_then(form) {
             let known = Known { bit, looked: true, varied: true, form };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
         }
     }
+    crew::mark("form");
     let Some(top) = top else { return };
     let Digit { shift: last, first } = top;
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
@@ -248,7 +291,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let aux = if chained && cfg.again { aux_gather(n, lots) } else { aux_mt(n, lots) };
     let aux = aux + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
+    crew::mark("frequent");
     let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
+    crew::mark("slots");
     slots.set_stream(cfg.stream);
     slots.set_wide(cfg.wide);
     slots.set_ahead(cfg.prefetch);
@@ -260,7 +305,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
     sh.taken = chained.then(Default::default);
     sh.values = values.flatten();
+    crew::mark("shared");
     let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
+    crew::mark("split");
     if chained && (cfg.again || gather_fits(&sh, cur)) {
         let most = if cfg.again { super::gather::alone::<T>(n, k, t) } else { usize::MAX };
         let locked = read_set(&sh, cur);
@@ -268,7 +315,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
         let buckets = buckets(&locked, sh.values.as_ref(), first);
         let source = || super::gather::Source::chained(&sh.sp, &rows, &buckets, top, most);
+        crew::mark("buckets");
         super::gather_home(cfg, sh.sp, last, &buckets, crew, source);
+        crew::mark("gather");
         let large = buckets.iter().filter(|b| last > 0 && b.moved > most);
         let large = large.map(|b| b.home..b.home + b.moved).collect();
         // The array's borrows, over before its large buckets are sorted.

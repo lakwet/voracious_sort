@@ -51,6 +51,29 @@ pub fn ab_gargantua_cfg_u64(name: &str, keys: &mut [u64]) -> bool {
     Config::parse(name).map(|c| sort_cfg(keys, c)).is_some()
 }
 
+/// Dev only (feature `ab`): leaves out, in the gargantua sorts this thread calls from now
+/// on, the steps in front of the engine whose bits are in `mask`: 1 the look at the order,
+/// 2 the values counted before the runs, 4 the runs, 8 the values counted after, 16 every
+/// value of the span counted, 32 the digit of the magnitude; 0: all of them taken.
+#[doc(hidden)]
+pub fn ab_gargantua_steps_off(mask: u32) {
+    v2::engines::gargantua::STEPS_OFF.with(|off| off.set(mask))
+}
+
+/// Dev only (feature `ab`): gargantua's steps since the last call, in order: the name
+/// (`job`: a job of several tasks; `end`: the time since the last step), the nanoseconds
+/// one thread worked alone before it, its duration, its tasks.
+#[doc(hidden)]
+pub fn ab_gargantua_steps() -> Vec<(&'static str, u64, u64, u64)> {
+    v2::engines::gargantua::steps()
+}
+
+/// Dev only (feature `ab`): nanoseconds over gargantua's jobs of several tasks since the
+/// last call: spent in the tasks, the jobs' durations times their tasks, their durations,
+/// from the jobs' starts to their tasks' starts.
+#[doc(hidden)]
+pub fn ab_gargantua_waits() -> [u64; 4] { v2::engines::gargantua::waits() }
+
 /// Dev only (feature `ab`): gargantua's variant `name` (as `ab_gargantua_cfg_u32`) on `threads`
 /// threads (0: the available parallelism), the un-scramble on the threads if `par_un`, else on
 /// the calling thread; false (keys untouched) for an unknown name.
@@ -63,7 +86,9 @@ macro_rules! gargantua_mt {
         }
     )*};
 }
+use v2::engines::gargantua::arrays::of_narrow;
 use v2::engines::gargantua::float::{of_f32, of_f64};
+use v2::engines::gargantua::sized::{of_isize, of_usize};
 use v2::engines::gargantua::words::of_arrays;
 gargantua_mt!(
     ab_gargantua_mt_u32: u32, std::convert::identity;
@@ -80,9 +105,15 @@ gargantua_mt!(
     ab_gargantua_mt_char: char, std::convert::identity;
     ab_gargantua_mt_u128: u128, std::convert::identity;
     ab_gargantua_mt_i128: i128, std::convert::identity;
+    ab_gargantua_mt_usize: usize, of_usize;
+    ab_gargantua_mt_isize: isize, of_isize;
     ab_gargantua_mt_pair: [u64; 2], of_arrays;
     ab_gargantua_mt_three: [u64; 3], of_arrays;
-    ab_gargantua_mt_four: [u64; 4], of_arrays
+    ab_gargantua_mt_four: [u64; 4], of_arrays;
+    ab_gargantua_mt_u32x2: [u32; 2], of_narrow;
+    ab_gargantua_mt_u32x4: [u32; 4], of_narrow;
+    ab_gargantua_mt_u16x4: [u16; 4], of_narrow;
+    ab_gargantua_mt_u8x16: [u8; 16], of_narrow
 );
 
 /// Dev only (feature `ab`): records sorted by `key`, stably, by gargantua's variant `name` on
@@ -92,9 +123,26 @@ gargantua_mt!(
 pub fn ab_gargantua_mt_by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
     name: &str, records: &mut [T], key: F, threads: usize,
 ) -> bool {
+    by_key(name, records, key, threads, v2::engines::gargantua::Move::Room)
+}
+
+/// Dev only (feature `ab`): as `ab_gargantua_mt_by_key`, the records moved with no room as
+/// large as they are: along the cycles of their permutation (`along`), or dealt by the
+/// digits of their places.
+#[doc(hidden)]
+pub fn ab_gargantua_mt_by_key_in_place<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
+    name: &str, records: &mut [T], key: F, threads: usize, along: bool,
+) -> bool {
+    use v2::engines::gargantua::Move;
+    by_key(name, records, key, threads, if along { Move::Along } else { Move::Dealt })
+}
+
+fn by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
+    name: &str, records: &mut [T], key: F, threads: usize, how: v2::engines::gargantua::Move,
+) -> bool {
     use v2::engines::gargantua::{sort_by_key_cfg, Config};
-    let sort = |c| sort_by_key_cfg(records, &|record: &T| key(record).encode(), threads, c);
-    Config::parse(name).is_some_and(sort)
+    let enc = |record: &T| key(record).encode();
+    Config::parse(name).is_some_and(|c| sort_by_key_cfg(records, &enc, threads, c, how))
 }
 
 /// Dev only (feature `ab`): the un-scramble time of the last gargantua sort, in ns.

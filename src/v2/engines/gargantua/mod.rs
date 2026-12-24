@@ -18,9 +18,12 @@
 //! users (A/B and tests only).
 
 mod apart;
+pub(crate) mod arrays;
 mod batch;
 mod count;
 mod crew;
+#[cfg(feature = "ab")]
+pub(crate) use crew::{steps, waits};
 mod dense;
 mod digits;
 mod few;
@@ -36,6 +39,7 @@ mod mt;
 mod narrow;
 mod near;
 mod pairs;
+mod permute;
 mod place;
 mod plateaus;
 mod prefetch;
@@ -44,6 +48,7 @@ mod records;
 mod runs;
 mod scatter;
 mod share;
+pub(crate) mod sized;
 mod slots;
 mod squeeze;
 mod split;
@@ -62,7 +67,8 @@ mod vacant;
 
 pub(crate) use digits::Key;
 pub(crate) use mt::sort_mt_cfg;
-#[cfg(feature = "ab")] pub(crate) use records::sort_by_key_cfg;
+#[cfg(feature = "ab")] pub(crate) use records::{sort_by_key_cfg, Move};
+#[cfg(feature = "ab")] pub(crate) use mt::STEPS_OFF;
 use digits::{active_digits, histograms, Hist, BUCKETS};
 use scatter::{whole, Scatter};
 use slots::Slots;

@@ -1,7 +1,10 @@
 //! Tests of the records sorted by a key: against the standard stable sort, records that own
 //! memory, keys that lie, keys too wide.
 
-use super::records::{sort_by_key_cfg, Packed};
+use super::records::{sort_by_key_cfg, Move, Packed};
+
+/// The ways to move the records.
+const MOVES: [Move; 3] = [Move::Room, Move::Along, Move::Dealt];
 use super::tests::Rng;
 use super::Config;
 
@@ -36,10 +39,11 @@ fn gargantua_records_stable() {
     ) {
         let mut want = records.clone();
         want.sort_by_key(&enc);
-        for t in [1, 4] {
+        for (t, how) in vec![1, 4].into_iter().flat_map(|t| MOVES.map(|how| (t, how))) {
             let mut got = records.clone();
-            assert_eq!(sort_by_key_cfg(&mut got, &enc, t, cfg()), done, "{}", name);
-            assert!(&got == if done { &want } else { &records }, "{} {} t {}", name, got.len(), t);
+            assert_eq!(sort_by_key_cfg(&mut got, &enc, t, cfg(), how), done, "{}", name);
+            let same = &got == if done { &want } else { &records };
+            assert!(same, "{} {} t {} {:?}", name, got.len(), t, how);
         }
     }
     let mut rng = Rng(11);
@@ -75,12 +79,17 @@ fn gargantua_records_owned() {
             (0..n).map(|i| ((rng.next() % 1000) as u32, format!("record {i}"))).collect();
         let mut want = records.clone();
         want.sort_by_key(|r| r.0);
-        let mut got = records;
-        assert!(sort_by_key_cfg(&mut got, &|r: &(u32, String)| r.0.into(), 3, cfg()));
-        assert!(got == want, "{} records", n);
+        for how in MOVES {
+            let mut got = records.clone();
+            let key = |r: &(u32, String)| r.0.into();
+            assert!(sort_by_key_cfg(&mut got, &key, 3, cfg(), how));
+            assert!(got == want, "{} records, {:?}", n, how);
+        }
     }
     let mut none: Vec<()> = vec![(); 10];
-    assert!(sort_by_key_cfg(&mut none, &|_| 0, 2, cfg()));
+    for how in MOVES {
+        assert!(sort_by_key_cfg(&mut none, &|_| 0, 2, cfg(), how));
+    }
 }
 
 /// A key function that answers differently at each call, or panics: the records are all there
@@ -89,21 +98,24 @@ fn gargantua_records_owned() {
 fn gargantua_records_lying_key() {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let n = 100_000u64;
-    for spread in [1u64 << 20, u64::MAX] {
+    let spreads = [(1u64 << 20, Move::Room), (u64::MAX, Move::Room), (1 << 20, Move::Along),
+                   (1 << 20, Move::Dealt), (u64::MAX, Move::Dealt)];
+    for (spread, how) in spreads {
         let calls = AtomicU64::new(1);
         let lie = |_: &u64| {
             let c = calls.fetch_add(0x9E37_79B9_7F4A_7C15, Relaxed);
             u128::from((c ^ c >> 29) % spread)
         };
         let mut records: Vec<u64> = (0..n).collect();
-        sort_by_key_cfg(&mut records, &lie, 4, cfg());
+        sort_by_key_cfg(&mut records, &lie, 4, cfg(), how);
         records.sort_unstable();
         assert!(records.iter().copied().eq(0..n), "spread {}", spread);
     }
     let records: Vec<u64> = (0..n).rev().collect();
     let mut got = records.clone();
     let panics = |r: &u64| if *r == 77 { panic!("key") } else { u128::from(*r) };
-    let run = std::panic::AssertUnwindSafe(|| sort_by_key_cfg(&mut got, &panics, 4, cfg()));
+    let run = || sort_by_key_cfg(&mut got, &panics, 4, cfg(), Move::Dealt);
+    let run = std::panic::AssertUnwindSafe(run);
     assert!(std::panic::catch_unwind(run).is_err());
     assert!(got == records);
 }
@@ -115,6 +127,94 @@ fn miri_gargantua_records() {
         (0..150u32).map(|i| ((i * 7919 % 31) as u16, i.to_string())).collect();
     let mut want = records.clone();
     want.sort_by_key(|r| r.0);
-    assert!(sort_by_key_cfg(&mut records, &|r: &(u16, String)| r.0.into(), 2, cfg()));
-    assert_eq!(records, want);
+    for how in MOVES {
+        let mut got = records.clone();
+        assert!(sort_by_key_cfg(&mut got, &|r: &(u16, String)| r.0.into(), 2, cfg(), how));
+        assert_eq!(got, want, "{:?}", how);
+    }
+    records.clear();
+}
+
+/// A random order of the places 0 to n.
+fn places(n: usize, seed: u64) -> Vec<usize> {
+    let mut rng = Rng(seed);
+    let mut dest: Vec<usize> = (0..n).collect();
+    for i in (1..n).rev() {
+        dest.swap(i, rng.next() as usize % (i + 1));
+    }
+    dest
+}
+
+/// `permute`: the places read back from the sorted indexes; a pass that deals every record
+/// into the part of its place; a part settled; all of it on records of several sizes, with
+/// parts settled at once, after one pass and after two (a small cache), places from a base.
+#[test]
+fn gargantua_records_dealt() {
+    use super::crew::with;
+    use super::permute::{deal, destinations, place_dealt, settle};
+    for n in [0usize, 1, 2, 255, 257, 5000] {
+        let order = places(n, n as u64 + 3);
+        let packed: Vec<u64> = order.iter().map(|&i| u64::pack(7, 13, i)).collect();
+        let dest = with(3, |crew| destinations(&packed, 13, crew));
+        assert!((0..n).all(|j| dest[order[j]] == j), "{} places", n);
+        // Record `i` holds its place: settled, the records count from the base.
+        let base = 1000;
+        let mut records: Vec<usize> = order.iter().map(|&i| dest[i] + base).collect();
+        let mut dest: Vec<usize> = records.clone();
+        settle(&mut records, &mut dest, base);
+        assert!(records.iter().copied().eq(base..base + n) && records == dest);
+    }
+    for (n, shift) in [(257usize, 1), (4096, 4), (5000, 5), (70_000, 9)] {
+        let mut dest: Vec<usize> = places(n, 5).iter().map(|d| d + 64).collect();
+        let mut records: Vec<String> = dest.iter().map(|d| d.to_string()).collect();
+        deal(&mut records, &mut dest, 64, shift);
+        assert!(dest.iter().enumerate().all(|(i, d)| (d - 64) >> shift == i >> shift), "{}", n);
+        assert!(records.iter().zip(&dest).all(|(r, d)| r == &d.to_string()));
+    }
+    let check = |n: usize, t: usize| {
+        let mut dest = places(n, 9);
+        let mut small: Vec<u32> = dest.iter().map(|&d| d as u32).collect();
+        let mut large: Vec<[usize; 9]> = dest.iter().map(|&d| [d; 9]).collect();
+        let mut again = dest.clone();
+        with(t, |crew| place_dealt(&mut small, &mut dest, crew));
+        with(t, |crew| place_dealt(&mut large, &mut again, crew));
+        assert!(small.iter().enumerate().all(|(i, &r)| r as usize == i), "{} t {}", n, t);
+        assert!(large.iter().enumerate().all(|(i, r)| *r == [i; 9]), "{} t {}", n, t);
+        assert!(dest.iter().copied().eq(0..n) && again == dest);
+    };
+    vec![0, 1, 300, 100_000].into_iter().for_each(|n| check(n, 3));
+    // 64 KiB: u32 records settled by 5461, so two passes from 1.4M records on.
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    let sizes = vec![(5461, 1), (5462, 2), (200_000, 4), (1_500_000, 4)];
+    sizes.into_iter().for_each(|(n, t)| check(n, t));
+}
+
+/// `place_along`: every permutation of a few records (all their cycles: fixed points, one
+/// long cycle, several), the indexes used up.
+#[test]
+fn gargantua_records_along() {
+    use super::records::place_along;
+    let bits = 3;
+    let mut order: Vec<usize> = (0..6).collect();
+    // Heap's algorithm: the 720 orders of 6 records.
+    fn each(k: usize, order: &mut Vec<usize>, check: &mut dyn FnMut(&[usize])) {
+        if k == 1 {
+            return check(order);
+        }
+        for i in 0..k {
+            each(k - 1, order, check);
+            order.swap(if k.is_multiple_of(2) { i } else { 0 }, k - 1);
+        }
+    }
+    let mut seen = 0;
+    each(6, &mut order, &mut |order| {
+        let mut records: Vec<String> = (0..6).map(|i| format!("r{i}")).collect();
+        let mut packed: Vec<u64> = order.iter().map(|&i| u64::pack(9, bits, i)).collect();
+        place_along(&mut records, &mut packed, bits);
+        assert!(records.iter().zip(order).all(|(r, i)| r == &format!("r{i}")), "{:?}", order);
+        assert!(packed.iter().enumerate().all(|(j, p)| p.index(bits) == j), "{:?}", order);
+        seen += 1;
+    });
+    assert_eq!(seen, 720);
+    place_along::<u64, u8>(&mut [], &mut [], 0);
 }

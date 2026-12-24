@@ -41,6 +41,20 @@ impl<const N: usize> Ordered for [u64; N] {
 }
 ordered!(total_cmp: f32, f64);
 
+/// The arrays of narrower words: rayon's sort only.
+macro_rules! narrow {
+    ($($w:ty),*) => {$(
+        impl<const N: usize> Ordered for [$w; N] {
+            fn order(&self, other: &Self) -> std::cmp::Ordering { self.cmp(other) }
+        }
+        impl<const N: usize> Rivals for [$w; N] {
+            fn rayon(keys: &mut [Self]) { keys.par_sort_unstable() }
+            const RDST: Option<fn(&mut [Self])> = None;
+        }
+    )*};
+}
+narrow!(u32, u16, u8);
+
 /// The other multithread sorts.
 trait Rivals: Ordered + Send + Sync {
     /// `par_sort_unstable`, in the keys' order.
@@ -245,6 +259,40 @@ fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -
     ns.into_iter().map(median).collect()
 }
 
+/// One call of `sort` (gargantua), in milliseconds: `name:alone` for what one thread did
+/// alone, `alone>job*tasks` for each job of several tasks (the time alone before it).
+fn steps<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
+    let mut a = input.to_vec();
+    voracious_radix_sort::ab_gargantua_steps();
+    sort(&mut a);
+    let ms = |x: u64| x as f64 / 1e6;
+    voracious_radix_sort::ab_gargantua_steps().iter().map(|&(name, alone, job, tasks)| {
+        match tasks {
+            0 => format!(" {name}:{:.2}", ms(alone)),
+            _ => format!(" {:.2}>{:.2}*{tasks}", ms(alone), ms(job)),
+        }
+    }).collect()
+}
+
+/// How the threads of `sort` (gargantua) spend three calls: the share of the jobs' thread
+/// time spent waiting for a job's last task, and the share of the calls outside any job
+/// (one thread works).
+fn waiting<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
+    voracious_radix_sort::ab_gargantua_waits();
+    let mut wall = 0;
+    for _ in 0..3 {
+        let mut a = input.to_vec();
+        let t = Instant::now();
+        sort(&mut a);
+        wall += t.elapsed().as_nanos() as u64;
+    }
+    let [busy, span, jobs, coming] =
+        voracious_radix_sort::ab_gargantua_waits().map(|x| x as f64);
+    let wall = wall as f64;
+    format!("wait={:.0}% coming={:.0}% serial={:.0}%", 100.0 * (1.0 - busy / span.max(1.0)),
+            100.0 * coming / span.max(1.0), 100.0 * (1.0 - jobs / wall))
+}
+
 fn run<T: Rivals>(name: &str, gens: Gens<T>,
     garg: fn(&str, &mut [T], usize, bool) -> bool, mt: Option<fn(&mut [T], usize)>,
     one: fn(&mut [T])) {
@@ -266,8 +314,20 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
             for t in numbers("THREADS", "8") {
                 let mut cols: Vec<Column<T>> = Vec::new();
                 for v in env("VARIANTS", "a24slmgbonew").split(',').map(String::from) {
-                    let sort = move |a: &mut [T]| assert!(garg(&v, a, t, true));
-                    cols.push((format!("garg{}", cols.len()), Box::new(sort)));
+                    // `OFF`: the same variant with steps in front of the engine left out.
+                    for off in numbers("OFF", "0") {
+                        let v = v.clone();
+                        let sort = move |a: &mut [T]| {
+                            voracious_radix_sort::ab_gargantua_steps_off(off as u32);
+                            assert!(garg(&v, a, t, true));
+                            voracious_radix_sort::ab_gargantua_steps_off(0);
+                        };
+                        let name = match off {
+                            0 => format!("garg{}", cols.len()),
+                            off => format!("off{off}"),
+                        };
+                        cols.push((name, Box::new(sort)));
+                    }
                 }
                 if let Some(mt) = mt {
                     cols.push(("mt".into(), Box::new(move |a| mt(a, t))));
@@ -289,6 +349,12 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                 let ns = cell(&input, &cols, reps, &mut s);
                 print!("{name} {n} t{t} {title}");
                 cols.iter().zip(ns).for_each(|((c, _), x)| print!(" {c}={x:.2}"));
+                if env("STEPS", "0") == "1" {
+                    print!(" steps:{}", steps(&input, &cols[0].1));
+                }
+                if env("WAIT", "0") == "1" {
+                    print!(" {}", waiting(&input, &cols[0].1));
+                }
                 println!();
             }
         }
@@ -349,6 +415,14 @@ fn main() {
         "i128" => run("i128", made_of(wide_gens(), |x| x as i128),
             v::ab_gargantua_mt_i128, Some(|a, t| a.voracious_mt_sort(t)), |a| a.voracious_sort()),
         "pair" => arrays!("pair", ab_gargantua_mt_pair, |x| [(x >> 64) as u64, x as u64]),
+        // The 64 high bits of the 128-bit keys in 2 or 4 words; all of them in 4 or 16.
+        "u32x2" => arrays!("u32x2", ab_gargantua_mt_u32x2,
+            |x| [(x >> 96) as u32, (x >> 64) as u32]),
+        "u16x4" => arrays!("u16x4", ab_gargantua_mt_u16x4,
+            |x| [(x >> 112) as u16, (x >> 96) as u16, (x >> 80) as u16, (x >> 64) as u16]),
+        "u32x4" => arrays!("u32x4", ab_gargantua_mt_u32x4,
+            |x| [(x >> 96) as u32, (x >> 64) as u32, (x >> 32) as u32, x as u32]),
+        "u8x16" => arrays!("u8x16", ab_gargantua_mt_u8x16, |x| x.to_be_bytes()),
         "three" => arrays!("three", ab_gargantua_mt_three,
             |x| [(x >> 64) as u64, x as u64, !(x as u64)]),
         // The words of 128-bit keys around a constant one, a last one that says it again.

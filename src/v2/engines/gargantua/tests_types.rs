@@ -1,8 +1,10 @@
 //! Tests of the key types: their bits, their order, the digits of their magnitude,
 //! each type end to end.
 
+use super::arrays::{of_narrow, Narrow, Word};
 use super::digits::{Key, BUCKETS};
 use super::float::{of_f32, of_f64, window, F32, F64};
+use super::sized::{of_isize, of_usize};
 use super::tests::{shapes, Rng};
 use super::words::{of_arrays, Words};
 use super::{magnitude, sort_mt_cfg, Config};
@@ -637,4 +639,159 @@ fn miri_gargantua_types() {
     let mut floats: Vec<f64> = bits.iter().map(|&b| f64::from_bits(b)).collect();
     F64::leaf_sort(super::float::of_f64(&mut floats));
     assert!(floats.is_sorted_by(|a, b| a.total_cmp(b).is_le()));
+}
+
+/// `sized`: the pointer-sized integers are read as the integers of their width, value
+/// for value, and sorted as such on one thread and on several, at the sizes next to the
+/// engine's small limits.
+#[test]
+fn gargantua_sized() {
+    let bits = bits(3000, 7);
+    let mut unsigned: Vec<usize> = bits.iter().map(|&b| b as usize).collect();
+    let mut signed: Vec<isize> = bits.iter().map(|&b| b as isize).collect();
+    let (u, i) = (unsigned.clone(), signed.clone());
+    assert!(of_usize(&mut unsigned).iter().zip(&u).all(|(&a, &b)| a as usize == b));
+    assert!(of_isize(&mut signed).iter().zip(&i).all(|(&a, &b)| a as isize == b));
+    assert_eq!(of_usize(&mut []).len() + of_isize(&mut []).len(), 0);
+    for (n, t) in [(0, 2), (1, 2), (2, 1), (33, 3), (3000, 1), (3000, 4), (200_000, 4)] {
+        let mut rng = Rng(n as u64 + 11);
+        let key = |j: usize| bits[j % bits.len()] as usize ^ rng.next() as usize >> (j % 64);
+        let a: Vec<usize> = (0..n).map(key).collect();
+        let b: Vec<isize> = a.iter().map(|&x| x as isize).collect();
+        let (mut want_a, mut want_b) = (a.clone(), b.clone());
+        want_a.sort_unstable();
+        want_b.sort_unstable();
+        for cfg in [Config::DEFAULT, Config::parse("a24slmgbonewA").unwrap()] {
+            let (mut a, mut b) = (a.clone(), b.clone());
+            sort_mt_cfg(of_usize(&mut a), t, cfg, true);
+            sort_mt_cfg(of_isize(&mut b), t, cfg, true);
+            assert!(a == want_a && b == want_b, "n {} t {}", n, t);
+        }
+    }
+}
+
+/// The arrays of narrow words tested: every word width, lengths on both sides of 64, 128
+/// and 256 bits, and odd ones.
+macro_rules! narrow_cases {
+    ($check:ident) => {
+        $check::<u8, 1>(); $check::<u8, 2>(); $check::<u8, 3>(); $check::<u8, 4>();
+        $check::<u8, 7>(); $check::<u8, 8>(); $check::<u8, 9>(); $check::<u8, 16>();
+        $check::<u8, 33>(); $check::<u16, 1>(); $check::<u16, 2>(); $check::<u16, 3>();
+        $check::<u16, 4>(); $check::<u16, 5>(); $check::<u16, 17>(); $check::<u32, 1>();
+        $check::<u32, 2>(); $check::<u32, 3>(); $check::<u32, 4>(); $check::<u32, 8>();
+        $check::<u32, 9>();
+    };
+}
+
+/// `Key` for the arrays of narrow words, against a bit after bit reading: the order, the
+/// 64 bits from any one up, the bit from which two keys are equal, the low 64 bits
+/// replaced, the digit of the magnitude in order and equal from the bit said.
+#[test]
+fn gargantua_arrays_bits() {
+    fn check<W: Word, const N: usize>() {
+        let wide = W::BITS * N as u32;
+        assert_eq!(8 * Narrow::<W, N>::BYTES as u32, wide);
+        let random = bits(400, 3);
+        let top = 1 << (W::BITS - 1);
+        let few = |i: usize| [0, 1, u64::MAX, top, random[i]][random[i + 1] as usize % 5];
+        let word = |i: usize| W::low(few(i % 390));
+        let key = |i: usize| Narrow::<W, N>(std::array::from_fn(|j| word(i + 7 * j)));
+        let mut keys: Vec<_> = (0..300).map(key).collect();
+        let bit = |k: Narrow<W, N>, b: u32| {
+            k.0[N - 1 - (b / W::BITS) as usize].wide() >> (b % W::BITS) & 1
+        };
+        let from = |k: Narrow<W, N>, shift: u32| {
+            (0..64).filter(|i| shift + i < wide).fold(0, |high, i| high | bit(k, shift + i) << i)
+        };
+        assert_eq!(Narrow::<W, N>::extremes(&[]), None);
+        let ends = keys.iter().min().copied().zip(keys.iter().max().copied());
+        assert_eq!(Narrow::extremes(&keys), ends);
+        for (&a, &b) in keys.iter().zip(&keys[1..]) {
+            let (x, y) = (a.0, b.0);
+            assert_eq!((a.cmp(&b), a.partial_cmp(&b)), (x.cmp(&y), Some(x.cmp(&y))));
+            assert_eq!((a < b, a <= b, a > b, a >= b), (x < y, x <= y, x > y, x >= y));
+            assert_eq!((a == b, a <= a, a < a), (x == y, true, false));
+            let differ = (0..wide).rev().find(|&i| bit(a, i) != bit(b, i));
+            assert_eq!((a.apart(b), a.apart(a)), (differ.map_or(0, |i| i + 1), 0));
+            let low = a.with_low(5);
+            assert_eq!(from(low, 0), 5 & from(Narrow([W::low(u64::MAX); N]), 0));
+            assert!((64..wide).all(|i| bit(low, i) == bit(a, i)));
+            assert_eq!(a.mixed() == b.mixed(), a == b);
+            assert_eq!(Narrow::<W, N>::from_bits(b.high(0)).high(0), b.high(0));
+        }
+        for &k in keys.iter().take(40) {
+            for shift in 0..wide {
+                let want = from(k, shift);
+                assert_eq!((k.high(shift), k.digit(shift) as u64), (want, want % 256));
+            }
+        }
+        // A first bit at every place, with ones and with zeros under it.
+        for b in 0..wide {
+            let one = |ones: bool| {
+                let at = |j: usize| match (N - 1 - j) as u32 * W::BITS {
+                    low if low > b => 0,
+                    low if low + W::BITS <= b => u64::from(ones) * u64::MAX,
+                    low => (1u64 << (b - low)) | (u64::from(ones) * ((1u64 << (b - low)) - 1)),
+                };
+                Narrow::<W, N>(std::array::from_fn(|j| W::low(at(j))))
+            };
+            keys.extend([one(false), one(true)]);
+        }
+        keys.sort_unstable();
+        assert!(keys.iter().map(|k| k.0).collect::<Vec<_>>().is_sorted());
+        for pair in keys.windows(2) {
+            let (a, b) = (pair[0].magnitude(1), pair[1].magnitude(1));
+            assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
+            let equal = Narrow::<W, N>::equal_from(a, 1);
+            assert!(a < b || pair[0].apart(pair[1]) <= equal, "{:x?} {}", pair, a);
+        }
+    }
+    narrow_cases!(check);
+}
+
+/// Arrays of narrow words end to end, on 1 and 4 threads, against the standard sort: the
+/// integers' shapes in the last words, in the first ones, in all of them; the sizes next
+/// to the small limits, small caches and the machine's.
+#[test]
+fn gargantua_arrays_sorted() {
+    fn check<W: Word, const N: usize>() {
+        fn sorted<W: Word, const N: usize>(name: &str, keys: &[[W; N]]) {
+            let mut want = keys.to_vec();
+            want.sort_unstable();
+            for (t, cfg) in [(1, "a"), (4, "a"), (1, "a24slmgbonewA"), (4, "a24slmgbonewA")] {
+                let mut got = keys.to_vec();
+                sort_mt_cfg(of_narrow(&mut got), t, Config::parse(cfg).unwrap(), true);
+                assert!(got == want, "{} {} keys of {} bytes, t {} {}", name, keys.len(),
+                        size_of::<[W; N]>(), t, cfg);
+            }
+        }
+        // The words of `k`, the low ones last, under words all equal to `over`.
+        let last = |k: u64, over: u64| -> [W; N] {
+            std::array::from_fn(|j| match (N - 1 - j) as u32 * W::BITS {
+                low if low < 64 => W::low(k >> low),
+                _ => W::low(over),
+            })
+        };
+        let first = |k: u64| -> [W; N] {
+            std::array::from_fn(|j| match j as u32 * W::BITS {
+                up if up < 64 => W::low(k >> (64 - W::BITS - up)),
+                _ => W::low(6),
+            })
+        };
+        for n in [0, 1, 2, 3, 70, 1500, 40_000] {
+            for (i, keys) in shapes(n, 64, 13).into_iter().enumerate() {
+                if n == 40_000 && i % 4 != N % 4 {
+                    continue;
+                }
+                sorted("last", &keys.iter().map(|&k| last(k, 1)).collect::<Vec<_>>());
+                sorted("first", &keys.iter().map(|&k| first(k)).collect::<Vec<_>>());
+                sorted("both", &keys.iter().map(|&k| last(k, k % 3)).collect::<Vec<_>>());
+            }
+        }
+    }
+    narrow_cases!(check);
+    let _l2 = crate::v2::testing::ForcedCache::new(64 << 10);
+    check::<u8, 3>();
+    check::<u16, 4>();
+    check::<u32, 3>();
 }

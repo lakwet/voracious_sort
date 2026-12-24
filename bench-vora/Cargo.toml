@@ -70,5 +70,13 @@ name = "garg_big"
 required-features = ["ab"]
 
 [[example]]
+name = "garg_giant"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_rec"
+required-features = ["ab"]
+
+[[example]]
 name = "garg_mem"
 required-features = ["ab"]

@@ -42,7 +42,7 @@ macro_rules! packed {
 packed!(u64, u128);
 
 /// Elements that several threads read or write, each element by one thread at a time.
-struct Each<T>(*mut T);
+pub(super) struct Each<T>(pub(super) *mut T);
 
 // SAFETY: the users of `at` give each thread its own elements (`each_range`'s ranges are
 // disjoint), and the elements may go to another thread (`T: Send`).
@@ -51,7 +51,7 @@ unsafe impl<T: Send> Sync for Each<T> {}
 impl<T> Each<T> {
     /// The element `i`.
     #[inline(always)]
-    fn at(&self, i: usize) -> *mut T { self.0.wrapping_add(i) }
+    pub(super) fn at(&self, i: usize) -> *mut T { self.0.wrapping_add(i) }
 }
 
 /// What one read of a range of the records says of their keys.
@@ -139,20 +139,80 @@ fn place<P: Packed, T: Send>(arr: &mut [T], packed: &[P], bits: u32, crew: &Crew
     }
 }
 
-/// Packs, sorts and places with integers of type `P`.
+/// As `place`, with no room for the records: the cycles of the permutation followed one
+/// after the other on the calling thread, one record held at a time. `packed` is used up:
+/// each index becomes its own place once its record is there.
+pub(super) fn place_along<P: Packed, T>(arr: &mut [T], packed: &mut [P], bits: u32) {
+    let n = arr.len();
+    assert!(packed.len() == n, "gargantua: records");
+    let records = arr.as_mut_ptr();
+    let mut moves = 0;
+    for start in 0..n {
+        let mut from = packed[start].index(bits);
+        if from == start {
+            continue;
+        }
+        // SAFETY: `start`, and every `from` checked below `n`, are places of `arr`. The
+        // record of `start` is held; each place of its cycle then takes the record its
+        // index names, read once (the place it leaves is the next one written), and the
+        // last one takes the held record: every record moved once, none dropped or left
+        // twice. Nothing here can panic; indexes that are not a permutation (a place
+        // out of the records, more moves than records) abort the process: records would
+        // be left twice.
+        unsafe {
+            let held = records.add(start).read();
+            let mut to = start;
+            while from != start {
+                moves += 1;
+                if from >= n || moves > n {
+                    std::process::abort();
+                }
+                records.add(to).write(records.add(from).read());
+                packed[to] = P::pack(0, bits, to);
+                to = from;
+                from = packed[to].index(bits);
+            }
+            records.add(to).write(held);
+            packed[to] = P::pack(0, bits, to);
+        }
+    }
+}
+
+/// How the records are moved once their keys are sorted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Move {
+    /// Through a room as large as the records, on the threads.
+    Room,
+    /// With no room, along the cycles of the permutation, on the calling thread.
+    Along,
+    /// With no room but each record's place (8 bytes per record), by the digits of the
+    /// places, on the threads (`permute`).
+    Dealt,
+}
+
+/// Packs, sorts and places with integers of type `P`, the records moved as `how` says.
 fn sort_packed<P: Packed, T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
-    arr: &mut [T], enc: &E, lo: u128, bits: u32, t: usize, cfg: Config,
+    arr: &mut [T], enc: &E, lo: u128, bits: u32, t: usize, cfg: Config, how: Move,
 ) {
     let mut packed: Vec<P> = crew::with(t, |crew| pack(arr, enc, lo, bits, crew));
     sort_mt_cfg(&mut packed, t, cfg, true);
-    crew::with(t, |crew| place(arr, &packed, bits, crew));
+    match how {
+        Move::Room => crew::with(t, |crew| place(arr, &packed, bits, crew)),
+        Move::Along => place_along(arr, &mut packed, bits),
+        Move::Dealt => crew::with(t, |crew| {
+            let mut dest = super::permute::destinations(&packed, bits, crew);
+            drop(packed);
+            super::permute::place_dealt(arr, &mut dest, crew)
+        }),
+    }
 }
 
 /// Sorts `arr` by the keys `enc` gives (integers in the keys' order), stably, on `t` threads
 /// (0: one per physical core), variant `cfg`. False, nothing moved, when a key's distance to
-/// the smallest one and an index do not fit in 128 bits together.
+/// the smallest one and an index do not fit in 128 bits together. Besides the packed keys
+/// (8 or 16 bytes per record), what `how` takes.
 pub(crate) fn sort_by_key_cfg<T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
-    arr: &mut [T], enc: &E, t: usize, cfg: Config,
+    arr: &mut [T], enc: &E, t: usize, cfg: Config, how: Move,
 ) -> bool {
     let n = arr.len();
     if n < 2 || size_of::<T>() == 0 {
@@ -162,8 +222,8 @@ pub(crate) fn sort_by_key_cfg<T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
     let Some((lo, hi)) = crew::with(t, |crew| disorder(arr, enc, crew)) else { return true };
     let bits = usize::BITS - (n - 1).leading_zeros();
     match u128::BITS - (hi - lo).leading_zeros() + bits {
-        0..=64 => sort_packed::<u64, T, E>(arr, enc, lo, bits, t, cfg),
-        65..=128 => sort_packed::<u128, T, E>(arr, enc, lo, bits, t, cfg),
+        0..=64 => sort_packed::<u64, T, E>(arr, enc, lo, bits, t, cfg, how),
+        65..=128 => sort_packed::<u128, T, E>(arr, enc, lo, bits, t, cfg, how),
         _ => return false,
     }
     true

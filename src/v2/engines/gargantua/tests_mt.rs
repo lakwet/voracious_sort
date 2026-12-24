@@ -88,6 +88,57 @@ fn gargantua_crew_on_demand() {
     });
 }
 
+/// `STEPS_OFF` (dev builds): with any step in front of the engine left out, and with all
+/// of them, the keys are sorted all the same; the mask is this thread's only.
+#[test]
+fn gargantua_steps_off() {
+    use super::mt::STEPS_OFF;
+    let inputs: Vec<Vec<u64>> = super::tests::shapes(40_000, 64, 17);
+    for mask in [1, 2, 4, 8, 16, 32, 63] {
+        STEPS_OFF.with(|off| off.set(mask));
+        for keys in &inputs {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut wide = keys.clone();
+            let mut narrow: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+            let best = Config::parse("a24slmgbonewA").unwrap();
+            sort_mt_cfg(&mut wide, 3, best, true);
+            sort_mt_cfg(&mut narrow, 3, best, true);
+            assert!(wide == want && narrow.is_sorted(), "mask {}", mask);
+        }
+        let other = std::thread::spawn(|| STEPS_OFF.with(|off| off.get())).join().unwrap();
+        assert_eq!(other, 0);
+    }
+    STEPS_OFF.with(|off| off.set(0));
+}
+
+/// `Crew::timed` (dev builds): a job of several tasks adds the time spent in its tasks,
+/// its duration times its tasks (no less) and its duration; a job of one task adds
+/// nothing. Other tests add to the same counters: only lower bounds are checked.
+#[test]
+fn gargantua_crew_waits() {
+    let nap = std::time::Duration::from_millis(20);
+    let ns = nap.as_nanos() as u64;
+    with(2, |crew| {
+        super::crew::waits();
+        crew.run(1, &|_| std::thread::sleep(nap));
+        crew.run(2, &|i| std::thread::sleep(nap * (1 + 2 * i as u32)));
+    });
+    // `steps`: other tests' jobs may be listed too; the last row is the time alone.
+    super::crew::mark("marked");
+    let steps = super::crew::steps();
+    assert_eq!(steps.last().map(|s| (s.0, s.2, s.3)), Some(("end", 0, 0)));
+    assert!(steps.iter().any(|s| s.0 == "marked" && s.2 == 0));
+    // The job of two tasks: 60 ms, whatever one thread did before it.
+    assert!(steps.iter().any(|s| s.0 == "job" && s.2 >= 3 * ns && s.3 == 2), "{:?}", steps);
+    assert_eq!(super::crew::steps().last().map(|s| s.0), Some("end"));
+    let [busy, span, jobs, coming] = super::crew::waits();
+    // A task cannot start after its job's end.
+    assert!(coming <= span, "{} {}", coming, span);
+    // The tasks sleep 20 and 60 ms: the job lasts 60 ms, one thread waits 40.
+    assert!(busy >= 4 * ns && jobs >= 3 * ns && span >= 6 * ns, "{} {} {}", busy, span, jobs);
+}
+
 /// `crew::halved`: started by one another, each helper comes once, after a few starts in
 /// a row at most.
 #[test]

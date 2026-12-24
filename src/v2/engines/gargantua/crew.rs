@@ -149,6 +149,56 @@ fn pool_threads() -> usize { usize::MAX }
 #[cfg(not(any(test, feature = "voracious_multithread")))]
 pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }
 
+/// Dev builds: nanoseconds, over the jobs of several tasks since the last `waits`: spent
+/// in their tasks; their durations times their tasks (what the tasks would spend with
+/// no thread waiting); their durations; from a job's start to the start of each task
+/// (the threads coming).
+#[cfg(any(test, feature = "ab"))]
+static WAITS: [AtomicU64; 4] =
+    [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+
+/// A step of a call (dev builds): its name (`job` for a job of several tasks), the
+/// nanoseconds one thread worked alone before it, its duration and its tasks (jobs).
+#[cfg(any(test, feature = "ab"))]
+pub(crate) type Step = (&'static str, u64, u64, u64);
+
+/// Dev builds: the steps since the last `steps`, in order, and when the last ended.
+#[cfg(any(test, feature = "ab"))]
+static STEPS: Mutex<(Vec<Step>, Option<std::time::Instant>)> = Mutex::new((Vec::new(), None));
+
+/// Dev builds: adds to `STEPS` a step named `name`, ended now, after `job` nanoseconds on
+/// `tasks` tasks.
+#[cfg(any(test, feature = "ab"))]
+fn step(name: &'static str, job: u64, tasks: u64) {
+    let mut steps = STEPS.lock().expect("gargantua: lock");
+    let now = std::time::Instant::now();
+    let alone = steps.1.map_or(0, |t| (now - t).as_nanos() as u64).saturating_sub(job);
+    steps.0.push((name, alone, job, tasks));
+    steps.1 = Some(now);
+}
+
+/// Marks the end of what the calling thread did alone since the last step, as `name`
+/// (dev builds; nothing otherwise).
+#[inline(always)]
+pub(super) fn mark(_name: &'static str) {
+    #[cfg(any(test, feature = "ab"))]
+    step(_name, 0, 0);
+}
+
+/// Dev builds: the steps of `STEPS`, then the time alone since the last one as `end`;
+/// emptied, the clock started again.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) fn steps() -> Vec<Step> {
+    step("end", 0, 0);
+    std::mem::take(&mut STEPS.lock().expect("gargantua: lock").0)
+}
+
+/// Dev builds: the four times of `WAITS`, set back to zero.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) fn waits() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i| WAITS[i].swap(0, Ordering::Relaxed))
+}
+
 impl<'s> Crew<'s> {
     fn new(desk: &'s Desk, start: &'s (dyn Fn(Range<usize>) + Sync)) -> Self {
         Self { desk, start, started: AtomicUsize::new(1) }
@@ -175,7 +225,28 @@ impl<'s> Crew<'s> {
         if tasks <= 1 {
             return (0..tasks).for_each(work);
         }
+        #[cfg(any(test, feature = "ab"))]
+        return self.timed(tasks, work);
+        #[cfg(not(any(test, feature = "ab")))]
         self.desk.run(tasks, work, || self.call(tasks));
+    }
+
+    /// `run`, its times added to `WAITS` (dev builds: how long the threads of a job
+    /// wait for its longest task).
+    #[cfg(any(test, feature = "ab"))]
+    fn timed(&self, tasks: usize, work: &(dyn Fn(usize) + Sync)) {
+        let ns = |t: std::time::Instant| t.elapsed().as_nanos() as u64;
+        let start = std::time::Instant::now();
+        let work = |i| {
+            WAITS[3].fetch_add(ns(start), Ordering::Relaxed);
+            let t = std::time::Instant::now();
+            work(i);
+            WAITS[0].fetch_add(ns(t), Ordering::Relaxed);
+        };
+        self.desk.run(tasks, &work, || self.call(tasks));
+        WAITS[1].fetch_add(ns(start) * tasks as u64, Ordering::Relaxed);
+        WAITS[2].fetch_add(ns(start), Ordering::Relaxed);
+        step("job", ns(start), tasks as u64);
     }
 
     /// Starts the helpers that are not there yet, up to `threads` threads: ahead of a
