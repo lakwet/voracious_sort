@@ -232,3 +232,43 @@ fn simd32_written_networks() {
         }
     }
 }
+
+/// The AVX-512 networks on columns, every length up to `WIDE_MAX`, both orders: random
+/// keys, few values, one value, sorted, reversed, the ends of both orders (the padding is
+/// the largest key).
+#[test]
+fn wide_columns_sort_every_length() {
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as u32
+    };
+    for n in 0..=WIDE_MAX {
+        let random: Vec<u32> = (0..n).map(|_| next()).collect();
+        let shapes: [Vec<u32>; 6] = [
+            random.clone(),
+            random.iter().map(|k| k % 3 * 0x7FFF_FFFF).collect(),
+            vec![u32::MAX; n],
+            (0..n as u32).collect(),
+            (0..n as u32).rev().map(|i| i << 22 | i).collect(),
+            random.iter().map(|k| [0, u32::MAX, 1 << 31, *k][*k as usize % 4]).collect(),
+        ];
+        for (shape, keys) in shapes.iter().enumerate() {
+            for flip in [0, 1 << 31] {
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable_by_key(|k| k ^ flip);
+                if !sort_columns_wide(&mut got, flip) {
+                    return;
+                }
+                assert!(got == want, "{} keys, shape {}, flip {:x}", n, shape, flip);
+            }
+        }
+    }
+}
+
+/// Past `WIDE_MAX` keys: refused.
+#[test]
+#[should_panic(expected = "simd32::sort_columns_wide")]
+fn wide_columns_too_many() { sort_columns_wide(&mut [0; WIDE_MAX + 1], 0); }

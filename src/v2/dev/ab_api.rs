@@ -194,6 +194,11 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             assert!(simd32::available() && keys.len() <= simd32::SIMD_MAX, "nw_simd");
             simd32::sort(keys, 0);
         },
+        // The AVX-512 networks on columns alone (`WIDE_MAX` keys at most).
+        "nw_col512" => {
+            use v2::engines::simd32;
+            assert!(simd32::sort_columns_wide(keys, 0), "nw_col512");
+        },
         // The networks on columns alone (`COLUMNS_MAX` keys at most).
         "nw_col" => {
             use v2::engines::simd32;

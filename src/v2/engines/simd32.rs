@@ -50,6 +50,25 @@ pub(crate) fn sort_columns(bits: &mut [u32], flip: u32) -> bool {
     }
 }
 
+/// The largest array the AVX-512 networks on columns sort: 32 registers of 16 keys.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) const WIDE_MAX: usize = 512;
+
+/// `bits` (`WIDE_MAX` keys at most) sorted by the AVX-512 networks on columns; false, nothing
+/// done, without AVX-512.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) fn sort_columns_wide(bits: &mut [u32], flip: u32) -> bool {
+    assert!(bits.len() <= WIDE_MAX, "simd32::sort_columns_wide: {} keys", bits.len());
+    #[cfg(target_arch = "x86_64")]
+    if x86_detected!("avx512f") {
+        // SAFETY: AVX-512F was detected.
+        unsafe { avx512::columns(bits, flip) };
+        return true;
+    }
+    let _ = flip;
+    false
+}
+
 /// The compare-exchanges of a network: the two registers of each.
 #[cfg(test)]
 pub(crate) type Pairs = Vec<(u8, u8)>;
@@ -727,6 +746,247 @@ mod avx2 {
                 let v = _mm256_loadu_si256(px.add(i) as *const V);
                 store(p.add(i), n - i, v, f);
             }
+        }
+    }
+}
+
+/// The networks on columns in AVX-512 registers (16 keys each, 32 real registers): 16
+/// registers up to 256 keys, 32 up to 512. Dev builds only, for now.
+#[cfg(all(target_arch = "x86_64", any(test, feature = "ab")))]
+mod avx512 {
+    use crate::v2::engines::nets::{net16, net32};
+    use std::arch::x86_64::*;
+
+    type V = __m512i;
+    /// Keys of a register.
+    const LANES: usize = 16;
+
+    /// The compare-exchanges listed by a written network: the smaller register of each pair
+    /// first.
+    macro_rules! exchange {
+        ($r:ident: $($a:literal $b:literal,)*) => {{
+            $(
+                let (x, y) = ($r[$a], $r[$b]);
+                $r[$a] = _mm512_min_epu32(x, y);
+                $r[$b] = _mm512_max_epu32(x, y);
+            )*
+        }};
+    }
+
+    /// For each lane, the lane that mirrors it within its group of `2 * w` lanes.
+    const fn mirrored(w: usize) -> [i32; LANES] {
+        let (mut to, mut i) = ([0; LANES], 0);
+        while i < LANES {
+            to[i] = (i / (2 * w) * (2 * w) + (2 * w - 1 - i % (2 * w))) as i32;
+            i += 1;
+        }
+        to
+    }
+
+    /// For each lane, the lane `k` away that pairs with it (groups of `2 * k` lanes).
+    const fn paired(k: usize) -> [i32; LANES] {
+        let (mut to, mut i) = ([0; LANES], 0);
+        while i < LANES {
+            to[i] = (i ^ k) as i32;
+            i += 1;
+        }
+        to
+    }
+
+    /// The lanes of the second half of each group of `2 * w` lanes, as a mask.
+    const fn upper(w: usize) -> u16 {
+        let (mut mask, mut i) = (0u16, 0);
+        while i < LANES {
+            if i % (2 * w) >= w {
+                mask |= 1 << i;
+            }
+            i += 1;
+        }
+        mask
+    }
+
+    /// The lanes of `v` moved as `to` says (lane `i` takes lane `to[i]`).
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn moved(v: V, to: &[i32; LANES]) -> V {
+        // SAFETY: `to` holds a register.
+        _mm512_permutexvar_epi32(unsafe { _mm512_loadu_si512(to.as_ptr().cast()) }, v)
+    }
+
+    /// The lanes of `v` reversed within each group of `2 * W` lanes.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn mirror<const W: usize>(v: V) -> V { moved(v, const { &mirrored(W) }) }
+
+    /// In each group of `2 * W` lanes: the first `W` lanes of `low`, the last `W` of `high`.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn halves<const W: usize>(low: V, high: V) -> V {
+        _mm512_mask_mov_epi32(low, const { upper(W) }, high)
+    }
+
+    /// As the AVX2 form: the runs of `W` lanes merged two by two into runs of `2 * W`.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn merge_lanes<const R: usize, const W: usize>(r: &mut [V; R]) {
+        let (low, high) = r.split_at_mut(R / 2);
+        let (low, high) = (low.as_chunks_mut::<4>().0, high.as_chunks_mut::<4>().0);
+        for (a, b) in low.iter_mut().zip(high.iter_mut().rev()) {
+            fold::<W>(a, b);
+        }
+        let groups = r.as_chunks_mut::<8>().0;
+        for g in groups.iter_mut() {
+            within::<W>(g);
+        }
+        let mut d = groups.len() / 2;
+        while d > 0 {
+            for i in (0..groups.len()).filter(|i| i & d == 0) {
+                let (x, y) = groups.split_at_mut(i + d);
+                order(&mut x[i], &mut y[0]);
+            }
+            d /= 2;
+        }
+        for g in groups.iter_mut() {
+            let (x, y) = g.as_chunks_mut::<4>().0.split_at_mut(1);
+            order(&mut x[0], &mut y[0]);
+            for h in g.as_chunks_mut::<4>().0 {
+                let (x, y) = h.as_chunks_mut::<2>().0.split_at_mut(1);
+                order(&mut x[0], &mut y[0]);
+                for q in h.as_chunks_mut::<2>().0 {
+                    let (x, y) = q.as_chunks_mut::<1>().0.split_at_mut(1);
+                    order(&mut x[0], &mut y[0]);
+                }
+            }
+        }
+    }
+
+    /// First step of `merge_lanes`: register `i` of `a` against register `3 - i` of `b` read
+    /// backwards, the smaller key of each pair to `a`'s run.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn fold<const W: usize>(a: &mut [V; 4], b: &mut [V; 4]) {
+        for i in 0..4 {
+            let (x, y) = (a[i], mirror::<W>(b[3 - i]));
+            let (mn, mx) = (_mm512_min_epu32(x, y), _mm512_max_epu32(x, y));
+            a[i] = halves::<W>(mn, mx);
+            b[3 - i] = mirror::<W>(halves::<W>(mx, mn));
+        }
+    }
+
+    /// Second step of `merge_lanes`: inside each register, lanes `W / 2` apart, then
+    /// `W / 4`, down to neighbours.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn within<const W: usize>(g: &mut [V; 8]) {
+        const PAIRED: [[i32; LANES]; 3] = [paired(1), paired(2), paired(4)];
+        const UPPER: [u16; 3] = [upper(1), upper(2), upper(4)];
+        let mut k = W / 2;
+        while k > 0 {
+            let at = k.trailing_zeros() as usize;
+            for v in g.iter_mut() {
+                let x = moved(*v, &PAIRED[at]);
+                let (mn, mx) = (_mm512_min_epu32(*v, x), _mm512_max_epu32(*v, x));
+                *v = _mm512_mask_mov_epi32(mn, UPPER[at], mx);
+            }
+            k /= 2;
+        }
+    }
+
+    /// Lane by lane, the smaller key of `a[i]` and `b[i]` to `a`, the larger to `b`.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn order<const N: usize>(a: &mut [V; N], b: &mut [V; N]) {
+        for i in 0..N {
+            let (x, y) = (a[i], b[i]);
+            a[i] = _mm512_min_epu32(x, y);
+            b[i] = _mm512_max_epu32(x, y);
+        }
+    }
+
+    /// 16 x 16 transpose of 32-bit lanes.
+    #[target_feature(enable = "avx512f")]
+    #[inline]
+    fn transpose(r: &mut [V; LANES]) {
+        let mut t = *r;
+        for i in 0..8 {
+            t[2 * i] = _mm512_unpacklo_epi32(r[2 * i], r[2 * i + 1]);
+            t[2 * i + 1] = _mm512_unpackhi_epi32(r[2 * i], r[2 * i + 1]);
+        }
+        // `u[4 * j + c]`: in each quarter `q` of the register, column `4 * q + c` of the
+        // rows `4 * j` to `4 * j + 3`.
+        let mut u = t;
+        for j in 0..4 {
+            u[4 * j] = _mm512_unpacklo_epi64(t[4 * j], t[4 * j + 2]);
+            u[4 * j + 1] = _mm512_unpackhi_epi64(t[4 * j], t[4 * j + 2]);
+            u[4 * j + 2] = _mm512_unpacklo_epi64(t[4 * j + 1], t[4 * j + 3]);
+            u[4 * j + 3] = _mm512_unpackhi_epi64(t[4 * j + 1], t[4 * j + 3]);
+        }
+        for c in 0..4 {
+            // The quarters 0 and 2 of two registers, then their quarters 1 and 3.
+            let first = _mm512_shuffle_i32x4(u[c], u[4 + c], 0x88);
+            let first_odd = _mm512_shuffle_i32x4(u[c], u[4 + c], 0xDD);
+            let last = _mm512_shuffle_i32x4(u[8 + c], u[12 + c], 0x88);
+            let last_odd = _mm512_shuffle_i32x4(u[8 + c], u[12 + c], 0xDD);
+            r[c] = _mm512_shuffle_i32x4(first, last, 0x88);
+            r[8 + c] = _mm512_shuffle_i32x4(first, last, 0xDD);
+            r[4 + c] = _mm512_shuffle_i32x4(first_odd, last_odd, 0x88);
+            r[12 + c] = _mm512_shuffle_i32x4(first_odd, last_odd, 0xDD);
+        }
+    }
+
+    /// The lanes of the first `m` keys of a register.
+    #[inline]
+    fn first(m: usize) -> u16 { if m >= LANES { u16::MAX } else { (1 << m) - 1 } }
+
+    /// Sorts the `n` keys at `p` (at most `16 * R`; `R` = 16 or 32) in `R` registers: each
+    /// lane sorted down the registers by a network on `R` inputs, then the 16 lanes merged,
+    /// two, four, eight, sixteen; the keys then read lane after lane. Incomplete registers
+    /// are read and written under a mask, their other lanes the largest key.
+    ///
+    /// Idea: the columns of all the registers sorted first, then merged (x86-simd-sort,
+    /// Intel, 2022).
+    #[target_feature(enable = "avx512f")]
+    #[inline(never)]
+    unsafe fn sort_columns<const R: usize>(p: *mut u32, n: usize, f: V) {
+        const { assert!(R == 16 || R == 32) };
+        let most = _mm512_set1_epi32(-1);
+        let mut r: [V; R] = std::array::from_fn(|i| {
+            let mask = first(n.saturating_sub(LANES * i));
+            // SAFETY: a masked load reads only the lanes of the mask, inside the `n` keys.
+            let keys = unsafe { _mm512_maskz_loadu_epi32(mask, p.wrapping_add(LANES * i).cast()) };
+            _mm512_mask_xor_epi32(most, mask, keys, f)
+        });
+        if R == 16 {
+            net16!(exchange, r)
+        } else {
+            net32!(exchange, r)
+        }
+        merge_lanes::<R, 1>(&mut r);
+        merge_lanes::<R, 2>(&mut r);
+        merge_lanes::<R, 4>(&mut r);
+        merge_lanes::<R, 8>(&mut r);
+        for g in 0..R / LANES {
+            let mut q: [V; LANES] = std::array::from_fn(|i| r[LANES * g + i]);
+            transpose(&mut q);
+            // Lane `j` of these 16 registers: the keys from `j * R + 16 * g` on.
+            for (j, &v) in q.iter().enumerate() {
+                let at = j * R + LANES * g;
+                if at < n {
+                    let v = _mm512_xor_si512(v, f);
+                    // SAFETY: a masked store writes only the lanes of the mask, inside `n`.
+                    unsafe { _mm512_mask_storeu_epi32(p.add(at).cast(), first(n - at), v) };
+                }
+            }
+        }
+    }
+
+    /// `bits` (512 keys at most) sorted by `sort_columns`, in the fewest registers.
+    #[target_feature(enable = "avx512f")]
+    pub(super) unsafe fn columns(bits: &mut [u32], flip: u32) {
+        let (n, p, f) = (bits.len(), bits.as_mut_ptr(), _mm512_set1_epi32(flip as i32));
+        // SAFETY: `n` keys at `p`, no more than the registers hold.
+        unsafe {
+            if n <= 16 * LANES { sort_columns::<16>(p, n, f) } else { sort_columns::<32>(p, n, f) }
         }
     }
 }
