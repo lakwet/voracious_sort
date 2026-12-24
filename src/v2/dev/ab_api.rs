@@ -155,6 +155,14 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
+/// Sets the trials of `vquick`, by bits (0: off): 1 = up to 16 values counted in the pieces
+/// larger than the L2, 2 = in every piece of 4096 keys or more, 3 = the check of one value
+/// by four registers, 4 = counted values written by streaming stores over the L2.
+#[doc(hidden)]
+pub fn ab_vquick_trial(level: u8) {
+    v2::engines::vquick::TRIAL.store(level, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Dev only (feature `ab`): the vectorised quicksort alone on u32 keys (the standard sort
 /// where the CPU has no such registers).
 #[doc(hidden)]
@@ -206,6 +214,16 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             assert!(simd32::available() && keys.len() <= simd32::SIMD_MAX, "nw_simd");
             simd32::sort(keys, 0);
         },
+        // The library with the NEON networks on columns in `sort_or_range` (trial).
+        // `v2col`: inside `sort_or_range` only; `v2col2`: every array of 128 keys or fewer.
+        c @ ("v2col" | "v2col2") => {
+            use std::sync::atomic::Ordering::Relaxed;
+            v2::engines::simd32::TRIAL_COLUMNS.store(1 + u8::from(c == "v2col2"), Relaxed);
+            devour_sort(keys);
+            v2::engines::simd32::TRIAL_COLUMNS.store(0, Relaxed);
+        },
+        // pantagruel alone.
+        "panta" => v2::engines::pantagruel::sort(keys, 0),
         // The AVX-512 networks on columns alone (`WIDE_MAX` keys at most).
         "nw_col512" => {
             use v2::engines::simd32;
