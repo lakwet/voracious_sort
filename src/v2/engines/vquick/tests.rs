@@ -139,7 +139,8 @@ fn vquick_one_value_but_one() {
 
 /// A piece given with a key that none of its keys is under: its smallest key (present or
 /// not in the pivots' samples), a smaller key that the piece does not hold, none; pieces
-/// cut through the buffer and in place, few values and distinct ones.
+/// cut through the buffer and in place, few values and distinct ones; lengths around the
+/// networks' limits of both forms (AVX2, and AVX-512 where the CPU has it).
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn vquick_low_key() {
@@ -147,7 +148,7 @@ fn vquick_low_key() {
         return;
     }
     let mut rng = Rng(23);
-    for n in [257usize, 1000, 4096, 4097, 60_000] {
+    for n in [129usize, 257, 512, 513, 1000, 4096, 4097, 60_000] {
         for values in [1u32, 2, 3, 16, u32::MAX] {
             for flip in [0, 1 << 31] {
                 let key = |_| (rng.next() as u32 % values).wrapping_mul(0x1000_0001);
@@ -157,12 +158,50 @@ fn vquick_low_key() {
                 // Under every key of the piece in its order, without being one of them.
                 let below = want[0].wrapping_sub(u32::from(want[0] ^ flip != 0));
                 for low in [None, Some(want[0]), Some(below)] {
-                    let mut got = keys.clone();
-                    let mut room = vec![0u32; ROOM];
-                    // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
-                    unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), low) };
-                    assert!(got == want, "{} keys, {} values, {:x}, {:?}", n, values, flip, low);
+                    for form in 0..1 + usize::from(wide()) {
+                        let mut got = keys.clone();
+                        let mut room = vec![0u32; ROOM];
+                        let room = room.as_mut_ptr();
+                        // SAFETY: the form's instruction sets detected; `ROOM` keys of room.
+                        unsafe {
+                            if form == 0 { avx2::quick(&mut got, flip, DEPTH, room, low) } else {
+                                avx512::quick(&mut got, flip, DEPTH, room, low)
+                            }
+                        }
+                        let case = (n, values, flip, low, form);
+                        assert!(got == want, "keys, values, flip, low, form: {:?}", case);
+                    }
                 }
+            }
+        }
+    }
+}
+
+/// The AVX2 form on a CPU that also has the AVX-512 one (where `sort` no longer takes it):
+/// the shapes of `vquick_sorts`, lengths around the rounds of its partition in place.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_narrow_form_sorts() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(31);
+    for n in [4097usize, 4160, 4161, 4352, 4353, 9000, 70_001] {
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        let shapes = [
+            random.clone(),
+            random.iter().map(|k| k % 5 * 0x4000_0001).collect(),
+            (0..n as u32).rev().collect(),
+            (0..n as u32).map(|i| i % 97).collect(),
+        ];
+        for keys in &shapes {
+            for flip in [0, 1 << 31] {
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable_by_key(|k| k ^ flip);
+                let mut room = vec![0u32; ROOM];
+                // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
+                unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), None) };
+                assert!(got == want, "{} keys, flip {:x}", n, flip);
             }
         }
     }
