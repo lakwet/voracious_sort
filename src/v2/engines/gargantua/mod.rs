@@ -270,6 +270,9 @@ pub(crate) struct Config {
     /// buckets too large for one part, first written home as they are, are
     /// sorted there: each by one thread, or by all the threads.
     pub(crate) again: bool,
+    /// Trial, with `again`: the top digit evened (`top::even`) when it would leave much of
+    /// the keys in buckets too large for the gather.
+    pub(crate) even: bool,
 }
 
 impl Config {
@@ -301,6 +304,7 @@ impl Config {
         fitted: 0,
         pool: false,
         again: false,
+        even: false,
     };
 
     /// The default of `sort`.
@@ -314,7 +318,7 @@ impl Config {
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
     /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`), `P`
-    /// (`place`); e.g. `a234`.
+    /// (`place`), `Z` (`even`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -322,7 +326,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQP".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZ".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -342,6 +346,7 @@ impl Config {
             fitted: if has('w') { 4 } else { has('t') as usize },
             pool: has('R'),
             again: has('A'),
+            even: has('Z'),
         })
     }
 }

@@ -1060,7 +1060,7 @@ fn gargantua_config_parse() {
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
-    for bad in ["", "x", "a5", "ua", "a2Z"] {
+    for bad in ["", "x", "a5", "ua", "a2Y"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }

@@ -88,6 +88,139 @@ fn gargantua_crew_on_demand() {
     });
 }
 
+/// `top::even`: on keys in a bell among a few far ones, or in two bells, buckets in the
+/// keys' order that each hold about their share, with the bit from which each one's keys
+/// are equal; none on even keys, on few keys, on wide keys, nor when one value or two
+/// narrow clusters far apart hold the keys (a cell is never cut).
+#[test]
+fn gargantua_even() {
+    use super::top::{even, Digit, Span};
+    let bit = 64;
+    let mut rng = Rng(29);
+    let n = 400_000;
+    let most = 4 * n / BUCKETS;
+    let of = |keys: &[u64]| {
+        let (lo, hi) = (*keys.iter().min().unwrap(), *keys.iter().max().unwrap());
+        Digit::of_span(Span::of(lo, hi)).unwrap()
+    };
+    // A bell (the sum of 8 numbers of 36 bits) in a span 30 times as wide (one key in
+    // 100 anywhere on 44 bits); two clusters and a few keys anywhere.
+    let bell: Vec<u64> = (0..n).map(|_| match rng.next() % 100 {
+        0 => rng.next() >> 20,
+        _ => (0..8).map(|_| rng.next() >> 28).sum(),
+    }).collect();
+    let narrow = |r: u64| (0..8u32).map(|i| r.rotate_left(7 * i) >> 30).sum::<u64>();
+    let bells: Vec<u64> = (0..n).map(|_| match rng.next() % 100 {
+        0 => rng.next() >> 8,
+        r if r < 50 => (1 << 40) + narrow(rng.next()),
+        _ => (3 << 39) + 2 * narrow(rng.next()),
+    }).collect();
+    let clusters: Vec<u64> = (0..n).map(|_| match rng.next() % 2 {
+        0 => (1 << 50) + (rng.next() >> 40),
+        _ => (3 << 44) + (rng.next() >> 34),
+    }).collect();
+    assert!(even(&clusters, of(&clusters), bit, most).is_none());
+    for keys in [&bell, &bells] {
+        let top = of(keys);
+        let got = even(keys, top, bit, most).expect("evened");
+        let mut sorted = keys.clone();
+        sorted.sort_unstable();
+        let buckets: Vec<usize> = sorted.iter().map(|&k| got.even.bucket(k)).collect();
+        assert!(buckets.is_sorted(), "buckets out of the keys' order");
+        let mut counts = [0usize; BUCKETS];
+        buckets.iter().for_each(|&b| counts[b] += 1);
+        let large: usize = counts.iter().filter(|&&c| c > most).sum();
+        let mut plain = [0usize; BUCKETS];
+        keys.iter().for_each(|k| plain[k.digit(top.shift)] += 1);
+        let before: usize = plain.iter().filter(|&&c| c > most).sum();
+        assert!(2 * large <= before && before * 16 >= n, "{} large, {} before", large, before);
+        for group in sorted.chunk_by(|a, b| got.even.bucket(*a) == got.even.bucket(*b)) {
+            let bit = got.bits[got.even.bucket(group[0])];
+            let apart = group[0].apart(group[group.len() - 1]);
+            assert!(apart <= bit, "keys apart from bit {} in a bucket of bit {}", apart, bit);
+        }
+    }
+    let top = of(&bell);
+    let flat: Vec<u64> = (0..n).map(|_| rng.next() >> 20).collect();
+    assert!(even(&flat, of(&flat), bit, most).is_none());
+    assert!(even(&bell[..10_000], top, bit, most).is_none());
+    let wide: Vec<u128> = bell.iter().map(|&k| u128::from(k)).collect();
+    assert!(even(&wide, top, 128, most).is_none());
+    let same = |i: u64| if i.is_multiple_of(997) { i << 30 } else { 5 << 40 };
+    let same: Vec<u64> = (0..n as u64).map(same).collect();
+    assert!(even(&same, of(&same), bit, most).is_none());
+    // An even share of the keys (12.5 KiB) over a bucket sorted whole (2 KiB here).
+    let _l2 = crate::v2::testing::ForcedCache::new(1 << 10);
+    assert!(even(&bell, top, bit, most).is_none());
+}
+
+/// The evened digit end to end (variant `Z`), against the standard sort: a bell, keys dense
+/// in a small part of their span with a few on both sides; the adversaries of the sample:
+/// every sampled place dense and all the other keys far under or far over, in one cell or
+/// spread; dense keys at the very top and at 0; 32 and 64-bit keys, signed ones, slots
+/// audited.
+#[test]
+fn gargantua_even_sorted() {
+    use crate::v2::detectors::special::spread_at;
+    let mut rng = Rng(31);
+    for (n, t) in [(5_000usize, 2usize), (70_000, 1), (70_000, 4), (600_000, 5)] {
+        let sampled: std::collections::HashSet<usize> =
+            (0..4096).map(|i| spread_at(i, n)).collect();
+        let dense = |r: u64| (3u64 << 50) + (r >> 46);
+        let mut inputs: Vec<(&str, Vec<u64>)> = Vec::new();
+        let mut make = |name, f: &mut dyn FnMut(usize, u64) -> u64| {
+            inputs.push((name, (0..n).map(|i| f(i, rng.next())).collect()));
+        };
+        make("a bell", &mut |_, r| (0..6u32).map(|i| r.rotate_left(11 * i) >> 30).sum());
+        make("outliers on both sides", &mut |_, r| match r % 200 {
+            0 => r >> 30,
+            1 => u64::MAX - (r >> 30),
+            _ => dense(r),
+        });
+        make("sample dense, the rest under", &mut |i, r| {
+            if sampled.contains(&i) { dense(r) } else { r >> 20 }
+        });
+        make("sample dense, the rest over", &mut |i, r| {
+            if sampled.contains(&i) { dense(r) } else { u64::MAX - (r >> 20) }
+        });
+        make("sample a bell, the rest one value", &mut |i, r| {
+            match sampled.contains(&i) {
+                true => (0..6u32).map(|i| r.rotate_left(11 * i) >> 30).sum(),
+                false => 77,
+            }
+        });
+        make("keys around the dense ones", &mut |_, r| match r % 50 {
+            0 => dense(r) + (((r >> 8) % 4096) << 26),
+            1 => dense(r).wrapping_sub(((r >> 8) % 4096) << 26),
+            _ => dense(r),
+        });
+        make("window at the top", &mut |_, r| match r % 300 {
+            0 => r >> 3,
+            _ => u64::MAX - (r >> 44),
+        });
+        make("window at 0", &mut |_, r| if r % 300 == 0 { r } else { r >> 44 });
+        for (name, keys) in &inputs {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let cfg = Config::parse("a24slmgbonewAZ").unwrap();
+            let mut got = keys.clone();
+            let (_, errors) = sort_mt_audited(&mut got, 16, 4, t, cfg);
+            assert!(errors.is_empty() && got == want, "{} n {} t {}: {:?}", name, n, t, errors);
+            let mut got = keys.clone();
+            sort_mt_cfg(&mut got, t, cfg, true);
+            assert!(got == want, "{} n {} t {}", name, n, t);
+            let mut signed: Vec<i64> = keys.iter().map(|&k| k as i64).collect();
+            let mut narrow: Vec<u32> = keys.iter().map(|&k| (k >> 28) as u32).collect();
+            let (mut want_signed, mut want_narrow) = (signed.clone(), narrow.clone());
+            want_signed.sort_unstable();
+            want_narrow.sort_unstable();
+            sort_mt_cfg(&mut signed, t, cfg, true);
+            sort_mt_cfg(&mut narrow, t, cfg, true);
+            assert!(signed == want_signed && narrow == want_narrow, "{} n {} t {}", name, n, t);
+        }
+    }
+}
+
 /// A value for most keys, the others on both sides of it (nearly in order as a whole, too
 /// many out of place to be repaired), and no key of the order's sample over the next one,
 /// so that the values are not counted before the look at the runs: the whole array came
@@ -857,7 +990,7 @@ fn gargantua_gather_chained() {
                 let rows: Vec<_> =
                     chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
                 let top = super::top::Digit { shift: 24, first: 0 };
-                let source = Source::chained(&slots.space(), &rows, &places, top, usize::MAX);
+                let source = Source::chained(&slots.space(), &rows, &places, top, usize::MAX, None);
                 let below = Below { bit: 24, split: false, huge: false, known: false };
                 with(t, |c| {
                     sort_home(slots.space(), source, &places, c, below, |k| k.sort_unstable())
@@ -2416,7 +2549,9 @@ fn gargantua_again_uneven() {
             for (name, keys) in uneven(n, (n + t) as u64) {
                 let mut want = keys.clone();
                 want.sort_unstable();
-                for variant in ["a24slmgbonewA", "a24slmgbewA", "umgeA", "a24slmgbonewAR"] {
+                let variants =
+                    ["a24slmgbonewA", "a24slmgbewA", "umgeA", "a24slmgbonewAR", "a24slmgbonewAZ"];
+                for variant in variants {
                     let cfg = Config::parse(variant).unwrap();
                     let mut got = keys.clone();
                     let (_, errors) = sort_mt_audited(&mut got, 16, 4, t, cfg);

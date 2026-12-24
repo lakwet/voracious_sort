@@ -76,6 +76,8 @@ pub(super) struct Scatter<T> {
     /// keys of each bucket had its own.
     values: Option<Box<[T; BUCKETS]>>,
     pub(super) with_value: Hist,
+    /// The buckets of an evened digit (`even_by`).
+    even: Option<Box<Even>>,
 }
 
 /// The lean mode's state (as Typhoon's splitter): each bucket's write
@@ -147,6 +149,7 @@ impl<T: Key> Scatter<T> {
         Self {
             pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None,
             ahead: None, counted: None, values: None, with_value: [0; BUCKETS],
+            even: None,
         }
     }
 
@@ -205,6 +208,12 @@ impl<T: Key> Scatter<T> {
         self.values = self.lean.is_some().then(|| Box::new(values));
     }
 
+    /// The passes split the keys into the buckets of `even` (the lean mode only), whatever
+    /// the shift they are given.
+    pub(super) fn even_by(&mut self, even: Even) {
+        self.even = self.lean.is_some().then(|| Box::new(even));
+    }
+
     /// Whether the digit to count is counted in a loop of its own.
     fn counts_apart(&self) -> bool {
         let top = 8 * (T::BYTES as u32 - 1);
@@ -256,26 +265,34 @@ impl<T: Key> Scatter<T> {
         if self.lean.is_some() {
             let count = self.ahead.is_some() && !self.counts_apart();
             let wide = slots.wide_lines() && (size_of::<T>() << self.wc.w_log).is_multiple_of(64);
+            if self.even.is_some() {
+                return match (wide, self.values.is_some()) {
+                    (false, false) => scatter2l::<T, G, ANY, false, false, false, true>,
+                    (false, true) => scatter2l::<T, G, ANY, false, false, true, true>,
+                    (true, false) => scatter2l::<T, G, ANY, false, true, false, true>,
+                    (true, true) => scatter2l::<T, G, ANY, false, true, true, true>,
+                };
+            }
             if self.values.is_some() {
                 return if wide {
-                    scatter2l::<T, G, ANY, false, true, true>
+                    scatter2l::<T, G, ANY, false, true, true, false>
                 } else {
-                    scatter2l::<T, G, ANY, false, false, true>
+                    scatter2l::<T, G, ANY, false, false, true, false>
                 };
             }
             macro_rules! by_shift {
                 ($($s:literal)*) => {
                     match (shift, count, wide) {
                         $(
-                            ($s, false, false) => scatter2l::<T, G, $s, false, false, false>,
-                            ($s, true, false) => scatter2l::<T, G, $s, true, false, false>,
-                            ($s, false, true) => scatter2l::<T, G, $s, false, true, false>,
-                            ($s, true, true) => scatter2l::<T, G, $s, true, true, false>,
+                            ($s, false, false) => scatter2l::<T, G, $s, false, false, false, false>,
+                            ($s, true, false) => scatter2l::<T, G, $s, true, false, false, false>,
+                            ($s, false, true) => scatter2l::<T, G, $s, false, true, false, false>,
+                            ($s, true, true) => scatter2l::<T, G, $s, true, true, false, false>,
                         )*
-                        (_, false, false) => scatter2l::<T, G, ANY, false, false, false>,
-                        (_, true, false) => scatter2l::<T, G, ANY, true, false, false>,
-                        (_, false, true) => scatter2l::<T, G, ANY, false, true, false>,
-                        (_, true, true) => scatter2l::<T, G, ANY, true, true, false>,
+                        (_, false, false) => scatter2l::<T, G, ANY, false, false, false, false>,
+                        (_, true, false) => scatter2l::<T, G, ANY, true, false, false, false>,
+                        (_, false, true) => scatter2l::<T, G, ANY, false, true, false, false>,
+                        (_, true, true) => scatter2l::<T, G, ANY, true, true, false, false>,
                     }
                 };
             }
@@ -458,6 +475,35 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
     }
 }
 
+/// Cells of an evened digit: a page of bytes, in the L1 next to the buckets' buffers.
+pub(super) const CELLS: usize = 4096;
+
+/// An evened digit (`top::even`): `CELLS` cells of 2^`shift` values from `lo` on, each cell
+/// in a bucket; the buckets follow the cells' order. The keys under `lo` are of the first
+/// cell, those over the last cell of that one.
+#[derive(Clone)]
+pub(super) struct Even {
+    pub(super) lo: u64,
+    pub(super) shift: u32,
+    pub(super) cells: [u8; CELLS],
+}
+
+impl Default for Even {
+    fn default() -> Self { Self { lo: 0, shift: 0, cells: [0; CELLS] } }
+}
+
+impl Even {
+    /// The cell of the key whose bits are `bits`.
+    #[inline(always)]
+    pub(super) fn cell(&self, bits: u64) -> usize {
+        (bits.saturating_sub(self.lo) >> self.shift).min(CELLS as u64 - 1) as usize
+    }
+
+    /// Its bucket.
+    #[inline(always)]
+    pub(super) fn bucket(&self, bits: u64) -> usize { self.cells[self.cell(bits)] as usize }
+}
+
 /// `scatter2l`'s `SHIFT` for a shift known at run time only.
 const ANY: u32 = u32::MAX;
 
@@ -471,11 +517,12 @@ const ANY: u32 = u32::MAX;
 /// does not wait on one counter. `WIDE`: the flushes by `flush_wide`
 /// (`Slots::wide_lines`, buffers of whole lines). With `VALUES`, a key equal to
 /// its bucket's value (`Scatter::count_values`) is counted and not kept: written
-/// all the same, the pointer left where it is (no branch on it).
+/// all the same, the pointer left where it is (no branch on it). With `EVEN`, the bucket
+/// is that of an evened digit (`Scatter::even_by`).
 #[inline(never)]
 fn scatter2l<
     T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WIDE: bool,
-    const VALUES: bool,
+    const VALUES: bool, const EVEN: bool,
 >(
     input: &[T],
     shift: u32,
@@ -484,7 +531,14 @@ fn scatter2l<
     tg: &mut G,
 ) {
     let shift = if SHIFT == ANY { shift } else { SHIFT };
-    let Scatter { wc, lean, ahead, values, with_value, .. } = sc;
+    let Scatter { wc, lean, ahead, values, with_value, even, .. } = sc;
+    // The table's address read once, as that of the values.
+    let none = Even::default();
+    let even: &Even = even.as_deref().unwrap_or(&none);
+    let digit = |k: T| match EVEN {
+        true => even.bucket(k.high(0)),
+        false => k.digit(shift),
+    };
     let l = lean.as_mut().expect("gargantua: lean mode");
     let mut none = ([0; BUCKETS + 1], [0; BUCKETS + 1]);
     let (h0, h1) = match ahead {
@@ -519,7 +573,7 @@ fn scatter2l<
     };
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
-        let (d0, d1) = (k0.digit(shift), k1.digit(shift));
+        let (d0, d1) = (digit(k0), digit(k1));
         if COUNT {
             h0[k0.digit(top)] += 1;
             h1[k1.digit(top)] += 1;
@@ -543,7 +597,7 @@ fn scatter2l<
         l.ptr[d1] = n1;
     }
     for &k in rest {
-        let d = k.digit(shift);
+        let d = digit(k);
         if COUNT {
             h0[k.digit(top)] += 1;
         }

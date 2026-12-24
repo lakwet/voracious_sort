@@ -39,6 +39,7 @@ use super::crew::{self, Crew};
 use super::dense::Window;
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
 use super::place::SharedPlaces;
+use super::scatter::Even;
 use super::scatter::{read_chains, Piece, Scatter};
 use super::share::PARTS_PER_THREAD;
 use super::slots::{Slots, Space, NONE};
@@ -121,6 +122,8 @@ struct Shared<'a, T> {
     offs: Vec<Hist>,
     /// The values the pass counts instead of moving them (`apart`).
     values: Option<[T; BUCKETS]>,
+    /// The buckets of the digit, if it is evened (`top::even`).
+    even: Option<Even>,
     /// The slot of each output slice (`NONE` until touched).
     out: Vec<AtomicU32>,
 }
@@ -225,6 +228,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, known)
     };
     crew::mark("start");
+
     if cfg.again && Step::Order.on() && !known.looked && super::runs::plain(keys, crew) {
         return;
     }
@@ -261,6 +265,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     // from its chains; the placement only if a bucket is too large for that.
     let chained = matches!(finish_at, Some(super::Finish::Buckets(_))) && cfg.gather && cfg.early;
     let mut top = Some(Digit { shift: 8 * last as u32, first: 0 });
+    // The keys' span, if it was read.
+    let mut spanned = None;
     if T::MAGNITUDE {
         top = Some(Digit { shift: known.form, first: 0 });
     } else if chained && cfg.again {
@@ -284,15 +290,24 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
             let known = Known { bit, looked: true, varied: true, form };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
         }
+        spanned = Some(span);
     }
     crew::mark("form");
-    let Some(top) = top else { return };
+    let Some(mut top) = top else { return };
+    let frequent = || super::apart::values(super::top::sample(keys), top.shift);
+    let values = (chained && cfg.again).then(frequent).flatten();
+    // Buckets evened, when no value is counted apart: their order starts at 0.
+    let most = super::gather::alone::<T>(n, k, t);
+    let evened = spanned.filter(|_| cfg.even && values.is_none());
+    let evened = evened.and_then(|_| super::top::even(keys, top, bit, most));
+    if evened.is_some() {
+        top.first = 0;
+        crew::mark("evened");
+    }
     let Digit { shift: last, first } = top;
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
     let splits = splits.iter().map(|&b| 8 * b as u32);
     let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
-    let frequent = || super::apart::values(super::top::sample(keys), last);
-    let values = (chained && cfg.again).then(frequent);
     let head = super::line_head(keys, k);
     let aux = if chained && cfg.again { aux_gather(n, lots) } else { aux_mt(n, lots) };
     let aux = aux + super::short_slots(n, head, k);
@@ -310,7 +325,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let (mut sh, mut global) = Shared::new(&mut slots, lots, cfg, w, last);
     sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
     sh.taken = chained.then(Default::default);
-    sh.values = values.flatten();
+    sh.values = values;
+    sh.even = evened.as_ref().map(|e| e.even.clone());
     crew::mark("shared");
     let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
     crew::mark("split");
@@ -320,18 +336,27 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         let rows: Vec<_> =
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
         let buckets = buckets(&locked, sh.values.as_ref(), first);
-        let source = || super::gather::Source::chained(&sh.sp, &rows, &buckets, top, most);
+        let bits = evened.as_ref().map(|e| &e.bits);
+        let source =
+            || super::gather::Source::chained(&sh.sp, &rows, &buckets, top, most, bits);
         crew::mark("buckets");
         super::gather_home(cfg, sh.sp, last, &buckets, crew, source);
         crew::mark("gather");
-        let large = buckets.iter().filter(|b| last > 0 && b.moved > most);
-        let large = large.map(|b| b.home..b.home + b.moved).collect();
+        // The large buckets, by the bit from which their keys are equal (one bit for
+        // all of them but with evened buckets); none of keys all equal.
+        let mut large = std::collections::BTreeMap::<u32, Vec<_>>::new();
+        for (i, b) in buckets.iter().enumerate().filter(|(_, b)| b.moved > most) {
+            let bit = bits.map_or(last, |bits| bits[i]);
+            large.entry(bit).or_default().push(b.home..b.home + b.moved);
+        }
         // The array's borrows, over before its large buckets are sorted.
         drop(rows);
         drop(locked);
         drop(sh);
         drop(slots);
-        sort_parts(keys, large, k, w, crew, cfg, par_un, audit, Known::from(last));
+        for (bit, parts) in large.into_iter().filter(|&(bit, _)| bit > 0) {
+            sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit));
+        }
         return super::apart::fill(keys, &buckets, most, crew);
     }
     let (src, hists) = last_pass(sh, crew, cur, &mut global, audit);
@@ -522,7 +547,7 @@ impl<'a, T: Key> Shared<'a, T> {
         let out = (0..slots.out_slots()).map(|_| AtomicU32::new(NONE)).collect();
         let sh = Self { sp, t, a0, cfg, w_log: w.trailing_zeros(), last, ahead: false, lots,
                         sets: [set0.collect(), set1.collect()], taken: None, offs: Vec::new(),
-                        values: None, out };
+                        values: None, even: None, out };
         (sh, global)
     }
 
@@ -547,6 +572,9 @@ impl<'a, T: Key> Shared<'a, T> {
         }
         if let Some(values) = self.values {
             sc.count_values(values);
+        }
+        if let Some(even) = &self.even {
+            sc.even_by(even.clone());
         }
         sc
     }

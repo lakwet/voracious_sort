@@ -182,9 +182,11 @@ impl Source {
     /// sorted, but written home by several threads: in parts of an even share of
     /// the array (n / 256), so at most as many more parts as there are buckets.
     /// The first of `buckets` is that of the value `first` of the `digit`, the next
-    /// ones follow modulo 256.
+    /// ones follow modulo 256. `bits`: the bit from which the keys of each bucket are equal,
+    /// when the buckets are not those of a digit (`top::even`).
     pub(super) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
-                                  buckets: &[Bucket<T>], digit: Digit, most: usize) -> Self {
+                                  buckets: &[Bucket<T>], digit: Digit, most: usize,
+                                  bits: Option<&[u32; BUCKETS]>) -> Self {
         let share = sp.len().div_ceil(BUCKETS);
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
         for (i, (d, bucket)) in from_first(digit.first).zip(buckets).enumerate() {
@@ -203,6 +205,7 @@ impl Source {
             } else if len > 0 {
                 let bucket = (bucket.counted > 0).then_some(i);
                 let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift));
+                let bit = bit.or(bits.map(|bits| bits[i]));
                 out.parts.push(Part { home, len, from, sort: true, bucket, bit });
             }
         }
