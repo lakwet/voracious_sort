@@ -30,6 +30,7 @@ pub(crate) mod msd;
 #[macro_use]
 mod narrow16;
 mod nets;
+#[cfg(any(test, feature = "ab"))] pub(crate) mod pantagruel;
 pub(crate) mod roller;
 #[macro_use]
 mod shared;

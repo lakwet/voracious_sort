@@ -168,6 +168,18 @@ pub fn ab_vquick_i32(keys: &mut [i32]) {
     v2::engines::vquick::sort(bits, 1 << 31)
 }
 
+/// Dev only (feature `ab`): pantagruel alone on u32 keys.
+#[doc(hidden)]
+pub fn ab_pantagruel_u32(keys: &mut [u32]) { v2::engines::pantagruel::sort(keys, 0) }
+
+/// Dev only (feature `ab`): pantagruel alone on i32 keys.
+#[doc(hidden)]
+pub fn ab_pantagruel_i32(keys: &mut [i32]) {
+    // SAFETY: `i32` and `u32` have the same size and alignment; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [i32] as *mut [u32]) };
+    v2::engines::pantagruel::sort(bits, 1 << 31)
+}
+
 /// Dev only (feature `ab`): the vectorised quicksort alone on u64 keys (the standard sort
 /// where the CPU has no such registers).
 #[doc(hidden)]
