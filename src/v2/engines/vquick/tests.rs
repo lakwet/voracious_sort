@@ -706,13 +706,12 @@ fn vquick_spot() {
         }
     }
 }
-
-/// The AVX-512 trial's cut, every variant (rounds of 4 or 8, joined register or not),
-/// called directly: both orders, with and without the pivot's equals, pieces around the
-/// buffer's size and around four rounds, pivots at the ends of both orders.
-#[cfg(all(target_arch = "x86_64", feature = "ab"))]
+/// The AVX-512 form's cut, called directly: both orders, with and without the pivot's
+/// equals, pieces around the buffer's size and around four rounds, pivots at the ends of
+/// both orders.
+#[cfg(target_arch = "x86_64")]
 #[test]
-fn vquick_cut2_wide() {
+fn vquick_cut_wide() {
     if !(available() && wide()) {
         return;
     }
@@ -728,25 +727,14 @@ fn vquick_cut2_wide() {
                 .collect();
             for flip in [0u32, 1 << 31] {
                 for pivot in [keys[0], keys[n / 2], flip, !flip] {
-                    for (equal, long, joined) in [
-                        (false, false, false),
-                        (true, false, true),
-                        (false, true, false),
-                        (true, true, true),
-                        (false, true, true),
-                    ] {
+                    for equal in [false, true] {
                         let mut got = keys.clone();
                         // SAFETY: AVX-512F, AVX2 and POPCNT detected; `room` holds `TOP` keys.
                         let first = unsafe {
-                            let top = if n % 2 == 0 { TOP } else { TOP / 4 };
-                            avx512::cut2(
-                                &mut got, pivot, flip, equal, room.as_mut_ptr(), long, joined, top,
-                            )
+                            avx512::cut(&mut got, pivot, flip, equal, room.as_mut_ptr())
                         };
                         let goes = |k: u32| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
-                        let tag = format!(
-                            "{n} keys, flip {flip:x}, pivot {pivot:x}, {equal} {long} {joined}"
-                        );
+                        let tag = format!("{n} keys, flip {flip:x}, pivot {pivot:x}, {equal}");
                         assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);
                         assert!(got[..first].iter().all(|&k| goes(k)), "{}", tag);
                         assert!(!got[first..].iter().any(|&k| goes(k)), "{}", tag);
@@ -758,96 +746,5 @@ fn vquick_cut2_wide() {
                 }
             }
         }
-    }
-}
-
-/// The whole sort under the AVX-512 trial's variants (on a CPU without AVX-512: the AVX2
-/// form, unchanged by these bits).
-#[cfg(all(target_arch = "x86_64", feature = "ab"))]
-#[test]
-fn vquick_wide_trial_sorts() {
-    use std::sync::atomic::Ordering::Relaxed;
-    let mut rng = Rng(88);
-    for level in [8, 24, 40, 56, 72, 88, 120, 128, 216] {
-        TRIAL.store(level, Relaxed);
-        for n in [600, 5000, 70_000] {
-            let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
-            check("wide random", &random);
-            for values in [5u64, 16, 100] {
-                let few: Vec<u32> = (0..n).map(|_| (rng.next() % values) as u32).collect();
-                check("wide few", &few);
-                let high: Vec<u32> = few.iter().map(|k| u32::MAX - k).collect();
-                check("wide few high", &high);
-                let middle: Vec<u32> = few.iter().map(|k| (1u32 << 31) - 3 + k).collect();
-                check("wide few middle", &middle);
-            }
-        }
-    }
-    TRIAL.store(0, Relaxed);
-}
-
-/// Dev measure (not a test of correctness): the cost per key of each step of the AVX-512
-/// form on random keys in the cache: one cut through the buffer, one cut in place, the
-/// networks at their sizes; each with the copy of its input, whose own cost is printed.
-#[cfg(all(target_arch = "x86_64", feature = "ab"))]
-#[test]
-#[ignore]
-fn vquick_steps_wide() {
-    if !(available() && wide()) {
-        return;
-    }
-    let mut rng = Rng(89);
-    let mut time = |name: &str, n: usize, reps: usize, step: &mut dyn FnMut(&mut [u32])| {
-        let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
-        let mut work = keys.clone();
-        let mut best = f64::MAX;
-        for _ in 0..7 {
-            let start = std::time::Instant::now();
-            for _ in 0..reps {
-                work.copy_from_slice(&keys);
-                step(&mut work);
-            }
-            best = best.min(start.elapsed().as_secs_f64() * 1e9 / (reps * n) as f64);
-        }
-        println!("{name:<28} {n:>7} keys {best:6.3} ns/key");
-    };
-    let mut room = vec![0u32; TOP];
-    let room = room.as_mut_ptr();
-    for n in [1024, 4096] {
-        time("copy", n, 4000, &mut |_| {});
-        for (name, long, joined, top) in [
-            ("cut through (plain)", false, false, TOP),
-            ("cut in place r4 (plain)", false, false, 512),
-            ("cut in place r8 (plain)", true, false, 512),
-            ("cut through (joined)", false, true, TOP),
-        ] {
-            time(name, n, 4000, &mut |k| {
-                // SAFETY: AVX-512F, AVX2 and POPCNT detected; `room` holds `TOP` keys.
-                unsafe { avx512::cut2(k, 1 << 31, 0, false, room, long, joined, top) };
-            });
-        }
-    }
-    for n in [65_536, 1 << 20] {
-        time("copy", n, 30, &mut |_| {});
-        time("cut in place r4 (plain)", n, 30, &mut |k| {
-            // SAFETY: as above.
-            unsafe { avx512::cut2(k, 1 << 31, 0, false, room, false, false, TOP) };
-        });
-        time("cut in place r8 (plain)", n, 30, &mut |k| {
-            // SAFETY: as above.
-            unsafe { avx512::cut2(k, 1 << 31, 0, false, room, true, false, TOP) };
-        });
-    }
-    for n in [64, 128, 256, 512] {
-        time("copy", n, 20_000, &mut |_| {});
-        time("network (wide columns)", n, 20_000, &mut |k| {
-            simd32::sort_columns_wide(k, 0);
-        });
-        if n <= 256 {
-            time("network (AVX2 columns)", n, 20_000, &mut |k| simd32::sort(k, 0));
-        }
-    }
-    for n in [1000, 10_000, 100_000] {
-        time("whole sort", n, 2_000_000 / n, &mut |k| sort(k, 0));
     }
 }

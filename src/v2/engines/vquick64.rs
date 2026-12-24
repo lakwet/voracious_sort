@@ -50,6 +50,14 @@ pub(crate) fn sort(keys: &mut [u64], flip: u64) {
     fallback(keys, flip);
 }
 
+/// Sorts the bits of `f64` keys in the `total_cmp` order, as `vquick::sort_floats`: sorted
+/// as signed integers, then the negative ones (first, in the reverse order) reversed.
+pub(crate) fn sort_floats(bits: &mut [u64]) {
+    sort(bits, 1 << 63);
+    let negative = bits.partition_point(|b| b >> 63 == 1);
+    bits[..negative].reverse();
+}
+
 /// The standard sort in the keys' order.
 fn fallback(keys: &mut [u64], flip: u64) { keys.sort_unstable_by_key(|k| k ^ flip) }
 

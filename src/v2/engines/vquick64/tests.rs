@@ -515,3 +515,38 @@ fn miri_vquick64_cut() {
         }
     }
 }
+
+/// `sort_floats` against `total_cmp`: random bits (NaN of both signs, infinities,
+/// subnormals among them), both zeros, one sign only, few values; lengths around the
+/// networks' and the buffer's limits.
+#[test]
+fn vquick64_sort_floats() {
+    let mut rng = Rng(86);
+    let special = [0.0f64, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, 5e-324];
+    for n in [0, 1, 2, 127, 128, 129, 1000, TOP, TOP + 1, 50_000] {
+        let random: Vec<f64> = (0..n).map(|_| f64::from_bits(rng.next())).collect();
+        let mixed: Vec<f64> = (0..n)
+            .map(|i| {
+                if i % 7 == 0 { special[i / 7 % 7] } else { (rng.next() % 2000) as f64 - 1000.0 }
+            })
+            .collect();
+        let negative: Vec<f64> = random.iter().map(|k| -k.abs()).collect();
+        let positive: Vec<f64> = random.iter().map(|k| k.abs()).collect();
+        let few: Vec<f64> = (0..n).map(|_| special[(rng.next() % 7) as usize]).collect();
+        let cases = [
+            ("random", random),
+            ("mixed", mixed),
+            ("negative", negative),
+            ("positive", positive),
+            ("few", few),
+        ];
+        for (name, keys) in cases {
+            let (mut got, mut want): (Vec<u64>, Vec<f64>) =
+                (keys.iter().map(|k| k.to_bits()).collect(), keys);
+            want.sort_unstable_by(f64::total_cmp);
+            sort_floats(&mut got);
+            let want: Vec<u64> = want.iter().map(|k| k.to_bits()).collect();
+            assert!(got == want, "{} {} keys", name, n);
+        }
+    }
+}

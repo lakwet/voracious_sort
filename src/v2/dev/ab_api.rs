@@ -155,13 +155,6 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
-/// Sets the trials of `vquick`'s AVX-512 form (bit 3: keys compared as they are; 4: rounds
-/// of 8 registers; 5: joined register; 6: buffer up to 1024 keys; 7: networks up to 256).
-#[doc(hidden)]
-pub fn ab_vquick_trial(level: u8) {
-    v2::engines::vquick::TRIAL.store(level, std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Dev only (feature `ab`): the vectorised quicksort alone on u32 keys (the standard sort
 /// where the CPU has no such registers).
 #[doc(hidden)]
@@ -182,6 +175,15 @@ pub fn ab_vquick_f32(keys: &mut [f32]) {
     // value of both; same borrow.
     let bits = unsafe { &mut *(keys as *mut [f32] as *mut [u32]) };
     v2::engines::vquick::sort_floats(bits)
+}
+
+/// Dev only (feature `ab`): the vectorised quicksort alone on f64 keys (`total_cmp` order).
+#[doc(hidden)]
+pub fn ab_vquick_f64(keys: &mut [f64]) {
+    // SAFETY: `f64` and `u64` have the same size and alignment, every bit pattern is a
+    // value of both; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [f64] as *mut [u64]) };
+    v2::engines::vquick64::sort_floats(bits)
 }
 
 /// Dev only (feature `ab`): pantagruel alone on u32 keys.

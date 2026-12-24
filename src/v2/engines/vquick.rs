@@ -169,12 +169,6 @@ fn many(n: usize, s: &[u32; SAMPLE]) -> bool {
     large(n) && (1..SAMPLE).any(|i| s[..i].contains(&s[i]))
 }
 
-/// Trials (dev builds) of the AVX-512 form. Bits 3 to 6: its cut (`avx512::cut2`). Bit 7:
-/// the AVX-512 networks take pieces of half their largest size at most (a larger piece
-/// is cut once more).
-#[cfg(feature = "ab")]
-pub(crate) static TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 /// Whether `n` keys take more than the L2.
 #[cfg(target_arch = "x86_64")]
 #[inline]
@@ -811,8 +805,9 @@ mod avx512 {
     /// The largest piece left to the AVX2 networks: under a half-full AVX-512 one.
     const NARROW: usize = simd32::COLUMNS_MAX / 2;
     /// Registers read at once on one side: their loads and compares do not wait for one
-    /// another.
-    const ROUND: usize = 4;
+    /// another. With 8 the sort takes x0.97 to x1.00 of its time with 4 (Core i5-1035G1,
+    /// cold, two rounds): as the AVX2 form.
+    const ROUND: usize = 8;
     /// Keys of a round.
     const U: usize = ROUND * LANES;
 
@@ -836,15 +831,7 @@ mod avx512 {
             if keys.len() <= NARROW {
                 return if keys.len() > 1 { simd32::sort(keys, flip) };
             }
-            #[cfg(feature = "ab")]
-            let wide = if super::TRIAL.load(std::sync::atomic::Ordering::Relaxed) & 128 != 0 {
-                WIDE / 2
-            } else {
-                WIDE
-            };
-            #[cfg(not(feature = "ab"))]
-            let wide = WIDE;
-            if keys.len() <= wide {
+            if keys.len() <= WIDE {
                 simd32::sort_columns_wide(keys, flip);
                 return;
             }
@@ -902,45 +889,18 @@ mod avx512 {
     }
 
     /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of
-    /// `keys`; how many they are.
-    ///
-    /// # Safety
-    /// As `quick`.
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    #[inline]
-    unsafe fn cut(keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32) -> usize {
-        // SAFETY: the contract; `partition` gets more than four rounds of keys.
-        unsafe {
-            #[cfg(feature = "ab")]
-            {
-                let trial = super::TRIAL.load(std::sync::atomic::Ordering::Relaxed);
-                if trial & 8 != 0 {
-                    let top = if trial & 64 != 0 { TOP / 4 } else { TOP };
-                    return cut2(
-                        keys, pivot, flip, equal, room, trial & 16 != 0, trial & 32 != 0, top,
-                    );
-                }
-            }
-            if keys.len() <= TOP { through(keys, pivot, flip, equal, room) } else {
-                partition(keys, pivot, flip, equal)
-            }
-        }
-    }
-
-    /// `cut` (trial, bit 3 of `TRIAL`): as the AVX2 form's cut, the keys equal to the pivot
-    /// too are those under the next value, and the keys are compared as they are (signed
-    /// or unsigned compares, no flip applied). `long` (bit 4): rounds of 8 registers in
-    /// place. `joined` (bit 5): a register's keys joined in one register, written whole at
-    /// both ends (no masked store). `top` (bit 6: a quarter of `TOP`): the largest piece cut
-    /// through the buffer; a larger one is cut in place (it holds four rounds of 8).
+    /// `keys`; how many they are. As the AVX2 form's cut: the keys equal to the pivot too
+    /// are those under the next value, and the keys are compared as they are, by signed or
+    /// unsigned compares (`SIGNED`), no flip applied to each register: with both the sort
+    /// takes x0.90 to x1.04 of the time (median x0.96 unsigned, x0.98 signed; Core
+    /// i5-1035G1, cold, two rounds).
     ///
     /// # Safety
     /// As `quick`; `flip` is 0 or the sign bit.
-    #[cfg(feature = "ab")]
     #[target_feature(enable = "avx512f,avx2,popcnt")]
-    pub(super) unsafe fn cut2(
-        keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32, long: bool,
-        joined: bool, top: usize,
+    #[inline]
+    pub(super) unsafe fn cut(
+        keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32,
     ) -> usize {
         assert!(flip == 0 || flip == 1 << 31);
         let mut under = pivot;
@@ -949,260 +909,30 @@ mod avx512 {
             let Some(next) = (pivot ^ flip).checked_add(1) else { return keys.len() };
             under = next ^ flip;
         }
-        // SAFETY: the contract; `partition2` gets more than four rounds of keys.
+        // SAFETY: the contract; `partition` gets more than four rounds of keys.
         unsafe {
-            match (keys.len() <= top, flip != 0, joined, long) {
-                (true, false, false, _) => through2::<false, false>(keys, under, flip, room),
-                (true, false, true, _) => through2::<false, true>(keys, under, flip, room),
-                (true, true, false, _) => through2::<true, false>(keys, under, flip, room),
-                (true, true, true, _) => through2::<true, true>(keys, under, flip, room),
-                (false, false, false, false) => partition2::<false, false, 4>(keys, under, flip),
-                (false, false, true, false) => partition2::<false, true, 4>(keys, under, flip),
-                (false, true, false, false) => partition2::<true, false, 4>(keys, under, flip),
-                (false, true, true, false) => partition2::<true, true, 4>(keys, under, flip),
-                (false, false, false, true) => partition2::<false, false, 8>(keys, under, flip),
-                (false, false, true, true) => partition2::<false, true, 8>(keys, under, flip),
-                (false, true, false, true) => partition2::<true, false, 8>(keys, under, flip),
-                (false, true, true, true) => partition2::<true, true, 8>(keys, under, flip),
+            match (keys.len() <= TOP, flip != 0) {
+                (true, false) => through::<false>(keys, under, flip, room),
+                (true, true) => through::<true>(keys, under, flip, room),
+                (false, false) => partition::<false>(keys, under, flip),
+                (false, true) => partition::<true>(keys, under, flip),
             }
         }
     }
 
-    /// For each count of a register's first keys: the lanes of a register that joins them
-    /// (packed at the start of a first source) with the others (packed at the start of a
-    /// second source, whose lanes are numbered from `LANES`).
-    #[cfg(feature = "ab")]
-    static JOIN: [[u32; LANES]; LANES + 1] = {
-        let mut table = [[0u32; LANES]; LANES + 1];
-        let mut count = 0;
-        while count <= LANES {
-            let mut lane = 0;
-            while lane < LANES {
-                table[count][lane] =
-                    if lane < count { lane as u32 } else { (LANES + lane - count) as u32 };
-                lane += 1;
-            }
-            count += 1;
-        }
-        table
-    };
-
     /// The lanes of the keys of `v` under the pivot, compared as they are.
-    #[cfg(feature = "ab")]
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     #[inline]
     fn under<const SIGNED: bool>(v: __m512i, pivot: __m512i) -> u16 {
         if SIGNED { _mm512_cmplt_epi32_mask(v, pivot) } else { _mm512_cmplt_epu32_mask(v, pivot) }
     }
 
-    /// `put`, or with `JOINED` the keys of `v` in one register, the first ones then the
-    /// others, written whole from `small` and whole up to `large` (as the AVX2 form: what
-    /// the two stores write beside the keys is free room).
+    /// The keys of `v` whose lanes are in `mask` packed and written forwards from `small`,
+    /// the others packed and written backwards up to `large`; both moved on.
     ///
     /// # Safety
-    /// As `put`; with `JOINED` the places from `small` to `large` are a register or
-    /// more, or exactly the keys of `v`.
-    #[cfg(feature = "ab")]
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    #[inline]
-    unsafe fn put2<const JOINED: bool>(
-        v: __m512i, mask: u16, to: *mut u32, small: &mut usize, large: &mut usize,
-    ) {
-        // SAFETY: the contract.
-        unsafe {
-            if !JOINED {
-                return put(v, mask, to, small, large);
-            }
-            let count = mask.count_ones() as usize;
-            let lanes = _mm512_loadu_si512(JOIN[count].as_ptr().cast());
-            let all = _mm512_permutex2var_epi32(
-                _mm512_maskz_compress_epi32(mask, v),
-                lanes,
-                _mm512_maskz_compress_epi32(!mask, v),
-            );
-            _mm512_storeu_si512(to.add(*small).cast(), all);
-            *small += count;
-            _mm512_storeu_si512(to.add(*large - LANES).cast(), all);
-            *large -= LANES - count;
-        }
-    }
-
-    /// `through` for the keys under `pivot`, compared as they are (trial).
-    ///
-    /// # Safety
-    /// As `through`.
-    #[cfg(feature = "ab")]
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    unsafe fn through2<const SIGNED: bool, const JOINED: bool>(
-        keys: &mut [u32], pivot: u32, flip: u32, room: *mut u32,
-    ) -> usize {
-        let n = keys.len();
-        let (mut small, mut large) = (0, n);
-        // SAFETY: as `through`.
-        unsafe {
-            let odd = n % LANES;
-            for &k in &keys[..odd] {
-                if k ^ flip < pivot ^ flip {
-                    *room.add(small) = k;
-                    small += 1;
-                } else {
-                    large -= 1;
-                    *room.add(large) = k;
-                }
-            }
-            let pivot_v = _mm512_set1_epi32(pivot as i32);
-            let at = keys.as_ptr();
-            let mut i = odd;
-            while i < n {
-                let v = _mm512_loadu_si512(at.add(i).cast());
-                put2::<JOINED>(v, under::<SIGNED>(v, pivot_v), room, &mut small, &mut large);
-                i += LANES;
-            }
-            debug_assert_eq!(small, large);
-            std::ptr::copy_nonoverlapping(room, keys.as_mut_ptr(), n);
-        }
-        small
-    }
-
-    /// `partition` for the keys under `pivot`, compared as they are, by rounds of `R`
-    /// registers (8 at most) (trial).
-    ///
-    /// # Safety
-    /// As `partition`; `keys` holds four rounds of `R` registers or more.
-    #[cfg(feature = "ab")]
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    unsafe fn partition2<const SIGNED: bool, const JOINED: bool, const R: usize>(
-        keys: &mut [u32], pivot: u32, flip: u32,
-    ) -> usize {
-        let (n, u) = (keys.len(), R * LANES);
-        assert!(R <= 8 && n >= 4 * u, "vquick (AVX-512): {} keys", n);
-        let at = keys.as_mut_ptr();
-        // SAFETY: as `partition`.
-        unsafe {
-            let pivot_v = _mm512_set1_epi32(pivot as i32);
-            let put = |v: __m512i, small: &mut usize, large: &mut usize| {
-                put2::<JOINED>(v, under::<SIGNED>(v, pivot_v), at, small, large)
-            };
-            let load = |i: usize| _mm512_loadu_si512(at.add(i).cast());
-            // The `4 * R` first registers of the array are the ones kept aside.
-            let aside: [__m512i; 32] = std::array::from_fn(|i| {
-                if i >= 4 * R {
-                    _mm512_setzero_si512()
-                } else {
-                    load(if i < 2 * R { i * LANES } else { n - (4 * R - i) * LANES })
-                }
-            });
-            let (mut left, mut right) = (2 * u, n - 2 * u);
-            let (mut small, mut large) = (0, n);
-            let mut from_left = 1;
-            while right - left >= u {
-                let from = [right - u, left][from_left];
-                left += u * from_left;
-                right -= u * (1 - from_left);
-                let round: [__m512i; R] = std::array::from_fn(|i| load(from + i * LANES));
-                from_left = usize::from(large - right >= 2 * u);
-                for &v in &round {
-                    put(v, &mut small, &mut large);
-                }
-            }
-            while right - left >= LANES {
-                let v = if large - right >= LANES {
-                    left += LANES;
-                    load(left - LANES)
-                } else {
-                    right -= LANES;
-                    load(right)
-                };
-                put(v, &mut small, &mut large);
-            }
-            let mut rest = [0u32; 3 * LANES];
-            let between = right - left;
-            std::ptr::copy_nonoverlapping(at.add(left), rest.as_mut_ptr(), between);
-            let mut pending = between;
-            for &v in &aside[..4 * R] {
-                if large - small >= 2 * LANES {
-                    put(v, &mut small, &mut large);
-                } else {
-                    _mm512_storeu_si512(rest.as_mut_ptr().add(pending).cast(), v);
-                    pending += LANES;
-                }
-            }
-            debug_assert_eq!(large - small, pending);
-            for &k in &rest[..pending] {
-                if k ^ flip < pivot ^ flip {
-                    *at.add(small) = k;
-                    small += 1;
-                } else {
-                    large -= 1;
-                    *at.add(large) = k;
-                }
-            }
-            debug_assert_eq!(small, large);
-            small
-        }
-    }
-
-    /// `partition` of a small piece, through `room`: its keys read in sequence, each
-    /// register's first keys written forwards from the start of `room` and its last ones
-    /// backwards from the end, then all copied back. No choice of a side, nothing kept
-    /// aside: only the counts go from a register to the next.
-    ///
-    /// # Safety
-    /// The CPU has AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    unsafe fn through(keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32)
-    -> usize {
-        let n = keys.len();
-        let (mut small, mut large) = (0, n);
-        // SAFETY: the stores are of `LANES` keys between `small` and `large`, inside the `n`
-        // places of `room`: the keys left to place are a multiple of `LANES` once the odd
-        // ones are placed, so the room left is the same store twice (one register left) or
-        // two apart.
-        unsafe {
-            let odd = n % LANES;
-            let (ordered_pivot, ordered) = (pivot ^ flip, |k: u32| k ^ flip);
-            for &k in &keys[..odd] {
-                if ordered(k) < ordered_pivot || equal && ordered(k) == ordered_pivot {
-                    *room.add(small) = k;
-                    small += 1;
-                } else {
-                    large -= 1;
-                    *room.add(large) = k;
-                }
-            }
-            let flip_v = _mm512_set1_epi32(flip as i32);
-            let pivot_v = _mm512_set1_epi32((pivot ^ flip) as i32);
-            let at = keys.as_ptr();
-            let mut i = odd;
-            while i < n {
-                let v = _mm512_loadu_si512(at.add(i).cast());
-                put(v, first(v, flip_v, pivot_v, equal), room, &mut small, &mut large);
-                i += LANES;
-            }
-            debug_assert_eq!(small, large);
-            std::ptr::copy_nonoverlapping(room, keys.as_mut_ptr(), n);
-        }
-        small
-    }
-
-    /// The lanes of the keys of `v` that go first: under the pivot, or equal to it too
-    /// (keys and pivot compared as unsigned once flipped).
-    #[target_feature(enable = "avx512f,avx2,popcnt")]
-    #[inline]
-    fn first(v: __m512i, flip: __m512i, pivot: __m512i, equal: bool) -> u16 {
-        let key = _mm512_xor_si512(v, flip);
-        if equal { _mm512_cmple_epu32_mask(key, pivot) } else {
-            _mm512_cmplt_epu32_mask(key, pivot)
-        }
-    }
-
-    /// The keys of `v` under `mask` packed at `to + small`, the others packed so that they
-    /// end at `to + large`; both counts moved on. The first store is of a whole register
-    /// (the lanes past its keys are free room, or the others' places, written next), the
-    /// second one under a mask: of its keys only.
-    ///
-    /// # Safety
-    /// A register's room between `to + small` and `to + large`, writable.
+    /// The CPU has AVX-512F; from `to`, the places from `small` to `small + LANES` and the
+    /// last places before `large` that the others take can be written.
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     #[inline]
     unsafe fn put(v: __m512i, mask: u16, to: *mut u32, small: &mut usize, large: &mut usize) {
@@ -1218,13 +948,55 @@ mod avx512 {
         }
     }
 
-    /// Moves the keys under `pivot` (or equal to it too, with `equal`) to the start of
-    /// `keys`, the others after them; returns how many they are.
+    /// `partition` of a small piece, through `room`: its keys read in sequence, each
+    /// register's first keys written forwards from the start of `room` and its last ones
+    /// backwards from the end, then all copied back. No choice of a side, nothing kept
+    /// aside: only the counts go from a register to the next.
     ///
     /// # Safety
-    /// The CPU has AVX2 and POPCNT; `keys` holds four rounds or more.
+    /// The CPU has AVX-512F, AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
     #[target_feature(enable = "avx512f,avx2,popcnt")]
-    unsafe fn partition(keys: &mut [u32], pivot: u32, flip: u32, equal: bool) -> usize {
+    unsafe fn through<const SIGNED: bool>(
+        keys: &mut [u32], pivot: u32, flip: u32, room: *mut u32,
+    ) -> usize {
+        let n = keys.len();
+        let (mut small, mut large) = (0, n);
+        // SAFETY: the first store of a register is of `LANES` keys from `small`, the second
+        // of its last keys only, before `large`: inside the `n` places of `room`, whose
+        // places left are as many as the keys left once the odd ones are placed.
+        unsafe {
+            let odd = n % LANES;
+            for &k in &keys[..odd] {
+                if k ^ flip < pivot ^ flip {
+                    *room.add(small) = k;
+                    small += 1;
+                } else {
+                    large -= 1;
+                    *room.add(large) = k;
+                }
+            }
+            let pivot_v = _mm512_set1_epi32(pivot as i32);
+            let at = keys.as_ptr();
+            let mut i = odd;
+            while i < n {
+                let v = _mm512_loadu_si512(at.add(i).cast());
+                put(v, under::<SIGNED>(v, pivot_v), room, &mut small, &mut large);
+                i += LANES;
+            }
+            debug_assert_eq!(small, large);
+            std::ptr::copy_nonoverlapping(room, keys.as_mut_ptr(), n);
+        }
+        small
+    }
+
+    /// Moves the keys under `pivot` to the start of `keys`, the others after them; returns
+    /// how many they are.
+    ///
+    /// # Safety
+    /// The CPU has AVX-512F, AVX2 and POPCNT; `keys` holds four rounds or more.
+    #[target_feature(enable = "avx512f,avx2,popcnt")]
+    unsafe fn partition<const SIGNED: bool>(keys: &mut [u32], pivot: u32, flip: u32)
+    -> usize {
         let n = keys.len();
         assert!(n >= 4 * U, "vquick (AVX-512): {} keys", n);
         let at = keys.as_mut_ptr();
@@ -1232,12 +1004,11 @@ mod avx512 {
         // `right` stay within 0..=n, as far apart as what is read; the stores go to the room
         // freed by the keys already read (see the loops).
         unsafe {
-            let flip_v = _mm512_set1_epi32(flip as i32);
-            let pivot_v = _mm512_set1_epi32((pivot ^ flip) as i32);
+            let pivot_v = _mm512_set1_epi32(pivot as i32);
             // A register's keys split: the first ones written at the start, the last ones at
             // the end; what the first store writes beside them is free room.
             let put = |v: __m512i, small: &mut usize, large: &mut usize| {
-                put(v, first(v, flip_v, pivot_v, equal), at, small, large)
+                put(v, under::<SIGNED>(v, pivot_v), at, small, large)
             };
             let load = |i: usize| _mm512_loadu_si512(at.add(i).cast());
             // `2 * ROUND` registers of each end are kept aside: their places are the first
@@ -1251,9 +1022,7 @@ mod avx512 {
             // store then reaches keys not read yet, whatever the registers' shares. That
             // side is chosen one round ahead, from the room as it is before the round in
             // hand is written (two rounds of room on the other side: one is left whatever
-            // these keys are), and without a branch: a choice that follows the keys is
-            // mistaken half of the time (a branch per round: 2.5 cycles per register), and
-            // an address that waited for the last counts would chain the rounds (measured).
+            // these keys are), and without a branch (see the AVX2 form).
             let mut from_left = 1;
             while right - left >= U {
                 let from = [right - U, left][from_left];
@@ -1261,7 +1030,9 @@ mod avx512 {
                 right -= U * (1 - from_left);
                 let round: [__m512i; ROUND] = std::array::from_fn(|i| load(from + i * LANES));
                 from_left = usize::from(large - right >= 2 * U);
-                round.iter().for_each(|&v| put(v, &mut small, &mut large));
+                for &v in &round {
+                    put(v, &mut small, &mut large);
+                }
             }
             // Under a round left: by registers, on the left while the right keeps one's room.
             while right - left >= LANES {
@@ -1292,9 +1063,8 @@ mod avx512 {
                 }
             }
             debug_assert_eq!(large - small, pending);
-            let (pivot, ordered) = (pivot ^ flip, |k: u32| k ^ flip);
             for &k in &rest[..pending] {
-                if ordered(k) < pivot || equal && ordered(k) == pivot {
+                if k ^ flip < pivot ^ flip {
                     *at.add(small) = k;
                     small += 1;
                 } else {
