@@ -143,7 +143,8 @@ fn vquick64_one_value_but_one() {
 
 /// A piece given with a key that none of its keys is under: its smallest key (present or
 /// not in the pivots' samples), a smaller key that the piece does not hold, none; pieces
-/// cut through the buffer and in place, few values and distinct ones.
+/// cut through the buffer and in place, few values and distinct ones; lengths around the
+/// networks' limits of both forms (AVX2, and AVX-512 where the CPU has it).
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn vquick64_low_key() {
@@ -151,7 +152,7 @@ fn vquick64_low_key() {
         return;
     }
     let mut rng = Rng(23);
-    for n in [129usize, 1000, 2048, 2049, 60_000] {
+    for n in [129usize, 257, 1000, 2048, 2049, 60_000] {
         for values in [1u64, 2, 3, 16, u64::MAX] {
             for flip in [0, 1 << 63] {
                 let key = |_| (rng.next() % values).wrapping_mul(0x1000_0000_0000_0001);
@@ -165,8 +166,39 @@ fn vquick64_low_key() {
                     let mut room = vec![0u64; ROOM];
                     // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
                     unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), low) };
-                    assert!(got == want, "{} keys, {} values, {:x}, {:?}", n, values, flip, low);
+                    let case = (n, values, flip, low);
+                    assert!(got == want, "keys, values, flip, low: {:?}", case);
                 }
+            }
+        }
+    }
+}
+
+/// The AVX2 form on a CPU that also has the AVX-512 one (where `sort` no longer takes it):
+/// the shapes of `vquick_sorts`, lengths around the rounds of its partition in place.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_narrow_form_sorts() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(31);
+    for n in [2049usize, 2080, 2081, 2176, 2177, 9000, 70_001] {
+        let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+        let shapes = [
+            random.clone(),
+            random.iter().map(|k| k % 5 * 0x4000_0000_0000_0001).collect(),
+            (0..n as u64).rev().collect(),
+            (0..n as u64).map(|i| i % 97).collect(),
+        ];
+        for keys in &shapes {
+            for flip in [0, 1 << 63] {
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable_by_key(|k| k ^ flip);
+                let mut room = vec![0u64; ROOM];
+                // SAFETY: AVX2 and POPCNT detected; `room` holds `ROOM` keys.
+                unsafe { avx2::quick(&mut got, flip, DEPTH, room.as_mut_ptr(), None) };
+                assert!(got == want, "{} keys, flip {:x}", n, flip);
             }
         }
     }
@@ -184,6 +216,72 @@ fn vquick64_smallest_frequent() {
                 .collect();
             check("smallest frequent", &keys);
             check("largest frequent", &keys.iter().map(|k| !k).collect::<Vec<_>>());
+        }
+    }
+}
+
+/// The distinct keys of a sample: in order for both signs, none past `FEW`.
+#[test]
+fn vquick64_few_of() {
+    assert_eq!(few_of(&[7; 9], 0), Some(([7, 0, 0, 0], 1)));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 1, 9, 5, 3], 0), Some(([1, 3, 5, 9], 4)));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 1, 9, 5, 2], 0).map(|f| f.1), Some(4));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 4, 9, 5, 3], 0), None);
+    let minus = u64::MAX;
+    assert_eq!(few_of(&[minus, 0, 0, 2, minus, 2, 0, 0, 0], 1 << 63), Some(([minus, 0, 2, 0], 3)));
+    assert_eq!(pivot_of(&sample(&[7; 90]), 0), (7, 9));
+}
+
+/// `counted`: pieces of one to four values sorted, every length around the blocks; a key
+/// with another value at each place of a block and at both ends refuses the piece, which
+/// is left as it was.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_counted() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(37);
+    let values = [1u64 << 63, 3, u64::MAX, 0x7FFF_FFFF_0000_0000];
+    for n in [1usize, 15, 16, 17, 31, 32, 33, 257, 1000] {
+        for count in 1..=FEW {
+            let keys: Vec<u64> = (0..n).map(|_| values[rng.next() as usize % count]).collect();
+            let mut given = values[..count].to_vec();
+            given.sort_unstable();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            // SAFETY: AVX2 and POPCNT detected.
+            assert!(unsafe { avx2::counted(&mut got, &given) }, "{} keys, {} values", n, count);
+            assert!(got == want, "{} keys, {} values", n, count);
+            for at in (0..n).filter(|at| *at < 40 || n - at < 40) {
+                let mut other = keys.clone();
+                other[at] = 12345;
+                let before = other.clone();
+                // SAFETY: AVX2 and POPCNT detected.
+                assert!(!unsafe { avx2::counted(&mut other, &given) }, "{} keys, at {}", n, at);
+                assert!(other == before, "{} keys, at {}: written", n, at);
+            }
+        }
+    }
+}
+
+/// Few values with keys of other values where the samples miss them: at the end, at the
+/// start, one in a thousand; signed and unsigned.
+#[test]
+fn vquick64_few_values_but_some() {
+    let mut rng = Rng(41);
+    for n in [300usize, 4097, 20_000, 200_000] {
+        for count in [2u64, 3, 4, 5, 8] {
+            let few: Vec<u64> = (0..n).map(|_| (rng.next() % count) << 61).collect();
+            check("few", &few);
+            let mut late = few.clone();
+            late[n - 1] = 77;
+            check("late", &late);
+            let mut early = few.clone();
+            early[0] = u64::MAX - 5;
+            check("early", &early);
+            let rare = |(i, k): (usize, &u64)| if i % 1000 == 999 { i as u64 } else { *k };
+            check("rare", &few.iter().enumerate().map(rare).collect::<Vec<_>>());
         }
     }
 }
