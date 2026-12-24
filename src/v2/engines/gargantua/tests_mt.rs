@@ -2601,3 +2601,32 @@ fn gargantua_by_values_turns() {
         }
     }
 }
+
+/// The trial `Q` (gathered buckets sorted by the vectorised quicksort), whole sorts on
+/// several threads: 32-bit and 64-bit keys, random and of few values, against the
+/// standard sort.
+#[test]
+fn gargantua_quick_buckets() {
+    let cfg = super::Config::parse("a24slmgboewAQ").unwrap();
+    let mut seed = 92u64;
+    let mut next = move || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 11).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    };
+    for n in [300_000usize, 2_000_000] {
+        for few in [false, true] {
+            let draws: Vec<u64> =
+                (0..n).map(|_| if few { next() % 1000 * 0x0123_4567_89AB } else { next() }).collect();
+            let mut narrow: Vec<u32> = draws.iter().map(|&d| (d >> 13) as u32).collect();
+            let mut want = narrow.clone();
+            want.sort_unstable();
+            super::mt::sort_mt_cfg(&mut narrow, 4, cfg, true);
+            assert!(narrow == want, "u32 {} keys, few {}", n, few);
+            let mut wide: Vec<i64> = draws.iter().map(|&d| d as i64).collect();
+            let mut want = wide.clone();
+            want.sort_unstable();
+            super::mt::sort_mt_cfg(&mut wide, 4, cfg, true);
+            assert!(wide == want, "i64 {} keys, few {}", n, few);
+        }
+    }
+}
