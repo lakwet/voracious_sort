@@ -87,6 +87,17 @@ impl<T: Copy> Space<'_, T> {
     /// Whether the array has a head: 1 or 0 slices before the full slots'.
     pub(super) fn heads(&self) -> usize { (self.head > 0) as usize }
 
+    /// The same memory written by plain stores (what is written stays in the cache).
+    #[cfg(any(test, feature = "ab"))]
+    pub(super) fn plain(self) -> Self { Self { stream: false, ..self } }
+
+    /// The address of the output's position `a`, counted as the gather's homes are (from
+    /// `first`): inside the array for the positions of its keys.
+    #[cfg(any(test, feature = "ab"))]
+    pub(super) fn place(&self, a: usize) -> *mut T {
+        self.arr.wrapping_sub(self.heads() << self.k_log).wrapping_add(a)
+    }
+
     /// The output's first position: the head's place in slice 0 (0 without
     /// a head).
     pub(super) fn first(&self) -> usize { (self.heads() << self.k_log) - self.head }

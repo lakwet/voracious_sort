@@ -235,6 +235,10 @@ pub(crate) struct Config {
     /// Trial: those buckets and groups sorted by the vectorised quicksort (`quick`), in
     /// place; dev builds only (ignored elsewhere).
     pub(crate) quick: bool,
+    /// Trial, with `quick`: a bucket written home as it comes, then sorted there, with no
+    /// private buffer as large as it is (`gather::TRIAL_PLACE`); dev builds only (ignored
+    /// elsewhere).
+    pub(crate) place: bool,
     /// Large pages asked for the auxiliary slots and the gather's buffers
     /// (`huge`).
     pub(crate) huge: bool,
@@ -284,6 +288,7 @@ impl Config {
         split: false,
         known: false,
         quick: false,
+        place: false,
         huge: false,
         early: false,
         slot_shr: 0,
@@ -302,8 +307,8 @@ impl Config {
     /// (`lean`), `m` (`partition`), `r` (`by_size`), `g` (`gather`), `b`
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
-    /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`); e.g.
-    /// `a234`.
+    /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`), `P`
+    /// (`place`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -311,7 +316,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQ".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQP".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -325,7 +330,7 @@ impl Config {
             workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
             const_shift, divert, lean, partition, by_size,
             wide: has('v'), gather: has('g'), split: has('b'), known: has('n'),
-            quick: has('Q'),
+            quick: has('Q'), place: has('P'),
             huge: has('y'), early: has('e'),
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
             fitted: if has('w') { 4 } else { has('t') as usize },
@@ -435,9 +440,11 @@ fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
     #[cfg(any(test, feature = "ab"))]
     if cfg.quick {
         let below = gather::Below { known: false, ..below };
-        return timed_unscramble(|| {
+        gather::TRIAL_PLACE.store(cfg.place, std::sync::atomic::Ordering::Relaxed);
+        timed_unscramble(|| {
             gather::sort_home(sp, source(), buckets, crew, below, quick::sort::<T>)
         });
+        return gather::TRIAL_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     timed_unscramble(|| {
         gather::sort_home(sp, source(), buckets, crew, below, T::leaf_sort)

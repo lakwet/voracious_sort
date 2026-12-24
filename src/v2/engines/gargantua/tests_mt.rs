@@ -2602,12 +2602,18 @@ fn gargantua_by_values_turns() {
     }
 }
 
-/// The trial `Q` (gathered buckets sorted by the vectorised quicksort), whole sorts on
-/// several threads: 32-bit and 64-bit keys, random and of few values, against the
-/// standard sort.
+/// The trials `Q` (gathered buckets sorted by the vectorised quicksort) and `P` (buckets
+/// written home then sorted there), whole sorts on several threads: 32-bit and 64-bit
+/// keys, random and of few values (keys counted apart), against the standard sort.
 #[test]
 fn gargantua_quick_buckets() {
-    let cfg = super::Config::parse("a24slmgboewAQ").unwrap();
+    for variant in ["a24slmgboewAQ", "a24slmgboewAQP", "a24slmgoewAQP"] {
+        quick_buckets(super::Config::parse(variant).unwrap());
+    }
+}
+
+/// `gargantua_quick_buckets` for one variant.
+fn quick_buckets(cfg: super::Config) {
     let mut seed = 92u64;
     let mut next = move || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);

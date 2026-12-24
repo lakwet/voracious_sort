@@ -102,6 +102,12 @@ fn ranges(ends: &[usize]) -> Vec<(usize, usize)> {
     out
 }
 
+/// Trial (dev builds, variant letters `QP`): a part is written home by plain stores as it
+/// comes, then sorted there, in the cache, with no private buffer as large as it is
+/// (`Homes::sort_in_place`). Set by `gather_home` around `sort_home`.
+#[cfg(any(test, feature = "ab"))]
+pub(super) static TRIAL_PLACE: AtomicBool = AtomicBool::new(false);
+
 /// What a range's keys share, how they are read.
 #[derive(Clone, Copy)]
 pub(super) struct Below {
@@ -314,6 +320,8 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
         super::huge::hint(bufs.as_ptr(), bufs.len());
     }
     let bufs: Vec<_> = bufs.chunks_mut(room).map(Mutex::new).collect();
+    #[cfg(any(test, feature = "ab"))]
+    let place = TRIAL_PLACE.load(Relaxed);
     crew.run(threads, &|i| {
         let mut buf = bufs[i].lock().expect("gargantua: lock");
         let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
@@ -325,6 +333,10 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
             let below = Below { bit: bit(&part), ..below };
             match bits(&part) {
                 _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
+                #[cfg(any(test, feature = "ab"))]
+                _ if place && hand.bucket.is_none() => {
+                    homes.sort_in_place(&part, &mut buf, &mut hand.stock, &work)
+                }
                 0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
                 bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, &work),
             }
@@ -445,6 +457,29 @@ impl<'a, T: Key> Homes<'a, T> {
         }
     }
 
+    /// Writes a part home as it comes (`move_part`, by plain stores: its keys stay in the
+    /// cache), then sorts it there with `work` (trial `TRIAL_PLACE`).
+    #[cfg(any(test, feature = "ab"))]
+    fn sort_in_place(&self, part: &Part, buf: &mut [T], stock: &mut Stock<'_>,
+                     work: &impl Fn(&mut [T])) {
+        let (sp, mut home) = (self.sp.plain(), part.home);
+        for slice in &part.from {
+            let keys = &mut buf[..slice.1.len()];
+            let mut at = 0;
+            self.read(Some(stock), std::slice::from_ref(slice), true, &mut |piece| {
+                keys[at..at + piece.len()].copy_from_slice(piece);
+                at += piece.len();
+            });
+            self.store_by(sp, stock, home, keys);
+            home += keys.len();
+        }
+        // SAFETY: the part's positions lie in the array (`Space::place`), each of them
+        // was just written by this thread, whose stores claimed their slots; no other
+        // thread reads or writes a position of this part (each part has its own).
+        let keys = unsafe { std::slice::from_raw_parts_mut(self.sp.place(part.home), part.len) };
+        work(keys);
+    }
+
     /// Splits a part on the `bits` bits under those its keys share, into
     /// `buf`; then each group sorted and written home, from cache to RAM at
     /// once.
@@ -526,23 +561,28 @@ impl<'a, T: Key> Homes<'a, T> {
 
     /// Writes `keys` home, to the output's positions from `a`.
     fn store(&self, stock: &mut Stock, a: usize, keys: &[T]) {
-        pieces(a, keys.len(), self.sp.slot_keys(), |j, at, r| {
-            let (heads, full) = (self.sp.heads(), self.sp.full());
+        self.store_by(self.sp, stock, a, keys)
+    }
+
+    /// `store` through `sp`, this space or the same with other kinds of stores.
+    fn store_by(&self, sp: Space<'_, T>, stock: &mut Stock, a: usize, keys: &[T]) {
+        pieces(a, keys.len(), sp.slot_keys(), |j, at, r| {
+            let (heads, full) = (sp.heads(), sp.full());
             if j < heads {
                 // SAFETY: the array's head is no slot (its keys were moved out
                 // before the first pass); only the owner of these positions
                 // writes them.
-                unsafe { self.sp.write_head(at, &keys[r]) }
+                unsafe { sp.write_head(at, &keys[r]) }
             } else if j - heads < full {
                 let h = (j - heads) as u32;
                 self.claim(stock, h);
                 // SAFETY: slot h is claimed: no slice left in it, and only
                 // the owners of its positions write it, each its own;
                 // `keys` is a private buffer.
-                unsafe { self.sp.write(h, at, &keys[r]) }
+                unsafe { sp.write(h, at, &keys[r]) }
             } else {
                 // SAFETY: as the head.
-                unsafe { self.sp.write_tail(at, &keys[r]) }
+                unsafe { sp.write_tail(at, &keys[r]) }
             }
         })
     }
