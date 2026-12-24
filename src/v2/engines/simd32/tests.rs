@@ -272,3 +272,73 @@ fn wide_columns_sort_every_length() {
 #[test]
 #[should_panic(expected = "simd32::sort_columns_wide")]
 fn wide_columns_too_many() { sort_columns_wide(&mut [0; WIDE_MAX + 1], 0); }
+
+/// The trial of the networks on columns inside `sort_or_range` (NEON): every length it
+/// takes, both orders, sorted when the range is wide, untouched and reported when narrow.
+#[cfg(all(feature = "ab", target_arch = "aarch64"))]
+#[test]
+fn sort_or_range_on_columns() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut seed = 0x1234_5678_9ABC_DEF1u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as u32
+    };
+    TRIAL_COLUMNS.store(1, Relaxed);
+    for n in 1..=128usize {
+        for flip in [0, 1 << 31] {
+            let keys: Vec<u32> = (0..n).map(|_| next()).collect();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable_by_key(|k| k ^ flip);
+            if sort_or_range(&mut got, flip, 2).is_none() {
+                assert!(got == want, "{} keys, flip {:x}", n, flip);
+            }
+            let mut narrow: Vec<u32> = keys.iter().map(|k| k % 7 + 100).collect();
+            let before = narrow.clone();
+            assert!(sort_or_range(&mut narrow, 0, 1000).is_some() && narrow == before);
+        }
+    }
+    TRIAL_COLUMNS.store(0, Relaxed);
+}
+
+/// The second level of the trial: the 32-bit chain sends its arrays of 128 keys or fewer
+/// to the networks on columns after its order steps; every length, random keys, sorted,
+/// reversed, equal, few values, both integer types.
+#[cfg(all(feature = "ab", target_arch = "aarch64"))]
+#[test]
+fn chain_on_columns() {
+    use crate::v2::pipelines::devour::chain32::{ci32, cu32};
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut seed = 0x0F1E_2D3C_4B5A_6978u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as u32
+    };
+    TRIAL_COLUMNS.store(2, Relaxed);
+    for n in 0..=200usize {
+        let random: Vec<u32> = (0..n).map(|_| next()).collect();
+        let shapes: [Vec<u32>; 5] = [
+            random.clone(),
+            (0..n as u32).collect(),
+            (0..n as u32).rev().collect(),
+            vec![7; n],
+            random.iter().map(|k| k % 16).collect(),
+        ];
+        for keys in &shapes {
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            cu32::sort(&mut got);
+            assert!(got == want, "u32, {} keys", n);
+            let mut signed: Vec<i32> = keys.iter().map(|&k| k as i32).collect();
+            let mut want = signed.clone();
+            want.sort_unstable();
+            ci32::sort(&mut signed);
+            assert!(signed == want, "i32, {} keys", n);
+        }
+    }
+    TRIAL_COLUMNS.store(0, Relaxed);
+}

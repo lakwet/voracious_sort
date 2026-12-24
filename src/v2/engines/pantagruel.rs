@@ -68,7 +68,8 @@ fn sort_by_pieces(keys: &mut [u32], flip: u32, bits: u32) {
         buffer.set_len(n);
         std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u32>(), n)
     };
-    let direct = vquick::available();
+    // The networks alone where the quicksort does not exist yet (NEON).
+    let direct = vquick::available() || cfg!(target_arch = "aarch64");
     let each = |from: &[u32], to: &mut [u32]| piece(from, to, flip, shift, direct);
     // The tables of counts as large as the digit needs: zeroing and summing them is the
     // cost of a small cut.
@@ -156,7 +157,7 @@ fn finish(run: &mut [u32], flip: u32, direct: bool) {
         return;
     }
     if direct && run.len() <= simd32::COLUMNS_MAX {
-        simd32::sort(run, flip)
+        simd32::sort_columns(run, flip);
     } else {
         vquick::sort(run, flip)
     }

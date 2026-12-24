@@ -26,8 +26,17 @@ pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
+    // Trial (dev builds, NEON): up to 128 keys by the networks on columns, after the order
+    // steps, in place of the merge sort and the standard sort.
+    #[cfg(all(feature = "ab", target_arch = "aarch64"))]
+    let columns =
+        n <= 128 && simd::TRIAL_COLUMNS.load(std::sync::atomic::Ordering::Relaxed) == 2;
+    #[cfg(not(all(feature = "ab", target_arch = "aarch64")))]
+    let columns = false;
     chain! {
-        "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec, codec) };
+        "merge_small" if n <= MERGE_MAX && !columns => do {
+            merge_sort(bits_of(arr), codec, codec)
+        };
     }
     let Some(known) = order_steps(arr) else {
         return;
@@ -40,6 +49,10 @@ fn sort_large(arr: &mut [Key]) {
     // A sorted head of half the array: its tail first, then one
     // merge (the whole path).
     let head = known.ascending_prefix >= n / 2;
+    if columns && !head {
+        direct(arr);
+        return;
+    }
     if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
         direct(arr);
         return;

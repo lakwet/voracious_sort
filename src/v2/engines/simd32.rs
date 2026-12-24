@@ -69,6 +69,19 @@ pub(crate) fn sort_columns_wide(bits: &mut [u32], flip: u32) -> bool {
     false
 }
 
+/// Dev only (feature `ab`), trial: the NEON `sort_or_range` sorts by the networks on
+/// columns (8 registers up to 32 keys, 16 up to 64, 32 up to 128).
+#[cfg(feature = "ab")]
+pub(crate) static TRIAL_COLUMNS: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+/// Whether the trial `TRIAL_COLUMNS` is on (1; 2: the 32-bit integer chain also sends its
+/// arrays of 128 keys or fewer there, before its merge sort and its order steps).
+#[cfg(feature = "ab")]
+#[inline]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+fn trial_columns() -> bool { TRIAL_COLUMNS.load(std::sync::atomic::Ordering::Relaxed) != 0 }
+
 /// The compare-exchanges of a network: the two registers of each.
 #[cfg(test)]
 pub(crate) type Pairs = Vec<(u8, u8)>;
@@ -1242,17 +1255,25 @@ mod neon {
     #[cfg(any(test, feature = "ab"))]
     #[inline(never)]
     unsafe fn sort_columns<const R: usize>(p: *mut u32, n: usize, f: V) {
-        const { assert!(R == 8 || R == 16 || R == 32) };
         let mut r: [V; R] = std::array::from_fn(|i| unsafe {
             load(p.wrapping_add(4 * i), n.saturating_sub(4 * i), f)
         });
+        // SAFETY: `n` keys at `p`, loaded in the `R` registers.
+        unsafe { sorted_columns(&mut r, p, n, f) };
+    }
+
+    /// `sort_columns` from the registers already loaded: sorted, then written at `p`.
+    #[cfg(any(test, feature = "ab"))]
+    #[inline(always)]
+    unsafe fn sorted_columns<const R: usize>(r: &mut [V; R], p: *mut u32, n: usize, f: V) {
+        const { assert!(R == 8 || R == 16 || R == 32) };
         match R {
             8 => net8!(exchange, r),
             16 => net16!(exchange, r),
             _ => net32!(exchange, r),
         }
-        merge_lanes::<R, 1>(&mut r);
-        merge_lanes::<R, 2>(&mut r);
+        merge_lanes::<R, 1>(r);
+        merge_lanes::<R, 2>(r);
         for g in 0..R / 4 {
             let mut q: [V; 4] = std::array::from_fn(|i| r[4 * g + i]);
             transpose(&mut q);
@@ -1324,6 +1345,12 @@ mod neon {
         if ((hi - lo) as usize) < narrow {
             return Some((lo, hi));
         }
+        #[cfg(feature = "ab")]
+        if super::trial_columns() {
+            // SAFETY: `n` keys at `p`, loaded in the `R` registers.
+            unsafe { sorted_columns(&mut r, p, n, f) };
+            return None;
+        }
         sort_regs::<R>(&mut r);
         for (i, &v) in r.iter().enumerate() {
             if 4 * i < n {
@@ -1341,6 +1368,10 @@ mod neon {
         let n = bits.len();
         let f = unsafe { vdupq_n_u32(flip) };
         let p = bits.as_mut_ptr();
+        #[cfg(feature = "ab")]
+        if n <= 32 && super::trial_columns() {
+            return unsafe { direct_or_range::<8>(p, n, f, narrow) };
+        }
         if n <= 64 {
             unsafe { direct_or_range::<16>(p, n, f, narrow) }
         } else {
