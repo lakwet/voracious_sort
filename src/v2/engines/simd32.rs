@@ -1,20 +1,20 @@
-//! 32-bit keys sorted by comparison networks in
-//! SIMD registers, up to `SIMD_MAX` keys: AVX2 on x86-64 (detected at run
-//! time, 8 lanes), NEON on AArch64 (always there, 4 lanes: 16 registers per
-//! block, 4-input column networks, 4 x 4 transposes; blocks merged 8 keys
-//! at a time). Keys are compared as unsigned after an XOR (`flip`: the sign bit
-//! for signed keys), padded with `u32::MAX` to a multiple of 64.
+//! 32-bit keys sorted by comparison networks in SIMD registers, up to `SIMD_MAX` keys: AVX2
+//! on x86-64 (detected at run time, 8 keys per register), NEON on AArch64 (always there, 4
+//! keys per register). Keys are compared as unsigned after an XOR (`flip`: the sign bit for
+//! signed keys); the lanes past the keys of an incomplete register hold `u32::MAX`.
 //!
-//! - a block of 64 keys: 8 registers, each lane column sorted by an
-//!   8-input network (min / max between registers), the 8 x 8 matrix
-//!   transposed (8 sorted registers), then bitonic merges of 2, 4, 8
-//!   registers;
-//! - blocks merged pairwise, 8 keys at a time: the larger half of a
-//!   two-register bitonic merge kept, the next 8 keys loaded from the run
-//!   with the smaller head.
+//! Two forms:
+//! - by blocks (`sort_or_range`, the NEON `sort`, the AVX2 `sort` past 256 keys): the lane
+//!   columns of each group of 8 registers (4 on NEON) sorted by a small network, the group
+//!   transposed, then bitonic merges of 2, 4, 8, 16 registers; blocks merged pairwise
+//!   through buffers, a register at a time;
+//! - on columns (`columns`: the AVX2 `sort` up to 256 keys; on NEON for the dev builds
+//!   only, for now): all the registers loaded at once (8, 16 or 32), each lane sorted down
+//!   them by one network, the lanes then merged with each other, one transpose at the end.
 //!
-//! Idea: networks on the register columns, a transpose, then bitonic merges
-//! (Chhugani et al., VLDB 2008).
+//! Idea: networks on the register columns, a transpose, then bitonic merges (Chhugani et
+//! al., VLDB 2008); the columns of all the registers sorted first, then merged
+//! (x86-simd-sort, Intel, 2022).
 
 /// Largest array of the hooks below the sort_unstable size and in
 /// `short32`.
@@ -663,9 +663,9 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn sort(bits: &mut [u32], flip: u32) {
         let n = bits.len();
-        // Up to 256 keys: the networks on columns, against blocks of 64 keys sorted on
-        // groups of 8 registers then merged: 64 keys x0.6 of the time, 128 keys x0.85, 256
-        // keys x0.65 (Core Ultra 185H, cold).
+        // Up to 256 keys: the networks on columns, against the form by blocks (one block up
+        // to 128 keys, two blocks of 128 merged through a buffer beyond): 64 keys x0.6 of
+        // the time, 128 keys x0.85, 256 keys x0.65 (Core Ultra 185H, cold).
         if n <= 256 {
             return unsafe { columns(bits, flip) };
         }
