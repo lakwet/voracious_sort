@@ -222,3 +222,69 @@ fn vquick_smallest_frequent() {
         }
     }
 }
+
+/// The distinct keys of a sample: in order for both signs, none past `FEW`.
+#[test]
+fn vquick_few_of() {
+    assert_eq!(few_of(&[7; 9], 0), Some(([7, 0, 0, 0], 1)));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 1, 9, 5, 3], 0), Some(([1, 3, 5, 9], 4)));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 1, 9, 5, 2], 0).map(|f| f.1), Some(4));
+    assert_eq!(few_of(&[5, 1, 5, 9, 1, 4, 9, 5, 3], 0), None);
+    let minus = u32::MAX;
+    assert_eq!(few_of(&[minus, 0, 0, 2, minus, 2, 0, 0, 0], 1 << 31), Some(([minus, 0, 2, 0], 3)));
+    assert_eq!(pivot_of(&sample(&[7; 90]), 0), (7, 9));
+}
+
+/// `counted`: pieces of one to four values sorted, every length around the blocks; a key
+/// with another value at each place of a block and at both ends refuses the piece, which
+/// is left as it was.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_counted() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(37);
+    let values = [0x8000_0000u32, 3, u32::MAX, 0x7FFF_FFFF];
+    for n in [1usize, 15, 16, 17, 31, 32, 33, 257, 1000] {
+        for count in 1..=FEW {
+            let keys: Vec<u32> = (0..n).map(|_| values[rng.next() as usize % count]).collect();
+            let mut given = values[..count].to_vec();
+            given.sort_unstable();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            // SAFETY: AVX2 and POPCNT detected.
+            assert!(unsafe { avx2::counted(&mut got, &given) }, "{} keys, {} values", n, count);
+            assert!(got == want, "{} keys, {} values", n, count);
+            for at in (0..n).filter(|at| *at < 40 || n - at < 40) {
+                let mut other = keys.clone();
+                other[at] = 12345;
+                let before = other.clone();
+                // SAFETY: AVX2 and POPCNT detected.
+                assert!(!unsafe { avx2::counted(&mut other, &given) }, "{} keys, at {}", n, at);
+                assert!(other == before, "{} keys, at {}: written", n, at);
+            }
+        }
+    }
+}
+
+/// Few values with keys of other values where the samples miss them: at the end, at the
+/// start, one in a thousand; signed and unsigned.
+#[test]
+fn vquick_few_values_but_some() {
+    let mut rng = Rng(41);
+    for n in [300usize, 4097, 20_000, 200_000] {
+        for count in [2u32, 3, 4, 5, 8] {
+            let few: Vec<u32> = (0..n).map(|_| (rng.next() as u32 % count) << 29).collect();
+            check("few", &few);
+            let mut late = few.clone();
+            late[n - 1] = 77;
+            check("late", &late);
+            let mut early = few.clone();
+            early[0] = u32::MAX - 5;
+            check("early", &early);
+            let rare = |(i, k): (usize, &u32)| if i % 1000 == 999 { i as u32 } else { *k };
+            check("rare", &few.iter().enumerate().map(rare).collect::<Vec<_>>());
+        }
+    }
+}

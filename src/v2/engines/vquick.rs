@@ -80,14 +80,45 @@ fn median(a: u32, b: u32, c: u32, flip: u32) -> u32 {
 /// Keys of the pivot's sample.
 const SAMPLE: usize = 9;
 
-/// A pivot: the median of the medians of three triples spread over `keys` (`SAMPLE` or
-/// more), and how many of the sampled keys equal it.
-fn pivot(keys: &[u32], flip: u32) -> (u32, usize) {
+/// `SAMPLE` keys spread over `keys` (`SAMPLE` or more).
+fn sample(keys: &[u32]) -> [u32; SAMPLE] {
     let step = keys.len() / SAMPLE;
-    let at = |i: usize| keys[i * step + step / 2];
-    let of = |i: usize| median(at(i), at(i + 1), at(i + 2), flip);
+    std::array::from_fn(|i| keys[i * step + step / 2])
+}
+
+/// A pivot: the median of the medians of the three triples of a sample, and how many of the
+/// sampled keys equal it.
+fn pivot_of(s: &[u32; SAMPLE], flip: u32) -> (u32, usize) {
+    let of = |i: usize| median(s[i], s[i + 1], s[i + 2], flip);
     let p = median(of(0), of(3), of(6), flip);
-    (p, (0..SAMPLE).filter(|&i| at(i) == p).count())
+    (p, s.iter().filter(|&&k| k == p).count())
+}
+
+/// `pivot_of` the sample of `keys`.
+#[cfg(test)]
+fn pivot(keys: &[u32], flip: u32) -> (u32, usize) { pivot_of(&sample(keys), flip) }
+
+/// Distinct values up to which a piece is sorted by counting them: each costs a compare
+/// per register in the count, so four values cost about one cut, and replace two. With it
+/// 16 values take x0.79 to x0.94 of the time from 10k keys to 1M, values in runs x0.64 to
+/// x0.91, other inputs the same (Core Ultra 185H, cold, two rounds).
+const FEW: usize = 4;
+
+/// The distinct keys of a sample in their order, and how many they are, when `FEW` or
+/// fewer.
+fn few_of(s: &[u32; SAMPLE], flip: u32) -> Option<([u32; FEW], usize)> {
+    let (mut values, mut count) = ([0; FEW], 0);
+    for &k in s {
+        if !values[..count].contains(&k) {
+            if count == FEW {
+                return None;
+            }
+            values[count] = k;
+            count += 1;
+        }
+    }
+    values[..count].sort_unstable_by_key(|k| k ^ flip);
+    Some((values, count))
 }
 
 /// For each mask of a register's keys under the pivot: the lanes of these keys, then the
@@ -117,7 +148,7 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, pivot, simd32, BLOCK, SAMPLE, SPLIT, TOP};
+    use super::{fallback, few_of, pivot_of, sample, simd32, BLOCK, FEW, SPLIT, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -154,10 +185,14 @@ mod avx2 {
                 return fallback(keys, flip);
             }
             depth -= 1;
-            let (p, same) = pivot(keys, flip);
-            if same == SAMPLE && one_value(keys, p) {
-                return;
+            let sampled = sample(keys);
+            if let Some((values, count)) = few_of(&sampled, flip) {
+                // SAFETY: the contract (AVX2).
+                if unsafe { counted(keys, &values[..count]) } {
+                    return;
+                }
             }
+            let p = pivot_of(&sampled, flip).0;
             if low == Some(p) {
                 // SAFETY: the contract.
                 let equal = unsafe { cut(keys, p, flip, true, room) };
@@ -190,6 +225,56 @@ mod avx2 {
     fn one_value(keys: &[u32], p: u32) -> bool {
         // No exit inside a block of `2 * U` keys: its keys are compared by registers.
         keys.chunks(2 * U).all(|block| block.iter().fold(0, |any, &k| any | (k ^ p)) == 0)
+    }
+
+    /// Sorts `keys` when they hold no other value than `values` (`FEW` at most, in order):
+    /// each value counted, then written as many times, in order. A key with another value:
+    /// false, and nothing written (the keys before it were only read). One value: nothing
+    /// to write.
+    ///
+    /// # Safety
+    /// The CPU has AVX2 and POPCNT.
+    #[target_feature(enable = "avx2,popcnt")]
+    pub(super) unsafe fn counted(keys: &mut [u32], values: &[u32]) -> bool {
+        if values.len() == 1 {
+            return one_value(keys, values[0]);
+        }
+        let mut counts = [0usize; FEW];
+        let (blocks, tail) = keys.as_chunks::<{ 2 * LANES }>();
+        // SAFETY: the loads are of the two registers of a block.
+        unsafe {
+            let wanted: [__m256i; FEW] = std::array::from_fn(|i| {
+                _mm256_set1_epi32(values[i.min(values.len() - 1)] as i32)
+            });
+            for block in blocks {
+                let low = _mm256_loadu_si256(block.as_ptr().cast());
+                let high = _mm256_loadu_si256(block.as_ptr().add(LANES).cast());
+                let mut known = 0;
+                for (count, &value) in counts.iter_mut().zip(&wanted).take(values.len()) {
+                    let lanes = |v| {
+                        _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v, value)))
+                    };
+                    let equal = lanes(low) | lanes(high) << 8;
+                    *count += equal.count_ones() as usize;
+                    known |= equal;
+                }
+                if known != 0xFFFF {
+                    return false;
+                }
+            }
+        }
+        for &k in tail {
+            match values.iter().position(|&v| v == k) {
+                Some(at) => counts[at] += 1,
+                None => return false,
+            }
+        }
+        let mut from = 0;
+        for (&value, &count) in values.iter().zip(&counts) {
+            keys[from..from + count].fill(value);
+            from += count;
+        }
+        true
     }
 
     /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of
@@ -375,7 +460,7 @@ mod avx2 {
 /// `WIDE` keys or fewer go to the AVX-512 networks.
 #[cfg(target_arch = "x86_64")]
 mod avx512 {
-    use super::{fallback, pivot, simd32, SAMPLE, TOP};
+    use super::{fallback, few_of, pivot_of, sample, simd32, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -418,10 +503,14 @@ mod avx512 {
                 return fallback(keys, flip);
             }
             depth -= 1;
-            let (p, same) = pivot(keys, flip);
-            if same == SAMPLE && one_value(keys, p) {
-                return;
+            let sampled = sample(keys);
+            if let Some((values, count)) = few_of(&sampled, flip) {
+                // SAFETY: the contract (AVX2 too).
+                if unsafe { super::avx2::counted(keys, &values[..count]) } {
+                    return;
+                }
             }
+            let p = pivot_of(&sampled, flip).0;
             if low == Some(p) {
                 // SAFETY: the contract.
                 let equal = unsafe { cut(keys, p, flip, true, room) };
@@ -446,14 +535,6 @@ mod avx512 {
             unsafe { quick(short.0, flip, depth, room, short.1) };
             (keys, low) = long;
         }
-    }
-
-    /// Whether every key equals `p`.
-    #[target_feature(enable = "avx512f,avx2")]
-    #[inline]
-    fn one_value(keys: &[u32], p: u32) -> bool {
-        // No exit inside a block of `2 * U` keys: its keys are compared by registers.
-        keys.chunks(2 * U).all(|block| block.iter().fold(0, |any, &k| any | (k ^ p)) == 0)
     }
 
     /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of
