@@ -86,11 +86,15 @@ const FEW: usize = 4;
 
 /// The distinct keys of a sample in their order, and how many they are, when `FEW` or
 /// fewer.
-fn few_of(s: &[u64; SAMPLE], flip: u64) -> Option<([u64; FEW], usize)> {
-    let (mut values, mut count) = ([0; FEW], 0);
+fn few_of(s: &[u64; SAMPLE], flip: u64) -> Option<([u64; FEW], usize)> { distinct(s, flip) }
+
+/// The distinct keys of `s` in their order, and how many they are, when `M` or fewer.
+fn distinct<const S: usize, const M: usize>(s: &[u64; S], flip: u64)
+-> Option<([u64; M], usize)> {
+    let (mut values, mut count) = ([0; M], 0);
     for &k in s {
         if !values[..count].contains(&k) {
-            if count == FEW {
+            if count == M {
                 return None;
             }
             values[count] = k;
@@ -99,6 +103,40 @@ fn few_of(s: &[u64; SAMPLE], flip: u64) -> Option<([u64; FEW], usize)> {
     }
     values[..count].sort_unstable_by_key(|k| k ^ flip);
     Some((values, count))
+}
+
+/// Distinct values up to which a piece larger than the L2 is sorted by counting them: a
+/// cut of such a piece is paid in memory traffic, and its values take two cuts or more
+/// before the pieces are counted; one count reads it once. As the 32-bit
+/// form (`vquick`), where 16 was measured; here inputs of 16 values take x0.54 to x0.92 of
+/// the time from 300k keys to 10M, other inputs the same (Core Ultra 185H, cold, two rounds).
+#[cfg(target_arch = "x86_64")]
+const MANY: usize = 16;
+
+/// Keys of the sample that looks for `MANY` values: four per value.
+#[cfg(target_arch = "x86_64")]
+const WIDE_SAMPLE: usize = 4 * MANY;
+
+/// Whether a piece of `n` keys with the sample `s` is looked at for `MANY` values: larger
+/// than the L2, and a value met twice in its sample (16 values: 94 % of the samples).
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn many(n: usize, s: &[u64; SAMPLE]) -> bool {
+    large(n) && (1..SAMPLE).any(|i| s[..i].contains(&s[i]))
+}
+
+/// Whether `n` keys take more than the L2.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn large(n: usize) -> bool { n * std::mem::size_of::<u64>() > crate::v2::cache::l2_bytes() }
+
+/// The distinct keys of `WIDE_SAMPLE` keys spread over `keys` (as many or more), in their
+/// order, and how many they are, when `MANY` or fewer.
+#[cfg(target_arch = "x86_64")]
+fn many_of(keys: &[u64], flip: u64) -> Option<([u64; MANY], usize)> {
+    let step = keys.len() / WIDE_SAMPLE;
+    let s: [u64; WIDE_SAMPLE] = std::array::from_fn(|i| keys[i * step + step / 2]);
+    distinct(&s, flip)
 }
 
 /// For each mask of a register's keys under the pivot: the lanes of these keys, then the
@@ -128,7 +166,7 @@ const fn split_table() -> [[u32; 8]; 16] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, few_of, pivot_of, sample, simd64, BLOCK, FEW, SPLIT, TOP};
+    use super::{fallback, few_of, pivot_of, sample, simd64, BLOCK, FEW, MANY, SPLIT, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -166,6 +204,21 @@ mod avx2 {
                 // SAFETY: the contract (AVX2).
                 if unsafe { counted(keys, &values[..count]) } {
                     return;
+                }
+            }
+            if super::many(keys.len(), &sampled) {
+                if let Some((values, count)) = super::many_of(keys, flip) {
+                    // SAFETY: the contract (AVX2).
+                    let done = unsafe {
+                        if count <= MANY / 2 {
+                            counted_many::<{ MANY / 2 }>(keys, &values[..count])
+                        } else {
+                            counted_many::<MANY>(keys, &values[..count])
+                        }
+                    };
+                    if done {
+                        return;
+                    }
                 }
             }
             let p = pivot_of(&sampled, flip).0;
@@ -245,26 +298,140 @@ mod avx2 {
                 None => return false,
             }
         }
-        let mut from = 0;
-        for (&value, &count) in values.iter().zip(&counts) {
-            keys[from..from + count].fill(value);
-            from += count;
-        }
+        // SAFETY: the contract (AVX2).
+        unsafe { fill_values(keys, values, &counts[..values.len()]) };
         true
     }
 
+    /// Keys counted between two checks that every key read holds one of the values: an
+    /// input with other values is left after that many keys at most (2 KiB read).
+    const CHECKED: usize = 512;
+
+    /// `counted` for `K` values at most: each value's count kept by lanes in a
+    /// register, every key compared with the `K` values (the last one repeated up to `K`:
+    /// a fixed loop), and every `CHECKED` keys the counts checked against the keys read.
+    ///
+    /// # Safety
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u64], values: &[u64])
+    -> bool {
+        let given = values.len();
+        assert!((1..=K).contains(&given));
+        let mut counts = [0usize; K];
+        // SAFETY: the loads are of a whole register of a chunk.
+        unsafe {
+            let wanted: [__m256i; K] =
+                std::array::from_fn(|i| _mm256_set1_epi64x(values[i.min(given - 1)] as i64));
+            for chunk in keys.chunks(CHECKED) {
+                let (registers, tail) = chunk.as_chunks::<LANES>();
+                let mut lanes = [_mm256_setzero_si256(); K];
+                for register in registers {
+                    let v = _mm256_loadu_si256(register.as_ptr().cast());
+                    for (count, &value) in lanes.iter_mut().zip(&wanted) {
+                        // An equal lane is -1.
+                        *count = _mm256_sub_epi64(*count, _mm256_cmpeq_epi64(v, value));
+                    }
+                }
+                let mut seen = 0;
+                for (count, lane) in counts.iter_mut().zip(&lanes).take(given) {
+                    let mut each = [0u64; LANES];
+                    _mm256_storeu_si256(each.as_mut_ptr().cast(), *lane);
+                    let sum = each.iter().sum::<u64>() as usize;
+                    *count += sum;
+                    seen += sum;
+                }
+                for &k in tail {
+                    match values.iter().position(|&v| v == k) {
+                        Some(at) => counts[at] += 1,
+                        None => return false,
+                    }
+                    seen += 1;
+                }
+                if seen != chunk.len() {
+                    return false;
+                }
+            }
+        }
+        // SAFETY: the contract (AVX2).
+        unsafe { fill_values(keys, values, &counts[..given]) };
+        true
+    }
+
+    /// Writes each of `values` as many times as its count, in order, over `keys` (as many
+    /// as the counts' sum). Keys that take more than the L2 are written by streaming
+    /// stores: their lines are not read first, and they are not in the cache anyway.
+    ///
+    /// # Safety
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    unsafe fn fill_values(keys: &mut [u64], values: &[u64], counts: &[usize]) {
+        if super::large(keys.len()) {
+            // SAFETY: the contract.
+            return unsafe { stream_values(keys, values, counts) };
+        }
+        let mut from = 0;
+        for (&value, &count) in values.iter().zip(counts) {
+            keys[from..from + count].fill(value);
+            from += count;
+        }
+    }
+
+    /// Writes each of `values` as many times as its count, in order, over `keys` (as many
+    /// as the counts' sum), by streaming stores: whole registers at the addresses aligned
+    /// on a register, the keys before and after them one by one.
+    ///
+    /// # Safety
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn stream_values(keys: &mut [u64], values: &[u64], counts: &[usize]) {
+        let mut from = 0;
+        for (&value, &count) in values.iter().zip(counts) {
+            let run = &mut keys[from..from + count];
+            // SAFETY: a `u64` slice split at a register's alignment: the middle part is
+            // whole registers of initialised keys, each written whole.
+            unsafe {
+                let (head, registers, tail) = run.align_to_mut::<__m256i>();
+                head.fill(value);
+                let wide = _mm256_set1_epi64x(value as i64);
+                for register in registers {
+                    _mm256_stream_si256(register, wide);
+                }
+                tail.fill(value);
+            }
+            from += count;
+        }
+        // The streamed lines are visible to every later load.
+        _mm_sfence();
+    }
+
     /// The keys under `pivot` (or equal to it too, with `equal`) moved to the start of
-    /// `keys`; how many they are.
+    /// `keys`; how many they are. The keys equal to the pivot too are those under the next
+    /// value, so every cut is of the keys under a value: one form of compare in the loops.
+    /// Signed keys are compared as they are, the others take a bias first (`BIASED`): with
+    /// both, signed keys take x0.91 to x0.99 of the time, the others the same (Core Ultra
+    /// 185H, cold, two rounds, 1000 keys to 10M).
     ///
     /// # Safety
     /// As `quick`.
     #[target_feature(enable = "avx2,popcnt")]
     #[inline]
-    unsafe fn cut(keys: &mut [u64], pivot: u64, flip: u64, equal: bool, room: *mut u64) -> usize {
+    pub(super) unsafe fn cut(
+        keys: &mut [u64], pivot: u64, flip: u64, equal: bool, room: *mut u64,
+    ) -> usize {
+        let mut under = pivot;
+        if equal {
+            // No value after the largest one: every key is under it or equal.
+            let Some(next) = (pivot ^ flip).checked_add(1) else { return keys.len() };
+            under = next ^ flip;
+        }
         // SAFETY: the contract; `partition` gets more than four rounds of keys.
         unsafe {
-            if keys.len() <= TOP { through(keys, pivot, flip, equal, room) } else {
-                partition(keys, pivot, flip, equal)
+            match (keys.len() <= TOP, flip == 1 << 63) {
+                (true, true) => through::<false>(keys, under, flip, room),
+                (true, false) => through::<true>(keys, under, flip, room),
+                (false, true) => partition::<false>(keys, under, flip),
+                (false, false) => partition::<true>(keys, under, flip),
             }
         }
     }
@@ -277,8 +444,9 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
     #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn through(keys: &mut [u64], pivot: u64, flip: u64, equal: bool, room: *mut u64)
-    -> usize {
+    unsafe fn through<const BIASED: bool>(
+        keys: &mut [u64], pivot: u64, flip: u64, room: *mut u64,
+    ) -> usize {
         let n = keys.len();
         let bias = flip ^ (1 << 63);
         let (mut small, mut large) = (0, n);
@@ -290,7 +458,7 @@ mod avx2 {
             let odd = n % LANES;
             let (ordered_pivot, ordered) = (pivot ^ flip, |k: u64| k ^ flip);
             for &k in &keys[..odd] {
-                if ordered(k) < ordered_pivot || equal && ordered(k) == ordered_pivot {
+                if ordered(k) < ordered_pivot {
                     *room.add(small) = k;
                     small += 1;
                 } else {
@@ -304,7 +472,7 @@ mod avx2 {
             let mut i = odd;
             while i < n {
                 let v = _mm256_loadu_si256(at.add(i).cast());
-                let mask = first(v, bias_v, pivot_v, equal);
+                let mask = first::<BIASED>(v, bias_v, pivot_v);
                 let lanes = _mm256_loadu_si256(SPLIT[mask].as_ptr().cast());
                 let split = _mm256_permutevar8x32_epi32(v, lanes);
                 let count = mask.count_ones() as usize;
@@ -320,25 +488,23 @@ mod avx2 {
         small
     }
 
-    /// The lanes of the keys of `v` that go first: under the pivot, or equal to it too.
+    /// The lanes of the keys of `v` under the pivot. `BIASED`: the keys take `bias` before
+    /// the signed compare (not `BIASED`: none to take).
     #[target_feature(enable = "avx2,popcnt")]
     #[inline]
-    fn first(v: __m256i, bias: __m256i, pivot: __m256i, equal: bool) -> usize {
-        let key = _mm256_xor_si256(v, bias);
-        let over = if equal { _mm256_cmpgt_epi64(key, pivot) } else {
-            // Not under the pivot: over it or equal.
-            _mm256_xor_si256(_mm256_cmpgt_epi64(pivot, key), _mm256_set1_epi64x(-1))
-        };
-        !(_mm256_movemask_pd(_mm256_castsi256_pd(over)) as usize) & 0xF
+    fn first<const BIASED: bool>(v: __m256i, bias: __m256i, pivot: __m256i) -> usize {
+        let key = if BIASED { _mm256_xor_si256(v, bias) } else { v };
+        _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpgt_epi64(pivot, key))) as usize
     }
 
-    /// Moves the keys under `pivot` (or equal to it too, with `equal`) to the start of
-    /// `keys`, the others after them; returns how many they are.
+    /// Moves the keys under `pivot` to the start of `keys`, the others after them; returns
+    /// how many they are.
     ///
     /// # Safety
     /// The CPU has AVX2 and POPCNT; `keys` holds four rounds or more.
     #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn partition(keys: &mut [u64], pivot: u64, flip: u64, equal: bool) -> usize {
+    unsafe fn partition<const BIASED: bool>(keys: &mut [u64], pivot: u64, flip: u64)
+    -> usize {
         let n = keys.len();
         assert!(n >= 4 * U, "vquick64: {} keys", n);
         // Signed compares: the keys' order as that of signed integers.
@@ -353,7 +519,7 @@ mod avx2 {
             // A register's keys split: the first ones written at the start, the last ones at
             // the end; what the two stores write beside them is free room.
             let put = |v: __m256i, small: &mut usize, large: &mut usize| {
-                let mask = first(v, bias_v, pivot_v, equal);
+                let mask = first::<BIASED>(v, bias_v, pivot_v);
                 let lanes = _mm256_loadu_si256(SPLIT[mask].as_ptr().cast());
                 let split = _mm256_permutevar8x32_epi32(v, lanes);
                 let count = mask.count_ones() as usize;
@@ -417,7 +583,7 @@ mod avx2 {
             debug_assert_eq!(large - small, pending);
             let (pivot, ordered) = (pivot ^ flip, |k: u64| k ^ flip);
             for &k in &rest[..pending] {
-                if ordered(k) < pivot || equal && ordered(k) == pivot {
+                if ordered(k) < pivot {
                     *at.add(small) = k;
                     small += 1;
                 } else {

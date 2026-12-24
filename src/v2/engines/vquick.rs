@@ -51,11 +51,6 @@ pub(crate) fn available() -> bool {
 #[inline]
 fn wide() -> bool { x86_detected!("avx512f") }
 
-/// Trials (dev builds), by bits: 1 and 2 = `MANY` values counted (see `MANY`), 3 = the
-/// check of one value by four registers.
-#[cfg(feature = "ab")]
-pub(crate) static TRIAL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
 /// Sorts `keys` compared as `k ^ flip` (0: unsigned keys, the sign bit: signed ones).
 /// Without AVX2: the standard unstable sort.
 pub(crate) fn sort(keys: &mut [u32], flip: u32) {
@@ -130,37 +125,32 @@ fn distinct<const S: usize, const M: usize>(s: &[u32; S], flip: u32)
     Some((values, count))
 }
 
-/// Trial (bits 1 and 2 of `TRIAL`): distinct values up to which a piece is sorted
-/// by counting them when its first sample holds a value twice: bit 1 for the pieces
-/// larger than the L2 (a cut of such a piece is paid in memory traffic, a count reads it
-/// once), bit 2 for every piece of `WIDE_SAMPLE` times its keys or more (a sample of the
-/// square root of the piece at most). Bit 4: the values of a piece larger than the L2 are
-/// written by streaming stores (no read of the lines written).
+/// Distinct values up to which a piece larger than the L2 is sorted by counting them: a
+/// cut of such a piece is paid in memory traffic, and its values take two cuts or more
+/// before the pieces are counted; one count reads it once. With 16, inputs of 16 values
+/// take x0.59 to x0.87 of the time from 1M keys to 10M (streaming stores included, see
+/// `fill_values`), other inputs the same (Core Ultra 185H, cold, two rounds). Smaller
+/// pieces are left to the cuts: looked at too, inputs with a few frequent values among
+/// many others took up to x1.4 of the time at 10k keys (the sample, then a count given up).
 #[cfg(target_arch = "x86_64")]
 const MANY: usize = 16;
 
-/// Keys of the sample that looks for `MANY` values.
+/// Keys of the sample that looks for `MANY` values: four per value.
 #[cfg(target_arch = "x86_64")]
-const WIDE_SAMPLE: usize = 64;
+const WIDE_SAMPLE: usize = 4 * MANY;
 
-/// Whether a piece of `n` keys with the sample `s` is looked at for `MANY` values (trial).
+/// Whether a piece of `n` keys with the sample `s` is looked at for `MANY` values: larger
+/// than the L2, and a value met twice in its sample (16 values: 94 % of the samples).
 #[cfg(target_arch = "x86_64")]
 #[inline]
-fn trial_many(n: usize, s: &[u32; SAMPLE]) -> bool {
-    #[cfg(feature = "ab")]
-    {
-        let level = TRIAL.load(std::sync::atomic::Ordering::Relaxed);
-        let large = n * std::mem::size_of::<u32>() > crate::v2::cache::l2_bytes();
-        (level & 4 != 0 || level & 2 != 0 && large)
-            && n >= WIDE_SAMPLE * WIDE_SAMPLE
-            && (1..SAMPLE).any(|i| s[..i].contains(&s[i]))
-    }
-    #[cfg(not(feature = "ab"))]
-    {
-        let _ = (n, s);
-        false
-    }
+fn many(n: usize, s: &[u32; SAMPLE]) -> bool {
+    large(n) && (1..SAMPLE).any(|i| s[..i].contains(&s[i]))
 }
+
+/// Whether `n` keys take more than the L2.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn large(n: usize) -> bool { n * std::mem::size_of::<u32>() > crate::v2::cache::l2_bytes() }
 
 /// The distinct keys of `WIDE_SAMPLE` keys spread over `keys` (as many or more), in their
 /// order, and how many they are, when `MANY` or fewer.
@@ -242,7 +232,7 @@ mod avx2 {
                     return;
                 }
             }
-            if super::trial_many(keys.len(), &sampled) {
+            if super::many(keys.len(), &sampled) {
                 if let Some((values, count)) = super::many_of(keys, flip) {
                     // SAFETY: the contract (AVX2).
                     let done = unsafe {
@@ -288,35 +278,8 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     fn one_value(keys: &[u32], p: u32) -> bool {
-        #[cfg(feature = "ab")]
-        if super::TRIAL.load(std::sync::atomic::Ordering::Relaxed) & 8 != 0 {
-            return one_value_wide(keys, p);
-        }
         // No exit inside a block of `2 * U` keys: its keys are compared by registers.
         keys.chunks(2 * U).all(|block| block.iter().fold(0, |any, &k| any | (k ^ p)) == 0)
-    }
-
-    /// `one_value` (trial): four registers per step, each compared with `p`, one test of
-    /// the four; the keys after the last step one by one.
-    #[target_feature(enable = "avx2")]
-    #[inline]
-    pub(super) fn one_value_wide(keys: &[u32], p: u32) -> bool {
-        let (steps, tail) = keys.as_chunks::<{ 4 * LANES }>();
-        let wanted = _mm256_set1_epi32(p as i32);
-        for step in steps {
-            // SAFETY: the four loads are inside the step's keys.
-            let other = unsafe {
-                let at = |i: usize| {
-                    let v = _mm256_loadu_si256(step.as_ptr().add(i * LANES).cast());
-                    _mm256_xor_si256(v, wanted)
-                };
-                _mm256_or_si256(_mm256_or_si256(at(0), at(1)), _mm256_or_si256(at(2), at(3)))
-            };
-            if _mm256_testz_si256(other, other) == 0 {
-                return false;
-            }
-        }
-        tail.iter().all(|&k| k == p)
     }
 
     /// Sorts `keys` when they hold no other value than `values` (`FEW` at most, in order):
@@ -361,11 +324,8 @@ mod avx2 {
                 None => return false,
             }
         }
-        let mut from = 0;
-        for (&value, &count) in values.iter().zip(&counts) {
-            keys[from..from + count].fill(value);
-            from += count;
-        }
+        // SAFETY: the contract (AVX2).
+        unsafe { fill_values(keys, values, &counts[..values.len()]) };
         true
     }
 
@@ -373,7 +333,7 @@ mod avx2 {
     /// input with other values is left after that many keys at most (2 KiB read).
     const CHECKED: usize = 512;
 
-    /// `counted` for `K` values at most (trial): each value's count kept by lanes in a
+    /// `counted` for `K` values at most: each value's count kept by lanes in a
     /// register, every key compared with the `K` values (the last one repeated up to `K`:
     /// a fixed loop), and every `CHECKED` keys the counts checked against the keys read.
     ///
@@ -419,20 +379,29 @@ mod avx2 {
                 }
             }
         }
-        #[cfg(feature = "ab")]
-        if super::TRIAL.load(std::sync::atomic::Ordering::Relaxed) & 16 != 0
-            && std::mem::size_of_val(keys) > crate::v2::cache::l2_bytes()
-        {
-            // SAFETY: the contract (AVX2).
-            unsafe { stream_values(keys, values, &counts[..given]) };
-            return true;
+        // SAFETY: the contract (AVX2).
+        unsafe { fill_values(keys, values, &counts[..given]) };
+        true
+    }
+
+    /// Writes each of `values` as many times as its count, in order, over `keys` (as many
+    /// as the counts' sum). Keys that take more than the L2 are written by streaming
+    /// stores: their lines are not read first, and they are not in the cache anyway (with
+    /// them 16 values take x0.8 of the time at 10M keys, Core Ultra 185H).
+    ///
+    /// # Safety
+    /// The CPU has AVX2.
+    #[target_feature(enable = "avx2")]
+    unsafe fn fill_values(keys: &mut [u32], values: &[u32], counts: &[usize]) {
+        if super::large(keys.len()) {
+            // SAFETY: the contract.
+            return unsafe { stream_values(keys, values, counts) };
         }
         let mut from = 0;
-        for (&value, &count) in values.iter().zip(&counts) {
+        for (&value, &count) in values.iter().zip(counts) {
             keys[from..from + count].fill(value);
             from += count;
         }
-        true
     }
 
     /// Writes each of `values` as many times as its count, in order, over `keys` (as many
@@ -661,7 +630,7 @@ mod avx2 {
 /// `WIDE` keys or fewer go to the AVX-512 networks.
 #[cfg(target_arch = "x86_64")]
 mod avx512 {
-    use super::{fallback, few_of, pivot_of, sample, simd32, TOP};
+    use super::{fallback, few_of, pivot_of, sample, simd32, MANY, TOP};
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -709,6 +678,21 @@ mod avx512 {
                 // SAFETY: the contract (AVX2 too).
                 if unsafe { super::avx2::counted(keys, &values[..count]) } {
                     return;
+                }
+            }
+            if super::many(keys.len(), &sampled) {
+                if let Some((values, count)) = super::many_of(keys, flip) {
+                    // SAFETY: the contract (AVX2 is part of it).
+                    let done = unsafe {
+                        if count <= MANY / 2 {
+                            super::avx2::counted_many::<{ MANY / 2 }>(keys, &values[..count])
+                        } else {
+                            super::avx2::counted_many::<MANY>(keys, &values[..count])
+                        }
+                    };
+                    if done {
+                        return;
+                    }
                 }
             }
             let p = pivot_of(&sampled, flip).0;

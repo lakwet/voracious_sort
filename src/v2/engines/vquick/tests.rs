@@ -445,29 +445,34 @@ fn vquick_counted_many() {
 #[cfg(target_arch = "x86_64")]
 fn rng_bit(x: usize) -> bool { x.is_multiple_of(2) }
 
-/// The whole sort with the count of many values (both trial levels): few values in large
-/// and small pieces, with a rare other value, and random keys.
-#[cfg(all(target_arch = "x86_64", feature = "ab"))]
+/// The whole sort with pieces larger than the L2 (a small one forced): few values counted
+/// in one read and written by streaming stores, with a rare other value, and random keys.
 #[test]
-fn vquick_many_trial_sorts() {
-    use std::sync::atomic::Ordering::Relaxed;
+fn vquick_large_pieces_of_few_values() {
     let mut rng = Rng(81);
-    for level in [2, 4, 20, 28] {
-        TRIAL.store(level, Relaxed);
-        for n in [300, 5000, 400_000] {
-            let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
-            check("many random", &random);
-            for values in [5u64, 12, 16, 17, 40] {
-                let few: Vec<u32> = (0..n).map(|_| (rng.next() % values) as u32 * 9).collect();
-                check("many few", &few);
-                let mut rare = few.clone();
-                rare[n - 1] = 1;
-                rare[n / 3] = u32::MAX;
-                check("many few and rare", &rare);
-            }
+    let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+    for n in [5000, 70_000, 400_000] {
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        check("many random", &random);
+        for values in [3u64, 5, 12, 16, 17, 40] {
+            let few: Vec<u32> = (0..n).map(|_| (rng.next() % values) as u32 * 9).collect();
+            check("many few", &few);
+            let mut rare = few.clone();
+            rare[n - 1] = 1;
+            rare[n / 3] = u32::MAX;
+            check("many few and rare", &rare);
         }
     }
-    TRIAL.store(0, Relaxed);
+}
+
+/// `many`: only pieces larger than the L2 whose sample holds a value twice.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick_many() {
+    let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+    let (twice, once) = ([1, 2, 3, 4, 5, 6, 7, 8, 1], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert!(many((16 << 10) + 1, &twice) && !many(16 << 10, &twice));
+    assert!(!many(1 << 20, &once));
 }
 
 /// `counted_many` under Miri: both widths, a tail after the registers.
@@ -492,25 +497,6 @@ fn miri_vquick_counted_many() {
     assert!(!unsafe { avx2::counted_many::<{ MANY / 2 }>(&mut got, &values[..3]) });
 }
 
-/// `one_value_wide`: every length around its steps; one other key at each place.
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn miri_vquick_one_value_wide() {
-    if !available() {
-        return;
-    }
-    for n in [0, 1, 7, 31, 32, 33, 64, 100] {
-        let keys = vec![1u32 << 31; n];
-        // SAFETY: AVX2 detected.
-        assert!(unsafe { avx2::one_value_wide(&keys, 1 << 31) }, "{} keys", n);
-        for at in 0..n {
-            let mut other = keys.clone();
-            other[at] ^= 1 << (at % 32);
-            // SAFETY: AVX2 detected.
-            assert!(!unsafe { avx2::one_value_wide(&other, 1 << 31) }, "{} keys, {}", n, at);
-        }
-    }
-}
 
 /// `stream_values`: runs of every length around a register and its alignment, from every
 /// offset of the first key.

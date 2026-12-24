@@ -155,14 +155,6 @@ pub fn ab_small_u16(name: &str, keys: &mut [u16]) {
     assert!(ab_small(name, keys), "unknown small sort {}", name);
 }
 
-/// Sets the trials of `vquick`, by bits (0: off): 1 = up to 16 values counted in the pieces
-/// larger than the L2, 2 = in every piece of 4096 keys or more, 3 = the check of one value
-/// by four registers, 4 = counted values written by streaming stores over the L2.
-#[doc(hidden)]
-pub fn ab_vquick_trial(level: u8) {
-    v2::engines::vquick::TRIAL.store(level, std::sync::atomic::Ordering::Relaxed)
-}
-
 /// Dev only (feature `ab`): the vectorised quicksort alone on u32 keys (the standard sort
 /// where the CPU has no such registers).
 #[doc(hidden)]

@@ -285,3 +285,233 @@ fn vquick64_few_values_but_some() {
         }
     }
 }
+
+/// The cut, called directly: both orders, with and without the pivot's equals,
+/// pieces around the buffer's size, pivots that are a key, the smallest and the largest
+/// values (no value after the largest: every key goes first).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_cut() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(77);
+    let mut room = vec![0u64; TOP];
+    for n in [129, 600, TOP - 1, TOP, TOP + 1, 3 * TOP + 5] {
+        for span in [u64::MAX, 16, 3] {
+            let keys: Vec<u64> = (0..n)
+                .map(|_| {
+                    let k = rng.next() % span;
+                    // Narrow spans next to the ends of both orders.
+                    if span < u64::MAX { k.wrapping_sub(span / 2) ^ (1 << 63) } else { k }
+                })
+                .collect();
+            for flip in [0u64, 1 << 63] {
+                for pivot in [keys[0], keys[n / 2], flip, !flip, 1 << 63, (1 << 63) - 1] {
+                    for equal in [false, true] {
+                        let mut got = keys.clone();
+                        // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
+                        let first = unsafe {
+                            avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr())
+                        };
+                        let goes = |k: u64| {
+                            (k ^ flip) < (pivot ^ flip) || equal && k == pivot
+                        };
+                        let tag = format!("{n} keys, flip {flip:x}, pivot {pivot:x}, {equal}");
+                        assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);
+                        assert!(got[..first].iter().all(|&k| goes(k)), "{}", tag);
+                        assert!(!got[first..].iter().any(|&k| goes(k)), "{}", tag);
+                        let (mut a, mut b) = (got, keys.clone());
+                        a.sort_unstable();
+                        b.sort_unstable();
+                        assert!(a == b, "{}", tag);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The whole sort on values at the ends of both orders (the equal cut of the largest
+/// value), few values and random keys.
+#[test]
+fn vquick64_values_at_the_ends() {
+    let mut rng = Rng(78);
+    for n in [300, 5000, 70_000] {
+        let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+        check("plain random", &random);
+        for values in [5u64, 16, 100] {
+            let few: Vec<u64> = (0..n).map(|_| rng.next() % values).collect();
+            check("plain few", &few);
+            let high: Vec<u64> = few.iter().map(|k| u64::MAX - k).collect();
+            check("plain few high", &high);
+            let middle: Vec<u64> = few.iter().map(|k| (1u64 << 63) - 3 + k).collect();
+            check("plain few middle", &middle);
+        }
+    }
+}
+
+/// `distinct`: the values in their order when they fit, none past the limit.
+#[test]
+fn vquick64_distinct() {
+    assert_eq!(distinct::<5, 3>(&[4, 2, 4, 9, 2], 0), Some(([2, 4, 9], 3)));
+    assert_eq!(distinct::<5, 2>(&[4, 2, 4, 9, 2], 0), None);
+    assert_eq!(distinct::<3, 4>(&[1, 1 << 63, 1], 1 << 63), Some(([1 << 63, 1, 0, 0], 2)));
+}
+
+/// `many_of`: the values of a piece with `MANY` values or fewer; none with one more.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_many_of() {
+    let mut rng = Rng(82);
+    let keys: Vec<u64> =
+        (0..100 * WIDE_SAMPLE).map(|_| 3 * (rng.next() % MANY as u64)).collect();
+    let (values, count) = many_of(&keys, 0).unwrap();
+    // Every sampled value once, in order; most of the 16 are met by 64 keys.
+    assert!(count > MANY / 2 && values[..count].windows(2).all(|w| w[0] < w[1]));
+    assert!(values.iter().all(|v| v % 3 == 0));
+    let more: Vec<u64> = (0..WIDE_SAMPLE as u64).map(|i| i % (MANY as u64 + 1)).collect();
+    assert_eq!(many_of(&more, 0), None);
+}
+
+/// `counted_many`, both widths: every count of values, lengths around the registers and
+/// the checked chunks; sorted when the keys hold only the values, and with one other key
+/// anywhere (first, last, around a chunk's end) false and nothing written.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_counted_many() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(80);
+    for n in [1, 7, 8, 9, 100, 511, 512, 513, 1030, 20_001] {
+        for count in 1..=MANY {
+            let given: Vec<u64> = (0..count as u64).map(|i| i * 1000 + (1 << 63) - 4000).collect();
+            let keys: Vec<u64> =
+                (0..n).map(|_| given[(rng.next() % count as u64) as usize]).collect();
+            let run = |keys: &mut [u64]| {
+                // SAFETY: AVX2 detected.
+                unsafe {
+                    if count <= MANY / 2 && rng_bit(n + count) {
+                        avx2::counted_many::<{ MANY / 2 }>(keys, &given)
+                    } else {
+                        avx2::counted_many::<MANY>(keys, &given)
+                    }
+                }
+            };
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            assert!(run(&mut got), "{} keys, {} values", n, count);
+            assert!(got == want, "{} keys, {} values", n, count);
+            for at in [0, n / 2, n - 1, 511.min(n - 1), 512.min(n - 1)] {
+                let mut other = keys.clone();
+                other[at] = 77;
+                let before = other.clone();
+                assert!(!run(&mut other), "{} keys, at {}", n, at);
+                assert!(other == before, "{} keys, at {}", n, at);
+            }
+        }
+    }
+}
+
+/// A choice that follows its argument (both widths of `counted_many` get every count).
+#[cfg(target_arch = "x86_64")]
+fn rng_bit(x: usize) -> bool { x.is_multiple_of(2) }
+
+/// `counted_many` under Miri: both widths, a tail after the registers.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn miri_vquick64_counted_many() {
+    if !available() {
+        return;
+    }
+    let keys: Vec<u64> = (0..107u64).map(|i| (i * 7) % 12).collect();
+    let (mut got, mut want) = (keys.clone(), keys.clone());
+    want.sort_unstable();
+    let values: Vec<u64> = (0..12).collect();
+    // SAFETY: AVX2 detected.
+    assert!(unsafe { avx2::counted_many::<MANY>(&mut got, &values) });
+    assert!(got == want);
+    let mut few: Vec<u64> = keys.iter().map(|k| k % 3).collect();
+    // SAFETY: AVX2 detected.
+    assert!(unsafe { avx2::counted_many::<{ MANY / 2 }>(&mut few, &values[..3]) });
+    assert!(few.is_sorted());
+    // SAFETY: AVX2 detected.
+    assert!(!unsafe { avx2::counted_many::<{ MANY / 2 }>(&mut got, &values[..3]) });
+}
+
+/// The whole sort with pieces larger than the L2 (a small one forced): few values counted
+/// in one read and written by streaming stores, with a rare other value, and random keys.
+#[test]
+fn vquick64_large_pieces_of_few_values() {
+    let mut rng = Rng(81);
+    let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+    for n in [5000, 70_000, 400_000] {
+        let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+        check("many random", &random);
+        for values in [3u64, 5, 12, 16, 17, 40] {
+            let few: Vec<u64> = (0..n).map(|_| (rng.next() % values) * 9).collect();
+            check("many few", &few);
+            let mut rare = few.clone();
+            rare[n - 1] = 1;
+            rare[n / 3] = u64::MAX;
+            check("many few and rare", &rare);
+        }
+    }
+}
+
+/// `many`: only pieces larger than the L2 whose sample holds a value twice.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_many() {
+    let _cache = crate::v2::testing::ForcedCache::new(64 << 10);
+    let (twice, once) = ([1, 2, 3, 4, 5, 6, 7, 8, 1], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert!(many((8 << 10) + 1, &twice) && !many(8 << 10, &twice));
+    assert!(!many(1 << 20, &once));
+}
+
+/// `stream_values`: runs of every length around a register and its alignment, from every
+/// offset of the first key.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vquick64_stream_values() {
+    if !available() {
+        return;
+    }
+    for offset in 0..9 {
+        for counts in [[0usize, 1, 7], [8, 9, 0], [3, 40, 17], [64, 0, 5]] {
+            let n: usize = counts.iter().sum();
+            let mut keys = vec![99u64; offset + n + 1];
+            // SAFETY: AVX2 detected.
+            unsafe { avx2::stream_values(&mut keys[offset..offset + n], &[4, 5, 6], &counts) };
+            let want: Vec<u64> =
+                (0..3).flat_map(|i| std::iter::repeat_n(4 + i as u64, counts[i])).collect();
+            assert!(keys[offset..offset + n] == want[..], "offset {}, {:?}", offset, counts);
+            assert!(keys[..offset].iter().all(|&k| k == 99) && keys[offset + n] == 99);
+        }
+    }
+}
+
+/// The cut under Miri: through the buffer and in place, both orders.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn miri_vquick64_cut() {
+    if !available() {
+        return;
+    }
+    let mut rng = Rng(79);
+    let mut room = vec![0u64; TOP];
+    for n in [300, TOP + 9] {
+        let keys: Vec<u64> = (0..n).map(|_| rng.next() >> 40 << 40).collect();
+        for (flip, equal) in [(0u64, false), (1 << 63, true)] {
+            let (mut got, pivot) = (keys.clone(), keys[n / 2]);
+            // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
+            let first =
+                unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
+            let goes = |k: u64| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
+            assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count());
+            assert!(got[..first].iter().all(|&k| goes(k)));
+            assert!(!got[first..].iter().any(|&k| goes(k)));
+        }
+    }
+}
