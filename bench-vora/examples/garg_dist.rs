@@ -4,7 +4,8 @@
 //!
 //! Env: T=a primitive type, pair ([u64; 2]), three or four words (default u32); RIVALS=1:
 //! rayon's sort (`rayon`) and rdst's (`rdst`) too, each in a pool of THREADS threads made
-//! before the timer starts (always for the arrays, which have no `mt`; their `one`: std's);
+//! before the timer starts, as gargantua's variants with `R` (the caller's pool) (always for
+//! the arrays, which have no `mt`; their `one`: std's);
 //! SIZES (keys, comma-separated); THREADS;
 //! LIBS=name+name=library,...: sorts of shared libraries too, a C function
 //! `<name>_<T>(keys, n, threads)` each (left out for the types it has not);
@@ -313,14 +314,21 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
             let input = gen(n);
             for t in numbers("THREADS", "8") {
                 let mut cols: Vec<Column<T>> = Vec::new();
+                // The pool of `t` threads of the sorts that take the caller's: the variants
+                // of gargantua with `R` (called in it), rayon, rdst.
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+                let pool = std::sync::Arc::new(pool);
                 for v in env("VARIANTS", "a24slmgbonew").split(',').map(String::from) {
                     // `OFF`: the same variant with steps in front of the engine left out.
                     for off in numbers("OFF", "0") {
-                        let v = v.clone();
+                        let (v, pool) = (v.clone(), pool.clone());
                         let sort = move |a: &mut [T]| {
-                            voracious_radix_sort::ab_gargantua_steps_off(off as u32);
-                            assert!(garg(&v, a, t, true));
-                            voracious_radix_sort::ab_gargantua_steps_off(0);
+                            let mut work = || {
+                                voracious_radix_sort::ab_gargantua_steps_off(off as u32);
+                                assert!(garg(&v, a, t, true));
+                                voracious_radix_sort::ab_gargantua_steps_off(0);
+                            };
+                            if v.contains('R') { pool.install(work) } else { work() }
                         };
                         let name = match off {
                             0 => format!("garg{}", cols.len()),
@@ -333,8 +341,6 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                     cols.push(("mt".into(), Box::new(move |a| mt(a, t))));
                 }
                 if mt.is_none() || env("RIVALS", "0") == "1" {
-                    let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
-                    let pool = std::sync::Arc::new(pool);
                     let of = |sort: fn(&mut [T])| -> Box<dyn Fn(&mut [T])> {
                         let pool = pool.clone();
                         Box::new(move |a| pool.install(|| sort(a)))
