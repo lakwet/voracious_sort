@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
 use super::gather::whole_bytes;
-use super::scatter::{Even, CELLS};
+use super::scatter::{Cut, Even, CELLS, CUTS};
 use super::share::each_part;
 use crate::v2::detectors::special::spread_at;
 
@@ -123,7 +123,14 @@ const OUTSIDE: usize = EVEN_SAMPLE / BUCKETS * 2;
 /// keys is more than a bucket sorted whole (`gather::whole_bytes`): the buckets then go
 /// out of the cache evened or not, and the table only costs (100M 32-bit keys of a small
 /// range, a billion keys: 15 to 24 % slower evened, Core Ultra 185H).
-pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize) -> Option<Evened> {
+///
+/// With `cut` (trial), a cell whose keys of the sample are worth several buckets is cut in
+/// as many (`Cut`), from its smallest key of the sample to its largest: keys in narrow
+/// clusters far apart, or made of fields, whose cells else hold a cluster each. The buckets
+/// still follow the keys' order whatever the sample: a key of the cell outside these goes
+/// to the first or the last bucket of its cut.
+pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool)
+-> Option<Evened> {
     let n = keys.len();
     let share = n.div_ceil(BUCKETS) * size_of::<T>();
     if T::BYTES > size_of::<u64>() || n < HEAVY * EVEN_SAMPLE || share > whole_bytes() {
@@ -143,39 +150,76 @@ pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize) -> Opt
     let cells = CELLS.trailing_zeros();
     let mut shift = (u64::BITS - (hi - lo).leading_zeros()).saturating_sub(cells);
     shift += u32::from((hi >> shift) - (lo >> shift) >= CELLS as u64);
-    let mut even = Even { lo: lo >> shift << shift, shift, cells: [0; CELLS] };
+    let mut even = Even { lo: lo >> shift << shift, shift, ..Even::WHOLE };
     let mut count = [0usize; CELLS];
     sample.iter().for_each(|k| count[even.cell(k.high(0))] += 1);
-    let (mut seen, mut evened) = (0, [0; BUCKETS]);
+    let bucket_at = |seen: usize| (seen * BUCKETS / EVEN_SAMPLE).min(BUCKETS - 1);
+    let (mut seen, mut cuts) = (0, 1);
     for (cell, &c) in count.iter().enumerate() {
-        // The bucket of the keys before this cell's: a cell is never cut.
-        let bucket = (seen * BUCKETS / EVEN_SAMPLE).min(BUCKETS - 1);
-        even.cells[cell] = bucket as u8;
-        evened[bucket] += c;
+        // The bucket of the keys before this cell's.
+        even.cells[cell] = bucket_at(seen) as u8;
+        // The cell's keys of the sample (sorted, as the cells are): `seen..seen + c`; cut
+        // between those of its own values (the first and the last cell also take the
+        // sample's ends, far from the others).
+        let made = (cut && c > 0 && cuts < CUTS).then(|| {
+            let last = bucket_at(seen + c - 1) - bucket_at(seen);
+            let first = even.lo.saturating_add((cell as u64) << shift);
+            let inside = |k: &&T| k.high(0) >= first && (k.high(0) - first) >> shift == 0;
+            let mut inside = sample[seen..seen + c].iter().filter(inside);
+            let lo = inside.next()?.high(0);
+            cut_of(lo, inside.next_back().map_or(lo, |k| k.high(0)), last)
+        });
+        if let Some(Some(made)) = made {
+            (even.cuts[cuts], even.cut[cell]) = (made, cuts as u8);
+            cuts += 1;
+        }
         seen += c;
     }
+    let mut evened = [0; BUCKETS];
+    sample.iter().for_each(|k| evened[even.bucket(k.high(0))] += 1);
     (heavy(&evened, most, n) * 2 <= before).then(|| Evened { bits: bits_of(&even, bit), even })
 }
 
-/// The bit from which the keys of each bucket of `even` are equal: those of its first
-/// cell's first value and of its last cell's last one; `bit`, that of all the keys, for
-/// the buckets of the first and of the last cell, which take the keys outside.
+/// The cut of a cell whose keys of the sample go from `lo` to `hi` and are worth `last` + 1
+/// buckets: the narrowest parts that put `hi` in the last one at most. `None` for one
+/// bucket, or one value (nothing to cut).
+pub(super) fn cut_of(lo: u64, hi: u64, last: usize) -> Option<Cut> {
+    let shift = (0..u64::BITS).find(|&s| (hi - lo) >> s <= last as u64)?;
+    (last > 0 && hi > lo).then_some(Cut { lo, shift: shift as u8, last: last as u8 })
+}
+
+/// The bit from which the keys of each bucket of `even` are equal: those of the first
+/// value and of the last one of its cells, or of its parts of the cells that are cut; the
+/// first cell from 0 and the last one to the largest value, since they take the keys
+/// outside the cells; `bit`, that of all the keys, at most.
 fn bits_of(even: &Even, bit: u32) -> [u32; BUCKETS] {
     let mut ends = [(u64::MAX, 0); BUCKETS];
     for (cell, &bucket) in even.cells.iter().enumerate() {
         let first = even.lo.wrapping_add((cell as u64) << even.shift);
         let last = first.wrapping_add((1u64 << even.shift) - 1);
-        let (lo, hi) = &mut ends[bucket as usize];
-        (*lo, *hi) = ((*lo).min(first), (*hi).max(last));
+        let first = if cell == 0 { 0 } else { first };
+        let last = if cell == CELLS - 1 { u64::MAX } else { last };
+        let Cut { lo: from, shift, last: parts } = even.cuts[even.cut[cell] as usize];
+        for part in 0..=u64::from(parts) {
+            // The part's values, the first part from the cell's first value, the last one
+            // to its last; none when the cell ends before the part.
+            let at = |part: u64| (u128::from(from) + (u128::from(part) << shift)).min(1 << 64);
+            let start = if part == 0 { first } else { at(part).min(u128::from(u64::MAX)) as u64 };
+            let end = match part == u64::from(parts) {
+                true => last,
+                false => ((at(part + 1) - 1) as u64).min(last),
+            };
+            if start <= end {
+                let (lo, hi) = &mut ends[bucket as usize + part as usize];
+                (*lo, *hi) = ((*lo).min(start), (*hi).max(end));
+            }
+        }
     }
     let apart = |(lo, hi): (u64, u64)| match lo > hi {
         true => 0,
         false => u64::BITS - (lo ^ hi).leading_zeros(),
     };
-    let mut bits = ends.map(apart);
-    bits[even.cells[0] as usize] = bit;
-    bits[even.cells[CELLS - 1] as usize] = bit;
-    bits
+    ends.map(|ends| apart(ends).min(bit))
 }
 
 /// Whether a key of the sample is over the next one of the array: keys in order,

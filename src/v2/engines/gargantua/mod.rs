@@ -34,6 +34,8 @@ mod groups;
 mod huge;
 mod known;
 mod leaves;
+#[cfg(feature = "voracious_multithread")]
+mod light;
 mod magnitude;
 mod mt;
 mod narrow;
@@ -273,6 +275,24 @@ pub(crate) struct Config {
     /// Trial, with `again`: the top digit evened (`top::even`) when it would leave much of
     /// the keys in buckets too large for the gather.
     pub(crate) even: bool,
+    /// Trial, with `even`: the cells of the evened digit that hold several buckets' worth
+    /// of keys are cut (`top::even`).
+    pub(crate) cut: bool,
+    /// Trial, with `again`: the arrays that fit the largest cache are split in place by
+    /// each thread, their regions exchanged, their buckets sorted where they are
+    /// (`light::sort_in_place`): 0 not; 1 on the whole digit; else into buckets of this
+    /// many bytes at least.
+    pub(crate) regions: usize,
+    /// Trial, with `regions`: as many groups of the digit's values as threads, a group
+    /// sorted whole by a thread (`light::sort_grouped`).
+    pub(crate) grouped: bool,
+    /// Trial, with `grouped`: the groups sorted by the type's sort on trial
+    /// (`Key::trial_leaf`: arrays of words by the rollercoaster word by word).
+    pub(crate) by_word: bool,
+    /// With `again`: no bucket over this many bytes is gathered (`gather::GATHER_MAX` with
+    /// the letter; 0: no cap); the larger ones are written home and sorted there, so that
+    /// the threads' buffers do not grow with the array.
+    pub(crate) capped: usize,
 }
 
 impl Config {
@@ -305,10 +325,38 @@ impl Config {
         pool: false,
         again: false,
         even: false,
+        cut: false,
+        regions: 0,
+        grouped: false,
+        by_word: false,
+        capped: 0,
     };
 
     /// The default of `sort`.
     pub(crate) const DEFAULT: Self = Self::V0;
+
+    /// The multithread sort's variant (`a24slmgbonewARM`): the published workflow, two keys
+    /// per step, four histograms, streamed lean buffers of 8 lines, buckets gathered (up
+    /// to `gather::GATHER_MAX`), split and sorted on their known bits, fitted lots, the
+    /// steps in front of the engine, in the caller's rayon pool.
+    pub(crate) const MT: Self = Self {
+        pool: true,
+        capped: gather::GATHER_MAX,
+        workflow: Workflow::Authors,
+        pair: true,
+        four_hists: true,
+        stream: true,
+        wc_lines: 8,
+        lean: true,
+        partition: true,
+        gather: true,
+        split: true,
+        known: true,
+        early: true,
+        fitted: 4,
+        again: true,
+        ..Self::V0
+    };
 
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
@@ -318,7 +366,8 @@ impl Config {
     /// (`split`), `j` / `k` (slots of 8 / 4 KiB, `slot_shr`), `v`
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
     /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`), `P`
-    /// (`place`), `Z` (`even`); e.g. `a234`.
+    /// (`place`), `Z` (`even`), `C` (`cut`), `M` (`capped`), `E` (`regions`; `EE`,
+    /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -326,10 +375,16 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZ".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMEGW".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
+        // A letter once: 1; twice: `gather::SPLIT_BYTES`; three times: four of them.
+        let least = |c: char| match rest.matches(c).count() {
+            0 => 0,
+            1 => 1,
+            times => gather::SPLIT_BYTES << (2 * (times - 2)),
+        };
         let (pair, stagger, four_hists, unchecked) = (has('2'), has('3'), has('4'), has('x'));
         let (stream, prefetch) = (has('s'), has('p'));
         let wc_lines = [(b'q', 1), (b'h', 2), (b'o', 8), (b'i', 16)];
@@ -347,6 +402,12 @@ impl Config {
             pool: has('R'),
             again: has('A'),
             even: has('Z'),
+            cut: has('C'),
+            // Trial: `E` the whole digit, `EE` buckets of a group's size, `EEE` of four.
+            regions: least('E'),
+            grouped: has('G'),
+            by_word: has('W'),
+            capped: if has('M') { gather::GATHER_MAX } else { 0 },
         })
     }
 }

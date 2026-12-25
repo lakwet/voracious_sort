@@ -793,6 +793,108 @@ fn gargantua_known_loops() {
     }
 }
 
+/// `Stage`: a pass through staging lines, the keys given in pieces, against the plain
+/// `scatter`: keys of 4, 8 and 16 bytes (lines of 16, 8 and 4 keys), random ones and
+/// every value once (values that start and end on a line), lengths around a line.
+#[test]
+fn gargantua_stage_pass() {
+    use super::known::{line_keys, scatter, starts, Stage, MAX_WIDTH};
+    fn check<T: Key + Ord + std::fmt::Debug>(keys: &[T], shift: u32, w: u32, piece: usize) {
+        let n = keys.len();
+        let mut h = [0u32; 1 << MAX_WIDTH];
+        keys.iter().for_each(|k| h[k.high(shift) as usize % (1 << w)] += 1);
+        if !starts(&mut h[..1 << w], n) {
+            return;
+        }
+        let (mut plain, mut staged) = (h, h);
+        let mut want = vec![T::default(); n];
+        scatter(keys, &mut want, (shift, w), &mut plain);
+        let mut got = vec![T::default(); n];
+        let mut stage = Stage::new();
+        // Lines left from a wider pass must not show.
+        stage.begin(&[0; 1 << MAX_WIDTH]);
+        stage.begin(&staged[..1 << w]);
+        keys.chunks(piece).for_each(|p| stage.put(p, &mut got, (shift, w), &mut staged));
+        stage.end(&mut got, (shift, w), &staged);
+        assert!(got == want, "{} keys of {} bytes, {} bits, pieces of {}", n, size_of::<T>(), w, piece);
+        assert!(staged[..1 << w] == plain[..1 << w], "heads, {} keys", n);
+    }
+    assert_eq!((line_keys::<u32>(), line_keys::<u64>(), line_keys::<u128>()), (16, 8, 4));
+    let mut rng = Rng(131);
+    for n in [2usize, 3, 4, 5, 15, 16, 17, 63, 64, 65, 1000, 1024, 4096, 5000] {
+        for (shift, w) in [(0, 1), (0, 8), (3, 5), (2, 9), (0, 11)] {
+            for piece in [1, 7, 16, n] {
+                let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+                let mut once: Vec<u64> = (0..n as u64).collect();
+                for i in (1..n).rev() {
+                    once.swap(i, rng.next() as usize % (i + 1));
+                }
+                for keys in [random, once] {
+                    check(&keys, shift, w, piece);
+                    check(&keys.iter().map(|&k| k as u32).collect::<Vec<_>>(), shift, w, piece);
+                    check(&keys.iter().map(|&k| k as u128).collect::<Vec<_>>(), shift, w, piece);
+                }
+            }
+        }
+    }
+}
+
+/// `crowds`: values that hold as many keys each, a power of two, crowd; not random
+/// keys, nor keys that fit in an L1, nor a digit whose lines would not.
+#[test]
+fn gargantua_stage_crowds() {
+    use super::known::{crowds, STAGE_BYTES};
+    let even = |values: usize, each: u32| -> Vec<u32> { (0..values as u32).map(|v| v * each).collect() };
+    assert!(crowds::<u32>(&even(256, 256), 256 * 256), "256 streams 1 KiB apart");
+    assert!(crowds::<u32>(&even(512, 256), 512 * 256), "512 streams");
+    assert!(crowds::<u64>(&even(256, 256), 256 * 256), "2 KiB apart");
+    assert!(crowds::<u128>(&even(256, 256), 256 * 256), "a page apart");
+    assert!(!crowds::<u32>(&even(1024, 256), 1024 * 256), "lines of 64 KiB");
+    assert!(!crowds::<u32>(&even(32, 256), 32 * 256), "keys that fit in an L1");
+    assert_eq!(STAGE_BYTES, 32 << 10);
+    let mut rng = Rng(137);
+    let mut counts = [0u32; 256];
+    (0..1 << 16).for_each(|_| counts[rng.next() as usize % 256] += 1);
+    let mut sum = 0;
+    let heads: Vec<u32> = counts.iter().map(|&c| { sum += c; sum - c }).collect();
+    assert!(!crowds::<u32>(&heads, 1 << 16), "random keys");
+}
+
+/// A group of every value once (streams a power of two apart: the staged passes where
+/// `known::staged` takes them, x86-64) through `sort_pieces`: sorted, for 32 and 64-bit
+/// keys, two digits of 8 and of 8 and 9 bits. `staged`: no key over 8 bytes.
+#[test]
+fn gargantua_stage_group() {
+    use super::gather::{sort_pieces, Below};
+    use super::known::staged;
+    assert_eq!(staged::<u32>(), cfg!(target_arch = "x86_64"));
+    assert_eq!(staged::<u64>(), cfg!(target_arch = "x86_64"));
+    assert!(!staged::<u128>() && !staged::<[u64; 2]>());
+    let mut rng = Rng(139);
+    for bits in [16u32, 17] {
+        let n = 1usize << bits;
+        let mut keys: Vec<u64> = (0..n as u64).map(|k| k | 0xABCD << 20).collect();
+        for i in (1..n).rev() {
+            keys.swap(i, rng.next() as usize % (i + 1));
+        }
+        let left = Below { bit: bits, split: false, huge: false, known: true };
+        let mut want = keys.clone();
+        want.sort_unstable();
+        let mut out = vec![0u64; n];
+        let read = |_, f: &mut dyn FnMut(&[u64])| keys.chunks(4097).for_each(f);
+        let mut scratch = super::known::Scratch::new();
+        sort_pieces(read, &mut out, left, &mut scratch, &|k: &mut [u64]| k.sort_unstable());
+        assert!(out == want, "{} keys of 64 bits", n);
+        let keys: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+        let mut out = vec![0u32; n];
+        let read = |_, f: &mut dyn FnMut(&[u32])| keys.chunks(4097).for_each(f);
+        let mut scratch = super::known::Scratch::new();
+        sort_pieces(read, &mut out, left, &mut scratch, &|k: &mut [u32]| k.sort_unstable());
+        let want: Vec<u32> = want.iter().map(|&k| k as u32).collect();
+        assert!(out == want, "{} keys of 32 bits", n);
+    }
+}
+
 /// The sample of `tight`: its size and its keys whatever the pieces, and
 /// what it calls crowded: groups of 200 keys, not uniform keys, nor equal
 /// ones.
@@ -1060,7 +1162,16 @@ fn gargantua_config_parse() {
     let u3 = a("u3");
     let got = (u3.workflow, u3.pair, u3.stagger, u3.four_hists, u3.unchecked);
     assert_eq!(got, (Workflow::Upfront, false, true, false, false));
-    for bad in ["", "x", "a5", "ua", "a2Y"] {
+    assert!(a("a2ZC").cut && a("a2ZC").even && !a("a2Z").cut && !Config::V0.cut);
+    assert_eq!((a("a2E").regions, a("aE2E").regions, Config::MT.regions),
+               (1, super::gather::SPLIT_BYTES, 0));
+    assert_eq!(a("aE2EE").regions, 4 * super::gather::SPLIT_BYTES);
+    assert_eq!((a("a2G").grouped, a("a2E").grouped, Config::MT.grouped), (true, false, false));
+    assert_eq!((a("a2W").by_word, a("a2G").by_word, Config::MT.by_word), (true, false, false));
+    assert_eq!(a("a2M").capped, super::gather::GATHER_MAX);
+    assert_eq!(Config::MT.capped, super::gather::GATHER_MAX);
+    assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));
+    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2X"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }

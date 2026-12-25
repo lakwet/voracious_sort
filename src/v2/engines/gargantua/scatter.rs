@@ -478,31 +478,62 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 /// Cells of an evened digit: a page of bytes, in the L1 next to the buckets' buffers.
 pub(super) const CELLS: usize = 4096;
 
+/// Cells of an evened digit that may be cut, one more: the number of a cell's cut is a byte,
+/// 0 for the cells left whole.
+pub(super) const CUTS: usize = 256;
+
+/// A cell cut in `last` + 1 buckets that follow each other: the keys from `lo` on by
+/// 2^`shift` values each, those under `lo` in the first one, those over them in the last.
+/// With `last` 0, the cell whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Cut {
+    pub(super) lo: u64,
+    pub(super) shift: u8,
+    pub(super) last: u8,
+}
+
 /// An evened digit (`top::even`): `CELLS` cells of 2^`shift` values from `lo` on, each cell
-/// in a bucket; the buckets follow the cells' order. The keys under `lo` are of the first
-/// cell, those over the last cell of that one.
+/// in a bucket, or cut in a few (`cut`: its number in `cuts`); the buckets follow the
+/// cells' order. The keys under `lo` are of the first cell, those over the last cell of
+/// that one.
 #[derive(Clone)]
 pub(super) struct Even {
     pub(super) lo: u64,
     pub(super) shift: u32,
     pub(super) cells: [u8; CELLS],
-}
-
-impl Default for Even {
-    fn default() -> Self { Self { lo: 0, shift: 0, cells: [0; CELLS] } }
+    pub(super) cut: [u8; CELLS],
+    pub(super) cuts: [Cut; CUTS],
 }
 
 impl Even {
+    /// No cell cut, every key in bucket 0.
+    pub(super) const WHOLE: Self = Self {
+        lo: 0,
+        shift: 0,
+        cells: [0; CELLS],
+        cut: [0; CELLS],
+        cuts: [Cut { lo: 0, shift: 0, last: 0 }; CUTS],
+    };
+
     /// The cell of the key whose bits are `bits`.
     #[inline(always)]
     pub(super) fn cell(&self, bits: u64) -> usize {
         (bits.saturating_sub(self.lo) >> self.shift).min(CELLS as u64 - 1) as usize
     }
 
-    /// Its bucket.
+    /// Its bucket: the cell's, and the place of the key in the cell's cut (0 in a cell
+    /// left whole: no branch on it).
     #[inline(always)]
-    pub(super) fn bucket(&self, bits: u64) -> usize { self.cells[self.cell(bits)] as usize }
+    pub(super) fn bucket(&self, bits: u64) -> usize {
+        let cell = self.cell(bits);
+        let cut = &self.cuts[self.cut[cell] as usize];
+        let place = (bits.saturating_sub(cut.lo) >> cut.shift).min(u64::from(cut.last));
+        self.cells[cell] as usize + place as usize
+    }
 }
+
+/// The table read when the digit is not evened (never used: its address only).
+static WHOLE: Even = Even::WHOLE;
 
 /// `scatter2l`'s `SHIFT` for a shift known at run time only.
 const ANY: u32 = u32::MAX;
@@ -533,8 +564,7 @@ fn scatter2l<
     let shift = if SHIFT == ANY { shift } else { SHIFT };
     let Scatter { wc, lean, ahead, values, with_value, even, .. } = sc;
     // The table's address read once, as that of the values.
-    let none = Even::default();
-    let even: &Even = even.as_deref().unwrap_or(&none);
+    let even: &Even = even.as_deref().unwrap_or(&WHOLE);
     let digit = |k: T| match EVEN {
         true => even.bucket(k.high(0)),
         false => k.digit(shift),

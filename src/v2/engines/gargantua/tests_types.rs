@@ -186,10 +186,14 @@ fn gargantua_types_sorted() {
     fn check<T: Key + std::fmt::Debug>(name: &str, keys: Vec<T>) {
         let mut want = keys.clone();
         want.sort_unstable();
-        for t in [1, 4] {
-            let mut got = keys.clone();
-            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
-            assert!(got == want, "{} {} keys, t {}", name, keys.len(), t);
+        // The production's way, then small arrays by groups in place (and its trials).
+        for variant in ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
+                        "a24slmgboewARMEGW"] {
+            for t in [1, 4] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got, t, Config::parse(variant).unwrap(), true);
+                assert!(got == want, "{} {} keys, t {}, {}", name, keys.len(), t, variant);
+            }
         }
     }
     fn cases(n: usize) {
@@ -392,6 +396,61 @@ fn gargantua_floats_counted() {
     }
 }
 
+/// `words::varying`: the first word that varies and the bit it is shared from; none
+/// when the keys are equal from the word asked.
+#[test]
+fn gargantua_words_varying() {
+    use super::words::varying;
+    let keys = [Words([7, 0x100, 5]), Words([7, 0x1ff, 9]), Words([7, 0x180, 5])];
+    assert_eq!(varying(&keys, 0), Some((1, 8)));
+    assert_eq!(varying(&keys, 1), Some((1, 8)));
+    assert_eq!(varying(&keys, 2), Some((2, 4)));
+    assert_eq!(varying(&keys[..1], 0), None);
+    assert_eq!(varying(&[Words([1u64 << 63]), Words([0])], 0), Some((0, 64)));
+    assert_eq!(varying::<2>(&[], 0), None);
+}
+
+/// `words::sort_roller` against the standard sort: random
+/// words, few first words (long ties, sorted by the others), all first words equal,
+/// keys in order, first words that differ only in their low bits or only in their
+/// highest ones, all keys equal; one, two and three words; no key, one key, more keys
+/// than a bucket in cache holds.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_words_roller() {
+    fn check<const N: usize>(n: usize, seed: u64) {
+        let mut rng = Rng(seed);
+        let mut make = |first: &mut dyn FnMut(u64, usize) -> u64, rest: u64| -> Vec<Words<N>> {
+            let mut key = |i: usize| {
+                let mut k = [0u64; N];
+                k.iter_mut().for_each(|w| *w = rng.next() % rest);
+                k[0] = first(k[0], i);
+                Words(k)
+            };
+            (0..n).map(&mut key).collect()
+        };
+        let all = u64::MAX;
+        let shapes = [make(&mut |_, _| 0, all), make(&mut |r, _| r % 7, all),
+                      make(&mut |_, _| 42, all), make(&mut |_, i| i as u64, all),
+                      make(&mut |r, _| (9 << 50) + r % 300, all),
+                      make(&mut |r, _| (r % 4) << 61, 3), make(&mut |_, _| 5, 1)];
+        let mut random = make(&mut |r, _| r, all);
+        random.iter_mut().for_each(|k| k.0[0] = k.0[0].rotate_left(17) ^ seed);
+        for (shape, keys) in shapes.iter().chain([&random]).enumerate() {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut rolled = keys.clone();
+            super::words::sort_roller(&mut rolled);
+            assert!(rolled == want, "roller: {} words, {} keys, shape {}", N, n, shape);
+        }
+    }
+    for n in [0, 1, 2, 33, 1000, 70_000, 300_000] {
+        check::<1>(n, 91 + n as u64);
+        check::<2>(n, 92 + n as u64);
+        check::<3>(n, 93 + n as u64);
+    }
+}
+
 /// The wide keys' digits of the magnitude, against the definition of `float` read on the
 /// words: in order, equal from the bit said, every binade apart.
 #[test]
@@ -569,10 +628,14 @@ fn gargantua_words_sorted() {
         let keys: Vec<T> = keys.iter().map(|&words| T::of(words)).collect();
         let mut want = keys.clone();
         want.sort_unstable();
-        for t in [1, 4] {
-            let mut got = keys.clone();
-            sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
-            assert!(got == want, "{} {} keys, t {}", name, keys.len(), t);
+        // The production's way, then small arrays by groups in place (and its trials).
+        for variant in ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
+                        "a24slmgboewARMEGW"] {
+            for t in [1, 4] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got, t, Config::parse(variant).unwrap(), true);
+                assert!(got == want, "{} {} keys, t {}, {}", name, keys.len(), t, variant);
+            }
         }
     }
     fn cases(n: usize) {

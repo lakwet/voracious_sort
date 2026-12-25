@@ -9,7 +9,7 @@
 
 mod local;
 mod rec;
-mod regions;
+pub(crate) mod regions;
 #[cfg(test)] mod tests;
 
 use crate::v2::detectors::verge::verge_sort_preprocessing_fast;

@@ -3,19 +3,19 @@
 //! keys that are not in their country (the digit's final range) are linked origin -> destination,
 //! then each country (largest first) swaps its 2-cycles and 2-paths with the others.
 
-pub(super) type RegionInfo = (usize, usize, usize);
+pub(crate) type RegionInfo = (usize, usize, usize);
 type Country = [Vec<RegionInfo>; 2];
 
 /// One swap: its length, the broker's region (country, start) and the other one (country, start).
-pub(super) type Swap = (usize, (usize, usize), (usize, usize));
+pub(crate) type Swap = (usize, (usize, usize), (usize, usize));
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct RegionsGraph {
+pub(crate) struct RegionsGraph {
     countries: Vec<Country>,
 }
 
 /// The sum of the blocks' histograms.
-pub(super) fn aggregate_histograms(histograms: &[Vec<usize>]) -> Vec<usize> {
+pub(crate) fn aggregate_histograms(histograms: &[Vec<usize>]) -> Vec<usize> {
     let mut global = vec![0; histograms[0].len()];
     for h in histograms {
         for (i, v) in h.iter().enumerate() {
@@ -26,7 +26,7 @@ pub(super) fn aggregate_histograms(histograms: &[Vec<usize>]) -> Vec<usize> {
 }
 
 impl RegionsGraph {
-    pub(super) fn new(size: usize) -> RegionsGraph {
+    pub(crate) fn new(size: usize) -> RegionsGraph {
         RegionsGraph { countries: (0..size).map(|_| [Vec::new(), Vec::new()]).collect() }
     }
 
@@ -38,7 +38,7 @@ impl RegionsGraph {
     }
 
     /// The graph of the blocks' histograms (blocks in order); the global histogram.
-    pub(super) fn build(&mut self, histograms: &[Vec<usize>]) -> Vec<usize> {
+    pub(crate) fn build(&mut self, histograms: &[Vec<usize>]) -> Vec<usize> {
         let global = aggregate_histograms(histograms);
         let mut position = 0;
         let mut country = 0;
@@ -128,7 +128,7 @@ impl RegionsGraph {
     }
 
     /// The swaps of `country` with the countries it both sends to and receives from.
-    pub(super) fn two_cycle(&mut self, country: usize) -> Vec<Swap> {
+    pub(crate) fn two_cycle(&mut self, country: usize) -> Vec<Swap> {
         if self.countries[country][0].is_empty() && self.countries[country][1].is_empty() {
             return Vec::new();
         }
@@ -156,7 +156,7 @@ impl RegionsGraph {
     }
 
     /// The remaining swaps of `country`, along paths through the others.
-    pub(super) fn two_path(&mut self, country: usize) -> Vec<Swap> {
+    pub(crate) fn two_path(&mut self, country: usize) -> Vec<Swap> {
         if self.countries[country][0].is_empty() && self.countries[country][1].is_empty() {
             return Vec::new();
         }
@@ -174,7 +174,7 @@ impl RegionsGraph {
 
 /// The broker's swaps applied: each region of the broker exchanged with one of another country
 /// (`countries`: (id, slice, global offset), found by `country_map`).
-pub(super) fn swap_countries<T: Copy>(
+pub(crate) fn swap_countries<T: Copy>(
     swaps: Vec<Swap>,
     broker: &mut [T],
     countries: &mut [(usize, &mut [T], usize)],

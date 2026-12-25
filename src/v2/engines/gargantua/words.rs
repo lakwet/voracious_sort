@@ -120,6 +120,8 @@ impl<const N: usize> Key for Words<N> {
         Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
     }
     fn leaf_sort(keys: &mut [Self]) { keys.sort_unstable() }
+    #[cfg(feature = "voracious_multithread")]
+    fn trial_leaf(keys: &mut [Self]) { sort_roller(keys) }
     fn small_max() -> usize { MERGE_MAX }
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) { chain(keys, engine) }
     fn settle_blocks(_: &mut [Self]) -> usize { 0 }
@@ -128,6 +130,75 @@ impl<const N: usize> Key for Words<N> {
 /// A word added to a hash: the words before it multiplied by an odd constant (the golden
 /// ratio's bits), so that equal words do not cancel out.
 #[inline(always)]
+/// The first word from `word` on that varies among `keys`, and the bit from which it is
+/// the same in all of them (those above the highest bit where its smallest and its
+/// largest values differ); `None` when the keys are equal from `word` on.
+pub(super) fn varying<const N: usize>(keys: &[Words<N>], word: usize) -> Option<(usize, u32)> {
+    (word..N).find_map(|w| {
+        let bounds = |(lo, hi): (u64, u64), k: &Words<N>| (lo.min(k.0[w]), hi.max(k.0[w]));
+        let (lo, hi) = keys.iter().fold((u64::MAX, 0), bounds);
+        (lo < hi).then(|| (w, u64::BITS - (lo ^ hi).leading_zeros()))
+    })
+}
+
+/// The keys from which the split of `sort_roller` pays: its buckets then hold more keys
+/// than the small sorts take (`MERGE_MAX`); under it they would each go to the standard
+/// sort, which sorts the whole faster (pairs, Core Ultra 185H, one thread: the standard
+/// sort ahead up to 15 000 keys, the split from 20 000).
+#[cfg(feature = "voracious_multithread")]
+const ROLL_MIN: usize = BUCKETS * MERGE_MAX;
+
+/// The bytes of the largest bucket sorted in cache with a copy of it: both in the L2.
+#[cfg(feature = "voracious_multithread")]
+fn leaf_bytes() -> usize { crate::v2::cache::l2_bytes() / 2 }
+
+/// Trial (`Config::by_word`): the rollercoaster, word by word. The keys are split in
+/// place on the top byte of the first word that varies (`light::swap_by`); a bucket
+/// still over the cache is split again, on the bits under it, then on the next word
+/// when this one is the same in all its keys; a bucket in cache is sorted on the bits
+/// left by the passes of the gathered buckets (`gather::sort_pieces`), through a copy.
+/// The words after the first that varies are read only by the keys that share it.
+#[cfg(feature = "voracious_multithread")]
+pub(super) fn sort_roller<const N: usize>(keys: &mut [Words<N>]) {
+    roll(keys, 0, &mut Vec::new(), &mut super::known::Scratch::new());
+}
+
+/// `sort_roller` on `keys`, equal on the words before `word`.
+#[cfg(feature = "voracious_multithread")]
+fn roll<const N: usize>(keys: &mut [Words<N>], word: usize, copy: &mut Vec<Words<N>>,
+                        scratch: &mut super::known::Scratch<Words<N>>) {
+    use super::gather::{sort_pieces, Below};
+    use super::light::{count_by, swap_by};
+    if keys.len() <= ROLL_MIN {
+        return keys.sort_unstable();
+    }
+    let Some((word, top)) = varying(keys, word) else { return };
+    let shift = top.saturating_sub(BUCKETS.trailing_zeros());
+    let place = |k: &Words<N>| (k.0[word] >> shift) as usize & (BUCKETS - 1);
+    let hist = count_by(keys, place);
+    swap_by(keys, place, &hist);
+    let mut start = 0;
+    for count in hist {
+        let bucket = &mut keys[start..start + count];
+        start += count;
+        if shift == 0 {
+            roll(bucket, word + 1, copy, scratch);
+        } else if bucket.len() <= MERGE_MAX {
+            bucket.sort_unstable();
+        } else if size_of_val(bucket) > leaf_bytes() {
+            roll(bucket, word, copy, scratch);
+        } else {
+            copy.clear();
+            copy.extend_from_slice(bucket);
+            let bit = u64::BITS * (N - 1 - word) as u32 + shift;
+            let below = Below { bit, split: false, huge: false, known: true };
+            let read = |_, f: &mut dyn FnMut(&[Words<N>])| f(copy);
+            let leaf = |keys: &mut [Words<N>]| keys.sort_unstable();
+            sort_pieces(read, bucket, below, scratch, &leaf);
+        }
+    }
+}
+
 fn mix(mixed: u64, word: u64) -> u64 {
     mixed.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32) ^ word
 }

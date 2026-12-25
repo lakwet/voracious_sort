@@ -9,6 +9,8 @@
 //! fields (`Passes::place`); else the finish, `tight` or the crate's sort do it.
 
 use super::digits::Key;
+use crate::v2::cache::crowded;
+use crate::v2::engines::STAGING_LINE;
 use super::finish::{insertion_within, INSERTION_BUDGET};
 use super::pairs;
 use super::tight::{sort_tight, Sample};
@@ -42,7 +44,8 @@ impl<T: Key> Scratch<T> {
     pub(super) fn new() -> Self {
         let counted = Counted { heads: [[0; 1 << MAX_WIDTH]; PASSES as usize],
                                 under: [0; 1 << MAX_WIDTH],
-                                sample: Sample::new(0) };
+                                sample: Sample::new(0),
+                                stage: Stage::new() };
         Self { buf: Vec::new(), counted: Box::new(counted) }
     }
 }
@@ -53,6 +56,8 @@ pub(super) struct Counted<T> {
     /// The counters of the third digit (`Passes::third`).
     under: [u32; 1 << MAX_WIDTH],
     sample: Sample<T>,
+    /// The lines of a pass whose write streams crowd (`crowds`).
+    stage: Stage<T>,
 }
 
 /// What comes after the count of a group (`Passes::way`).
@@ -274,7 +279,7 @@ impl<'c, T: Key> Passes<'c, T> {
     pub(super) fn sort(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T])),
                                buf: &mut [T], out: &mut [T]) {
         let (n, [d0, d1, d2]) = (self.n, self.digits);
-        let Counted { heads: [h0, h1], under, .. } = &mut *self.counted;
+        let Counted { heads: [h0, h1], under, stage, .. } = &mut *self.counted;
         let mut digits = [(d0, under), (d1, h0), (d2, h1)];
         // Those that vary, the others last; no allocation for a small group.
         let mut passes = 0;
@@ -292,10 +297,22 @@ impl<'c, T: Key> Passes<'c, T> {
             match digits[..passes].split_first_mut() {
                 None => copy(read, other),
                 Some((&mut (digit, ref mut h), next)) => {
-                    read(&mut |piece| scatter(piece, to, digit, h));
+                    if staged::<T>() && crowds::<T>(&h[..1 << digit.1], n) {
+                        stage.begin(&h[..1 << digit.1]);
+                        read(&mut |piece| stage.put(piece, to, digit, h));
+                        stage.end(to, digit, h);
+                    } else {
+                        read(&mut |piece| scatter(piece, to, digit, h));
+                    }
                     for (digit, h) in next {
                         std::mem::swap(&mut to, &mut other);
-                        scatter(other, to, *digit, h);
+                        if staged::<T>() && crowds::<T>(&h[..1 << digit.1], n) {
+                            stage.begin(&h[..1 << digit.1]);
+                            stage.put(other, to, *digit, h);
+                            stage.end(to, *digit, h);
+                        } else {
+                            scatter(other, to, *digit, h);
+                        }
                     }
                 }
             }
@@ -426,4 +443,103 @@ pub(super) fn scatter<T: Key>(src: &[T], dst: &mut [T], (shift, w): Digit,
         put(d, i[3]);
     }
     rest.iter().for_each(|&k| put(k, k.high(shift) as usize));
+}
+
+/// Whether a pass whose write streams crowd (`crowds`) goes through staging lines
+/// (`Stage`): on x86-64, for keys of 8 bytes at most. On a permutation of 0..n (10 and 30
+/// million 32 and 64-bit keys), whose groups hold every value of the passes' digits once,
+/// the staged passes take 0.62 to 0.80 of the time on 4 and 8 threads, 0.86 to 0.94 on 16,
+/// and change nothing on the other keys (Core Ultra 185H). Keys of 16 bytes are 1.17 to
+/// 1.25 slower staged on the same CPU, and 32 and 64-bit keys 1.08 to 1.14 slower on an
+/// Apple M2: left to the plain passes.
+#[inline]
+pub(super) fn staged<T>() -> bool {
+    cfg!(target_arch = "x86_64") && size_of::<T>() <= size_of::<u64>()
+}
+
+/// The most bytes of staging lines: the smallest L1 of the CPUs aimed at (32 KiB, x86
+/// before Ice Lake), so that the lines stay in it whatever the digit.
+pub(super) const STAGE_BYTES: usize = 32 << 10;
+
+/// Keys of a staging line.
+pub(super) const fn line_keys<T>() -> usize { STAGING_LINE / size_of::<T>() }
+
+/// Whether the write streams of a pass over `n` keys, from the starts `heads` of its
+/// digit's values, evict each other from the L1 (`cache::crowded`: many of them on one
+/// line position of a page), and a pass through staging lines can spare that: keys that
+/// are every value of a range once, or on a grid, fill each value of a digit alike, so
+/// its streams start a power of two apart (64 000 keys of 16 bits, 256 streams 1 KiB
+/// apart: 4 positions in a 4 KiB page for 64 streams each, and an L1 keeps 8 to 12).
+/// Not when the keys fit in an L1 as they are, nor when the lines would not (`STAGE_BYTES`),
+/// nor for keys of more than half a line.
+pub(super) fn crowds<T: Key>(heads: &[u32], n: usize) -> bool {
+    let size = size_of::<T>();
+    let fits = line_keys::<T>() >= 2 && (STAGING_LINE / size) * size == STAGING_LINE;
+    fits && heads.len() * STAGING_LINE <= STAGE_BYTES && n * size > STAGE_BYTES
+        && crowded(heads.iter().enumerate().map(|(b, &start)| {
+            let end = heads.get(b + 1).map_or(n, |&e| e as usize);
+            (start as usize * size, (end - start as usize) * size)
+        }))
+}
+
+/// A pass through staging lines: each value of the digit has a line of `line_keys`
+/// keys, side by side, written to the destination when full, so that the destination's
+/// lines need not stay in the L1 together (`crowds`). `begin`, `put` for each piece of
+/// the keys, `end`.
+pub(super) struct Stage<T> {
+    lines: Vec<T>,
+    /// Where each value's keys start.
+    starts: Vec<u32>,
+}
+
+impl<T: Key> Stage<T> {
+    pub(super) fn new() -> Self { Self { lines: Vec::new(), starts: Vec::new() } }
+
+    /// For a pass from the starts `heads` of its digit's values.
+    pub(super) fn begin(&mut self, heads: &[u32]) {
+        self.starts.clear();
+        self.starts.extend_from_slice(heads);
+        if self.lines.len() < heads.len() * line_keys::<T>() {
+            self.lines.resize(heads.len() * line_keys::<T>(), T::default());
+        }
+    }
+
+    /// The keys of `src`, each to its value's line: a key bound to position p is at
+    /// p modulo the line in it, and the line goes to `dst` once its last key is there
+    /// (from the value's start at most).
+    #[inline(never)]
+    pub(super) fn put(&mut self, src: &[T], dst: &mut [T], (shift, w): Digit,
+                      h: &mut [u32; 1 << MAX_WIDTH]) {
+        let (m, wb) = (mask(w), line_keys::<T>());
+        let (lines, starts) = (&mut self.lines[..(m + 1) * wb], &self.starts[..m + 1]);
+        for &k in src {
+            let b = k.high(shift) as usize & m;
+            let p = h[b] as usize;
+            h[b] += 1;
+            let slot = p & (wb - 1);
+            lines[b * wb + slot] = k;
+            if slot == wb - 1 {
+                let (line, start) = (p + 1 - wb, starts[b] as usize);
+                if line >= start {
+                    dst[line..line + wb].copy_from_slice(&lines[b * wb..b * wb + wb]);
+                } else {
+                    let first = b * wb + (start & (wb - 1));
+                    dst[start..=p].copy_from_slice(&lines[first..(b + 1) * wb]);
+                }
+            }
+        }
+    }
+
+    /// The keys left in the lines, to `dst`: `h`, the ends of the digit's values.
+    pub(super) fn end(&mut self, dst: &mut [T], (_, w): Digit, h: &[u32; 1 << MAX_WIDTH]) {
+        let wb = line_keys::<T>();
+        for b in 0..1 << w {
+            let end = h[b] as usize;
+            let from = (end & !(wb - 1)).max(self.starts[b] as usize);
+            if end > from {
+                let line = &self.lines[b * wb..(b + 1) * wb];
+                dst[from..end].copy_from_slice(&line[from & (wb - 1)..end & (wb - 1)]);
+            }
+        }
+    }
 }

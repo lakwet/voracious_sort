@@ -284,7 +284,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         }
         crew::mark("span");
         top = Digit::of_span(span);
-        let most = super::gather::alone::<T>(n, k, t);
+        // Without the cap of the gathered buckets: the digit of the magnitude is judged on
+        // the buckets it leaves far over an even share (with the cap, a few MiB, it leaves
+        // as many keys over it as the plain digit on large arrays, and was never chosen).
+        let most = super::gather::alone::<T>(n, k, t, 0);
         let form = |top: Digit| T::form(&super::top::sample(keys), top.shift, most, n, t);
         if let Some(form) = top.filter(|_| Step::Magnitude.on()).and_then(form) {
             let known = Known { bit, looked: true, varied: true, form };
@@ -294,12 +297,43 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     }
     crew::mark("form");
     let Some(mut top) = top else { return };
+    // Small arrays, in place by regions. Keys split on their magnitude go by groups only
+    // (a bucket's keys are equal from a bit that depends on the bucket, which the sort of
+    // a bucket by `known`'s passes cannot take; a group is sorted whole).
+    #[cfg(feature = "voracious_multithread")]
+    if cfg.regions > 0 && chained && cfg.again && (cfg.grouped || !T::MAGNITUDE)
+        && size_of_val(keys) <= super::light::max_bytes()
+    {
+        // Trial `G`: a group of the digit's values per thread, sorted whole: by the
+        // vectorised quicksort (`Q`), or by the type's sort on trial (`W`).
+        if cfg.grouped {
+            #[cfg(any(test, feature = "ab"))]
+            if cfg.quick {
+                super::light::sort_grouped(keys, top, crew, &super::quick::sort::<T>);
+                return crew::mark("grouped");
+            }
+            super::light::sort_grouped(keys, top, crew, &trial_leaf::<T>(cfg));
+            return crew::mark("grouped");
+        }
+        let least = if cfg.regions == 1 { 0 } else { cfg.regions };
+        let how = super::light::InPlace { least, known: cfg.known };
+        // Trial `Q`: the buckets sorted where they are by the vectorised quicksort.
+        #[cfg(any(test, feature = "ab"))]
+        if cfg.quick {
+            let how = super::light::InPlace { known: false, ..how };
+            let leaf = &super::quick::sort::<T>;
+            super::light::sort_in_place(keys, top, bit, how, crew, leaf);
+            return crew::mark("regions");
+        }
+        super::light::sort_in_place(keys, top, bit, how, crew, &T::leaf_sort);
+        return crew::mark("regions");
+    }
     let frequent = || super::apart::values(super::top::sample(keys), top.shift);
     let values = (chained && cfg.again).then(frequent).flatten();
     // Buckets evened, when no value is counted apart: their order starts at 0.
-    let most = super::gather::alone::<T>(n, k, t);
+    let most = super::gather::alone::<T>(n, k, t, cfg.capped);
     let evened = spanned.filter(|_| cfg.even && values.is_none());
-    let evened = evened.and_then(|_| super::top::even(keys, top, bit, most));
+    let evened = evened.and_then(|_| super::top::even(keys, top, bit, most, cfg.cut));
     if evened.is_some() {
         top.first = 0;
         crew::mark("evened");
@@ -331,7 +365,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
     crew::mark("split");
     if chained && (cfg.again || gather_fits(&sh, cur)) {
-        let most = if cfg.again { super::gather::alone::<T>(n, k, t) } else { usize::MAX };
+        let most = match cfg.again {
+            true => super::gather::alone::<T>(n, k, t, cfg.capped),
+            false => usize::MAX,
+        };
         let locked = read_set(&sh, cur);
         let rows: Vec<_> =
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
@@ -467,6 +504,12 @@ fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usi
     }
 }
 
+/// The sort of keys in cache on one thread: the type's, or one of its sorts on trial
+/// (`Config::by_word`).
+fn trial_leaf<T: Key>(cfg: Config) -> fn(&mut [T]) {
+    if cfg.by_word { T::trial_leaf } else { T::leaf_sort }
+}
+
 /// Sorts a part over the caches on the calling thread, without a buffer as large
 /// as it is: the detectors of the crate's sort, then this one for what is
 /// left in disorder.
@@ -474,7 +517,7 @@ fn sort_alone<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config, par_un: b
                       known: Known) {
     let known = Known { looked: true, ..known };
     T::chain_with(keys, &|piece| match size_of_val(piece) <= super::gather::whole_bytes() {
-        true => T::leaf_sort(piece),
+        true => trial_leaf::<T>(cfg)(piece),
         false => crew::with(1, |one| {
             run_crew(piece, k, w, one, cfg, par_un, &mut None, known)
         }),
