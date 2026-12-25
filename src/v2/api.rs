@@ -5,6 +5,8 @@ use crate::v2::pipelines::famished::{
     famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
 };
 
+#[cfg(feature = "voracious_multithread")] pub mod mt;
+
 mod sealed {
     pub trait Sealed {}
     macro_rules! sealed {
@@ -26,40 +28,21 @@ pub trait Sortable: sealed::Sealed + Copy {
 }
 
 macro_rules! sortable {
-    ($sort:path, $($t:ty => $mt:ident),*) => {$(
+    ($sort:path, $($t:ty),*) => {$(
         impl Sortable for $t {
             #[inline]
             fn sort_impl(arr: &mut [$t]) { $sort(arr) }
 
             #[cfg(feature = "voracious_multithread")]
-            fn mt_sort_impl(arr: &mut [$t], thread_n: usize) {
-                crate::v2::pipelines::peeka::$mt(arr, thread_n)
-            }
+            fn mt_sort_impl(arr: &mut [$t], thread_n: usize) { mt::sort_on(arr, thread_n) }
         }
     )*};
 }
 sortable!(
     crate::v2::pipelines::devour::devour_sort,
-    bool => sort_bool,
-    char => sort_char,
-    u8 => sort_unsigned,
-    u16 => sort_unsigned,
-    u32 => sort_unsigned,
-    u64 => sort_unsigned,
-    u128 => sort_unsigned,
-    usize => sort_usize,
-    i8 => sort_i8,
-    i16 => sort_i16,
-    i32 => sort_i32,
-    i64 => sort_i64,
-    i128 => sort_i128,
-    isize => sort_isize
+    bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
 );
-sortable!(
-    crate::v2::pipelines::ravenous::ravenous_sort,
-    f32 => sort_f32,
-    f64 => sort_f64
-);
+sortable!(crate::v2::pipelines::ravenous::ravenous_sort, f32, f64);
 
 /// Radix sorts of a slice.
 ///
@@ -89,10 +72,11 @@ pub trait RadixSort<T> {
     where
         T: Sortable;
 
-    /// Sorts the slice on `thread_n` threads (`0`: rayon's default;
-    /// the 1.x multithread sort, peeka sort, not reworked yet in 2.0). Below
-    /// a size that depends on the type, and for `bool`, it sorts on one
-    /// thread; some steps run on rayon's global pool, whatever `thread_n`.
+    /// Sorts the slice on `thread_n` threads (`0`: one per physical core): the
+    /// same sort as `voracious_mt().threads(thread_n).sort()`
+    /// ([`RadixSortMt::voracious_mt`](crate::RadixSortMt::voracious_mt), which
+    /// also takes arrays of words and the caller's rayon pool). Arrays under
+    /// about 1 MiB of keys are sorted on the calling thread.
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt_sort(&mut self, thread_n: usize)
     where

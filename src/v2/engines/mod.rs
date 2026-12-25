@@ -21,8 +21,8 @@ pub(crate) mod char;
 pub(crate) mod counter;
 pub(crate) mod counting;
 pub(crate) mod dlsd;
-// The slice-scrambled LSD, first version: A/B and tests only.
-#[cfg(any(test, feature = "ab"))] pub(crate) mod gargantua;
+// The multithread engine (`voracious_mt`); alone in the A/B builds and the tests.
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod gargantua;
 pub(crate) mod lsd;
 pub(crate) mod magnitude;
 pub(crate) mod merge;

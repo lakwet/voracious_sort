@@ -88,6 +88,8 @@ mod tests;
 mod v2;
 
 pub use v2::api::{RadixSort, Sortable};
+#[cfg(feature = "voracious_multithread")]
+pub use v2::api::mt::{MtSort, MtSortable, RadixSortMt};
 pub use v2::pipelines::devour::{devour_sort, DevourSort};
 pub use v2::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
 #[cfg(feature = "argsort")] pub use v2::pipelines::gluttonous::voracious_argsort;
