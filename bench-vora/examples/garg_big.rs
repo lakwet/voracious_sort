@@ -3,7 +3,7 @@
 //! checked by its order and the keys' sums (added, and mixed then added).
 //!
 //! Env: T=u32|u64 (default u64); SIZES (keys, comma-separated); THREADS;
-//! VARIANT (gargantua's letters); REPS (3); SHAPES=uniform,few,sorted;
+//! VARIANT (gargantua's letters); REPS (3); SHAPES=uniform,few,sorted,bimodal,expo,clusters;
 //! PEEKA=1 (`voracious_mt_sort` too). Output: a line per cell, each round's ns
 //! per key.
 
@@ -29,6 +29,12 @@ fn key(shape: &str, i: u64, n: u64) -> u64 {
     match shape {
         "few" => mix(mix(i) % 1000),
         "sorted" => i * (u64::MAX / n),
+        // Half the keys near zero, half near the top (48 bits of them vary).
+        "bimodal" => if i & 1 == 0 { mix(i) >> 16 } else { !(mix(i) >> 16) },
+        // Every magnitude: a random number of leading zeros.
+        "expo" => mix(i) >> (mix(i ^ 0x5555_5555) % 48),
+        // n / 200 clusters on the top 22 bits, the keys of one spread on the bits under.
+        "clusters" => mix(i % (n / 200 + 1)) >> 42 << 42 | mix(i) >> 22,
         _ => mix(i),
     }
 }

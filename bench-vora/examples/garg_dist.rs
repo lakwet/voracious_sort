@@ -269,7 +269,7 @@ fn steps<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
     let ms = |x: u64| x as f64 / 1e6;
     voracious_radix_sort::ab_gargantua_steps().iter().map(|&(name, alone, job, tasks)| {
         match tasks {
-            0 => format!(" {name}:{:.2}", ms(alone)),
+            0 => format!(" {name}:{:.3}", ms(alone)),
             _ => format!(" {:.2}>{:.2}*{tasks}", ms(alone), ms(job)),
         }
     }).collect()
