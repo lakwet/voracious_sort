@@ -1167,7 +1167,7 @@ fn gargantua_config_parse() {
                (1, super::gather::SPLIT_BYTES, 0));
     assert_eq!(a("aE2EE").regions, 4 * super::gather::SPLIT_BYTES);
     assert_eq!((a("a2G").grouped, a("a2E").grouped, Config::MT.grouped), (true, false, false));
-    assert_eq!((a("a2W").by_word, a("a2G").by_word, Config::MT.by_word), (true, false, false));
+    assert_eq!((a("a2W").by_word, a("aW2WW").by_word, Config::MT.by_word), (1, 3, 0));
     assert_eq!(a("a2M").capped, super::gather::GATHER_MAX);
     assert_eq!(Config::MT.capped, super::gather::GATHER_MAX);
     assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));

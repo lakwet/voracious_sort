@@ -11,7 +11,7 @@ use super::share::{share, split_at};
 /// Bits of prefix beyond log2(n): with 2^(log2 n + 3) prefix values for n
 /// keys, a group of uniform keys holds an eighth of a key on average, so
 /// most keys are alone and the finish's insertion sort mostly checks order.
-const PREFIX_EXTRA: u32 = 3;
+pub(super) const PREFIX_EXTRA: u32 = 3;
 
 /// Moves per key the insertion sort may make before the finish gives up for
 /// the groups one by one: the DLSD's budget (a few neighbours out of order

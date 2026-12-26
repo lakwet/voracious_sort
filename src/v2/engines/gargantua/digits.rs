@@ -61,9 +61,9 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// Sorts `keys` with the crate's single-thread sort (the partition
     /// mode's buckets).
     fn leaf_sort(keys: &mut [Self]);
-    /// Trial (`Config::by_word`): another sort of keys in cache on one thread, where
-    /// the type has one on trial; `leaf_sort` otherwise.
-    fn trial_leaf(keys: &mut [Self]) { Self::leaf_sort(keys) }
+    /// Trial (`Config::by_word`): another sort of keys on one thread, where the type
+    /// has some on trial (`which`, from 1); `leaf_sort` otherwise.
+    fn trial_leaf(keys: &mut [Self], _which: usize) { Self::leaf_sort(keys) }
     /// The largest group better left to the crate's small sorts than to two
     /// passes in cache (`known`): their vectors sort u32 keys on x86 up to the end
     /// of their networks (80 to 320 keys x0.4 to x0.8 of two passes' time, Core Ultra

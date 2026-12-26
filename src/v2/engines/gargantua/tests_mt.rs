@@ -2712,7 +2712,8 @@ fn gargantua_light_sorted() {
                 assert!(got == want, "{:?}: split in place", (what, keys.len(), t, how, way));
             }
         }
-        let ways: [fn(&mut [T]); 3] = [T::leaf_sort, T::trial_leaf, super::quick::sort::<T>];
+        let ways: [fn(&mut [T]); 4] = [T::leaf_sort, |keys| T::trial_leaf(keys, 1),
+                                       |keys| T::trial_leaf(keys, 2), super::quick::sort::<T>];
         for (way, leaf) in ways.iter().enumerate() {
             let mut got = keys.to_vec();
             super::crew::with(t, |crew| super::light::sort_grouped(&mut got, top, crew, leaf));
@@ -2744,6 +2745,36 @@ fn gargantua_light_sorted() {
             }
         }
     }
+}
+
+/// Miri: the split in place, the regions exchanged (two by two by several threads, the
+/// others by one), the buckets and the groups sorted where they are, and the
+/// rollercoaster's split, on small arrays.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn miri_gargantua_regions() {
+    use super::top::{Digit, Span};
+    use super::words::Words;
+    let mut rng = Rng(29);
+    let keys: Vec<u64> = (0..300).map(|_| rng.next() >> (rng.next() % 40)).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    let top = Digit::of_span(Span::of(want[0], want[299])).unwrap();
+    for least in [0, usize::MAX] {
+        let mut got = keys.clone();
+        let how = super::light::InPlace { least, known: least == 0 };
+        let leaf = &<u64 as Key>::leaf_sort;
+        with(3, |crew| super::light::sort_in_place(&mut got, top, 64, how, crew, leaf));
+        assert!(got == want, "split in place, least {}", least);
+    }
+    let mut got = keys.clone();
+    with(3, |crew| super::light::sort_grouped(&mut got, top, crew, &<u64 as Key>::leaf_sort));
+    assert!(got == want, "groups");
+    let pairs: Vec<Words<2>> = keys.iter().map(|&k| Words([k % 5, k])).collect();
+    let (mut got, mut want) = (pairs.clone(), pairs);
+    want.sort_unstable();
+    super::roller::sort_from(&mut got, |keys| keys.sort_unstable(), 8);
+    assert!(got == want, "rollercoaster");
 }
 
 // ---- the buckets sorted again by every thread (letter A) ----
@@ -2802,7 +2833,8 @@ fn gargantua_again_uneven() {
                                 "a24slmgbonewAZ", "a24slmgbonewAZC", "a24slmgbonewAM",
                                 "capped", "a24slmgbonewARME", "a24slmgboewARMEE",
                                 "a24slmgboewARMEEQ", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
-                                "a24slmgboewARMEGW"];
+                                "a24slmgboewARMEGW", "a24slmgboewARMEGWW", "a24slmgboewARMEGWWW",
+                                "a24slmgboewARMEGWWWW"];
                 for variant in variants {
                     // The cap brought down to 2 KiB, so that buckets of these arrays pass it.
                     let capped = Config { capped: 2 << 10, ..Config::MT };

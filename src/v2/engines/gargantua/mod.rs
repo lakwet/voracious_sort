@@ -35,7 +35,11 @@ mod huge;
 mod known;
 mod leaves;
 #[cfg(feature = "voracious_multithread")]
+mod dlsd;
+#[cfg(feature = "voracious_multithread")]
 mod light;
+#[cfg(feature = "voracious_multithread")]
+mod roller;
 mod magnitude;
 mod mt;
 mod narrow;
@@ -69,6 +73,8 @@ mod vacant;
 
 pub(crate) use digits::Key;
 pub(crate) use mt::sort_mt_cfg;
+#[cfg(any(test, feature = "ab"))]
+pub(crate) use mt::sort_leaf;
 #[cfg(feature = "ab")] pub(crate) use records::{sort_by_key_cfg, Move};
 #[cfg(feature = "ab")] pub(crate) use mt::STEPS_OFF;
 use digits::{active_digits, histograms, Hist, BUCKETS};
@@ -286,9 +292,11 @@ pub(crate) struct Config {
     /// Trial, with `regions`: as many groups of the digit's values as threads, a group
     /// sorted whole by a thread (`light::sort_grouped`).
     pub(crate) grouped: bool,
-    /// Trial, with `grouped`: the groups sorted by the type's sort on trial
-    /// (`Key::trial_leaf`: arrays of words by the rollercoaster word by word).
-    pub(crate) by_word: bool,
+    /// Trial, with `grouped`: the groups (and the parts sorted alone) by the type's sort
+    /// on trial, the one of this number (`Key::trial_leaf`: 128-bit integers and arrays
+    /// of words: 1 by the rollercoaster of `roller`, 2 the same with the diverting LSD of
+    /// `dlsd` under its limit, 3 by that diverting LSD whole); 0 not.
+    pub(crate) by_word: usize,
     /// With `again`: no bucket over this many bytes is gathered (`gather::GATHER_MAX` with
     /// the letter; 0: no cap); the larger ones are written home and sorted there, so that
     /// the threads' buffers do not grow with the array.
@@ -328,7 +336,7 @@ impl Config {
         cut: false,
         regions: 0,
         grouped: false,
-        by_word: false,
+        by_word: 0,
         capped: 0,
     };
 
@@ -339,6 +347,7 @@ impl Config {
     /// per step, four histograms, streamed lean buffers of 8 lines, buckets gathered (up
     /// to `gather::GATHER_MAX`), split and sorted on their known bits, fitted lots, the
     /// steps in front of the engine, in the caller's rayon pool.
+    #[cfg(any(test, feature = "voracious_multithread"))]
     pub(crate) const MT: Self = Self {
         pool: true,
         capped: gather::GATHER_MAX,
@@ -367,7 +376,8 @@ impl Config {
     /// (`wide`), `n` (`known`), `y` (`huge`), `e` (`early`), `t` / `w`
     /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`), `P`
     /// (`place`), `Z` (`even`), `C` (`cut`), `M` (`capped`), `E` (`regions`; `EE`,
-    /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`); e.g. `a234`.
+    /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`; `WW` to `WWWW`:
+    /// the type's other sorts on trial); e.g. `a234`.
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -406,7 +416,7 @@ impl Config {
             // Trial: `E` the whole digit, `EE` buckets of a group's size, `EEE` of four.
             regions: least('E'),
             grouped: has('G'),
-            by_word: has('W'),
+            by_word: rest.matches('W').count(),
             capped: if has('M') { gather::GATHER_MAX } else { 0 },
         })
     }

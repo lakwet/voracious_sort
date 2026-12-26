@@ -396,28 +396,250 @@ fn gargantua_floats_counted() {
     }
 }
 
-/// `words::varying`: the first word that varies and the bit it is shared from; none
-/// when the keys are equal from the word asked.
-#[test]
-fn gargantua_words_varying() {
-    use super::words::varying;
-    let keys = [Words([7, 0x100, 5]), Words([7, 0x1ff, 9]), Words([7, 0x180, 5])];
-    assert_eq!(varying(&keys, 0), Some((1, 8)));
-    assert_eq!(varying(&keys, 1), Some((1, 8)));
-    assert_eq!(varying(&keys, 2), Some((2, 4)));
-    assert_eq!(varying(&keys[..1], 0), None);
-    assert_eq!(varying(&[Words([1u64 << 63]), Words([0])], 0), Some((0, 64)));
-    assert_eq!(varying::<2>(&[], 0), None);
-}
-
-/// `words::sort_roller` against the standard sort: random
-/// words, few first words (long ties, sorted by the others), all first words equal,
-/// keys in order, first words that differ only in their low bits or only in their
-/// highest ones, all keys equal; one, two and three words; no key, one key, more keys
-/// than a bucket in cache holds.
+/// `dlsd::digits`: the prefix's bits (log2 of the keys' number and three more, or all the
+/// bits that vary when they are fewer) in passes of 11 bits at most, from the lowest,
+/// up to the top bit; none when the keys are equal.
 #[cfg(feature = "voracious_multithread")]
 #[test]
-fn gargantua_words_roller() {
+fn gargantua_dlsd_digits() {
+    let digits = |n, top| super::dlsd::digits(n, top).as_slice().to_vec();
+    assert_eq!(digits(1000, 128), [(115, 7), (122, 6)]);
+    assert_eq!(digits(1 << 20, 64), [(41, 8), (49, 8), (57, 7)]);
+    assert_eq!(digits(300, 5), [(0, 5)]);
+    // Fewer keys than the counters of one digit of the whole prefix: two digits.
+    assert_eq!(digits(200, 128), [(117, 6), (123, 5)]);
+    assert_eq!(digits(2, 128), [(124, 2), (126, 2)]);
+    assert_eq!(digits(70_000, 12), [(0, 6), (6, 6)]);
+    assert!(digits(1000, 0).is_empty());
+    // The most keys, of the most bits: the most passes.
+    assert_eq!(digits(u32::MAX as usize, 256).len(), 4);
+    for (n, top) in [(65usize, 128u32), (5000, 77), (1 << 24, 128), (1 << 31, 40)] {
+        let passes = digits(n, top);
+        let mut at = passes[0].0;
+        for &(shift, width) in &passes {
+            assert!(shift == at && width > 0 && width <= 11, "{} {}: {:?}", n, top, passes);
+            at += width;
+        }
+        assert_eq!(at, top, "{} {}: {:?}", n, top, passes);
+    }
+}
+
+/// `dlsd::sort_in` with one scratch for arrays of several sizes and digit widths, larger
+/// then smaller, on keys equal from a bit under their top: each sorted, whatever the
+/// counters and the buffer hold from the array before.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_dlsd_scratch_reused() {
+    use super::dlsd::{sort_in, Scratch};
+    let mut rng = Rng(23);
+    let mut scratch = Scratch::new();
+    let cases = [(5000usize, 64u32), (90, 7), (40_000, 40), (300, 64), (70, 0), (2000, 3)];
+    for (n, low_bits) in cases {
+        let low = |r: u64| if low_bits == 0 { 0 } else { r >> (64 - low_bits) };
+        let mut keys: Vec<Words<2>> = (0..n).map(|_| Words([9, low(rng.next())])).collect();
+        let mut want = keys.clone();
+        want.sort_unstable();
+        // Equal from bit 64 up (the first word), told as such and as unknown.
+        let mut again = keys.clone();
+        sort_in(&mut keys, 64, |k| k.sort_unstable(), &mut scratch);
+        sort_in(&mut again, 128, |k| k.sort_unstable(), &mut scratch);
+        assert!(keys == want && again == want, "{} keys of {} bits", n, low_bits);
+    }
+}
+
+/// The diverting LSD on keys that share more bits than its prefix: clusters (a few values
+/// of the top bits, bits equal in each cluster under them, then bits that differ), one
+/// cluster alone, clusters inside clusters, and keys in two values only: each sorted
+/// (the groups of the prefix by the passes again, `dlsd::groups`).
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_dlsd_clusters() {
+    let mut rng = Rng(31);
+    for n in [300usize, 5000, 40_000] {
+        let mut shapes: Vec<Vec<Words<2>>> = Vec::new();
+        for (clusters, low_bits) in [(16u64, 20u32), (1, 9), (3, 40), (200, 4)] {
+            shapes.push((0..n).map(|_| {
+                let r = rng.next();
+                Words([(r % clusters) << 60 | 7 << 30, rng.next() >> (64 - low_bits)])
+            }).collect());
+        }
+        // Clusters inside clusters, on both words; two values.
+        shapes.push((0..n).map(|_| {
+            let r = rng.next();
+            Words([(r % 5) << 50 | (r >> 8) % 3, (r >> 20) % 4 << 33 | rng.next() % 1000])
+        }).collect());
+        shapes.push((0..n).map(|_| Words([1, rng.next() % 2 << 63])).collect());
+        for (shape, keys) in shapes.iter().enumerate() {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            super::dlsd::sort(&mut got, |k| k.sort_unstable());
+            assert!(got == want, "{} keys, shape {}", n, shape);
+            let wide: Vec<u128> =
+                keys.iter().map(|k| u128::from(k.0[0]) << 64 | u128::from(k.0[1])).collect();
+            let mut want = wide.clone();
+            want.sort_unstable();
+            let mut got = wide.clone();
+            super::dlsd::sort(&mut got, |k| k.sort_unstable());
+            assert!(got == want, "u128: {} keys, shape {}", n, shape);
+        }
+    }
+}
+
+/// `dlsd::crowded`: true when most neighbours share the bits from the shift up and
+/// differ under it; false for keys alone on these bits, for equal keys, for a few groups
+/// among keys alone, and for arrays too short to probe.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_dlsd_crowded() {
+    use super::dlsd::crowded;
+    let keys = |n: u64, of: &dyn Fn(u64) -> u64| -> Vec<Words<2>> {
+        (0..n).map(|i| Words([0, of(i)])).collect()
+    };
+    // Groups of 16 keys on the bits from 8 up (and from 4 up); alone on all their bits.
+    assert!(crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 8));
+    assert!(crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 4));
+    assert!(!crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 0));
+    assert!(!crowded(&keys(2000, &|i| i << 8), 8));
+    assert!(!crowded(&keys(2000, &|_| 7 << 8), 8));
+    // One key in five in a group of two.
+    assert!(!crowded(&keys(2000, &|i| i / 10 * 10 << 8 | u64::from(i % 10 == 1)), 8));
+    assert!(!crowded(&keys(40, &|i| i % 16), 8));
+    assert!(!crowded(&keys(0, &|i| i), 8));
+}
+
+/// `dlsd::scatter`: every key at its digit's next place, in the order read (stable), the
+/// counters moved past the keys written; tables of 2 to 2048 counters.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_dlsd_scatter() {
+    let mut rng = Rng(8);
+    for (n, width, shift) in [(0usize, 1u32, 0u32), (7, 1, 3), (1000, 5, 60), (5003, 11, 70)] {
+        let keys: Vec<Words<2>> = (0..n).map(|_| Words([rng.next(), rng.next()])).collect();
+        let digit = |k: &Words<2>| k.high(shift) as usize & ((1 << width) - 1);
+        let mut head = vec![0u32; 1 << width];
+        keys.iter().for_each(|k| head[digit(k)] += 1);
+        let mut at = 0;
+        head.iter_mut().for_each(|c| at += std::mem::replace(c, at));
+        let ends: Vec<u32> = head[1..].iter().copied().chain([n as u32]).collect();
+        let mut got = vec![Words([0, 0]); n];
+        super::dlsd::scatter(&keys, &mut got, shift, &mut head);
+        let mut want = keys.clone();
+        want.sort_by_key(digit);
+        assert!(got == want && head == ends, "{} keys, {} bits at {}", n, width, shift);
+    }
+}
+
+/// `roller::sort_fine` (and `roller::sort`) on keys of which most share a value, or values that differ in their
+/// low bits only (a bucket keeps most keys at every split), alone and among spread keys:
+/// sorted, the dominant bucket handed to the small sort at its second split.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_roller_fine_heavy() {
+    let mut rng = Rng(47);
+    for n in [20_000usize, 150_000] {
+        let shapes: [&dyn Fn(u64, u64) -> Words<2>; 4] = [
+            &|r, s| if r % 10 > 0 { Words([5, 77]) } else { Words([r, s]) },
+            &|r, s| if r % 10 > 0 { Words([5, s % 50]) } else { Words([r, s]) },
+            &|r, s| Words([3, if r % 20 > 0 { 1 << 40 | s % 4 } else { s }]),
+            &|_, s| Words([0, s % 3]),
+        ];
+        for (shape, make) in shapes.iter().enumerate() {
+            let keys: Vec<Words<2>> = (0..n).map(|_| make(rng.next(), rng.next())).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            super::roller::sort_fine(&mut got, |k| k.sort_unstable());
+            assert!(got == want, "{} keys, shape {}", n, shape);
+        }
+    }
+    // The rollercoaster: a dominant bucket over half the L2 of most CPUs (8 MiB of keys).
+    let heavy = |r: u64, s: u64| if r % 20 > 0 { Words([5, s % 2]) } else { Words([r, s]) };
+    let keys: Vec<Words<2>> = (0..500_000).map(|_| heavy(rng.next(), rng.next())).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    let mut got = keys.clone();
+    super::roller::sort(&mut got, |k| k.sort_unstable());
+    assert!(got == want, "rollercoaster, heavy bucket");
+}
+
+/// `roller::shared_from`: the bit above the highest one in which the keys differ, the
+/// lower words read only when the upper ones are equal; 0 for equal keys and for none.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_roller_shared() {
+    use super::roller::shared_from;
+    let keys = [Words([7, 0x100, 5]), Words([7, 0x1ff, 9]), Words([7, 0x180, 5])];
+    assert_eq!(shared_from(&keys, 192), 64 + 8);
+    assert_eq!(shared_from(&keys, 128), 64 + 8);
+    assert_eq!(shared_from(&keys[..1], 192), 0);
+    assert_eq!(shared_from(&[Words([7, 3, 5]), Words([7, 3, 9])], 192), 4);
+    assert_eq!(shared_from(&[Words([1u64 << 63]), Words([0])], 64), 64);
+    assert_eq!(shared_from::<Words<2>>(&[], 128), 0);
+    assert_eq!(shared_from(&[5u128 << 100, 4u128 << 100], 128), 101);
+    assert_eq!(shared_from(&[-1i128, 0], 128), 128);
+    assert_eq!(shared_from(&[9u128 << 70 | 6, 9u128 << 70 | 4], 128), 2);
+}
+
+/// `roller::sort`, `roller::sort_with` and `dlsd::sort` (`Key::trial_leaf`) against the
+/// standard sort: random words, few
+/// first words (long ties, sorted by the others), all first words equal, keys in order,
+/// first words that differ only in their low bits or only in their highest ones, all
+/// keys equal; one, two and three words, 128-bit integers of both signs; no key, one
+/// key, more keys than a bucket in cache holds.
+#[cfg(feature = "voracious_multithread")]
+/// `sort_leaf`: each of its names sorts the keys (words and 64-bit integers, some of them
+/// above the size from which the trial sorts split), another name leaves them untouched.
+#[test]
+fn gargantua_leaf_names() {
+    let mut rng = Rng(77);
+    for n in [0, 1, 700, 40_000] {
+        let wide: Vec<Words<2>> = (0..n).map(|_| Words([rng.next() % 5, rng.next()])).collect();
+        let narrow: Vec<u64> = wide.iter().map(|w| w.0[1]).collect();
+        for name in ["leaf0", "leaf1", "leaf2", "leaf3", "leaf4", "leafq"] {
+            let (mut a, mut b) = (wide.clone(), narrow.clone());
+            assert!(super::sort_leaf(&mut a, name) && super::sort_leaf(&mut b, name));
+            let (mut x, mut y) = (wide.clone(), narrow.clone());
+            x.sort_unstable();
+            y.sort_unstable();
+            assert!(a == x && b == y, "{} on {} keys", name, n);
+        }
+        for name in ["leaf", "leaf5", "a24sl", ""] {
+            let mut a = wide.clone();
+            assert!(!super::sort_leaf(&mut a, name) && a == wide, "{:?}", name);
+        }
+    }
+}
+
+/// The dev entry of a key type: a sort alone by its name, a variant by its letters, false
+/// and the keys untouched for a name of neither.
+#[cfg(feature = "ab")]
+#[test]
+fn gargantua_dev_entry_names() {
+    use crate::v2::dev::ab_api::ab_gargantua_mt_pair;
+    let mut rng = Rng(5);
+    let keys: Vec<[u64; 2]> = (0..30_000).map(|_| [rng.next() % 9, rng.next()]).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    for name in ["leaf0", "leaf2", "a24slmgbonewA"] {
+        let mut got = keys.clone();
+        assert!(ab_gargantua_mt_pair(name, &mut got, 2, true) && got == want, "{}", name);
+    }
+    let mut got = keys.clone();
+    assert!(!ab_gargantua_mt_pair("leaf9", &mut got, 2, true) && got == keys);
+}
+
+#[test]
+fn gargantua_roller_sorted() {
+    fn sorted<T: Key + std::fmt::Debug>(keys: &[T], what: &str) {
+        let mut want = keys.to_vec();
+        want.sort_unstable();
+        for which in [1, 2, 3, 4] {
+            let mut got = keys.to_vec();
+            T::trial_leaf(&mut got, which);
+            assert!(got == want, "{}: {} keys, sort {}", what, keys.len(), which);
+        }
+    }
     fn check<const N: usize>(n: usize, seed: u64) {
         let mut rng = Rng(seed);
         let mut make = |first: &mut dyn FnMut(u64, usize) -> u64, rest: u64| -> Vec<Words<N>> {
@@ -437,11 +659,14 @@ fn gargantua_words_roller() {
         let mut random = make(&mut |r, _| r, all);
         random.iter_mut().for_each(|k| k.0[0] = k.0[0].rotate_left(17) ^ seed);
         for (shape, keys) in shapes.iter().chain([&random]).enumerate() {
-            let mut want = keys.clone();
-            want.sort_unstable();
-            let mut rolled = keys.clone();
-            super::words::sort_roller(&mut rolled);
-            assert!(rolled == want, "roller: {} words, {} keys, shape {}", N, n, shape);
+            sorted(keys, &format!("{} words, shape {}", N, shape));
+            if N == 2 {
+                let wide: Vec<u128> =
+                    keys.iter().map(|k| u128::from(k.0[0]) << 64 | u128::from(k.0[1])).collect();
+                sorted(&wide, &format!("u128, shape {}", shape));
+                let signed: Vec<i128> = wide.iter().map(|&k| k as i128).collect();
+                sorted(&signed, &format!("i128, shape {}", shape));
+            }
         }
     }
     for n in [0, 1, 2, 33, 1000, 70_000, 300_000] {

@@ -138,6 +138,24 @@ struct Lot<'a, T> {
     hist: Hist,
 }
 
+/// Dev only: `keys` sorted on the calling thread by one of the sorts given to the groups
+/// and gathered buckets, with nothing around it (their own speed): `leaf0` the crate's
+/// sort, `leaf1` to `leaf4` the sorts on trial (`Key::trial_leaf`), `leafq` the
+/// vectorised quicksort; false (keys untouched) for another name.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) fn sort_leaf<T: Key>(keys: &mut [T], name: &str) -> bool {
+    match name {
+        "leaf0" => T::leaf_sort(keys),
+        "leaf1" => T::trial_leaf(keys, 1),
+        "leaf2" => T::trial_leaf(keys, 2),
+        "leaf3" => T::trial_leaf(keys, 3),
+        "leaf4" => T::trial_leaf(keys, 4),
+        "leafq" => super::quick::sort(keys),
+        _ => return false,
+    }
+    true
+}
+
 /// Sorts `keys` on `t` threads (0: one per physical core) with variant
 /// `cfg`, default slot and buffer sizes; the un-scramble on the threads if
 /// `par_un`, else on the calling thread.
@@ -506,8 +524,11 @@ fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usi
 
 /// The sort of keys in cache on one thread: the type's, or one of its sorts on trial
 /// (`Config::by_word`).
-fn trial_leaf<T: Key>(cfg: Config) -> fn(&mut [T]) {
-    if cfg.by_word { T::trial_leaf } else { T::leaf_sort }
+fn trial_leaf<T: Key>(cfg: Config) -> impl Fn(&mut [T]) + Sync {
+    move |keys| match cfg.by_word {
+        0 => T::leaf_sort(keys),
+        which => T::trial_leaf(keys, which),
+    }
 }
 
 /// Sorts a part over the caches on the calling thread, without a buffer as large

@@ -76,13 +76,16 @@ pub fn ab_gargantua_waits() -> [u64; 4] { v2::engines::gargantua::waits() }
 
 /// Dev only (feature `ab`): gargantua's variant `name` (as `ab_gargantua_cfg_u32`) on `threads`
 /// threads (0: the available parallelism), the un-scramble on the threads if `par_un`, else on
-/// the calling thread; false (keys untouched) for an unknown name.
+/// the calling thread; a name `leaf..` (`gargantua::sort_leaf`): that sort alone on the calling
+/// thread; false (keys untouched) for an unknown name.
 macro_rules! gargantua_mt {
     ($($name:ident: $t:ty, $keys:expr);*) => {$(
         #[doc(hidden)]
         pub fn $name(name: &str, keys: &mut [$t], threads: usize, par_un: bool) -> bool {
-            use v2::engines::gargantua::{sort_mt_cfg, Config};
-            Config::parse(name).map(|c| sort_mt_cfg($keys(keys), threads, c, par_un)).is_some()
+            use v2::engines::gargantua::{sort_leaf, sort_mt_cfg, Config};
+            let keys = $keys(keys);
+            sort_leaf(keys, name)
+                || Config::parse(name).map(|c| sort_mt_cfg(keys, threads, c, par_un)).is_some()
         }
     )*};
 }
