@@ -398,6 +398,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     pub(super) fn full(&self) -> usize { self.sp.full() }
 
     /// Keys of the array.
+    #[cfg(any(test, feature = "ab"))]
     pub(super) fn len(&self) -> usize { self.sp.len() }
 
     /// Asks for large pages under the auxiliary slots (`huge`).
@@ -406,6 +407,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     }
 
     /// The output's first position (`Space::first`).
+    #[cfg(any(test, feature = "ab"))]
     pub(super) fn first(&self) -> usize { self.sp.first() }
 
     /// log2 of a slot's keys.

@@ -73,10 +73,11 @@ pub trait RadixSort<T> {
         T: Sortable;
 
     /// Sorts the slice on `thread_n` threads (`0`: one per physical core): the
-    /// same sort as `voracious_mt().threads(thread_n).sort()`
+    /// same sort as `voracious_mt().threads(thread_n).low_memory(true).sort()`
     /// ([`RadixSortMt::voracious_mt`](crate::RadixSortMt::voracious_mt), which
-    /// also takes arrays of words and the caller's rayon pool). Arrays under
-    /// about 1 MiB of keys are sorted on the calling thread.
+    /// also takes arrays of words and the caller's rayon pool), with its
+    /// low memory mode (`low_memory(true)`), as this sort has always worked in
+    /// place. Arrays under about 1 MiB of keys are sorted on the calling thread.
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt_sort(&mut self, thread_n: usize)
     where

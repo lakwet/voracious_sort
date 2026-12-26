@@ -4,15 +4,20 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
+#[cfg(any(test, feature = "ab"))]
 use super::digits::{offsets, Hist, Key};
-use super::scatter::{read_chains, Piece, Scatter, Target};
+use super::scatter::Target;
+#[cfg(any(test, feature = "ab"))]
+use super::scatter::{read_chains, Piece, Scatter};
 use super::slots::{Slots, NONE};
 
 /// The slot holding each output slice (`NONE` until touched).
+#[cfg(any(test, feature = "ab"))]
 pub(super) struct Places {
     pub(super) out: Vec<u32>,
 }
 
+#[cfg(any(test, feature = "ab"))]
 impl<T: Copy> Target<T> for Places {
     /// `start` is a position of the sorted output.
     #[inline]
@@ -74,6 +79,7 @@ impl<T: Copy> Target<T> for SharedPlaces<'_> {
 
 /// The last pass on the digit at `shift` (`hist` its histogram): reads the
 /// pieces `input` in order; returns the slot of each output slice.
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn place_pass<T: Key>(
     input: &[Piece<'_>],
     shift: u32,

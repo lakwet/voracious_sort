@@ -12,6 +12,7 @@ pub(super) struct Chains {
 
 impl Chains {
     /// Empty chains, one per bucket.
+    #[cfg(any(test, feature = "ab"))]
     pub(super) fn new() -> Self { Self { lists: vec![Vec::new(); BUCKETS] } }
 
     /// Empties the chains (one per bucket), keeping their capacity.

@@ -45,12 +45,12 @@ mod mt;
 mod narrow;
 mod near;
 mod pairs;
-mod permute;
+#[cfg(any(test, feature = "ab"))] mod permute;
 mod place;
 mod plateaus;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
-mod records;
+#[cfg(any(test, feature = "ab"))] mod records;
 mod runs;
 mod scatter;
 mod share;
@@ -77,9 +77,13 @@ pub(crate) use mt::sort_mt_cfg;
 pub(crate) use mt::sort_leaf;
 #[cfg(feature = "ab")] pub(crate) use records::{sort_by_key_cfg, Move};
 #[cfg(feature = "ab")] pub(crate) use mt::STEPS_OFF;
-use digits::{active_digits, histograms, Hist, BUCKETS};
+use digits::{Hist, BUCKETS};
+#[cfg(any(test, feature = "ab"))]
+use digits::{active_digits, histograms};
+#[cfg(any(test, feature = "ab"))]
 use scatter::{whole, Scatter};
 use slots::Slots;
+#[cfg(any(test, feature = "ab"))]
 use split::Chains;
 
 /// Bytes of a slot: a multiple of every page size (4 KiB x86 / Windows ARM,
@@ -102,6 +106,7 @@ const WC_BYTES: usize = 4 * super::STAGING_LINE;
 /// holding its last position (shared with the next bucket). So the slots in
 /// use stay below n / K + 769, and the array's floor(n / K) slots plus 769
 /// auxiliary ones always leave one free.
+#[cfg(any(test, feature = "ab"))]
 const AUX_MAX: usize = 3 * BUCKETS + 1;
 
 /// Keys of a slot for key type `T`.
@@ -160,6 +165,7 @@ fn wc_keys_cfg<T>(cfg: Config) -> usize {
 /// Auxiliary slots for n keys in slots of k: `AUX_MAX`, or fewer for small
 /// arrays: every slot in use holds a key (but the one being read), so
 /// n + 1 slots in all always suffice.
+#[cfg(any(test, feature = "ab"))]
 fn aux_slots(n: usize, k: usize) -> usize { AUX_MAX.min(n + 1 - n / k) }
 
 /// The keys before the array's first slot, for slots of `k` keys: those up
@@ -301,6 +307,9 @@ pub(crate) struct Config {
     /// the letter; 0: no cap); the larger ones are written home and sorted there, so that
     /// the threads' buffers do not grow with the array.
     pub(crate) capped: usize,
+    /// With `again` and no cap: the buckets far over an even share of a large array are
+    /// not gathered either (`gather::gathered_max`), which takes no more memory.
+    pub(crate) uneven: bool,
 }
 
 impl Config {
@@ -338,19 +347,22 @@ impl Config {
         grouped: false,
         by_word: 0,
         capped: 0,
+        uneven: false,
     };
 
     /// The default of `sort`.
+    #[cfg(any(test, feature = "ab"))]
     pub(crate) const DEFAULT: Self = Self::V0;
 
-    /// The multithread sort's variant (`a24slmgbonewARM`): the published workflow, two keys
-    /// per step, four histograms, streamed lean buffers of 8 lines, buckets gathered (up
-    /// to `gather::GATHER_MAX`), split and sorted on their known bits, fitted lots, the
-    /// steps in front of the engine, in the caller's rayon pool.
+    /// The multithread sort's variant (`a24slmgbonewARU`): the published workflow, two keys
+    /// per step, four histograms, streamed lean buffers of 8 lines, buckets gathered
+    /// (but those of uneven keys in large arrays), split and sorted on their known bits,
+    /// fitted lots, the steps in front of the engine, in the caller's rayon pool.
     #[cfg(any(test, feature = "voracious_multithread"))]
     pub(crate) const MT: Self = Self {
         pool: true,
-        capped: gather::GATHER_MAX,
+        capped: 0,
+        uneven: true,
         workflow: Workflow::Authors,
         pair: true,
         four_hists: true,
@@ -367,6 +379,18 @@ impl Config {
         ..Self::V0
     };
 
+    /// The multithread sort's variant for a caller who asks for a low memory or not: `MT`,
+    /// or, for a low memory, the same with every gathered bucket capped at
+    /// `gather::GATHER_MAX` (`a24slmgbonewARM`), so that the memory beside the array does
+    /// not grow with it.
+    #[cfg(any(test, feature = "voracious_multithread"))]
+    pub(crate) const fn mt(low_memory: bool) -> Self {
+        match low_memory {
+            true => Self { capped: gather::GATHER_MAX, uneven: false, ..Self::MT },
+            false => Self::MT,
+        }
+    }
+
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of
     /// `2` (`pair`), `3` (`stagger`), `4` (`four_hists`), `x` (`unchecked`),
     /// `s` (`stream`), `p` (`prefetch`), `q` / `h` / `o` / `i` (buffers of 1 / 2 / 8 / 16 lines,
@@ -378,6 +402,7 @@ impl Config {
     /// (`place`), `Z` (`even`), `C` (`cut`), `M` (`capped`), `E` (`regions`; `EE`,
     /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`; `WW` to `WWWW`:
     /// the type's other sorts on trial); e.g. `a234`.
+    #[cfg(any(test, feature = "ab"))]
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
             b'u' => Workflow::Upfront,
@@ -385,7 +410,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMEGW".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGW".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -418,20 +443,24 @@ impl Config {
             grouped: has('G'),
             by_word: rest.matches('W').count(),
             capped: if has('M') { gather::GATHER_MAX } else { 0 },
+            uneven: has('U'),
         })
     }
 }
 
 /// Sorts `keys` (stable LSD; default slot and buffer sizes, `Config::DEFAULT`).
+#[cfg(any(test, feature = "ab"))]
 pub(crate) fn sort<T: Key>(keys: &mut [T]) { sort_cfg(keys, Config::DEFAULT) }
 
 /// Sorts `keys` with variant `cfg` (default slot and buffer sizes).
+#[cfg(any(test, feature = "ab"))]
 pub(crate) fn sort_cfg<T: Key>(keys: &mut [T], cfg: Config) {
     sort_with(keys, slot_keys_cfg::<T>(cfg), wc_keys_cfg::<T>(cfg), cfg)
 }
 
 /// Sorts `keys` with slots of `k` keys and buffers of `w` keys (powers of
 /// two, w <= k: a flush then never crosses a slot), variant `cfg`.
+#[cfg(any(test, feature = "ab"))]
 fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     let n = keys.len();
@@ -587,6 +616,7 @@ fn timed_unscramble(f: impl FnOnce()) {
 
 /// The split passes on digits `splits` (least significant first) from the
 /// input's chain; returns the last pass's chains and their key counts.
+#[cfg(any(test, feature = "ab"))]
 fn split_all<T: Key>(splits: &[usize], sc: &mut Scatter<T>, slots: &mut Slots<'_, T>)
 -> (Chains, Vec<usize>) {
     let mut cur = Chains { lists: vec![slots.first_chain()] };

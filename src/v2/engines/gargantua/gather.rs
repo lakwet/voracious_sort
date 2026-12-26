@@ -89,12 +89,14 @@ pub(super) fn fits(ends: &[usize], k: usize) -> bool {
 /// the buffer that gathers a bucket, one per thread, is as large as the bucket, which
 /// without a cap grows with the array: on even keys a 256th of it per thread (6 % of the
 /// array on 16 threads, three quarters on 192), four times that on uneven ones; the
-/// larger buckets are written home and sorted there, at the same speed. Measured on a
-/// Core Ultra 185H, 16 threads, 32 and 64-bit keys: with 16 MiB nothing changes up to
-/// 100 million keys; with 1 MiB even keys are 15 to 25 % slower at 100 million; with
-/// 4 MiB the speed is that of no cap (keys of two fields 20 to 30 % faster, 3 and 5
-/// billion keys up to 8 % faster) and the memory beside a billion keys goes from 9 % of
-/// the array (78 % on keys of two fields) to 2.3 %.
+/// larger buckets are written home and sorted there. Measured on a Core Ultra 185H, 16
+/// threads, 32 and 64-bit keys: with 16 MiB nothing changes up to 100 million keys;
+/// with 1 MiB even keys are 15 to 25 % slower at 100 million; with 4 MiB the speed is
+/// that of no cap up to 100 million keys and from 2 billion (keys of two fields 20 to
+/// 30 % faster, 3 and 5 billion keys up to 8 % faster), even keys are 15 to 19 % slower
+/// at 300 million and 6 to 13 % at a billion (their buckets, just over the cap, all go
+/// home), and the memory beside a billion keys goes from 9 % of the array (78 % on keys
+/// of two fields) to 2.3 %. So the cap is the caller's choice (`Config::mt`).
 pub(super) const GATHER_MAX: usize = 4 << 20;
 
 /// The largest bucket one thread sorts alone (`Config::again`), when `t`
@@ -106,6 +108,31 @@ pub(super) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
     let share = (n / t).min(whole_bytes() / size_of::<T>());
     let cap = if capped > 0 { capped / size_of::<T>() } else { usize::MAX };
     share.max(MAX_SHARES * n.div_ceil(BUCKETS)).min(cap).max(k)
+}
+
+/// Even shares of the array (n / 256) over which a bucket is taken for one of uneven keys
+/// (`Config::uneven`): twice what even keys give, beyond what chance does to a bucket
+/// of thousands of keys. Such a bucket's keys are gathered on few values of the bits
+/// under its digit more often than not: written home, it is looked at again as an array
+/// (its span, its values) and sorted by all the threads, where the gather would sort it
+/// on one thread as if its keys were even. Measured against no cap on a Core Ultra 185H,
+/// 16 threads, arrays of 0.6 to 4 GiB of 32 and 64-bit keys, medians of 3 rounds: keys
+/// of two fields 25 to 36 % faster (and 7 % of the array beside it, not 80 %), keys in a
+/// bell or of every magnitude 4 to 15 % faster, even keys the same; slower: clustered
+/// 32-bit keys at 200 and 300 million (10 to 21 %), Zipf 32-bit keys at 200 million and
+/// a billion (7 to 12 %). One share and a half did the same in one round.
+pub(super) const UNEVEN_SHARES: usize = 2;
+
+/// Bytes of the largest bucket gathered (0: no limit but `alone`'s) among `n` keys:
+/// `capped` if the caller caps them (`Config::capped`); else, with `uneven`,
+/// `UNEVEN_SHARES` even shares once that is `GATHER_MAX` or more (the arrays measured;
+/// under it the limit would be lower than the one a caller gets by asking for a cap).
+pub(super) fn gathered_max<T>(capped: usize, uneven: bool, n: usize) -> usize {
+    let shares = UNEVEN_SHARES * n.div_ceil(BUCKETS) * size_of::<T>();
+    match (capped, uneven && shares >= GATHER_MAX) {
+        (0, true) => shares,
+        _ => capped,
+    }
 }
 
 /// The ranges ending at `ends` that hold keys, smallest first.

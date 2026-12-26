@@ -1169,7 +1169,10 @@ fn gargantua_config_parse() {
     assert_eq!((a("a2G").grouped, a("a2E").grouped, Config::MT.grouped), (true, false, false));
     assert_eq!((a("a2W").by_word, a("aW2WW").by_word, Config::MT.by_word), (1, 3, 0));
     assert_eq!(a("a2M").capped, super::gather::GATHER_MAX);
-    assert_eq!(Config::MT.capped, super::gather::GATHER_MAX);
+    assert_eq!((a("a2U").uneven, a("a2M").uneven, a("a2U").capped), (true, false, 0));
+    assert_eq!((Config::MT.uneven, Config::mt(false).uneven, Config::mt(true).uneven),
+               (true, true, false));
+    assert_eq!((Config::MT.capped, Config::mt(true).capped), (0, super::gather::GATHER_MAX));
     assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));
     for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2X"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);

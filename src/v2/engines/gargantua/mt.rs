@@ -349,7 +349,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let frequent = || super::apart::values(super::top::sample(keys), top.shift);
     let values = (chained && cfg.again).then(frequent).flatten();
     // Buckets evened, when no value is counted apart: their order starts at 0.
-    let most = super::gather::alone::<T>(n, k, t, cfg.capped);
+    let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n);
+    let most = super::gather::alone::<T>(n, k, t, capped);
     let evened = spanned.filter(|_| cfg.even && values.is_none());
     let evened = evened.and_then(|_| super::top::even(keys, top, bit, most, cfg.cut));
     if evened.is_some() {
@@ -384,7 +385,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     crew::mark("split");
     if chained && (cfg.again || gather_fits(&sh, cur)) {
         let most = match cfg.again {
-            true => super::gather::alone::<T>(n, k, t, cfg.capped),
+            true => super::gather::alone::<T>(n, k, t, capped),
             false => usize::MAX,
         };
         let locked = read_set(&sh, cur);

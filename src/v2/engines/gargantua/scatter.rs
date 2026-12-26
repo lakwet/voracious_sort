@@ -757,6 +757,7 @@ pub(super) fn scatter<T: Key, G: Target<T>>(
 pub(super) type Piece<'c> = (&'c [u32], usize);
 
 /// The chains `chains` (`counts` keys each) as pieces, in order.
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'c>> {
     chains.iter().zip(counts).map(|(c, &n)| (c.as_slice(), n)).collect()
 }

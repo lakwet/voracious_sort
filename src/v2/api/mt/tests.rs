@@ -177,8 +177,35 @@ fn mt_api_threads_for() {
     assert_eq!(threads_for(1 << 30, 1, 22, 8), 1);
 }
 
-/// `Config::MT`: the multithread variant by its letters, in the caller's pool.
+/// `Config::MT` and `Config::mt`: the multithread variants by their letters, in the
+/// caller's pool; the low memory one caps the gathered buckets.
 #[test]
 fn mt_api_variant() {
-    assert_eq!(Some(Config::MT), Config::parse("a24slmgbonewARM"));
+    assert_eq!(Some(Config::MT), Config::parse("a24slmgbonewARU"));
+    assert_eq!(Config::mt(false), Config::MT);
+    assert_eq!(Some(Config::mt(true)), Config::parse("a24slmgbonewARM"));
+}
+
+/// `low_memory`: off by default, set and unset by the builder; on in the entry kept
+/// from 1.x; both modes sort.
+#[test]
+fn mt_api_low_memory() {
+    let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let input: Vec<u64> = (0..(3 * ALONE_BYTES / 8) as u64).map(mix).collect();
+    let mut want = input.clone();
+    want.sort_unstable();
+    let mut keys = input.clone();
+    assert!(!keys.voracious_mt().low_memory);
+    assert!(keys.voracious_mt().low_memory(true).low_memory);
+    assert!(!keys.voracious_mt().low_memory(true).low_memory(false).low_memory);
+    assert!(keys.voracious_mt().low_memory(true).threads(2).low_memory);
+    for low in [false, true] {
+        let mut got = input.clone();
+        got.voracious_mt().low_memory(low).threads(4).sort();
+        assert!(got == want, "low memory {}", low);
+    }
+    use crate::RadixSort;
+    let mut got = input.clone();
+    got.voracious_mt_sort(4);
+    assert!(got == want, "voracious_mt_sort");
 }

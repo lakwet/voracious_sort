@@ -2801,6 +2801,16 @@ fn gargantua_alone_sizes() {
     assert_eq!(alone::<u64>(1 << 40, 64, 192, max), cap / 2);
     assert_eq!(alone::<u32>(1 << 40, 2 * cap, 192, max), 2 * cap);
     assert_eq!(alone::<u32>(1 << 20, 64, 4, 4096), 1024);
+    // No cap asked: none, or with `uneven` two even shares (n / 256) once they are as
+    // many bytes as `GATHER_MAX`; a cap asked stays.
+    use super::gather::gathered_max;
+    assert_eq!((gathered_max::<u32>(0, false, 1 << 30), gathered_max::<u32>(max, false, 9)), (0, max));
+    assert_eq!((gathered_max::<u32>(max, true, 1 << 30), gathered_max::<u32>(0, true, 1 << 20)), (max, 0));
+    assert_eq!(gathered_max::<u32>(0, true, 1 << 30), 2 * (1 << 22) * 4);
+    assert_eq!(gathered_max::<u64>(0, true, 1 << 30), 2 * (1 << 22) * 8);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap), max);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap - 256), 0);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap + 256), max + 8);
 }
 
 /// Keys whose buckets are uneven at every level.
@@ -2831,7 +2841,7 @@ fn gargantua_again_uneven() {
                 want.sort_unstable();
                 let variants = ["a24slmgbonewA", "a24slmgbewA", "umgeA", "a24slmgbonewAR",
                                 "a24slmgbonewAZ", "a24slmgbonewAZC", "a24slmgbonewAM",
-                                "capped", "a24slmgbonewARME", "a24slmgboewARMEE",
+                                "capped", "a24slmgbonewARU", "a24slmgbonewARME", "a24slmgboewARMEE",
                                 "a24slmgboewARMEEQ", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
                                 "a24slmgboewARMEGW", "a24slmgboewARMEGWW", "a24slmgboewARMEGWWW",
                                 "a24slmgboewARMEGWWWW"];
