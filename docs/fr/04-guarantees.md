@@ -14,7 +14,7 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 
 | Tri | Stable |
 |---|---|
-| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
+| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`, `voracious_mt` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
 | `voracious_sort_by_key` | **oui, garanti** |
 | `voracious_sort_unstable_by_key` | **non** |
 | `voracious_argsort` (expérimental) | pas encore garanti |
@@ -35,6 +35,67 @@ avec des clés de 128 bits, 120 Kio avec des clés de 64 bits). Les piles par
 défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads
 de Rust, rayon ou tokio, 8 Mio sous Linux et macOS) suffisent ; un thread
 créé avec une pile plus petite peut ne pas suffire.
+
+## Mémoire du tri multithread
+
+[`voracious_mt`](02-sorts.md#voracious_mt) alloue, à côté de la slice et le
+temps de l'appel, deux choses par thread :
+
+- **des cases** : 257, de 4 Kio (16 Kio à partir d'environ 100 millions de
+  clés) : 1 à 4 Mio par thread ;
+- **un tampon**, aussi grand que le plus grand groupe de clés que le thread
+  trie à part. Sur des clés réparties régulièrement, un groupe est un 256e
+  de la slice.
+
+Ce qui change entre les deux modes, c'est le tampon :
+
+| Mode | Tampon d'un thread | Mémoire à côté de la slice, environ |
+|---|---|---|
+| `low_memory(false)` (défaut) | le groupe : slice / 256 sur clés régulières | threads × (4 Mio + slice / 256) |
+| `low_memory(true)` | 4 Mio au plus | threads × 8 Mio au plus |
+
+Exemples de calcul, 16 threads :
+
+- 100 millions de `u32` (400 Mo) : un groupe fait 400 Mo / 256 = 1,5 Mio,
+  sous le plafond : les deux modes prennent 16 × (4 + 1,5) = 88 Mio.
+- Un milliard de `u32` (4 Go) : un groupe fait 15 Mio. Défaut : 16 ×
+  (4 + 15) = 304 Mio. Mémoire basse : 16 × 8 = 128 Mio au plus.
+
+Mesuré (Core Ultra 9 185H, 16 threads, pic alloué à côté de la slice, en
+part de la slice) :
+
+| Slice | Clés | Défaut | Mémoire basse |
+|---|---|---|---|
+| 100 millions de `u32` (400 Mo) | régulières | 26 % | 26 % |
+| 300 millions de `u32` (1,2 Go) | régulières | 13 % | 7 % |
+| un milliard de `u32` (4 Go) | régulières | 9 % (350 Mo) | 2 % (90 Mo) |
+| 300 millions de `u64` (2,4 Go) | régulières | 10 % | 4 % |
+| 100 millions de `u32` (400 Mo) | deux champs, 64 valeurs du premier | 94 % | 18 % |
+| 300 millions de `u32` (1,2 Go) | deux champs, 64 valeurs du premier | 7 % | 7 % |
+| un milliard de `u32` (4 Go) | deux champs, 64 valeurs du premier | 2 % | 2 % |
+
+Sur des clés regroupées autour de quelques valeurs (un client ou une
+catégorie dans les bits de tête), les groupes sont inégaux : par défaut,
+dans une slice de moins d'environ 1 Gio, la mémoire à côté peut approcher
+sa taille ; dans les slices plus grandes, le mode par défaut trie sur place
+les groupes de plus de deux fois un groupe régulier, comme le mode mémoire
+basse le fait pour tous, et ne prend pas plus que sur des clés régulières.
+
+Lequel choisir :
+
+- **Le défaut** quand la vitesse passe d'abord. Sur des clés régulières,
+  c'est le plus rapide des deux à partir de quelques centaines de millions
+  de clés : le mode mémoire basse a été mesuré 6 à 19 % plus lent de 300
+  millions à un milliard de clés.
+- **`low_memory(true)`** quand la mémoire doit être connue d'avance (un
+  serveur, beaucoup de tris à la fois, des slices de plusieurs Gio), ou
+  quand les clés sont regroupées autour de peu de valeurs dans des slices
+  de moins de 1 Gio : il y est aussi le plus rapide (20 à 35 % mesurés sur
+  des clés à deux champs). Sous environ 250 Mio de clés, les deux modes
+  sont le même tri.
+
+Les tris à un thread sont décrits plus haut
+([Mémoire et pile](#mémoire-et-pile)).
 
 ## Plateformes
 

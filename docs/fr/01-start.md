@@ -45,6 +45,6 @@ assert_eq!(events[0].id, 2);
 | des nombres, des `char` ou des `bool` | [`voracious_sort`](02-sorts.md#voracious_sort) |
 | des structures par une clé, clés égales dans leur ordre | [`voracious_sort_by_key`](02-sorts.md#voracious_sort_by_key) |
 | des structures par une clé, clés égales dans n'importe quel ordre | [`voracious_sort_unstable_by_key`](02-sorts.md#voracious_sort_unstable_by_key) |
-| sur plusieurs threads | [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort) |
+| sur plusieurs threads | [`voracious_mt`](02-sorts.md#voracious_mt) (ou [`voracious_mt_sort`](02-sorts.md#voracious_mt_sort), gardé de la 1.x) |
 | l'ordre des clés (les indices), sans toucher aux clés | [`voracious_argsort`](02-sorts.md#voracious_argsort) |
 | par un type de clé à moi | [`SortKey`](03-keys.md#sortkey) |

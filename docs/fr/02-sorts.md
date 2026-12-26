@@ -98,13 +98,14 @@ entrées.
 fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
 ```
 
-*Depuis la 1.0.* Trie la slice sur `thread_n` threads (`0` : le
-défaut de rayon) ; les mêmes types que `voracious_sort`. Sous une taille qui
-dépend du type, et pour `bool`, il trie sur un seul thread ; certaines étapes
-tournent sur le pool global de rayon, quel que soit `thread_n`. Feature
-[`voracious_multithread`](05-features.md#voracious_multithread). En 2.1.12,
-c'est encore le tri multithread de la 1.x (peeka sort) : le travail de la
-2.x n'y est pas encore, sa refonte est prévue.
+*Depuis la 1.0.* Trie la slice sur `thread_n` threads (`0` : un par cœur
+physique) ; les mêmes types que `voracious_sort`. Depuis la 2.2, c'est
+[`voracious_mt`](#voracious_mt) avec `threads(thread_n)` et
+`low_memory(true)` : le tri multithread de la 1.x qu'il remplace
+travaillait sur place, cette entrée garde donc une mémoire qui ne grandit
+pas avec la slice. Pour le tri le plus rapide, les tableaux de mots ou
+votre propre pool rayon, appelez `voracious_mt`. Feature
+[`voracious_multithread`](05-features.md#voracious_multithread).
 
 ```rust
 use voracious_radix_sort::RadixSort;
@@ -112,6 +113,57 @@ use voracious_radix_sort::RadixSort;
 let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
 v.voracious_mt_sort(8);
 assert!(v.windows(2).all(|w| w[0] <= w[1]));
+```
+
+## `voracious_mt`
+
+```rust
+fn voracious_mt(&mut self) -> MtSort<'_, T>   // RadixSortMt, feature voracious_multithread
+
+impl MtSort<'_, T> {
+    fn threads(self, threads: usize) -> Self      // 0 : un par cœur physique (défaut)
+    fn pool(self, pool: &rayon::ThreadPool) -> Self
+    fn low_memory(self, low_memory: bool) -> Self // false : le plus rapide (défaut)
+    fn sort(self)
+}
+```
+
+*Depuis la 2.2, en développement : sa vitesse et ses réglages par défaut
+peuvent changer d'une version à l'autre, pas ses résultats.* Le tri radix
+multithread, réglé par des options puis lancé par `sort()`. Types : `bool`,
+`char`, tous les entiers, `f32` / `f64` (dans l'ordre de `total_cmp`), et
+les tableaux de longueur fixe de mots `u8`, `u16`, `u32`, `u64` ou `usize`
+(`[u64; 2]`, `[u8; 16]`...), dans l'ordre des tableaux : le premier mot
+d'abord.
+
+- **Threads.** Il tourne sur le thread appelant et sur des threads du pool
+  rayon où il est appelé (le pool global hors de tout pool), un par cœur
+  physique, moins pour les tableaux de quelques Mio ; il ne crée jamais de
+  thread. `threads(n)` fixe leur nombre, `pool(&pool)` un autre pool. Les
+  tableaux de moins d'environ 1 Mio de clés sont triés sur le thread
+  appelant.
+- **Mémoire.** `low_memory(false)`, le défaut, est le tri le plus rapide :
+  ses tampons grandissent avec la slice. `low_memory(true)` les plafonne :
+  la mémoire à côté de la slice ne dépend plus de sa longueur. Lequel
+  choisir, avec le calcul et des exemples mesurés :
+  [Mémoire du tri multithread](04-guarantees.md#mémoire-du-tri-multithread).
+
+```rust
+use voracious_radix_sort::RadixSortMt;
+
+let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+let mut keys: Vec<u64> = (0..3_000_000).map(mix).collect();
+keys.voracious_mt().sort();                              // le plus rapide, un thread par cœur
+assert!(keys.is_sorted());
+
+let mut pairs: Vec<[u64; 2]> = keys.iter().map(|&k| [k >> 60, mix(k)]).collect();
+pairs.voracious_mt().threads(4).low_memory(true).sort(); // 4 threads, mémoire plafonnée
+assert!(pairs.is_sorted());
+
+let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+keys.reverse();
+keys.voracious_mt().pool(&pool).sort();                  // dans un pool à vous
+assert!(keys.is_sorted());
 ```
 
 ## `voracious_argsort`

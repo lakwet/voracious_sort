@@ -96,12 +96,13 @@ come out in any order; faster on some inputs.
 fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
 ```
 
-*Since 1.0.* Sorts the slice on `thread_n` threads (`0`: rayon's
-default); the same types as `voracious_sort`. Below a size that depends on
-the type, and for `bool`, it sorts on one thread; some steps run on rayon's
-global pool, whatever `thread_n`. Feature [`voracious_multithread`](05-features.md#voracious_multithread).
-In 2.1.12 it is still the multithread sort of 1.x (peeka sort): the work of
-2.x is not in it yet, its rework is planned.
+*Since 1.0.* Sorts the slice on `thread_n` threads (`0`: one per physical
+core); the same types as `voracious_sort`. Since 2.2 it is
+[`voracious_mt`](#voracious_mt) with `threads(thread_n)` and
+`low_memory(true)`: the multithread sort of 1.x that it replaces worked in
+place, so this entry keeps a memory that does not grow with the slice. For
+the fastest sort, the arrays of words or your own rayon pool, call
+`voracious_mt`. Feature [`voracious_multithread`](05-features.md#voracious_multithread).
 
 ```rust
 use voracious_radix_sort::RadixSort;
@@ -109,6 +110,55 @@ use voracious_radix_sort::RadixSort;
 let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
 v.voracious_mt_sort(8);
 assert!(v.windows(2).all(|w| w[0] <= w[1]));
+```
+
+## `voracious_mt`
+
+```rust
+fn voracious_mt(&mut self) -> MtSort<'_, T>   // RadixSortMt, feature voracious_multithread
+
+impl MtSort<'_, T> {
+    fn threads(self, threads: usize) -> Self      // 0: one per physical core (default)
+    fn pool(self, pool: &rayon::ThreadPool) -> Self
+    fn low_memory(self, low_memory: bool) -> Self // false: the fastest (default)
+    fn sort(self)
+}
+```
+
+*Since 2.2, in development: its speed and its defaults may change from one
+release to the next, not its results.* The multithread radix sort, set up
+by options then started by `sort()`. Types: `bool`, `char`, every integer
+type, `f32` / `f64` (in `total_cmp` order), and the arrays of a fixed
+length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
+`[u8; 16]`...), in the arrays' own order: the first word first.
+
+- **Threads.** It runs on the calling thread and on threads of the rayon
+  pool it is called in (the global one outside of any pool), one per
+  physical core, fewer for arrays of a few MiB; it never starts a thread.
+  `threads(n)` names their number, `pool(&pool)` another pool. Arrays under
+  about 1 MiB of keys are sorted on the calling thread.
+- **Memory.** `low_memory(false)`, the default, is the fastest sort: its
+  buffers grow with the slice. `low_memory(true)` caps them: the memory
+  beside the slice no longer depends on its length. Which to choose, with
+  the calculation and measured examples:
+  [Memory of the multithread sort](04-guarantees.md#memory-of-the-multithread-sort).
+
+```rust
+use voracious_radix_sort::RadixSortMt;
+
+let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+let mut keys: Vec<u64> = (0..3_000_000).map(mix).collect();
+keys.voracious_mt().sort();                              // fastest, one thread per core
+assert!(keys.is_sorted());
+
+let mut pairs: Vec<[u64; 2]> = keys.iter().map(|&k| [k >> 60, mix(k)]).collect();
+pairs.voracious_mt().threads(4).low_memory(true).sort(); // 4 threads, capped memory
+assert!(pairs.is_sorted());
+
+let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+keys.reverse();
+keys.voracious_mt().pool(&pool).sort();                  // in a pool of yours
+assert!(keys.is_sorted());
 ```
 
 ## `voracious_argsort`

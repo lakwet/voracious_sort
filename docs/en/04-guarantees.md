@@ -14,7 +14,7 @@ A sort is stable when elements that compare equal keep their input order.
 
 | Sort | Stable |
 |---|---|
-| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort` | yes: equal elements are identical bit for bit, no order between them can be seen |
+| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`, `voracious_mt` | yes: equal elements are identical bit for bit, no order between them can be seen |
 | `voracious_sort_by_key` | **yes, guaranteed** |
 | `voracious_sort_unstable_by_key` | **no** |
 | `voracious_argsort` (experimental) | not guaranteed yet |
@@ -34,6 +34,63 @@ more (about 300 KiB with 128-bit keys, 120 KiB with 64-bit keys). The default
 stacks (1 MiB for the main thread on Windows, 2 MiB for the threads of Rust,
 rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread created with a
 smaller stack may not.
+
+## Memory of the multithread sort
+
+[`voracious_mt`](02-sorts.md#voracious_mt) allocates, beside the slice and
+for the time of the call, two things per thread:
+
+- **slots**: 257 of them, of 4 KiB (16 KiB from about 100 million keys):
+  1 to 4 MiB per thread;
+- **one buffer**, as large as the largest group of keys that the thread
+  sorts apart. On evenly spread keys a group is a 256th of the slice.
+
+What differs between the two modes is the buffer:
+
+| Mode | Buffer of a thread | Memory beside the slice, about |
+|---|---|---|
+| `low_memory(false)` (default) | the group: slice / 256 on evenly spread keys | threads × (4 MiB + slice / 256) |
+| `low_memory(true)` | 4 MiB at most | threads × 8 MiB at most |
+
+Examples of the calculation, 16 threads:
+
+- 100 million `u32` (400 MB): a group is 400 MB / 256 = 1.5 MiB, under the
+  cap: both modes take 16 × (4 + 1.5) = 88 MiB.
+- A billion `u32` (4 GB): a group is 15 MiB. Default: 16 × (4 + 15) =
+  304 MiB. Low memory: 16 × 8 = 128 MiB at most.
+
+Measured (Core Ultra 9 185H, 16 threads, peak allocated beside the slice,
+as a share of the slice):
+
+| Slice | Keys | Default | Low memory |
+|---|---|---|---|
+| 100 million `u32` (400 MB) | evenly spread | 26 % | 26 % |
+| 300 million `u32` (1.2 GB) | evenly spread | 13 % | 7 % |
+| a billion `u32` (4 GB) | evenly spread | 9 % (350 MB) | 2 % (90 MB) |
+| 300 million `u64` (2.4 GB) | evenly spread | 10 % | 4 % |
+| 100 million `u32` (400 MB) | two fields, 64 values of the first | 94 % | 18 % |
+| 300 million `u32` (1.2 GB) | two fields, 64 values of the first | 7 % | 7 % |
+| a billion `u32` (4 GB) | two fields, 64 values of the first | 2 % | 2 % |
+
+On keys gathered around a few values (a tenant or a category in the high
+bits), the groups are uneven: by default, in a slice under about 1 GiB, the
+memory beside it can near its size; in larger slices the default mode sorts
+the groups over twice an even one where they are, as the low memory mode
+does for all of them, and takes no more than on evenly spread keys.
+
+Which to choose:
+
+- **Default** when speed comes first. On evenly spread keys it is the
+  faster of the two from a few hundred million keys: the low memory mode
+  was measured 6 to 19 % slower from 300 million to a billion keys.
+- **`low_memory(true)`** when the memory must be known in advance (a
+  server, many sorts at once, slices of several GiB), or when the keys are
+  gathered around few values in slices under 1 GiB: there it is also the
+  faster (20 to 35 % measured on keys of two fields). Under about 250 MiB
+  of keys, both modes are the same sort.
+
+The single-thread sorts are described above
+([Memory and stack](#memory-and-stack)).
 
 ## Platforms
 
