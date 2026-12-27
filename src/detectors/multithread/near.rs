@@ -40,8 +40,12 @@ pub(crate) type Stretch = (Range<usize>, bool);
 
 /// Sorts `keys`, made of `stretches`, by parts of `part` keys at most, and says
 /// so; `false` when too many are out of place, a permutation of them left.
-pub(crate) fn repair<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, crew: &Crew)
-                             -> bool {
+pub(crate) fn repair<T: Key>(
+    keys: &mut [T],
+    stretches: &[Stretch],
+    part: usize,
+    crew: &Crew,
+) -> bool {
     let Some(mut parts) = set_all_aside(keys, stretches, part, crew) else { return false };
     if !in_line(keys, &mut parts, budget(part)) {
         parts.iter().for_each(|p| p.put_back(keys));
@@ -54,8 +58,12 @@ pub(crate) fn repair<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize,
 /// The stretches cut in parts, the misplaced keys of those not sorted set
 /// aside; `None` as soon as one has too many (every part then holds a
 /// permutation of its keys).
-fn set_all_aside<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, crew: &Crew)
-                         -> Option<Vec<Part<T>>> {
+fn set_all_aside<T: Key>(
+    keys: &mut [T],
+    stretches: &[Stretch],
+    part: usize,
+    crew: &Crew,
+) -> Option<Vec<Part<T>>> {
     let cut = |(at, sorted): &Stretch| {
         let (end, sorted) = (at.end, *sorted);
         at.clone().step_by(part).map(move |i| (i..end.min(i + part), sorted))
@@ -63,8 +71,7 @@ fn set_all_aside<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, cre
     let (clean, rough): (Vec<_>, Vec<_>) =
         stretches.iter().flat_map(cut).partition(|(_, sorted)| *sorted);
     let rough: Vec<_> = rough.into_iter().map(|(at, _)| at).collect();
-    let clean =
-        clean.into_iter().map(|(at, _)| Part { kept: at.clone(), at, aside: Vec::new() });
+    let clean = clean.into_iter().map(|(at, _)| Part { kept: at.clone(), at, aside: Vec::new() });
     let done = Mutex::new(clean.collect::<Vec<_>>());
     let gave_up = AtomicBool::new(false);
     let read = rough.iter().map(|at| size_of_val(&keys[at.clone()])).sum();
@@ -117,7 +124,11 @@ pub(crate) fn clash<T: Key>(before: &[T], after: &[T]) -> (usize, usize) {
     let (mut each, mut enough) = (0, before.len().min(after.len()));
     while each < enough {
         let mid = (each + enough) / 2;
-        if before[before.len() - 1 - mid] <= after[mid] { enough = mid } else { each = mid + 1 }
+        if before[before.len() - 1 - mid] <= after[mid] {
+            enough = mid
+        } else {
+            each = mid + 1
+        }
     }
     let ways = [(over, 0), (0, under), (each, each)];
     ways.iter().copied().min_by_key(|(x, y)| x + y).unwrap_or_default()
@@ -181,8 +192,13 @@ fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
         };
         let at = start..start + k.len() + comes - taken;
         start = at.end;
-        let place = Place { kept: k.clone(), at, comes: &aside[taken..comes],
-                            before: Vec::new(), after: Vec::new() };
+        let place = Place {
+            kept: k.clone(),
+            at,
+            comes: &aside[taken..comes],
+            before: Vec::new(),
+            after: Vec::new(),
+        };
         places.push(Mutex::new(place));
         taken = comes;
     }

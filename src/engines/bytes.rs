@@ -238,11 +238,10 @@ fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
     // Dev only (feature `ab`, `AB_HIST8`): the counting mode of a trial
     // (`COUNT_BYTE_LOADS`, `COUNT_FEW_X2`, `COUNT_FEW_X4`), else the library's.
     #[cfg(feature = "ab")]
-    let mode =
-        match crate::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed) {
-            COUNT_LIBRARY => library_count(),
-            m => m,
-        };
+    let mode = match crate::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed) {
+        COUNT_LIBRARY => library_count(),
+        m => m,
+    };
     #[cfg(not(feature = "ab"))]
     let mode = library_count();
     macro_rules! go {

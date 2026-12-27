@@ -33,7 +33,11 @@ const LINE: usize = 64;
 /// there).
 pub(crate) fn to_line<T>(p: *const T) -> usize {
     let bytes = (p as usize).wrapping_neg() % LINE;
-    if bytes.is_multiple_of(size_of::<T>()) { bytes / size_of::<T>() } else { 0 }
+    if bytes.is_multiple_of(size_of::<T>()) {
+        bytes / size_of::<T>()
+    } else {
+        0
+    }
 }
 
 /// The memory of the slots of one sort.
@@ -122,9 +126,7 @@ impl<T: Copy> Space<'_, T> {
     pub(crate) fn slot_keys(&self) -> usize { 1 << self.k_log }
 
     /// Slices of the sorted output: the head's, the full slots', the tail's.
-    pub(crate) fn out_slots(&self) -> usize {
-        self.heads() + self.full + (self.tail > 0) as usize
-    }
+    pub(crate) fn out_slots(&self) -> usize { self.heads() + self.full + (self.tail > 0) as usize }
 
     /// Slots in all.
     pub(crate) fn total(&self) -> usize { self.full + self.aux_n }
@@ -312,8 +314,20 @@ impl<'a, T: Copy> Slots<'a, T> {
         aux_mem.extend(loose.map(|&k| MaybeUninit::new(k)));
         let aux = (aux_mem.as_mut_ptr() as *mut T).wrapping_add(skip);
         let arr = keys.as_mut_ptr().wrapping_add(head);
-        let sp = Space { arr, aux, head, full, tail: n - tail_at, aux_n, k_log, stream: false,
-                         wide: false, ahead: false, fixed: false, _keys: PhantomData };
+        let sp = Space {
+            arr,
+            aux,
+            head,
+            full,
+            tail: n - tail_at,
+            aux_n,
+            k_log,
+            stream: false,
+            wide: false,
+            ahead: false,
+            fixed: false,
+            _keys: PhantomData,
+        };
         let loose = sp.loose_slots();
         assert!(aux_n > loose, "gargantua: {} auxiliary slots", aux_n);
         let free = (full + loose..full + aux_n).rev().map(|s| s as u32).collect();
@@ -365,7 +379,9 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// size's alignment, which no line boundary fits).
     pub(crate) fn wide_lines(&self) -> bool {
         let on_line = |p: *mut T| (p as usize).is_multiple_of(LINE);
-        self.sp.wide && on_line(self.sp.arr) && on_line(self.sp.aux)
+        self.sp.wide
+            && on_line(self.sp.arr)
+            && on_line(self.sp.aux)
             && size_of::<T>() << self.sp.k_log >= LINE
     }
 
@@ -401,9 +417,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     pub(crate) fn len(&self) -> usize { self.sp.len() }
 
     /// Asks for large pages under the auxiliary slots (`huge`).
-    pub(crate) fn ask_huge(&self) {
-        super::huge::hint(self.sp.aux, self.sp.aux_n << self.sp.k_log)
-    }
+    pub(crate) fn ask_huge(&self) { super::huge::hint(self.sp.aux, self.sp.aux_n << self.sp.k_log) }
 
     /// The output's first position (`Space::first`).
     #[cfg(any(test, feature = "ab"))]
@@ -490,8 +504,12 @@ pub(crate) unsafe fn copy_fixed(src: *const u8, dst: *mut u8, bytes: usize) {
     // unaligned reads and writes need no alignment.
     unsafe {
         match bytes {
-            256 => dst.cast::<[u8; 256]>().write_unaligned(src.cast::<[u8; 256]>().read_unaligned()),
-            128 => dst.cast::<[u8; 128]>().write_unaligned(src.cast::<[u8; 128]>().read_unaligned()),
+            256 => {
+                dst.cast::<[u8; 256]>().write_unaligned(src.cast::<[u8; 256]>().read_unaligned())
+            },
+            128 => {
+                dst.cast::<[u8; 128]>().write_unaligned(src.cast::<[u8; 128]>().read_unaligned())
+            },
             64 => dst.cast::<[u8; 64]>().write_unaligned(src.cast::<[u8; 64]>().read_unaligned()),
             _ => std::ptr::copy_nonoverlapping(src, dst, bytes),
         }

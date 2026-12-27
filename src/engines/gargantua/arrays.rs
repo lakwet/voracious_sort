@@ -7,7 +7,9 @@ use super::magnitude::{self, float_equal_from};
 use crate::engines::small::MERGE_MAX;
 
 /// A word of such a key.
-pub(crate) trait Word: Copy + Default + Ord + Send + Sync + std::fmt::Debug + 'static {
+pub(crate) trait Word:
+    Copy + Default + Ord + Send + Sync + std::fmt::Debug + 'static
+{
     const BITS: u32;
     fn wide(self) -> u64;
     /// The word of the low bits of `bits`.
@@ -46,14 +48,16 @@ impl<W: Word, const N: usize> Narrow<W, N> {
 
     /// The key as one integer, when it has 64 bits at most.
     #[inline(always)]
-    fn whole(&self) -> u64 {
-        self.0.iter().fold(0, |all, w| all << (W::BITS % 64) | w.wide())
-    }
+    fn whole(&self) -> u64 { self.0.iter().fold(0, |all, w| all << (W::BITS % 64) | w.wide()) }
 
     /// Whether it is under `o`; one integer compared when the key fits in it.
     #[inline(always)]
     fn under(&self, o: &Self) -> bool {
-        if Self::WIDE <= 64 { self.whole() < o.whole() } else { self.0 < o.0 }
+        if Self::WIDE <= 64 {
+            self.whole() < o.whole()
+        } else {
+            self.0 < o.0
+        }
     }
 
     /// The word that holds bit `bit`, and the bit's place in it.
@@ -154,7 +158,11 @@ impl<W: Word, const N: usize> Key for Narrow<W, N> {
     }
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32> {
         // Over 256 bits, more places of the first bit than digits.
-        if Self::WIDE > 256 { None } else { magnitude::form(sample, shift, most, n, t) }
+        if Self::WIDE > 256 {
+            None
+        } else {
+            magnitude::form(sample, shift, most, n, t)
+        }
     }
     fn from_bits(bits: u64) -> Self { Self::default().with_low(bits) }
     #[inline(never)]

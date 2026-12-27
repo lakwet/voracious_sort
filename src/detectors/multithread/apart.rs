@@ -32,7 +32,9 @@ pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<Box<[T; B
     let taken: usize = best.iter().map(|(times, _)| times).sum();
     let other = best.iter().find(|(times, _)| *times > 0)?.1;
     let mut values = boxed::<T, BUCKETS>(other);
-    for (of_bucket, &(_, value)) in values.iter_mut().zip(&best).filter(|(_, (times, _))| *times > 0) {
+    for (of_bucket, &(_, value)) in
+        values.iter_mut().zip(&best).filter(|(_, (times, _))| *times > 0)
+    {
         *of_bucket = value;
     }
     (taken * SHARE >= sample.len()).then_some(values)

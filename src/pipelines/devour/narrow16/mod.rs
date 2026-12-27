@@ -16,9 +16,7 @@ macro_rules! narrow16 {
         pub(crate) mod $m {
             use std::mem::MaybeUninit;
 
-            use crate::detectors::inspect::presorted::{
-                presorted, repair_nearly_sorted, Unsorted,
-            };
+            use crate::detectors::inspect::presorted::{presorted, repair_nearly_sorted, Unsorted};
             use crate::detectors::special::heavy::{
                 dominant, heavy_sorted_by, may_be_heavy, HEAVY_MIN,
             };

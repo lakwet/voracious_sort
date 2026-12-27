@@ -115,8 +115,13 @@ pub(super) mod window {
     /// its largest exponent, both tried), if it does so twice as much as the digit at
     /// `shift`: the sum of the squares of its keys in each value, which the buckets'
     /// sizes follow.
-    pub(in super::super) fn form<T: Key>(sample: &[T], shift: u32, _: usize, _: usize, _: usize)
-    -> Option<u32> {
+    pub(in super::super) fn form<T: Key>(
+        sample: &[T],
+        shift: u32,
+        _: usize,
+        _: usize,
+        _: usize,
+    ) -> Option<u32> {
         let squares = |counts: &[usize; BUCKETS]| counts.iter().map(|c| c * c).sum::<usize>();
         let bits = 8 * T::BYTES as u32;
         let mantissa = if bits == 32 { f32::MANTISSA_DIGITS } else { f64::MANTISSA_DIGITS } - 1;
@@ -124,7 +129,13 @@ pub(super) mod window {
         let mut keys: Vec<u64> = sample.iter().map(|k| k.high(0)).collect();
         keys.sort_unstable();
         let negative = keys.iter().filter(|&&k| sides(k, bits).0).count();
-        let signs = if negative == 0 { 1 } else if negative == keys.len() { 2 } else { 0 };
+        let signs = if negative == 0 {
+            1
+        } else if negative == keys.len() {
+            2
+        } else {
+            0
+        };
         // The largest exponent of the window: the sample's largest key, or one of its
         // keys of rank 1, 2, 4, 8... from the largest (as shares of the sample, 1 / 256 of
         // it each): a few keys far over the others (NaN, infinities among keys around 1)

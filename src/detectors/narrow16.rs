@@ -13,9 +13,7 @@ macro_rules! narrow16_detectors {
         fn desc_reversed(arr: &mut [u16]) -> bool {
             let n = arr.len();
             if n >= SIMD_DESC_MIN && crate::detectors::inspect::presorted::simd_desc16() {
-                if let Some(r) =
-                    crate::detectors::inspect::presorted::reversed_if_desc16(arr, F)
-                {
+                if let Some(r) = crate::detectors::inspect::presorted::reversed_if_desc16(arr, F) {
                     return r;
                 }
             }
@@ -370,12 +368,7 @@ macro_rules! narrow16_detectors {
                 // keys (every key lies in `lo..=hi`, checked above): at most
                 // `a.len()`.
                 unsafe {
-                    crate::engines::lsd::short16::put(
-                        a,
-                        at,
-                        m,
-                        ord(lo.wrapping_add(d as u16) ^ R),
-                    )
+                    crate::engines::lsd::short16::put(a, at, m, ord(lo.wrapping_add(d as u16) ^ R))
                 };
                 at += m;
             }
@@ -641,8 +634,7 @@ macro_rules! narrow16_detectors {
                 merge_sort(others, enc16, enc16);
             } else if 4 * c >= n && {
                 #[cfg(test)]
-                crate::pipelines::devour::narrow16::TINY_DOM_LEVELS
-                    .with(|l| l.set(l.get() + 1));
+                crate::pipelines::devour::narrow16::TINY_DOM_LEVELS.with(|l| l.set(l.get() + 1));
                 tiny_probe(others)
             } {
                 // The other keys asked again (FakeZipf: the next value holds half of

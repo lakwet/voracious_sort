@@ -58,8 +58,10 @@ fn vquick64_pivot() {
 #[test]
 fn vquick64_sorts() {
     let mut rng = Rng(3);
-    let lengths = (0..40).chain([63, 64, 65, 127, 128, 129, 130, 131, 132, 133, 1000, 2047,
-                                 2048, 2049, 4097, 50_000, 300_001]);
+    let lengths = (0..40).chain([
+        63, 64, 65, 127, 128, 129, 130, 131, 132, 133, 1000, 2047, 2048, 2049, 4097, 50_000,
+        300_001,
+    ]);
     for n in lengths {
         let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
         check("random", &random);
@@ -303,7 +305,11 @@ fn vquick64_cut() {
                 .map(|_| {
                     let k = rng.next() % span;
                     // Narrow spans next to the ends of both orders.
-                    if span < u64::MAX { k.wrapping_sub(span / 2) ^ (1 << 63) } else { k }
+                    if span < u64::MAX {
+                        k.wrapping_sub(span / 2) ^ (1 << 63)
+                    } else {
+                        k
+                    }
                 })
                 .collect();
             for flip in [0u64, 1 << 63] {
@@ -311,12 +317,9 @@ fn vquick64_cut() {
                     for equal in [false, true] {
                         let mut got = keys.clone();
                         // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
-                        let first = unsafe {
-                            avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr())
-                        };
-                        let goes = |k: u64| {
-                            (k ^ flip) < (pivot ^ flip) || equal && k == pivot
-                        };
+                        let first =
+                            unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
+                        let goes = |k: u64| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
                         let tag = format!("{n} keys, flip {flip:x}, pivot {pivot:x}, {equal}");
                         assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);
                         assert!(got[..first].iter().all(|&k| goes(k)), "{}", tag);
@@ -364,8 +367,7 @@ fn vquick64_distinct() {
 #[test]
 fn vquick64_many_of() {
     let mut rng = Rng(82);
-    let keys: Vec<u64> =
-        (0..100 * WIDE_SAMPLE).map(|_| 3 * (rng.next() % MANY as u64)).collect();
+    let keys: Vec<u64> = (0..100 * WIDE_SAMPLE).map(|_| 3 * (rng.next() % MANY as u64)).collect();
     let (values, count) = many_of(&keys, 0).unwrap();
     // Every sampled value once, in order; most of the 16 are met by 64 keys.
     assert!(count > MANY / 2 && values[..count].windows(2).all(|w| w[0] < w[1]));
@@ -506,8 +508,7 @@ fn miri_vquick64_cut() {
         for (flip, equal) in [(0u64, false), (1 << 63, true)] {
             let (mut got, pivot) = (keys.clone(), keys[n / 2]);
             // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
-            let first =
-                unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
+            let first = unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
             let goes = |k: u64| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
             assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count());
             assert!(got[..first].iter().all(|&k| goes(k)));
@@ -525,11 +526,16 @@ fn vquick64_sort_floats() {
     let special = [0.0f64, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, 5e-324];
     for n in [0, 1, 2, 127, 128, 129, 1000, TOP, TOP + 1, 50_000] {
         let random: Vec<f64> = (0..n).map(|_| f64::from_bits(rng.next())).collect();
-        let mixed: Vec<f64> = (0..n)
-            .map(|i| {
-                if i % 7 == 0 { special[i / 7 % 7] } else { (rng.next() % 2000) as f64 - 1000.0 }
-            })
-            .collect();
+        let mixed: Vec<f64> =
+            (0..n)
+                .map(|i| {
+                    if i % 7 == 0 {
+                        special[i / 7 % 7]
+                    } else {
+                        (rng.next() % 2000) as f64 - 1000.0
+                    }
+                })
+                .collect();
         let negative: Vec<f64> = random.iter().map(|k| -k.abs()).collect();
         let positive: Vec<f64> = random.iter().map(|k| k.abs()).collect();
         let few: Vec<f64> = (0..n).map(|_| special[(rng.next() % 7) as usize]).collect();

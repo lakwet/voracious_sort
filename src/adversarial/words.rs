@@ -31,10 +31,16 @@ pub fn far_words(n: usize, seed: u64) -> Vec<(&'static str, Vec<[u64; 4]>)> {
         ("groups", grouped(&mut |x| x)),
         ("groups, one bit", grouped(&mut |x| (x & 1) << 40)),
         ("groups, equal", grouped(&mut |_| 3)),
-        ("carry", (0..n).map(|_| any() % 4096).map(|x| match x {
-            0..2048 => [0, 5, 6, u64::MAX - x],
-            _ => [0, 5, 7, x - 2048],
-        }).collect()),
+        (
+            "carry",
+            (0..n)
+                .map(|_| any() % 4096)
+                .map(|x| match x {
+                    0..2048 => [0, 5, 6, u64::MAX - x],
+                    _ => [0, 5, 7, x - 2048],
+                })
+                .collect(),
+        ),
         ("middle words", (0..n).map(|_| [1, any() % 3, any(), 0]).collect()),
         ("last word", last),
         ("last word, one under", under),

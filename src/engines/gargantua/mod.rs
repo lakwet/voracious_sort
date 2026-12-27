@@ -21,11 +21,10 @@ pub(crate) mod arrays;
 mod batch;
 mod count;
 pub(crate) mod crew;
-#[cfg(feature = "ab")]
-pub(crate) use crew::{steps, waits};
-#[cfg(feature = "ab")]
-pub(crate) use routes::{taken as routes, watch as watch_routes};
+#[cfg(feature = "ab")] pub(crate) use crew::{steps, waits};
+#[cfg(feature = "ab")] pub(crate) use routes::{taken as routes, watch as watch_routes};
 pub(crate) mod digits;
+#[cfg(feature = "voracious_multithread")] mod dlsd;
 mod finish;
 pub(crate) mod float;
 pub(crate) mod gather;
@@ -33,14 +32,7 @@ mod groups;
 mod huge;
 mod known;
 mod leaves;
-#[cfg(feature = "voracious_multithread")]
-mod dlsd;
-#[cfg(feature = "voracious_multithread")]
-mod light;
-#[cfg(feature = "voracious_multithread")]
-mod regions;
-#[cfg(feature = "voracious_multithread")]
-mod roller;
+#[cfg(feature = "voracious_multithread")] mod light;
 mod magnitude;
 mod mt;
 mod narrow;
@@ -50,20 +42,22 @@ mod place;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod records;
+#[cfg(feature = "voracious_multithread")] mod regions;
+#[cfg(feature = "voracious_multithread")] mod roller;
 pub(crate) mod routes;
 pub(crate) mod scatter;
 pub(crate) mod share;
 pub(crate) mod sized;
 pub(crate) mod slots;
-pub(crate) mod squeeze;
 mod split;
+pub(crate) mod squeeze;
 mod stream;
 mod tight;
 pub(crate) mod tuned;
-pub(crate) mod words;
 mod unscramble;
 mod unscramble_mt;
 mod vacant;
+pub(crate) mod words;
 
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_mt;
@@ -75,21 +69,18 @@ mod vacant;
 // this folder's files know them by.
 use crate::detectors::multithread::{apart, dense, runs, top};
 #[cfg(test)] use crate::detectors::multithread::{few, near, plateaus};
+#[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
 pub(crate) use digits::Key;
-pub(crate) use mt::{sort_mt_cfg, Known};
+#[cfg(any(test, feature = "ab"))] use digits::{active_digits, histograms};
+use digits::{Hist, BUCKETS};
 #[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) use mt::sort_leaf;
+pub(crate) use mt::{sort_mt_cfg, Known};
 #[cfg(any(feature = "ab", feature = "voracious_multithread"))]
 pub(crate) use records::{sort_by_key_cfg, Move};
-#[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
-use digits::{Hist, BUCKETS};
-#[cfg(any(test, feature = "ab"))]
-use digits::{active_digits, histograms};
-#[cfg(any(test, feature = "ab"))]
-use scatter::{whole, Scatter};
+#[cfg(any(test, feature = "ab"))] use scatter::{whole, Scatter};
 use slots::Slots;
-#[cfg(any(test, feature = "ab"))]
-use split::Chains;
+#[cfg(any(test, feature = "ab"))] use split::Chains;
 
 /// Bytes of a slot: a multiple of every page size (4 KiB x86 / Windows ARM,
 /// 16 KiB Apple) so the remapping version can move slots as whole pages; 16
@@ -130,7 +121,11 @@ fn slot_keys_cfg<T>(cfg: Config) -> usize { slot_keys::<T>() >> cfg.slot_shr }
 /// lots, 2.5 in 4 (Ryzen 3950X).
 fn lots<T>(cfg: Config, n: usize, t: usize) -> usize {
     let most = n * size_of::<T>() / (BUCKETS * PAGE_BYTES);
-    if cfg.fitted == 0 { t } else { t.min(most).max(1) }
+    if cfg.fitted == 0 {
+        t
+    } else {
+        t.min(most).max(1)
+    }
 }
 
 /// The smallest page of the CPUs aimed at.
@@ -181,7 +176,11 @@ fn aux_slots(n: usize, k: usize) -> usize { AUX_MAX.min(n + 1 - n / k) }
 /// of the sort on the i5-4690K, 4 threads 20 %).
 pub(crate) fn line_head<T>(keys: &[T], k: usize) -> usize {
     let head = slots::to_line(keys.as_ptr());
-    if head < k.min(keys.len()) { head } else { 0 }
+    if head < k.min(keys.len()) {
+        head
+    } else {
+        0
+    }
 }
 
 /// The full slots an array of n keys loses to its head (0 or 1), given back
@@ -446,11 +445,28 @@ impl Config {
         let (fixed, const_shift, divert, lean) = (has('f'), has('c'), has('d'), has('l'));
         let (partition, by_size) = (has('m'), has('r'));
         Some(Self {
-            workflow, pair, stagger, four_hists, unchecked, stream, prefetch, wc_lines, fixed,
-            const_shift, divert, lean, partition, by_size,
-            wide: has('v'), gather: has('g'), split: has('b'), known: has('n'),
-            quick: has('Q'), place: has('P'),
-            huge: has('y'), early: has('e'),
+            workflow,
+            pair,
+            stagger,
+            four_hists,
+            unchecked,
+            stream,
+            prefetch,
+            wc_lines,
+            fixed,
+            const_shift,
+            divert,
+            lean,
+            partition,
+            by_size,
+            wide: has('v'),
+            gather: has('g'),
+            split: has('b'),
+            known: has('n'),
+            quick: has('Q'),
+            place: has('P'),
+            huge: has('y'),
+            early: has('e'),
             slot_shr: if has('k') { 2 } else { has('j') as u32 },
             fitted: if has('w') { 4 } else { has('t') as usize },
             pool: has('R'),
@@ -494,7 +510,7 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         Workflow::Upfront => {
             let hist = histograms(keys);
             (active_digits(&hist, n), Some(hist))
-        }
+        },
         Workflow::Authors => ((0..T::BYTES).collect(), None),
     };
     let (digits, finish_at) = diverted(digits, n, cfg);
@@ -542,19 +558,28 @@ fn sort_with<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config) {
         Some(Finish::Prefix(at)) => finish::finish(keys, at),
         Some(Finish::Buckets(at)) => leaves::sort_buckets(keys, at, alone),
         Some(Finish::Groups(at)) => leaves::sort_groups(keys, at, alone, 1),
-        None => {}
+        None => {},
     })
 }
 
 /// The un-scramble and the bucket sorts in one (`Config::gather`, the
 /// partition mode, buckets small enough), on the threads of `crew`: whether it was
 /// done. `hists`: the last digit's counts, one histogram per thread.
-fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>, src: &[u32],
-                    hists: &[Hist], crew: &crew::Crew) -> bool {
+fn gathered<T: Key>(
+    cfg: Config,
+    finish_at: Option<Finish>,
+    slots: &Slots<'_, T>,
+    src: &[u32],
+    hists: &[Hist],
+    crew: &crew::Crew,
+) -> bool {
     let Some(Finish::Buckets(at)) = finish_at.filter(|_| cfg.gather) else { return false };
     let mut sum = 0;
     let ends: Vec<usize> = (0..BUCKETS)
-        .map(|d| { sum += hists.iter().map(|h| h[d]).sum::<usize>(); sum })
+        .map(|d| {
+            sum += hists.iter().map(|h| h[d]).sum::<usize>();
+            sum
+        })
         .collect();
     let ok = gather::fits(&ends, slots.slot_keys());
     if ok {
@@ -566,19 +591,29 @@ fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>
 
 /// The gather's sorts and copies home (`gather::sort_home`) of the parts of
 /// `source`, whose keys are equal from bit `at` up.
-fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
-                       buckets: &[apart::Bucket<T>], crew: &crew::Crew,
-                       source: impl FnOnce() -> gather::Source) {
+fn gather_home<T: Key>(
+    cfg: Config,
+    sp: slots::Space<'_, T>,
+    at: u32,
+    buckets: &[apart::Bucket<T>],
+    crew: &crew::Crew,
+    source: impl FnOnce() -> gather::Source,
+) {
     // No part split again here.
     gather_home_again(cfg, sp, at, buckets, crew, source, &|keys: &mut [T], _| T::leaf_sort(keys))
 }
 
 /// `gather_home`, with the sort of what a part split again leaves out of the caches
 /// (`gather::sort_home_again`).
-fn gather_home_again<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
-                             buckets: &[apart::Bucket<T>], crew: &crew::Crew,
-                             source: impl FnOnce() -> gather::Source,
-                             alone: &(impl Fn(&mut [T], u32) + Sync)) {
+fn gather_home_again<T: Key>(
+    cfg: Config,
+    sp: slots::Space<'_, T>,
+    at: u32,
+    buckets: &[apart::Bucket<T>],
+    crew: &crew::Crew,
+    source: impl FnOnce() -> gather::Source,
+    alone: &(impl Fn(&mut [T], u32) + Sync),
+) {
     let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
     #[cfg(any(test, feature = "ab"))]
     gather::TRIAL_WHOLE_SHR.store(cfg.whole_shr, std::sync::atomic::Ordering::Relaxed);
@@ -618,7 +653,7 @@ fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<Fi
                 let top = digits[digits.len() - p..].to_vec();
                 let at = 8 * top[0] as u32;
                 (top, Some(Finish::Groups(at)))
-            }
+            },
             None => (digits, None),
         };
     }
@@ -635,7 +670,7 @@ fn diverted(digits: Vec<usize>, n: usize, cfg: Config) -> (Vec<usize>, Option<Fi
     match top.first() {
         Some(&low) if top.len() < digits.len() => {
             (top.to_vec(), Some(Finish::Prefix(8 * low as u32)))
-        }
+        },
         _ => (digits, None),
     }
 }
@@ -652,8 +687,11 @@ fn timed_unscramble(f: impl FnOnce()) {
 /// The split passes on digits `splits` (least significant first) from the
 /// input's chain; returns the last pass's chains and their key counts.
 #[cfg(any(test, feature = "ab"))]
-fn split_all<T: Key>(splits: &[usize], sc: &mut Scatter<T>, slots: &mut Slots<'_, T>)
--> (Chains, Vec<usize>) {
+fn split_all<T: Key>(
+    splits: &[usize],
+    sc: &mut Scatter<T>,
+    slots: &mut Slots<'_, T>,
+) -> (Chains, Vec<usize>) {
     let mut cur = Chains { lists: vec![slots.first_chain()] };
     let mut counts = vec![slots.len()];
     let mut next = Chains::new();

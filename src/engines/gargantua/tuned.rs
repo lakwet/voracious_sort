@@ -2,8 +2,7 @@
 //! each is read through `get`, so that a dev build can give it another value for a
 //! sweep on several machines (`set`, `ab_gargantua_tune`). User builds read the default.
 
-#[cfg(any(test, feature = "ab"))]
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+#[cfg(any(test, feature = "ab"))] use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// A size that a dev build may override.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,8 +19,12 @@ pub(crate) enum Tuned {
 
 /// The names of the sizes, as `set` takes them.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [(&str, Tuned); 4] = [("whole", Tuned::Whole), ("again", Tuned::Again),
-                                   ("uneven", Tuned::Uneven), ("shares", Tuned::Shares)];
+const NAMES: [(&str, Tuned); 4] = [
+    ("whole", Tuned::Whole),
+    ("again", Tuned::Again),
+    ("uneven", Tuned::Uneven),
+    ("shares", Tuned::Shares),
+];
 
 /// The values given by `set` (0: none).
 #[cfg(any(test, feature = "ab"))]
@@ -32,7 +35,7 @@ static GIVEN: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 pub(crate) fn get(which: Tuned, default: usize) -> usize {
     #[cfg(any(test, feature = "ab"))]
     match GIVEN[which as usize].load(Relaxed) {
-        0 => {}
+        0 => {},
         given => return given,
     }
     let _ = which;

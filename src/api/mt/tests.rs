@@ -16,8 +16,8 @@ fn keys<T>(bytes: usize, r: &mut Rng, make: fn(u64) -> T) -> Vec<T> {
 
 /// The sizes around the limits of `threads_for`: no key, one, a few, just under and at
 /// `ALONE_BYTES`, a few threads' worth, more.
-const BYTES: [usize; 7] = [0, 16, 4000, ALONE_BYTES - 64, ALONE_BYTES, 3 * ALONE_BYTES + 48,
-                           12 * ALONE_BYTES];
+const BYTES: [usize; 7] =
+    [0, 16, 4000, ALONE_BYTES - 64, ALONE_BYTES, 3 * ALONE_BYTES + 48, 12 * ALONE_BYTES];
 
 /// Sorts copies of `input` by every entry (default, 1 / 2 / 5 threads, in a rayon pool of
 /// 3 threads given or called from) and compares each with `want`.
@@ -221,7 +221,9 @@ struct Row {
 
 /// `n` records whose keys take about `values` values.
 fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
-    (0..n).map(|at| Row { key: (r.next() % values) as u32, at: at as u32, more: [r.next(); 2] }).collect()
+    (0..n)
+        .map(|at| Row { key: (r.next() % values) as u32, at: at as u32, more: [r.next(); 2] })
+        .collect()
 }
 
 /// `voracious_mt().sort_by_key`: the order of the standard stable sort (equal keys in their
@@ -231,7 +233,9 @@ fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
 fn mt_api_sort_by_key() {
     let mut r = Rng(307);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
-    for n in [0, 1, 2, 1000, ALONE_BYTES / size_of::<Row>() - 1, ALONE_BYTES / size_of::<Row>(), 200_000] {
+    for n in
+        [0, 1, 2, 1000, ALONE_BYTES / size_of::<Row>() - 1, ALONE_BYTES / size_of::<Row>(), 200_000]
+    {
         for values in [3, 1000, 1 << 32] {
             let input = rows(n, values, &mut r);
             let mut want = input.clone();
@@ -348,7 +352,16 @@ fn mt_api_wide_elements() {
             (e[0], e[64]) = (r.next() as u8 % 5, r.next() as u8);
             e
         });
-        wide!([u64; 8], 60_000, |r: &mut Rng| [r.next() % 7, 0, 0, 0, 0, 0, r.next() % 3, r.next()]);
+        wide!([u64; 8], 60_000, |r: &mut Rng| [
+            r.next() % 7,
+            0,
+            0,
+            0,
+            0,
+            0,
+            r.next() % 3,
+            r.next()
+        ]);
         wide!([u8; 64], 60_000, |r: &mut Rng| {
             let mut e = [0u8; 64];
             (e[0], e[40], e[63]) = (r.next() as u8 % 5, r.next() as u8, r.next() as u8);
@@ -423,4 +436,3 @@ fn mt_api_small_slices_on_the_calling_thread() {
     assert_eq!(seen, HashSet::from([std::thread::current().id()]));
     assert!(input.is_sorted_by_key(|row| row.key));
 }
-

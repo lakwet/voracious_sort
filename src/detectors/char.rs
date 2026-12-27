@@ -88,10 +88,7 @@ macro_rules! char_detectors {
 
         /// The heavy values (1 to 4 holding a quarter of the sample)
         /// extracted, the other keys sorted by the chain (`heavy`).
-        fn heavy_try(
-            arr: &mut [Key],
-            sample: [Key; crate::detectors::special::SAMPLE],
-        ) -> bool {
+        fn heavy_try(arr: &mut [Key], sample: [Key; crate::detectors::special::SAMPLE]) -> bool {
             heavy_from_spread(
                 arr,
                 sample,

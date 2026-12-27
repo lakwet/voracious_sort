@@ -2,9 +2,7 @@
 //! up by options then started) and `RadixSort` (2.0: `voracious_sort` and its variants,
 //! deprecated since 2.2), as methods of slices (and of `Vec` through `Deref`).
 
-use crate::pipelines::famished::{
-    famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
-};
+use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
 
 #[cfg(feature = "voracious_multithread")] pub mod mt;
 #[cfg(feature = "voracious_multithread")] use mt::MtSort;
@@ -51,10 +49,31 @@ macro_rules! sortable {
 sortable!(
     crate::pipelines::devour::devour_sort,
     |arr: &mut [_]| arr.sort_unstable(),
-    bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
+    bool,
+    char,
+    u8,
+    u16,
+    u32,
+    u64,
+    u128,
+    usize,
+    i8,
+    i16,
+    i32,
+    i64,
+    i128,
+    isize
 );
-sortable!(crate::pipelines::ravenous::ravenous_sort, |arr: &mut [f32]| arr.sort_unstable_by(f32::total_cmp), f32);
-sortable!(crate::pipelines::ravenous::ravenous_sort, |arr: &mut [f64]| arr.sort_unstable_by(f64::total_cmp), f64);
+sortable!(
+    crate::pipelines::ravenous::ravenous_sort,
+    |arr: &mut [f32]| arr.sort_unstable_by(f32::total_cmp),
+    f32
+);
+sortable!(
+    crate::pipelines::ravenous::ravenous_sort,
+    |arr: &mut [f64]| arr.sort_unstable_by(f64::total_cmp),
+    f64
+);
 
 mod slices {
     pub trait Sealed {}

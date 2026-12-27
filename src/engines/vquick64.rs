@@ -97,8 +97,7 @@ const FEW: usize = 4;
 fn few_of(s: &[u64; SAMPLE], flip: u64) -> Option<([u64; FEW], usize)> { distinct(s, flip) }
 
 /// The distinct keys of `s` in their order, and how many they are, when `M` or fewer.
-fn distinct<const S: usize, const M: usize>(s: &[u64; S], flip: u64)
--> Option<([u64; M], usize)> {
+fn distinct<const S: usize, const M: usize>(s: &[u64; S], flip: u64) -> Option<([u64; M], usize)> {
     let (mut values, mut count) = ([0; M], 0);
     for &k in s {
         if !values[..count].contains(&k) {
@@ -197,11 +196,17 @@ mod avx2 {
     /// The CPU has AVX2 and POPCNT (`available`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx2,popcnt")]
     pub(super) unsafe fn quick(
-        mut keys: &mut [u64], flip: u64, mut depth: u32, room: *mut u64, mut low: Option<u64>,
+        mut keys: &mut [u64],
+        flip: u64,
+        mut depth: u32,
+        room: *mut u64,
+        mut low: Option<u64>,
     ) {
         loop {
             if keys.len() <= BLOCK {
-                return if keys.len() > 1 { simd64::sort(keys, flip) };
+                return if keys.len() > 1 {
+                    simd64::sort(keys, flip)
+                };
             }
             if depth == 0 {
                 return fallback(keys, flip);
@@ -280,17 +285,15 @@ mod avx2 {
         let (blocks, tail) = keys.as_chunks::<{ 2 * LANES }>();
         // SAFETY: the loads are of the two registers of a block.
         unsafe {
-            let wanted: [__m256i; FEW] = std::array::from_fn(|i| {
-                _mm256_set1_epi64x(values[i.min(values.len() - 1)] as i64)
-            });
+            let wanted: [__m256i; FEW] =
+                std::array::from_fn(|i| _mm256_set1_epi64x(values[i.min(values.len() - 1)] as i64));
             for block in blocks {
                 let low = _mm256_loadu_si256(block.as_ptr().cast());
                 let high = _mm256_loadu_si256(block.as_ptr().add(LANES).cast());
                 let mut known = 0;
                 for (count, &value) in counts.iter_mut().zip(&wanted).take(values.len()) {
-                    let lanes = |v| {
-                        _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(v, value)))
-                    };
+                    let lanes =
+                        |v| _mm256_movemask_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64(v, value)));
                     let equal = lanes(low) | lanes(high) << 4;
                     *count += equal.count_ones() as usize;
                     known |= equal;
@@ -322,8 +325,7 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u64], values: &[u64])
-    -> bool {
+    pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u64], values: &[u64]) -> bool {
         let given = values.len();
         assert!((1..=K).contains(&given));
         let mut counts = [0usize; K];
@@ -425,7 +427,11 @@ mod avx2 {
     #[target_feature(enable = "avx2,popcnt")]
     #[inline]
     pub(super) unsafe fn cut(
-        keys: &mut [u64], pivot: u64, flip: u64, equal: bool, room: *mut u64,
+        keys: &mut [u64],
+        pivot: u64,
+        flip: u64,
+        equal: bool,
+        room: *mut u64,
     ) -> usize {
         let mut under = pivot;
         if equal {
@@ -453,7 +459,10 @@ mod avx2 {
     /// The CPU has AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
     #[target_feature(enable = "avx2,popcnt")]
     unsafe fn through<const BIASED: bool>(
-        keys: &mut [u64], pivot: u64, flip: u64, room: *mut u64,
+        keys: &mut [u64],
+        pivot: u64,
+        flip: u64,
+        room: *mut u64,
     ) -> usize {
         let n = keys.len();
         let bias = flip ^ (1 << 63);
@@ -511,8 +520,7 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT; `keys` holds four rounds or more.
     #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn partition<const BIASED: bool>(keys: &mut [u64], pivot: u64, flip: u64)
-    -> usize {
+    unsafe fn partition<const BIASED: bool>(keys: &mut [u64], pivot: u64, flip: u64) -> usize {
         let n = keys.len();
         assert!(n >= 4 * U, "vquick64: {} keys", n);
         // Signed compares: the keys' order as that of signed integers.

@@ -77,9 +77,8 @@ impl Stock<'_> {
             let own = &mut self.own[kind];
             if own.is_empty() && self.all.listed[kind].load(Relaxed) > 0 {
                 let batch = self.all.batch;
-                self.all.with(kind, |list| {
-                    own.extend(list.drain(list.len().saturating_sub(batch)..))
-                });
+                self.all
+                    .with(kind, |list| own.extend(list.drain(list.len().saturating_sub(batch)..)));
             }
             own.pop()
         })

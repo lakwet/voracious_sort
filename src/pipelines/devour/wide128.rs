@@ -133,8 +133,7 @@ fn narrow_to<T: Key128, U: Narrow>(arr: &mut [T], lo: u128, tz: u32) {
     }
 }
 
-#[allow(unused_imports)]
-use crate::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+#[allow(unused_imports)] use crate::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 /// From this size the few-values counting is tried.
 const FEW_MIN: usize = 129;
 

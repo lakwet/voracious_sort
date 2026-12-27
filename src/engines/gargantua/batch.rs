@@ -45,8 +45,13 @@ pub(super) fn locate(counts: &[&[usize]], pos: usize, k_log: u32) -> At {
 
 /// The pieces from `from` to `to` (exclusive) in row-major order:
 /// `chains[j][d]` holds sub-bucket (d, j)'s slots, `counts[j][d]` its keys.
-pub(super) fn pieces<'c>(chains: &[&'c [Vec<u32>]], counts: &[&[usize]], from: At, to: At,
-                         k_log: u32) -> Vec<Piece<'c>> {
+pub(super) fn pieces<'c>(
+    chains: &[&'c [Vec<u32>]],
+    counts: &[&[usize]],
+    from: At,
+    to: At,
+    k_log: u32,
+) -> Vec<Piece<'c>> {
     let (t, rows) = (chains.len(), counts[0].len());
     let mut out = Vec::new();
     let (mut row, mut th) = (from.row, from.th);
@@ -67,8 +72,13 @@ pub(super) fn pieces<'c>(chains: &[&'c [Vec<u32>]], counts: &[&[usize]], from: A
 
 /// Thread p's batch of T: its pieces of the matrix (`chains`, `counts` as
 /// in `pieces`).
-pub(super) fn batch<'c>(chains: &[&'c [Vec<u32>]], counts: &[&[usize]], t: usize, p: usize,
-                        k_log: u32) -> Vec<Piece<'c>> {
+pub(super) fn batch<'c>(
+    chains: &[&'c [Vec<u32>]],
+    counts: &[&[usize]],
+    t: usize,
+    p: usize,
+    k_log: u32,
+) -> Vec<Piece<'c>> {
     let n = counts.iter().map(|c| c.iter().sum::<usize>()).sum();
     let from = locate(counts, batch_start(n, t, p), k_log);
     let to = locate(counts, batch_start(n, t, p + 1), k_log);

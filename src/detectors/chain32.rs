@@ -27,8 +27,7 @@ macro_rules! chain32_detectors {
 
         fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
             #[cfg(feature = "ab")]
-            if crate::pipelines::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed)
-            {
+            if crate::pipelines::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
                 return few4_k32::<KN>(arr, reps);
             }
             let mut c = [0usize; KN];

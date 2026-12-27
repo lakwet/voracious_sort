@@ -52,8 +52,8 @@ macro_rules! digits {
         /// both sides of the middle. Half of the digits for each sign, a bit less after the
         /// first.
         pub(super) mod $signed {
-            use super::HALF;
             pub(in super::super) use super::form;
+            use super::HALF;
 
             #[inline(always)]
             pub(in super::super) fn digit(key: $u, bits: u32, _: u32) -> usize {
@@ -112,8 +112,13 @@ pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: u
 const FORM: u32 = 1;
 
 /// `Key::form` of the integers (`pays`).
-pub(super) fn form<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: usize)
--> Option<u32> {
+pub(super) fn form<T: Key>(
+    sample: &[T],
+    shift: u32,
+    most: usize,
+    n: usize,
+    t: usize,
+) -> Option<u32> {
     pays(sample, shift, most, n, t).then_some(FORM)
 }
 

@@ -78,8 +78,11 @@ fn seen<T, E: Fn(&T) -> u128>(arr: &[T], at: Range<usize>, enc: &E) -> Seen {
 
 /// The smallest and the largest key of `arr` (2 records or more); `None` if the keys are in
 /// order.
-fn disorder<T: Sync, E: Fn(&T) -> u128 + Sync>(arr: &[T], enc: &E, crew: &Crew)
--> Option<(u128, u128)> {
+fn disorder<T: Sync, E: Fn(&T) -> u128 + Sync>(
+    arr: &[T],
+    enc: &E,
+    crew: &Crew,
+) -> Option<(u128, u128)> {
     let all = Mutex::new(Vec::new());
     each_range(arr.len(), crew, |at| {
         let part = seen(arr, at, enc);
@@ -93,13 +96,20 @@ fn disorder<T: Sync, E: Fn(&T) -> u128 + Sync>(arr: &[T], enc: &E, crew: &Crew)
 }
 
 /// Each record's key less `lo`, over its index on `bits` bits.
-fn pack<P: Packed, T: Sync, E: Fn(&T) -> u128 + Sync>(arr: &[T], enc: &E, lo: u128, bits: u32,
-                                                     crew: &Crew) -> Vec<P> {
+fn pack<P: Packed, T: Sync, E: Fn(&T) -> u128 + Sync>(
+    arr: &[T],
+    enc: &E,
+    lo: u128,
+    bits: u32,
+    crew: &Crew,
+) -> Vec<P> {
     let mut packed = vec![P::default(); arr.len()];
     let to = Each(packed.as_mut_ptr());
-    each_range(arr.len(), crew, |at| for i in at {
-        // SAFETY: `i` is below the length of `packed`, in this thread's range.
-        unsafe { to.at(i).write(P::pack(enc(&arr[i]).wrapping_sub(lo), bits, i)) };
+    each_range(arr.len(), crew, |at| {
+        for i in at {
+            // SAFETY: `i` is below the length of `packed`, in this thread's range.
+            unsafe { to.at(i).write(P::pack(enc(&arr[i]).wrapping_sub(lo), bits, i)) };
+        }
     });
     packed
 }
@@ -126,12 +136,14 @@ fn place<P: Packed, T: Send>(arr: &mut [T], packed: &[P], bits: u32, crew: &Crew
     // index check, which runs before its record is read (then the process aborts: records
     // would be left twice).
     unsafe {
-        each_range(n, crew, |at| for j in at {
-            let i = packed[j].index(bits);
-            if i >= n {
-                std::process::abort();
+        each_range(n, crew, |at| {
+            for j in at {
+                let i = packed[j].index(bits);
+                if i >= n {
+                    std::process::abort();
+                }
+                out.at(j).write(records.at(i).read());
             }
-            out.at(j).write(records.at(i).read());
         });
         each_range(n, crew, |at| {
             std::ptr::copy_nonoverlapping(out.at(at.start), records.at(at.start), at.len());
@@ -195,7 +207,13 @@ pub(crate) enum Move {
 
 /// Packs, sorts and places with integers of type `P`, the records moved as `how` says.
 fn sort_packed<P: Packed, T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
-    arr: &mut [T], enc: &E, lo: u128, bits: u32, t: usize, cfg: Config, how: Move,
+    arr: &mut [T],
+    enc: &E,
+    lo: u128,
+    bits: u32,
+    t: usize,
+    cfg: Config,
+    how: Move,
 ) {
     let mut packed: Vec<P> = crew::team(t, cfg.pool, |crew| pack(arr, enc, lo, bits, crew));
     sort_mt_cfg(&mut packed, t, cfg, true);
@@ -216,7 +234,11 @@ fn sort_packed<P: Packed, T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
 /// the smallest one and an index do not fit in 128 bits together. Besides the packed keys
 /// (8 or 16 bytes per record), what `how` takes.
 pub(crate) fn sort_by_key_cfg<T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
-    arr: &mut [T], enc: &E, t: usize, cfg: Config, how: Move,
+    arr: &mut [T],
+    enc: &E,
+    t: usize,
+    cfg: Config,
+    how: Move,
 ) -> bool {
     let n = arr.len();
     if n < 2 || size_of::<T>() == 0 {

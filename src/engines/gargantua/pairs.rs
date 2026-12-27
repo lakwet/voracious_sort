@@ -88,7 +88,31 @@ macro_rules! blocks {
         pub(super) fn $name(_: &mut [$t]) -> usize { 0 }
     };
 }
-blocks!(blocks_u32, u32, vld1q_u32, vuzp1q_u32, vuzp2q_u32, vminq_u32, vmaxq_u32, vextq_u32,
-        vst1q_u32, vzip1q_u32, vzip2q_u32, vgetq_lane_u32);
-blocks!(blocks_i32, i32, vld1q_s32, vuzp1q_s32, vuzp2q_s32, vminq_s32, vmaxq_s32, vextq_s32,
-        vst1q_s32, vzip1q_s32, vzip2q_s32, vgetq_lane_s32);
+blocks!(
+    blocks_u32,
+    u32,
+    vld1q_u32,
+    vuzp1q_u32,
+    vuzp2q_u32,
+    vminq_u32,
+    vmaxq_u32,
+    vextq_u32,
+    vst1q_u32,
+    vzip1q_u32,
+    vzip2q_u32,
+    vgetq_lane_u32
+);
+blocks!(
+    blocks_i32,
+    i32,
+    vld1q_s32,
+    vuzp1q_s32,
+    vuzp2q_s32,
+    vminq_s32,
+    vmaxq_s32,
+    vextq_s32,
+    vst1q_s32,
+    vzip1q_s32,
+    vzip2q_s32,
+    vgetq_lane_s32
+);

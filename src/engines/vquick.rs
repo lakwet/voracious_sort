@@ -60,7 +60,9 @@ pub(crate) fn sort(keys: &mut [u32], flip: u32) {
         let room = room.as_mut_ptr().cast();
         // SAFETY: the instruction sets of each form were detected; `room` holds `ROOM` keys.
         return unsafe {
-            if wide() { avx512::quick(keys, flip, DEPTH, room, None) } else {
+            if wide() {
+                avx512::quick(keys, flip, DEPTH, room, None)
+            } else {
                 avx2::quick::<true>(keys, flip, DEPTH, room, None)
             }
         };
@@ -128,8 +130,7 @@ const FEW: usize = 4;
 fn few_of(s: &[u32; SAMPLE], flip: u32) -> Option<([u32; FEW], usize)> { distinct(s, flip) }
 
 /// The distinct keys of `s` in their order, and how many they are, when `M` or fewer.
-fn distinct<const S: usize, const M: usize>(s: &[u32; S], flip: u32)
--> Option<([u32; M], usize)> {
+fn distinct<const S: usize, const M: usize>(s: &[u32; S], flip: u32) -> Option<([u32; M], usize)> {
     let (mut values, mut count) = ([0; M], 0);
     for &k in s {
         if !values[..count].contains(&k) {
@@ -237,11 +238,17 @@ mod avx2 {
     /// The CPU has AVX2 and POPCNT (`available`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx2,popcnt")]
     pub(super) unsafe fn quick<const APART: bool>(
-        mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, mut low: Option<u32>,
+        mut keys: &mut [u32],
+        flip: u32,
+        mut depth: u32,
+        room: *mut u32,
+        mut low: Option<u32>,
     ) {
         loop {
             if keys.len() <= BLOCK {
-                return if keys.len() > 1 { simd32::sort(keys, flip) };
+                return if keys.len() > 1 {
+                    simd32::sort(keys, flip)
+                };
             }
             if depth == 0 {
                 return fallback(keys, flip);
@@ -321,7 +328,11 @@ mod avx2 {
     /// As `quick`.
     #[target_feature(enable = "avx2,popcnt")]
     unsafe fn apart<const K: usize>(
-        keys: &mut [u32], values: &[u32], flip: u32, depth: u32, room: *mut u32,
+        keys: &mut [u32],
+        values: &[u32],
+        flip: u32,
+        depth: u32,
+        room: *mut u32,
     ) {
         // SAFETY: the contract.
         unsafe {
@@ -342,8 +353,10 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT.
     #[target_feature(enable = "avx2,popcnt")]
-    pub(super) unsafe fn tally<const K: usize>(keys: &mut [u32], values: &[u32])
-    -> ([usize; K], usize) {
+    pub(super) unsafe fn tally<const K: usize>(
+        keys: &mut [u32],
+        values: &[u32],
+    ) -> ([usize; K], usize) {
         let (n, given) = (keys.len(), values.len());
         assert!((1..=K).contains(&given));
         let (mut counts, mut others) = ([0usize; K], 0);
@@ -389,7 +402,7 @@ mod avx2 {
                 None => {
                     keys[others] = k;
                     others += 1;
-                }
+                },
             }
         }
         (counts, others)
@@ -404,7 +417,11 @@ mod avx2 {
     /// The CPU has AVX2; `others` and the counts add up to the keys.
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn weave(
-        keys: &mut [u32], others: usize, values: &[u32], counts: &[usize], flip: u32,
+        keys: &mut [u32],
+        others: usize,
+        values: &[u32],
+        counts: &[usize],
+        flip: u32,
     ) {
         let stream = super::large(keys.len());
         let (mut out, mut left) = (keys.len(), others);
@@ -451,17 +468,15 @@ mod avx2 {
         let (blocks, tail) = keys.as_chunks::<{ 2 * LANES }>();
         // SAFETY: the loads are of the two registers of a block.
         unsafe {
-            let wanted: [__m256i; FEW] = std::array::from_fn(|i| {
-                _mm256_set1_epi32(values[i.min(values.len() - 1)] as i32)
-            });
+            let wanted: [__m256i; FEW] =
+                std::array::from_fn(|i| _mm256_set1_epi32(values[i.min(values.len() - 1)] as i32));
             for block in blocks {
                 let low = _mm256_loadu_si256(block.as_ptr().cast());
                 let high = _mm256_loadu_si256(block.as_ptr().add(LANES).cast());
                 let mut known = 0;
                 for (count, &value) in counts.iter_mut().zip(&wanted).take(values.len()) {
-                    let lanes = |v| {
-                        _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v, value)))
-                    };
+                    let lanes =
+                        |v| _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(v, value)));
                     let equal = lanes(low) | lanes(high) << 8;
                     *count += equal.count_ones() as usize;
                     known |= equal;
@@ -493,8 +508,7 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u32], values: &[u32])
-    -> bool {
+    pub(super) unsafe fn counted_many<const K: usize>(keys: &mut [u32], values: &[u32]) -> bool {
         // SAFETY: the contract.
         unsafe { counted_or_where::<K>(keys, values) }.is_ok()
     }
@@ -505,8 +519,10 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2.
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn counted_or_where<const K: usize>(keys: &mut [u32], values: &[u32])
-    -> Result<(), usize> {
+    pub(super) unsafe fn counted_or_where<const K: usize>(
+        keys: &mut [u32],
+        values: &[u32],
+    ) -> Result<(), usize> {
         let given = values.len();
         assert!((1..=K).contains(&given));
         let mut counts = [0usize; K];
@@ -609,7 +625,11 @@ mod avx2 {
     #[target_feature(enable = "avx2,popcnt")]
     #[inline]
     pub(super) unsafe fn cut(
-        keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32,
+        keys: &mut [u32],
+        pivot: u32,
+        flip: u32,
+        equal: bool,
+        room: *mut u32,
     ) -> usize {
         let mut under = pivot;
         if equal {
@@ -637,7 +657,10 @@ mod avx2 {
     /// The CPU has AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
     #[target_feature(enable = "avx2,popcnt")]
     unsafe fn through<const BIASED: bool>(
-        keys: &mut [u32], pivot: u32, flip: u32, room: *mut u32,
+        keys: &mut [u32],
+        pivot: u32,
+        flip: u32,
+        room: *mut u32,
     ) -> usize {
         let n = keys.len();
         let bias = flip ^ (1 << 31);
@@ -696,8 +719,7 @@ mod avx2 {
     /// # Safety
     /// The CPU has AVX2 and POPCNT; `keys` holds four rounds or more.
     #[target_feature(enable = "avx2,popcnt")]
-    unsafe fn partition<const BIASED: bool>(keys: &mut [u32], pivot: u32, flip: u32)
-    -> usize {
+    unsafe fn partition<const BIASED: bool>(keys: &mut [u32], pivot: u32, flip: u32) -> usize {
         let n = keys.len();
         assert!(n >= 4 * U, "vquick: {} keys", n);
         // Signed compares: the keys' order as that of signed integers.
@@ -825,11 +847,17 @@ mod avx512 {
     /// The CPU has AVX-512F, AVX2 and POPCNT (`wide`); `room` holds `TOP` keys or more.
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     pub(super) unsafe fn quick(
-        mut keys: &mut [u32], flip: u32, mut depth: u32, room: *mut u32, mut low: Option<u32>,
+        mut keys: &mut [u32],
+        flip: u32,
+        mut depth: u32,
+        room: *mut u32,
+        mut low: Option<u32>,
     ) {
         loop {
             if keys.len() <= NARROW {
-                return if keys.len() > 1 { simd32::sort(keys, flip) };
+                return if keys.len() > 1 {
+                    simd32::sort(keys, flip)
+                };
             }
             if keys.len() <= WIDE {
                 simd32::sort_columns_wide(keys, flip);
@@ -900,7 +928,11 @@ mod avx512 {
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     #[inline]
     pub(super) unsafe fn cut(
-        keys: &mut [u32], pivot: u32, flip: u32, equal: bool, room: *mut u32,
+        keys: &mut [u32],
+        pivot: u32,
+        flip: u32,
+        equal: bool,
+        room: *mut u32,
     ) -> usize {
         assert!(flip == 0 || flip == 1 << 31);
         let mut under = pivot;
@@ -924,7 +956,11 @@ mod avx512 {
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     #[inline]
     fn under<const SIGNED: bool>(v: __m512i, pivot: __m512i) -> u16 {
-        if SIGNED { _mm512_cmplt_epi32_mask(v, pivot) } else { _mm512_cmplt_epu32_mask(v, pivot) }
+        if SIGNED {
+            _mm512_cmplt_epi32_mask(v, pivot)
+        } else {
+            _mm512_cmplt_epu32_mask(v, pivot)
+        }
     }
 
     /// The keys of `v` whose lanes are in `mask` packed and written forwards from `small`,
@@ -957,7 +993,10 @@ mod avx512 {
     /// The CPU has AVX-512F, AVX2 and POPCNT; `room` holds as many keys as `keys` or more.
     #[target_feature(enable = "avx512f,avx2,popcnt")]
     unsafe fn through<const SIGNED: bool>(
-        keys: &mut [u32], pivot: u32, flip: u32, room: *mut u32,
+        keys: &mut [u32],
+        pivot: u32,
+        flip: u32,
+        room: *mut u32,
     ) -> usize {
         let n = keys.len();
         let (mut small, mut large) = (0, n);
@@ -995,8 +1034,7 @@ mod avx512 {
     /// # Safety
     /// The CPU has AVX-512F, AVX2 and POPCNT; `keys` holds four rounds or more.
     #[target_feature(enable = "avx512f,avx2,popcnt")]
-    unsafe fn partition<const SIGNED: bool>(keys: &mut [u32], pivot: u32, flip: u32)
-    -> usize {
+    unsafe fn partition<const SIGNED: bool>(keys: &mut [u32], pivot: u32, flip: u32) -> usize {
         let n = keys.len();
         assert!(n >= 4 * U, "vquick (AVX-512): {} keys", n);
         let at = keys.as_mut_ptr();
@@ -1077,6 +1115,5 @@ mod avx512 {
         }
     }
 }
-
 
 #[cfg(test)] mod tests;

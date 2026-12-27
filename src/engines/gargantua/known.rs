@@ -9,11 +9,11 @@
 //! fields (`Passes::place`); else the finish, `tight` or the crate's sort do it.
 
 use super::digits::Key;
-use crate::cache::crowded;
-use crate::engines::STAGING_LINE;
 use super::finish::{insertion_within, INSERTION_BUDGET};
 use super::pairs;
 use super::tight::{sort_tight, Sample};
+use crate::cache::crowded;
+use crate::engines::STAGING_LINE;
 
 /// Passes over a group: two, so that the keys come back where they were.
 pub(super) const PASSES: u32 = 2;
@@ -42,10 +42,12 @@ pub(super) struct Scratch<T> {
 
 impl<T: Key> Scratch<T> {
     pub(super) fn new() -> Self {
-        let counted = Counted { heads: [[0; 1 << MAX_WIDTH]; PASSES as usize],
-                                under: [0; 1 << MAX_WIDTH],
-                                sample: Sample::new(0),
-                                stage: Stage::new() };
+        let counted = Counted {
+            heads: [[0; 1 << MAX_WIDTH]; PASSES as usize],
+            under: [0; 1 << MAX_WIDTH],
+            sample: Sample::new(0),
+            stage: Stage::new(),
+        };
         Self { buf: Vec::new(), counted: Box::new(counted) }
     }
 }
@@ -105,7 +107,11 @@ const HOLES: u32 = 2;
 pub(super) fn highest(bits: u64, most: u32) -> Digit {
     let top = u64::BITS - bits.leading_zeros();
     let within = bits & !((1u64 << top.saturating_sub(most)) - 1);
-    if within == 0 { (0, 0) } else { (within.trailing_zeros(), top - within.trailing_zeros()) }
+    if within == 0 {
+        (0, 0)
+    } else {
+        (within.trailing_zeros(), top - within.trailing_zeros())
+    }
 }
 
 /// The passes over one group of keys, given in pieces for the counts and the
@@ -242,7 +248,13 @@ impl<'c, T: Key> Passes<'c, T> {
     }
 
     /// `Way::Look` when the digits stay where they are.
-    pub(super) fn unplaced(&self) -> Way { if self.flat { Way::Crate } else { Way::Sort } }
+    pub(super) fn unplaced(&self) -> Way {
+        if self.flat {
+            Way::Crate
+        } else {
+            Way::Sort
+        }
+    }
 
     /// Once the digits placed are counted, all of them: whether they leave the keys in
     /// groups still, better left to the crate's sort than to the finish.
@@ -254,13 +266,21 @@ impl<'c, T: Key> Passes<'c, T> {
         if self.third() {
             sums[2] = of(under, d0);
         }
-        if self.rest && grouped(self.n, &sums) >= GROUP { Way::Crate } else { Way::Sort }
+        if self.rest && grouped(self.n, &sums) >= GROUP {
+            Way::Crate
+        } else {
+            Way::Sort
+        }
     }
 
     /// The lowest bit of the digits.
     fn low(&self) -> u32 {
         let [under, lower, _] = self.digits;
-        if under.1 > 0 { under.0 } else { lower.0 }
+        if under.1 > 0 {
+            under.0
+        } else {
+            lower.0
+        }
     }
 
     /// Whether there is a third digit, to be counted (`count_under`).
@@ -276,8 +296,12 @@ impl<'c, T: Key> Passes<'c, T> {
     /// The group that `read` hands out sorted into `out`: a pass for each digit
     /// that varies, the first one from the pieces, then the finish if bits are
     /// left.
-    pub(super) fn sort(&mut self, read: impl FnOnce(&mut dyn FnMut(&[T])),
-                               buf: &mut [T], out: &mut [T]) {
+    pub(super) fn sort(
+        &mut self,
+        read: impl FnOnce(&mut dyn FnMut(&[T])),
+        buf: &mut [T],
+        out: &mut [T],
+    ) {
         let (n, [d0, d1, d2]) = (self.n, self.digits);
         let Counted { heads: [h0, h1], under, stage, .. } = &mut *self.counted;
         let mut digits = [(d0, under), (d1, h0), (d2, h1)];
@@ -314,7 +338,7 @@ impl<'c, T: Key> Passes<'c, T> {
                             scatter(other, to, *digit, h);
                         }
                     }
-                }
+                },
             }
         }
         if self.rest {
@@ -426,8 +450,12 @@ fn differ<T: Key>(keys: &[T], first: u64, base: u32) -> u64 {
 /// One pass over the keys of `src`: each to its digit's head in `dst`; four
 /// keys read, then written in order.
 #[inline(never)]
-pub(super) fn scatter<T: Key>(src: &[T], dst: &mut [T], (shift, w): Digit,
-                              h: &mut [u32; 1 << MAX_WIDTH]) {
+pub(super) fn scatter<T: Key>(
+    src: &[T],
+    dst: &mut [T],
+    (shift, w): Digit,
+    h: &mut [u32; 1 << MAX_WIDTH],
+) {
     let m = mask(w);
     let mut put = |k: T, d: usize| {
         let head = &mut h[d & m];
@@ -475,7 +503,8 @@ pub(super) const fn line_keys<T>() -> usize { STAGING_LINE / size_of::<T>() }
 pub(super) fn crowds<T: Key>(heads: &[u32], n: usize) -> bool {
     let size = size_of::<T>();
     let fits = line_keys::<T>() >= 2 && (STAGING_LINE / size) * size == STAGING_LINE;
-    fits && heads.len() * STAGING_LINE <= STAGE_BYTES && n * size > STAGE_BYTES
+    fits && heads.len() * STAGING_LINE <= STAGE_BYTES
+        && n * size > STAGE_BYTES
         && crowded(heads.iter().enumerate().map(|(b, &start)| {
             let end = heads.get(b + 1).map_or(n, |&e| e as usize);
             (start as usize * size, (end - start as usize) * size)
@@ -508,8 +537,13 @@ impl<T: Key> Stage<T> {
     /// p modulo the line in it, and the line goes to `dst` once its last key is there
     /// (from the value's start at most).
     #[inline(never)]
-    pub(super) fn put(&mut self, src: &[T], dst: &mut [T], (shift, w): Digit,
-                      h: &mut [u32; 1 << MAX_WIDTH]) {
+    pub(super) fn put(
+        &mut self,
+        src: &[T],
+        dst: &mut [T],
+        (shift, w): Digit,
+        h: &mut [u32; 1 << MAX_WIDTH],
+    ) {
         let (m, wb) = (mask(w), line_keys::<T>());
         let (lines, starts) = (&mut self.lines[..(m + 1) * wb], &self.starts[..m + 1]);
         for &k in src {

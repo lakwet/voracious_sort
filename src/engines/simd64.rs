@@ -123,7 +123,9 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     fn mirror<const W: usize>(v: V) -> V {
-        if W == 1 { _mm256_permute4x64_epi64(v, 0b10_11_00_01) } else {
+        if W == 1 {
+            _mm256_permute4x64_epi64(v, 0b10_11_00_01)
+        } else {
             _mm256_permute4x64_epi64(v, 0b00_01_10_11)
         }
     }
@@ -132,7 +134,9 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     fn halves<const W: usize>(low: V, high: V) -> V {
-        if W == 1 { _mm256_blend_epi32(low, high, 0b1100_1100) } else {
+        if W == 1 {
+            _mm256_blend_epi32(low, high, 0b1100_1100)
+        } else {
             _mm256_blend_epi32(low, high, 0b1111_0000)
         }
     }

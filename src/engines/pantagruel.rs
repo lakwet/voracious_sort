@@ -89,7 +89,9 @@ fn sort_by_pieces(keys: &mut [u32], flip: u32, bits: u32) {
 /// # Safety
 /// `other` as long as `keys`.
 unsafe fn cut<const R: usize, const L: usize>(
-    keys: &mut [u32], other: &mut [u32], digit: impl Fn(u32) -> usize + Copy,
+    keys: &mut [u32],
+    other: &mut [u32],
+    digit: impl Fn(u32) -> usize + Copy,
     each: impl Fn(&[u32], &mut [u32]),
 ) {
     // SAFETY: the contract.
@@ -135,7 +137,11 @@ fn piece(from: &[u32], to: &mut [u32], flip: u32, left: u32, direct: bool) {
 /// # Safety
 /// `to` as long as `from`.
 unsafe fn runs_of<const R: usize, const L: usize>(
-    from: &[u32], to: &mut [u32], digit: impl Fn(u32) -> usize + Copy, flip: u32, direct: bool,
+    from: &[u32],
+    to: &mut [u32],
+    digit: impl Fn(u32) -> usize + Copy,
+    flip: u32,
+    direct: bool,
 ) {
     // SAFETY: the contract.
     let ends = unsafe { scatter::<R, L>(from, to.as_mut_ptr(), digit) };
@@ -169,7 +175,9 @@ fn finish(run: &mut [u32], flip: u32, direct: bool) {
 /// # Safety
 /// `to` valid for `from.len()` writes, apart from `from`.
 unsafe fn scatter<const R: usize, const L: usize>(
-    from: &[u32], to: *mut u32, digit: impl Fn(u32) -> usize + Copy,
+    from: &[u32],
+    to: *mut u32,
+    digit: impl Fn(u32) -> usize + Copy,
 ) -> [usize; R] {
     let mut heads = count::<R, L>(from, digit);
     // SAFETY: the contract; the counts are these keys'.
@@ -179,9 +187,7 @@ unsafe fn scatter<const R: usize, const L: usize>(
 
 /// How many keys of `from` have each `digit` (`R` values at most). `L` tables in turn: keys
 /// that follow each other with the same digit do not wait for one counter.
-fn count<const R: usize, const L: usize>(
-    from: &[u32], digit: impl Fn(u32) -> usize,
-) -> [usize; R] {
+fn count<const R: usize, const L: usize>(from: &[u32], digit: impl Fn(u32) -> usize) -> [usize; R] {
     const { assert!(R.is_power_of_two() && L >= 1) };
     let mut lanes = [[0u32; R]; L];
     let (blocks, rest) = from.as_chunks::<L>();
@@ -203,7 +209,10 @@ fn count<const R: usize, const L: usize>(
 /// # Safety
 /// `to` valid for `from.len()` writes, apart from `from`; `heads` the counts of these keys.
 unsafe fn spread<const R: usize>(
-    from: &[u32], to: *mut u32, digit: impl Fn(u32) -> usize, heads: &mut [usize; R],
+    from: &[u32],
+    to: *mut u32,
+    digit: impl Fn(u32) -> usize,
+    heads: &mut [usize; R],
 ) {
     let mut sum = 0;
     for head in heads.iter_mut() {

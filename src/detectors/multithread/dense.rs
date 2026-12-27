@@ -113,7 +113,11 @@ impl Window {
             let (mut under, mut over) = (0, self.last as usize + 1);
             while under < over {
                 let i = (under + over) / 2;
-                if self.key(i, like) < first { under = i + 1 } else { over = i }
+                if self.key(i, like) < first {
+                    under = i + 1
+                } else {
+                    over = i
+                }
             }
             let end = match under as u64 <= self.last {
                 true => rest.partition_point(|&k| k < self.key(under, like)),
@@ -164,7 +168,11 @@ pub(crate) fn tables(last: u64, n: usize, t: usize, least: usize, beside: bool) 
     };
     let tables = (n / 2 / values).min(t).min(fit);
     let near = 2 * values * size_of::<u32>() <= l2 / shared;
-    if near || tables >= least { tables } else { 0 }
+    if near || tables >= least {
+        tables
+    } else {
+        0
+    }
 }
 
 /// The fewest tables that count keys of `bytes` bytes faster than the `threads` threads
@@ -199,8 +207,12 @@ struct Tally<T> {
 /// Sorts `keys`, counted in `window` by `threads` of the threads, and says so;
 /// `false`, the keys left as they were, when too many are out of it or they take too many places
 /// between its values.
-pub(crate) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
-                                 crew: &Crew) -> bool {
+pub(crate) fn count_sort<T: Key>(
+    keys: &mut [T],
+    window: Window,
+    threads: usize,
+    crew: &Crew,
+) -> bool {
     let (n, values) = (keys.len(), window.last as usize + 1);
     let Some(&like) = keys.first() else { return true };
     // Four counters per value when keys repeat nearby: each increment of one would
@@ -243,8 +255,13 @@ pub(crate) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
 /// The tables of the threads that counted `keys` in `window`, and the keys out of
 /// it; `None` when these are too many.
 #[allow(clippy::type_complexity)]
-fn tally<T: Key>(keys: &[T], window: Window, threads: usize, lanes: usize, crew: &Crew)
--> Option<(Vec<Vec<u32>>, Vec<T>)> {
+fn tally<T: Key>(
+    keys: &[T],
+    window: Window,
+    threads: usize,
+    lanes: usize,
+    crew: &Crew,
+) -> Option<(Vec<Vec<u32>>, Vec<T>)> {
     let values = window.last as usize + 1;
     let (most, out) = (keys.len() / ASIDE, AtomicUsize::new(0));
     // Given up once over their share of the keys read and an eighth of all
@@ -282,7 +299,7 @@ fn tally<T: Key>(keys: &[T], window: Window, threads: usize, lanes: usize, crew:
         let Tally { table, aside } = tally.into_inner().expect("gargantua: lock");
         all.extend(aside);
         match (table.is_empty(), lanes) {
-            (true, _) => {}
+            (true, _) => {},
             (_, 1) => tables.push(table),
             _ => tables.push(table.as_chunks::<4>().0.iter().map(|c| c.iter().sum()).collect()),
         }
@@ -294,8 +311,13 @@ fn tally<T: Key>(keys: &[T], window: Window, threads: usize, lanes: usize, crew:
 /// (`counting::lanes_for`), the number of `keys` of each value of `window`, the
 /// others added to `aside`; stops once it holds more than `most`. Four keys per
 /// step, one branch for their four places. A loop for the squeezed keys, one for the others.
-fn count<T: Key, const LANES: usize>(keys: &[T], window: Window, table: &mut [u32],
-                                     aside: &mut Vec<T>, most: usize) {
+fn count<T: Key, const LANES: usize>(
+    keys: &[T],
+    window: Window,
+    table: &mut [u32],
+    aside: &mut Vec<T>,
+    most: usize,
+) {
     if window.squeeze.step > 0 {
         return count_by::<T, LANES>(keys, window, |k| window.place(k), table, aside, most);
     }
@@ -305,8 +327,14 @@ fn count<T: Key, const LANES: usize>(keys: &[T], window: Window, table: &mut [u3
 
 /// `count` with the keys' places in `window` by `place`.
 #[inline(never)]
-fn count_by<T: Key, const LANES: usize>(keys: &[T], window: Window, place: impl Fn(T) -> u64,
-                                        table: &mut [u32], aside: &mut Vec<T>, most: usize) {
+fn count_by<T: Key, const LANES: usize>(
+    keys: &[T],
+    window: Window,
+    place: impl Fn(T) -> u64,
+    table: &mut [u32],
+    aside: &mut Vec<T>,
+    most: usize,
+) {
     let table = table.as_chunks_mut::<LANES>().0;
     let values = table.len();
     let (blocks, rest) = keys.as_chunks::<4>();
@@ -352,8 +380,14 @@ fn count_bytes<T: Key>(keys: &[T], lanes: usize, table: &mut [u32]) {
 
 /// `count` for a window of two values: compared with each, in a loop of vectors, by
 /// blocks counted again as others if a key is neither.
-fn count_two<T: Key>(keys: &[T], window: Window, lanes: usize, table: &mut [u32],
-                     aside: &mut Vec<T>, most: usize) {
+fn count_two<T: Key>(
+    keys: &[T],
+    window: Window,
+    lanes: usize,
+    table: &mut [u32],
+    aside: &mut Vec<T>,
+    most: usize,
+) {
     let two = [0, 1].map(|i| window.key(i, keys[0]));
     for block in keys.chunks(1 << 12) {
         let found = two.map(|value| equal(block, value));
@@ -375,9 +409,13 @@ fn equal<T: Key>(keys: &[T], value: T) -> u32 { keys.iter().map(|&k| u32::from(k
 /// `count` key by key; `false` once too many are put aside.
 #[cold]
 #[inline(never)]
-fn count_some<T: Key, const LANES: usize>(keys: &[T], window: Window,
-                                          table: &mut [[u32; LANES]], aside: &mut Vec<T>,
-                                          most: usize) -> bool {
+fn count_some<T: Key, const LANES: usize>(
+    keys: &[T],
+    window: Window,
+    table: &mut [[u32; LANES]],
+    aside: &mut Vec<T>,
+    most: usize,
+) -> bool {
     for &k in keys {
         match table.get_mut(window.place(k) as usize) {
             Some(counters) => counters[0] += 1,
@@ -400,16 +438,21 @@ impl Counts {
     fn new(tables: Vec<Vec<u32>>, values: usize, crew: &Crew) -> Self {
         let mut counts = Self { tables, values, starts: Vec::new() };
         let sums: Vec<_> = (0..values.div_ceil(BLOCK)).map(|_| Mutex::new(0)).collect();
-        each_range(sums.len(), crew, |blocks| for b in blocks {
-            let sum = counts.block(b).iter().map(|&c| c as usize).sum();
-            *sums[b].lock().expect("gargantua: lock") = sum;
+        each_range(sums.len(), crew, |blocks| {
+            for b in blocks {
+                let sum = counts.block(b).iter().map(|&c| c as usize).sum();
+                *sums[b].lock().expect("gargantua: lock") = sum;
+            }
         });
         let mut end = 0;
-        counts.starts = sums.into_iter().map(|sum| {
-            let start = end;
-            end += sum.into_inner().expect("gargantua: lock");
-            start
-        }).collect();
+        counts.starts = sums
+            .into_iter()
+            .map(|sum| {
+                let start = end;
+                end += sum.into_inner().expect("gargantua: lock");
+                start
+            })
+            .collect();
         counts
     }
 

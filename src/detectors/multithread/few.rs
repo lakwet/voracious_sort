@@ -50,8 +50,11 @@ impl<T: Key> Values<T> {
     /// The values repeated in `sample` (sorted here), if they hold `HELD` quarters.
     pub(crate) fn of(sample: &mut [T]) -> Option<Self> {
         sample.sort_unstable();
-        let mut often: Vec<_> = sample.chunk_by(|a, b| a == b)
-            .filter(|same| same.len() > 1).map(|same| (same.len(), same[0])).collect();
+        let mut often: Vec<_> = sample
+            .chunk_by(|a, b| a == b)
+            .filter(|same| same.len() > 1)
+            .map(|same| (same.len(), same[0]))
+            .collect();
         let enough = |held: usize| 4 * held >= HELD * sample.len();
         if often.is_empty() || !enough(often.iter().map(|(times, _)| times).sum()) {
             return None;
@@ -100,8 +103,12 @@ impl<T: Key> Values<T> {
 
 /// Sorts `keys`, the `values` counted, the others by `sort`; it is told whether the
 /// values held enough of them (a quarter) to look for others in what is left.
-pub(crate) fn sort<T: Key>(keys: &mut [T], values: &Values<T>, crew: &Crew,
-                           sort: impl FnOnce(&mut [T], bool)) {
+pub(crate) fn sort<T: Key>(
+    keys: &mut [T],
+    values: &Values<T>,
+    crew: &Crew,
+    sort: impl FnOnce(&mut [T], bool),
+) {
     let n = keys.len();
     let (others, counts) = split(keys, values, crew);
     sort(&mut keys[..others], others <= n - n / 4);

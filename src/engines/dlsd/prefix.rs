@@ -69,12 +69,11 @@ macro_rules! dlsd_prefix {
         #[inline(always)]
         fn sort_sample(sample: &mut [$uint]) {
             #[cfg(feature = "ab")]
-            let net32 = crate::pipelines::devour::AB_NET_SAMPLE
-                .load(std::sync::atomic::Ordering::Relaxed);
+            let net32 =
+                crate::pipelines::devour::AB_NET_SAMPLE.load(std::sync::atomic::Ordering::Relaxed);
             #[cfg(not(feature = "ab"))]
             let net32 = false;
-            if (<$uint>::BITS == 64 || net32)
-                && sample.len() <= crate::engines::small::NETWORK_MAX
+            if (<$uint>::BITS == 64 || net32) && sample.len() <= crate::engines::small::NETWORK_MAX
             {
                 crate::engines::small::network_sort(sample, |k| k, |k| k);
                 return;

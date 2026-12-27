@@ -131,8 +131,8 @@ pub(crate) fn merge_runs<T: Copy + PartialOrd + 'static>(
     // here). In the cache the older merges stay faster: ping-pong, or
     // two-ended into the scratch and copied back (by SIMD blocks for 32-bit
     // keys).
-    let in_cache = std::mem::size_of_val(arr)
-        <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
+    let in_cache =
+        std::mem::size_of_val(arr) <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
     if !in_cache {
         kway::hybrid(arr, separators, &mut Vec::new());
         let n = arr.len();
@@ -170,8 +170,8 @@ pub(crate) fn merge_two<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize)
     if m == 0 || m >= n {
         return;
     }
-    let in_cache = std::mem::size_of_val(arr)
-        <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
+    let in_cache =
+        std::mem::size_of_val(arr) <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
     if !in_cache {
         kway::hybrid(arr, &[0, m, n], &mut Vec::new());
         return;

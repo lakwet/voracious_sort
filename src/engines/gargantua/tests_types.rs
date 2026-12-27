@@ -15,16 +15,18 @@ use crate::pipelines::ravenous::{f32_bits, f64_bits};
 /// numbers and numbers from -1 to 1.
 fn bits(n: usize, seed: u64) -> Vec<u64> {
     let mut rng = Rng(seed);
-    let mut all: Vec<u64> = (0..n as u64).map(|i| match (i % 8, rng.next()) {
-        (0, x) => x >> (rng.next() % 64),
-        (1, x) => !(x >> (rng.next() % 64)),
-        (2, x) => (x as i64 as f64 / i64::MAX as f64).to_bits(),
-        (3, x) => u64::from((x as i64 as f32 / i64::MAX as f32).to_bits()),
-        (4, x) => (x % 1000) as f64 as u64,
-        (5, x) => u64::from(((x % 1000) as f32 - 500.0).to_bits()),
-        (6, x) => ((x % 1000) as f64 - 500.0).to_bits(),
-        (_, x) => x,
-    }).collect();
+    let mut all: Vec<u64> = (0..n as u64)
+        .map(|i| match (i % 8, rng.next()) {
+            (0, x) => x >> (rng.next() % 64),
+            (1, x) => !(x >> (rng.next() % 64)),
+            (2, x) => (x as i64 as f64 / i64::MAX as f64).to_bits(),
+            (3, x) => u64::from((x as i64 as f32 / i64::MAX as f32).to_bits()),
+            (4, x) => (x % 1000) as f64 as u64,
+            (5, x) => u64::from(((x % 1000) as f32 - 500.0).to_bits()),
+            (6, x) => ((x % 1000) as f64 - 500.0).to_bits(),
+            (_, x) => x,
+        })
+        .collect();
     all.extend([0, 1, u64::MAX, 1 << 63, 1 << 31, i64::MAX as u64, i32::MAX as u64]);
     all.extend([f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, 5e-324].map(f64::to_bits));
     let singles = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-45];
@@ -79,8 +81,10 @@ fn gargantua_floats_order() {
         let want = f64::from_bits(a).total_cmp(&f64::from_bits(b));
         let (x, y) = (F64(a), F64(b));
         assert_eq!((x.cmp(&y), x.partial_cmp(&y)), (want, Some(want)));
-        assert_eq!((x < y, x <= y, x > y, x >= y),
-                   (want.is_lt(), want.is_le(), want.is_gt(), want.is_ge()));
+        assert_eq!(
+            (x < y, x <= y, x > y, x >= y),
+            (want.is_lt(), want.is_le(), want.is_gt(), want.is_ge())
+        );
         let want = f32::from_bits(a as u32).total_cmp(&f32::from_bits(b as u32));
         let (x, y) = (F32(a as u32), F32(b as u32));
         assert_eq!((x.cmp(&y), x < y, x <= y), (want, want.is_lt(), want.is_le()));
@@ -90,8 +94,11 @@ fn gargantua_floats_order() {
 
 /// A digit of the magnitude over `keys`: in their order, below 256, its keys equal
 /// from the bit said.
-fn check_digit(mut keys: Vec<u64>, digit: impl Fn(u64) -> usize,
-               equal_from: impl Fn(usize) -> u32) {
+fn check_digit(
+    mut keys: Vec<u64>,
+    digit: impl Fn(u64) -> usize,
+    equal_from: impl Fn(usize) -> u32,
+) {
     keys.sort_unstable();
     for pair in keys.windows(2) {
         let (a, b) = (digit(pair[0]), digit(pair[1]));
@@ -125,13 +132,18 @@ fn gargantua_magnitude_digit() {
         let middle = 1 << (bits - 1);
         for offset in [0, middle] {
             let keys = magnitudes(bits, offset);
-            check_digit(keys.clone(), |k| unsigned::digit(k, bits, 1),
-                        |d| unsigned::equal_from(d, bits, 1));
+            check_digit(
+                keys.clone(),
+                |k| unsigned::digit(k, bits, 1),
+                |d| unsigned::equal_from(d, bits, 1),
+            );
             check_digit(keys, |k| signed::digit(k, bits, 1), |d| signed::equal_from(d, bits, 1));
         }
         let at = |k: u64| signed::digit(middle.wrapping_add(k), bits, 1);
-        assert_eq!((at(0), at(1), at(1u64.wrapping_neg()), at(2u64.wrapping_neg())),
-                   (128, 129, 127, 126));
+        assert_eq!(
+            (at(0), at(1), at(1u64.wrapping_neg()), at(2u64.wrapping_neg())),
+            (128, 129, 127, 126)
+        );
         let ends = if bits == 32 { (8, 247) } else { (2, 253) };
         assert_eq!((signed::digit(0, bits, 1), at(middle - 1)), ends);
     }
@@ -149,18 +161,23 @@ fn gargantua_window_digit() {
     for near in samples {
         let mut rng = Rng(5);
         let mut unit = || near(rng.next() as i64 as f64 / i64::MAX as f64);
-        let (f64s, f32s): (Vec<_>, Vec<_>) = (0..256).map(|_| unit()).map(|x| {
-            (F64(x.to_bits()), F32((x as f32).to_bits()))
-        }).unzip();
+        let (f64s, f32s): (Vec<_>, Vec<_>) =
+            (0..256).map(|_| unit()).map(|x| (F64(x.to_bits()), F32((x as f32).to_bits()))).unzip();
         let form = window::form(&f64s, 56, 1, 1, 8).expect("f64: even in the window");
         let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
-        check_digit(keys.collect(), |k| window::digit(k, 64, form),
-                    |d| window::equal_from(d, 64, form));
+        check_digit(
+            keys.collect(),
+            |k| window::digit(k, 64, form),
+            |d| window::equal_from(d, 64, form),
+        );
         let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: even in the window");
         let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
         let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
-        check_digit(keys.collect(), |k| window::digit(k, 32, form),
-                    |d| window::equal_from(d, 32, form));
+        check_digit(
+            keys.collect(),
+            |k| window::digit(k, 32, form),
+            |d| window::equal_from(d, 32, form),
+        );
         let mut counts = [0; BUCKETS];
         f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
         assert!(counts.iter().all(|&c| c < 256 / 8), "{:?}", counts);
@@ -202,16 +219,24 @@ fn gargantua_window_form_by_keys() {
             counts.iter().map(|c| c * c).sum::<usize>()
         };
         let negative = sample.iter().filter(|k| sides(k.high(0), 32).0).count();
-        let signs = if negative == 0 { 1 } else if negative == sample.len() { 2 } else { 0 };
+        let signs = if negative == 0 {
+            1
+        } else if negative == sample.len() {
+            2
+        } else {
+            0
+        };
         let mut fars: Vec<u64> = sample.iter().map(|k| sides(k.high(0), 32).1).collect();
         fars.sort_unstable_by(|a, b| b.cmp(a));
         let scale = (fars.len() / BUCKETS).max(1);
         let ranks = [0, 1, 2, 4, 8, 16, 32, 64, 128].map(|r| r * scale);
         let fars = ranks.iter().copied().filter(|&r| r < fars.len()).map(|r| fars[r]);
-        let forms = fars.flat_map(|far| (2..7u32).map(move |m| {
-            let shift = f32::MANTISSA_DIGITS - 1 - m;
-            shift | signs << 6 | ((far >> shift) as u32) << 8
-        }));
+        let forms = fars.flat_map(|far| {
+            (2..7u32).map(move |m| {
+                let shift = f32::MANTISSA_DIGITS - 1 - m;
+                shift | signs << 6 | ((far >> shift) as u32) << 8
+            })
+        });
         let tried = forms.map(|form| (uneven(&|k| window::digit(k.high(0), 32, form)), form));
         let (window, form) = tried.min()?;
         (2 * window < uneven(&|k| k.digit(shift))).then_some(form)
@@ -221,17 +246,19 @@ fn gargantua_window_form_by_keys() {
     for round in 0..120 {
         let n = [1, 7, 255, 256, 257, 1000, 1024, 4096][round % 8];
         let mut unit = || rng.next() as i64 as f64 / i64::MAX as f64;
-        let sample: Vec<F32> = (0..n).map(|i| {
-            let x = match round % 5 {
-                0 => unit(),
-                1 => unit().abs(),
-                2 => -unit().abs() * 1e-3,
-                3 => unit() + unit() + unit() + unit(),
-                _ if i % 20 == 0 => f64::INFINITY,
-                _ => unit().abs(),
-            };
-            F32((x as f32).to_bits())
-        }).collect();
+        let sample: Vec<F32> = (0..n)
+            .map(|i| {
+                let x = match round % 5 {
+                    0 => unit(),
+                    1 => unit().abs(),
+                    2 => -unit().abs() * 1e-3,
+                    3 => unit() + unit() + unit() + unit(),
+                    _ if i % 20 == 0 => f64::INFINITY,
+                    _ => unit().abs(),
+                };
+                F32((x as f32).to_bits())
+            })
+            .collect();
         let form = window::form(&sample, 24, 1, 1, 8);
         assert_eq!(form, by_keys(&sample, 24), "round {} n {}", round, n);
         found += usize::from(form.is_some());
@@ -263,14 +290,22 @@ fn gargantua_window_far_keys() {
     assert!(counts[BUCKETS - 1] >= 13, "the keys over the window: its last value");
     let all = bits(4000, 3);
     let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
-    check_digit(keys.collect(), |k| window::digit(k, 64, form), |d| window::equal_from(d, 64, form));
+    check_digit(
+        keys.collect(),
+        |k| window::digit(k, 64, form),
+        |d| window::equal_from(d, 64, form),
+    );
     let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: a window");
     let mut counts = [0; BUCKETS];
     f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
     assert!(counts.iter().all(|&c| c < 256 / 4), "f32 {:?}", counts);
     let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
     let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
-    check_digit(keys.collect(), |k| window::digit(k, 32, form), |d| window::equal_from(d, 32, form));
+    check_digit(
+        keys.collect(),
+        |k| window::digit(k, 32, form),
+        |d| window::equal_from(d, 32, form),
+    );
 }
 
 /// Every type end to end: random bits, the shapes of the integers' tests around 0 and
@@ -282,8 +317,9 @@ fn gargantua_types_sorted() {
         let mut want = keys.clone();
         want.sort_unstable();
         // The production's way, then small arrays by groups in place (and its trials).
-        for variant in ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
-                        "a24slmgboewARMEGW"] {
+        for variant in
+            ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ", "a24slmgboewARMEGW"]
+        {
             for t in [1, 4] {
                 let mut got = keys.clone();
                 sort_mt_cfg(&mut got, t, Config::parse(variant).unwrap(), true);
@@ -554,16 +590,24 @@ fn gargantua_dlsd_clusters() {
     for n in [300usize, 5000, 40_000] {
         let mut shapes: Vec<Vec<Words<2>>> = Vec::new();
         for (clusters, low_bits) in [(16u64, 20u32), (1, 9), (3, 40), (200, 4)] {
-            shapes.push((0..n).map(|_| {
-                let r = rng.next();
-                Words([(r % clusters) << 60 | 7 << 30, rng.next() >> (64 - low_bits)])
-            }).collect());
+            shapes.push(
+                (0..n)
+                    .map(|_| {
+                        let r = rng.next();
+                        Words([(r % clusters) << 60 | 7 << 30, rng.next() >> (64 - low_bits)])
+                    })
+                    .collect(),
+            );
         }
         // Clusters inside clusters, on both words; two values.
-        shapes.push((0..n).map(|_| {
-            let r = rng.next();
-            Words([(r % 5) << 50 | (r >> 8) % 3, (r >> 20) % 4 << 33 | rng.next() % 1000])
-        }).collect());
+        shapes.push(
+            (0..n)
+                .map(|_| {
+                    let r = rng.next();
+                    Words([(r % 5) << 50 | (r >> 8) % 3, (r >> 20) % 4 << 33 | rng.next() % 1000])
+                })
+                .collect(),
+        );
         shapes.push((0..n).map(|_| Words([1, rng.next() % 2 << 63])).collect());
         for (shape, keys) in shapes.iter().enumerate() {
             let mut want = keys.clone();
@@ -748,10 +792,15 @@ fn gargantua_roller_sorted() {
             (0..n).map(&mut key).collect()
         };
         let all = u64::MAX;
-        let shapes = [make(&mut |_, _| 0, all), make(&mut |r, _| r % 7, all),
-                      make(&mut |_, _| 42, all), make(&mut |_, i| i as u64, all),
-                      make(&mut |r, _| (9 << 50) + r % 300, all),
-                      make(&mut |r, _| (r % 4) << 61, 3), make(&mut |_, _| 5, 1)];
+        let shapes = [
+            make(&mut |_, _| 0, all),
+            make(&mut |r, _| r % 7, all),
+            make(&mut |_, _| 42, all),
+            make(&mut |_, i| i as u64, all),
+            make(&mut |r, _| (9 << 50) + r % 300, all),
+            make(&mut |r, _| (r % 4) << 61, 3),
+            make(&mut |_, _| 5, 1),
+        ];
         let mut random = make(&mut |r, _| r, all);
         random.iter_mut().for_each(|k| k.0[0] = k.0[0].rotate_left(17) ^ seed);
         for (shape, keys) in shapes.iter().chain([&random]).enumerate() {
@@ -888,7 +937,8 @@ fn gargantua_words_bits() {
         }
         for &k in keys.iter().take(40) {
             for shift in 0..wide {
-                let want = (0..64).filter(|i| shift + i < wide)
+                let want = (0..64)
+                    .filter(|i| shift + i < wide)
                     .fold(0, |high, i| high | bit(k, shift + i) << i);
                 assert_eq!((k.high(shift), k.digit(shift) as u64), (want, want % 256));
             }
@@ -909,7 +959,11 @@ fn gargantua_words_bits() {
 /// wherever they differ; every value of the span only when the last 64 bits hold it.
 #[test]
 fn gargantua_words_span() {
-    use super::{crew::with, dense::Window, top::{span, Digit}};
+    use super::{
+        crew::with,
+        dense::Window,
+        top::{span, Digit},
+    };
     let mut rng = Rng(31);
     for from in 0..192u32 {
         // Two keys, equal but for a few values of the digit at `from`.
@@ -950,8 +1004,9 @@ fn gargantua_words_sorted() {
         let mut want = keys.clone();
         want.sort_unstable();
         // The production's way, then small arrays by groups in place (and its trials).
-        for variant in ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
-                        "a24slmgboewARMEGW"] {
+        for variant in
+            ["a24slmgbonewA", "a24slmgboewARMEG", "a24slmgboewARMEGQ", "a24slmgboewARMEGW"]
+        {
             for t in [1, 4] {
                 let mut got = keys.clone();
                 sort_mt_cfg(&mut got, t, Config::parse(variant).unwrap(), true);
@@ -1058,11 +1113,26 @@ fn gargantua_sized() {
 /// and 256 bits, and odd ones.
 macro_rules! narrow_cases {
     ($check:ident) => {
-        $check::<u8, 1>(); $check::<u8, 2>(); $check::<u8, 3>(); $check::<u8, 4>();
-        $check::<u8, 7>(); $check::<u8, 8>(); $check::<u8, 9>(); $check::<u8, 16>();
-        $check::<u8, 33>(); $check::<u16, 1>(); $check::<u16, 2>(); $check::<u16, 3>();
-        $check::<u16, 4>(); $check::<u16, 5>(); $check::<u16, 17>(); $check::<u32, 1>();
-        $check::<u32, 2>(); $check::<u32, 3>(); $check::<u32, 4>(); $check::<u32, 8>();
+        $check::<u8, 1>();
+        $check::<u8, 2>();
+        $check::<u8, 3>();
+        $check::<u8, 4>();
+        $check::<u8, 7>();
+        $check::<u8, 8>();
+        $check::<u8, 9>();
+        $check::<u8, 16>();
+        $check::<u8, 33>();
+        $check::<u16, 1>();
+        $check::<u16, 2>();
+        $check::<u16, 3>();
+        $check::<u16, 4>();
+        $check::<u16, 5>();
+        $check::<u16, 17>();
+        $check::<u32, 1>();
+        $check::<u32, 2>();
+        $check::<u32, 3>();
+        $check::<u32, 4>();
+        $check::<u32, 8>();
         $check::<u32, 9>();
     };
 }
@@ -1145,8 +1215,15 @@ fn gargantua_arrays_sorted() {
             for (t, cfg) in [(1, "a"), (4, "a"), (1, "a24slmgbonewA"), (4, "a24slmgbonewA")] {
                 let mut got = keys.to_vec();
                 sort_mt_cfg(of_narrow(&mut got), t, Config::parse(cfg).unwrap(), true);
-                assert!(got == want, "{} {} keys of {} bytes, t {} {}", name, keys.len(),
-                        size_of::<[W; N]>(), t, cfg);
+                assert!(
+                    got == want,
+                    "{} {} keys of {} bytes, t {} {}",
+                    name,
+                    keys.len(),
+                    size_of::<[W; N]>(),
+                    t,
+                    cfg
+                );
             }
         }
         // The words of `k`, the low ones last, under words all equal to `over`.
@@ -1186,8 +1263,12 @@ fn gargantua_arrays_sorted() {
 #[test]
 fn gargantua_float_sides() {
     use super::squeeze::{sides as branched, sides_masked};
-    for (sides, bits) in [(branched as fn(u64, u32) -> (bool, u64), 32u32), (branched, 64),
-                          (sides_masked, 32), (sides_masked, 64)] {
+    for (sides, bits) in [
+        (branched as fn(u64, u32) -> (bool, u64), 32u32),
+        (branched, 64),
+        (sides_masked, 32),
+        (sides_masked, 64),
+    ] {
         let sign = 1u64 << (bits - 1);
         let low = sign - 1;
         assert_eq!(sides(sign, bits), (false, 0));

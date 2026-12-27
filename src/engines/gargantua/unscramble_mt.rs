@@ -109,8 +109,13 @@ pub(super) fn plan(paths: &[Path], t: usize, temps: &mut Vec<u32>) -> Vec<Vec<Se
 /// Cuts a path of `len` copies into runs for the threads from `th` on
 /// (`room` copies left on it; `cap` a thread's share; the last thread takes
 /// what remains).
-fn cut(len: usize, t: usize, cap: usize, th: &mut usize, room: &mut usize)
--> Vec<(usize, usize, usize)> {
+fn cut(
+    len: usize,
+    t: usize,
+    cap: usize,
+    th: &mut usize,
+    room: &mut usize,
+) -> Vec<(usize, usize, usize)> {
     let mut runs = Vec::new();
     let mut a = 0;
     while a < len {

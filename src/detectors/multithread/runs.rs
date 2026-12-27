@@ -26,9 +26,7 @@ use super::share::{each_part, each_range};
 use super::slots::Slots;
 use super::top::Span;
 use crate::detectors::records::spread;
-use crate::detectors::verge::{
-    explore_forward_asc, explore_forward_desc, explore_forward_plateau,
-};
+use crate::detectors::verge::{explore_forward_asc, explore_forward_desc, explore_forward_plateau};
 
 /// The most runs in one part of the search: more is disorder. A part is read
 /// by one thread, so this is also what random keys cost it: about twice as
@@ -88,8 +86,12 @@ pub(crate) fn plain<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
 /// Sorts `keys` if they are in order, nearly, or made of few runs, and says
 /// so; else leaves a permutation of them. `sort` sorts the stretches in disorder;
 /// `slot`: keys per slot.
-pub(crate) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
-                              sort: impl FnOnce(&mut [T], Vec<Range<usize>>)) -> bool {
+pub(crate) fn settled<T: Key>(
+    keys: &mut [T],
+    slot: usize,
+    crew: &Crew,
+    sort: impl FnOnce(&mut [T], Vec<Range<usize>>),
+) -> bool {
     let Some(mut runs) = look(keys, crew) else { return false };
     if let [] | [(_, Way::Up)] = &runs[..] {
         return true;
@@ -187,17 +189,21 @@ fn misplaced<T: Key>(keys: &[T], runs: &[Run]) -> usize {
 
 /// The span of the keys, from the ends of `runs`; `None` unless they are all sorted.
 fn span<T: Key>(keys: &[T], runs: &[Run]) -> Option<Span> {
-    let ends = runs.iter().map(|(at, way)| {
-        (*way == Way::Up).then(|| (keys[at.start], keys[at.end - 1]))
-    });
+    let ends =
+        runs.iter().map(|(at, way)| (*way == Way::Up).then(|| (keys[at.start], keys[at.end - 1])));
     let ends: Option<Vec<_>> = ends.collect();
     let ends = ends?.into_iter().reduce(|(lo, hi), (low, high)| (lo.min(low), hi.max(high)));
     ends.map(|(lo, hi)| Span::of(lo, hi))
 }
 
 /// Sorts those of `runs` that are not, then merges them.
-fn merge_runs<T: Key>(keys: &mut [T], runs: Vec<Run>, slot: usize, crew: &Crew,
-                      sort: impl FnOnce(&mut [T], Vec<Range<usize>>)) {
+fn merge_runs<T: Key>(
+    keys: &mut [T],
+    runs: Vec<Run>,
+    slot: usize,
+    crew: &Crew,
+    sort: impl FnOnce(&mut [T], Vec<Range<usize>>),
+) {
     let rough = runs.iter().filter(|(_, way)| *way != Way::Up);
     sort(keys, rough.map(|(at, _)| at.clone()).collect());
     let ends = joined(keys, runs.into_iter().map(|(at, _)| at.end));
@@ -365,8 +371,12 @@ type Sampled<T> = (T, usize, usize);
 
 /// Where each part of the output of about `part` keys (half of it to one and a
 /// half) ends in each run: a row per part, a position per run.
-pub(crate) fn cuts<T: Key>(keys: &[T], ends: &[usize], part: usize, crew: &Crew)
--> Vec<Vec<usize>> {
+pub(crate) fn cuts<T: Key>(
+    keys: &[T],
+    ends: &[usize],
+    part: usize,
+    crew: &Crew,
+) -> Vec<Vec<usize>> {
     let runs = ends.len();
     // One key in `step` of each run, and a cut every 2 x runs of them: between
     // two cuts, each run holds up to a step more or less than its keys sampled.
@@ -386,10 +396,12 @@ pub(crate) fn cuts<T: Key>(keys: &[T], ends: &[usize], part: usize, crew: &Crew)
             rows.push((sample[i], Mutex::new(seen.clone())));
         }
     }
-    each_range(rows.len(), crew, |range| for (cut, row) in &rows[range] {
-        let mut row = row.lock().expect("gargantua: lock");
-        for (r, from) in row.iter_mut().enumerate() {
-            *from += before(&keys[*from..ends[r].min(*from + step)], r, cut);
+    each_range(rows.len(), crew, |range| {
+        for (cut, row) in &rows[range] {
+            let mut row = row.lock().expect("gargantua: lock");
+            for (r, from) in row.iter_mut().enumerate() {
+                *from += before(&keys[*from..ends[r].min(*from + step)], r, cut);
+            }
         }
     });
     let mut rows: Vec<_> =
@@ -448,8 +460,7 @@ pub(crate) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
     // And where the parts meet.
     let inside = (0..half).step_by(part).flat_map(|at| [at, keys.len() - at]);
     let mut limits = inside.chain([half, keys.len() - half]);
-    !broken.into_inner()
-        && limits.all(|at| at == 0 || at == keys.len() || keys[at - 1] <= keys[at])
+    !broken.into_inner() && limits.all(|at| at == 0 || at == keys.len() || keys[at - 1] <= keys[at])
 }
 
 /// Reverses `keys`, the threads each swapping a part of the first half with
@@ -471,8 +482,12 @@ fn halves<T>(keys: &[T], crew: &Crew) -> (usize, usize) {
 
 /// Runs `work` on each `part` keys of the first half of `keys` and their mirror in
 /// the second, one part per thread at most (`halves`).
-fn mirrored_parts<T: Key>(keys: &mut [T], part: usize, crew: &Crew,
-                          work: impl Fn(&mut [T], &mut [T]) + Sync) {
+fn mirrored_parts<T: Key>(
+    keys: &mut [T],
+    part: usize,
+    crew: &Crew,
+    work: impl Fn(&mut [T], &mut [T]) + Sync,
+) {
     let half = keys.len() / 2;
     let (low, high) = keys.split_at_mut(half);
     let high_half = high.len() - half;

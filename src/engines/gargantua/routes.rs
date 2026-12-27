@@ -35,8 +35,9 @@ pub(crate) enum Route {
 
 /// The routes' names, in the order of `Route`.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [&str; 11] = ["order", "runs", "values", "span", "whole", "split", "again",
-                           "moved", "crew", "leaf", "alone"];
+const NAMES: [&str; 11] = [
+    "order", "runs", "values", "span", "whole", "split", "again", "moved", "crew", "leaf", "alone",
+];
 
 #[cfg(any(test, feature = "ab"))]
 mod counted {

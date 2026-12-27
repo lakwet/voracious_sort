@@ -32,9 +32,7 @@ impl Same<<Wide as Pair>::Unsigned> for usize {}
 impl Same<<Wide as Pair>::Signed> for isize {}
 
 fn cast<From: Same<To>, To>(keys: &mut [From]) -> &mut [To] {
-    const {
-        assert!(size_of::<From>() == size_of::<To>() && align_of::<From>() == align_of::<To>())
-    };
+    const { assert!(size_of::<From>() == size_of::<To>() && align_of::<From>() == align_of::<To>()) };
     // SAFETY: `Same` is only between integers of one width and one sign (the assertion
     // checks the layout): every value of one is a value of the other, the slice keeps its
     // length and nothing else reads it while the result lives.

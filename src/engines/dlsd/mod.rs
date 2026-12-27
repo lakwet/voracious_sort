@@ -145,15 +145,11 @@ const GROUP_INSERTION: usize = 16;
 /// it saves). The L2 read through the integers' budget: no float chain
 /// takes this engine any more.
 #[cfg(any(test, feature = "ab"))]
-fn alias_min_bytes() -> usize {
-    crate::cache::budget(crate::cache::Budget::AliasInt) / 3 * 4
-}
+fn alias_min_bytes() -> usize { crate::cache::budget(crate::cache::Budget::AliasInt) / 3 * 4 }
 
 /// Integers: from L2 / 32 bytes (integer sequences give regular bucket sizes
 /// whose aliased streams cost even inside L2).
-fn alias_min_bytes_int() -> usize {
-    crate::cache::budget(crate::cache::Budget::AliasInt) / 32
-}
+fn alias_min_bytes_int() -> usize { crate::cache::budget(crate::cache::Budget::AliasInt) / 32 }
 
 /// Keys narrowed to 64 or 32 bits when their range fits (128-bit keys only).
 pub(crate) trait WideNarrow: Copy {

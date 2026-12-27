@@ -111,7 +111,13 @@ fn plateau<T: Key>(keys: &[T]) -> usize {
 /// Writes `plateaus`, which hold as many keys, one after the other in `keys`.
 fn write<T: Key>(keys: &mut [T], plateaus: &[Plateau<T>], crew: &Crew) {
     let mut end = 0;
-    let ends: Vec<usize> = plateaus.iter().map(|&(_, len)| { end += len; end }).collect();
+    let ends: Vec<usize> = plateaus
+        .iter()
+        .map(|&(_, len)| {
+            end += len;
+            end
+        })
+        .collect();
     assert_eq!(end, keys.len(), "gargantua: plateaus");
     let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let cuts: Vec<usize> = (part..keys.len()).step_by(part).collect();

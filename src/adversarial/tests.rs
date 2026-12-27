@@ -776,8 +776,9 @@ fn far_words_hide_in_the_last_ones() {
         let of = |name: &str| &cases.iter().find(|c| c.0 == name).expect("a case").1;
         assert!(cases.len() == 8 && cases.iter().all(|(_, a)| a.len() == n));
         let away = |a: &[[u64; 4]]| a.iter().filter(|k| k[..3] != [9, 9, 9]).count();
-        for (name, others) in [("last word", 0), ("last word, one under", 1),
-                               ("last word, one over", 1)] {
+        for (name, others) in
+            [("last word", 0), ("last word, one under", 1), ("last word, one over", 1)]
+        {
             let a = of(name);
             assert_eq!(away(a), others, "{}", name);
             assert!((0..256).all(|i| a[spread_position(i, n)][..3] == [9, 9, 9]));

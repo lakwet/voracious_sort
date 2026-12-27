@@ -71,8 +71,8 @@ pub(crate) fn merges_unpredictable<T: Copy + PartialOrd + 'static>(
     // Beyond the cache, the k-way merge takes even unpredictable merges
     // (cheaper than a whole radix sort), except for the 32-bit keys, whose
     // SIMD block merge is faster there.
-    let in_cache = std::mem::size_of_val(arr)
-        <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
+    let in_cache =
+        std::mem::size_of_val(arr) <= crate::cache::budget(crate::cache::Budget::MergeTwoWay) / 2;
     let simd32 = std::mem::size_of::<T>() == 4 && crate::engines::merge::simd_applies::<T>();
     if !in_cache && !simd32 {
         return false;

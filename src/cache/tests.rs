@@ -63,7 +63,10 @@ fn l2_cores_read() {
 #[test]
 fn cpu_lists_counted() {
     use super::os::list_len;
-    assert_eq!((list_len("0-3"), list_len("0-3,8,10-11\n"), list_len("5")), (Some(4), Some(7), Some(1)));
+    assert_eq!(
+        (list_len("0-3"), list_len("0-3,8,10-11\n"), list_len("5")),
+        (Some(4), Some(7), Some(1))
+    );
     assert_eq!((list_len(""), list_len("3-1"), list_len("a-b")), (None, None, None));
 }
 

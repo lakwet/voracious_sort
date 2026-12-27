@@ -104,8 +104,14 @@ pub fn halves_apart(n: usize, width: u32, half: u32, seed: u64) -> Vec<u128> {
 /// regular step that tells tight groups (`engines::gargantua::tight`). With
 /// `crowd` the sample alone is in groups (called crowded for nothing), else
 /// it alone is spread (the groups missed).
-pub fn tight_sampled(n: usize, width: u32, low: u32, step: usize, crowd: bool, seed: u64)
--> Vec<u128> {
+pub fn tight_sampled(
+    n: usize,
+    width: u32,
+    low: u32,
+    step: usize,
+    crowd: bool,
+    seed: u64,
+) -> Vec<u128> {
     let mut r = Rng(seed | 1);
     let (m, under) = (mask(width), (1u128 << low) - 1);
     let centres: Vec<u128> =

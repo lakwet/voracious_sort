@@ -62,10 +62,14 @@ mod tests {
             // Floats of both signs (zeros, infinities and NaN among them), as plain keys
             // and as keys split on their magnitude: the `total_cmp` order.
             let special = [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN];
-            let wide: Vec<f64> = draws.iter().enumerate().map(|(i, &d)| match i % 50 {
-                0 => special[i / 50 % special.len()],
-                _ => f64::from_bits(d),
-            }).collect();
+            let wide: Vec<f64> = draws
+                .iter()
+                .enumerate()
+                .map(|(i, &d)| match i % 50 {
+                    0 => special[i / 50 % special.len()],
+                    _ => f64::from_bits(d),
+                })
+                .collect();
             let narrow: Vec<f32> = wide.iter().map(|&f| f as f32).collect();
             macro_rules! floats {
                 ($($keys:ident, $of:ident, $t:ty);*) => {$(

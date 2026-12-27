@@ -263,9 +263,7 @@ fn shared_low_byte<U: Key>(keys: &[U]) -> bool {
 /// counter would then wait on each other, and 4 lanes of counters pay off;
 /// otherwise one lane (a quarter of the table, kept closer in cache).
 #[inline]
-fn repeats_near<U: Key>(keys: &[U]) -> bool {
-    repeats_near_by(keys.len(), |i| keys[i].to_u64())
-}
+fn repeats_near<U: Key>(keys: &[U]) -> bool { repeats_near_by(keys.len(), |i| keys[i].to_u64()) }
 
 /// `repeats_near` for `n` keys of any type, `bits(i)` those of key i.
 #[inline]

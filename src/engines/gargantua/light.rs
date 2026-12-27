@@ -162,8 +162,13 @@ pub(super) fn groups_of(hist: &Hist, groups: usize) -> [u8; BUCKETS] {
 /// `graph` of the parts' counts (`global`: the buckets' sizes): with `paired`, the
 /// regions two buckets hold of each other first, by all the threads; the others by
 /// the calling thread, the largest bucket first. Returns the buckets' ends.
-fn exchange<T: Key>(keys: &mut [T], mut graph: super::regions::RegionsGraph,
-                    global: &[usize], paired: bool, crew: &Crew) -> Vec<usize> {
+fn exchange<T: Key>(
+    keys: &mut [T],
+    mut graph: super::regions::RegionsGraph,
+    global: &[usize],
+    paired: bool,
+    crew: &Crew,
+) -> Vec<usize> {
     use super::regions::{swap_countries, Swap};
     let buckets = global.len();
     if paired {
@@ -205,8 +210,12 @@ fn exchange<T: Key>(keys: &mut [T], mut graph: super::regions::RegionsGraph,
 /// all go two by two, by all the threads (`exchange`); each group, then at home,
 /// sorted by `leaf`.
 /// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
-pub(super) fn sort_grouped<T: Key>(keys: &mut [T], top: Digit, crew: &Crew,
-                                   leaf: &(impl Fn(&mut [T]) + Sync)) {
+pub(super) fn sort_grouped<T: Key>(
+    keys: &mut [T],
+    top: Digit,
+    crew: &Crew,
+    leaf: &(impl Fn(&mut [T]) + Sync),
+) {
     use super::regions::RegionsGraph;
     let n = keys.len();
     let groups = crew.threads().min(n).clamp(1, BUCKETS);
@@ -259,8 +268,14 @@ pub(super) fn sort_grouped<T: Key>(keys: &mut [T], top: Digit, crew: &Crew,
 /// are, one thread each: by `leaf`, or with `known` through a copy of one bucket.
 /// Beside the array: the parts' counts, and a bucket per thread at most.
 /// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
-pub(super) fn sort_in_place<T: Key>(keys: &mut [T], top: Digit, bit: u32, how: InPlace,
-                                    crew: &Crew, leaf: &(impl Fn(&mut [T]) + Sync)) {
+pub(super) fn sort_in_place<T: Key>(
+    keys: &mut [T],
+    top: Digit,
+    bit: u32,
+    how: InPlace,
+    crew: &Crew,
+    leaf: &(impl Fn(&mut [T]) + Sync),
+) {
     use super::regions::RegionsGraph;
     let InPlace { least, known } = how;
     let n = keys.len();
@@ -270,8 +285,7 @@ pub(super) fn sort_in_place<T: Key>(keys: &mut [T], top: Digit, bit: u32, how: I
     let Digit { shift, first } = top;
     let merged = merged(size_of_val(keys), least);
     let buckets = BUCKETS >> merged;
-    let counts: Vec<Mutex<Vec<usize>>> =
-        (0..ends.len()).map(|_| Mutex::new(Vec::new())).collect();
+    let counts: Vec<Mutex<Vec<usize>>> = (0..ends.len()).map(|_| Mutex::new(Vec::new())).collect();
     let home = Shared(keys.as_mut_ptr());
     each(ends.len(), crew, |p| {
         let range = part(p);
@@ -302,8 +316,7 @@ pub(super) fn sort_in_place<T: Key>(keys: &mut [T], top: Digit, bit: u32, how: I
             }
             let (start, end) = (if b == 0 { 0 } else { bucket_ends[b - 1] }, bucket_ends[b]);
             // SAFETY: the bucket's own places of the array; each thread takes a bucket once.
-            let out =
-                unsafe { std::slice::from_raw_parts_mut(home.get().add(start), end - start) };
+            let out = unsafe { std::slice::from_raw_parts_mut(home.get().add(start), end - start) };
             if !known || out.len() <= T::small_max() {
                 leaf(out);
                 continue;

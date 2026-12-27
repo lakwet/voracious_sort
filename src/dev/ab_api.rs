@@ -70,7 +70,9 @@ pub fn ab_gargantua_steps() -> Vec<(&'static str, u64, u64, u64)> {
 /// Dev only (feature `ab`): where the keys of gargantua's sorts went since the last call:
 /// each route's name, its keys and the nanoseconds the threads spent on it.
 #[doc(hidden)]
-pub fn ab_gargantua_routes() -> Vec<(&'static str, u64, u64)> { crate::engines::gargantua::routes() }
+pub fn ab_gargantua_routes() -> Vec<(&'static str, u64, u64)> {
+    crate::engines::gargantua::routes()
+}
 
 /// Dev only (feature `ab`): gives one of gargantua's measured sizes (`whole`, `again`,
 /// `uneven`, `shares`: `engines::gargantua::tuned`) the value `value` for every sort of
@@ -141,7 +143,10 @@ gargantua_mt!(
 /// be packed with an index in 128 bits.
 #[doc(hidden)]
 pub fn ab_gargantua_mt_by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
-    name: &str, records: &mut [T], key: F, threads: usize,
+    name: &str,
+    records: &mut [T],
+    key: F,
+    threads: usize,
 ) -> bool {
     by_key(name, records, key, threads, crate::engines::gargantua::Move::Room)
 }
@@ -151,14 +156,22 @@ pub fn ab_gargantua_mt_by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K 
 /// digits of their places.
 #[doc(hidden)]
 pub fn ab_gargantua_mt_by_key_in_place<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
-    name: &str, records: &mut [T], key: F, threads: usize, along: bool,
+    name: &str,
+    records: &mut [T],
+    key: F,
+    threads: usize,
+    along: bool,
 ) -> bool {
     use crate::engines::gargantua::Move;
     by_key(name, records, key, threads, if along { Move::Along } else { Move::Dealt })
 }
 
 fn by_key<T: Send + Sync, K: crate::SortKey, F: Fn(&T) -> K + Sync>(
-    name: &str, records: &mut [T], key: F, threads: usize, how: crate::engines::gargantua::Move,
+    name: &str,
+    records: &mut [T],
+    key: F,
+    threads: usize,
+    how: crate::engines::gargantua::Move,
 ) -> bool {
     use crate::engines::gargantua::{sort_by_key_cfg, Config};
     let enc = |record: &T| key(record).encode();
@@ -1169,8 +1182,8 @@ pub fn ab_u64_engine(name: &str, keys: &mut [u64]) {
 /// The engines of `ab_u64_engine` on encoded bits (`signed`: i64 keys, the
 /// roller and the LSD of i64 decode them themselves).
 fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
-    use std::sync::atomic::Ordering::Relaxed;
     use crate::engines::{dlsd, lsd, roller};
+    use std::sync::atomic::Ordering::Relaxed;
     match (name, signed) {
         ("lsd", false) => lsd::wu64::lsd(bits),
         ("lsd", true) => lsd::wi64::lsd(bits),
@@ -1310,7 +1323,7 @@ pub fn ab_argsort(name: &str, bytes: &[u8]) -> Vec<u32> {
 /// window's single lane), and are ignored.
 #[doc(hidden)]
 pub fn ab_set_bytes8(k: u32) {
-    use std::sync::atomic::Ordering::Relaxed;
     use crate::pipelines::devour as d;
+    use std::sync::atomic::Ordering::Relaxed;
     d::AB_HIST8.store(((k >> 9) & 7) as u8, Relaxed);
 }

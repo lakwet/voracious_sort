@@ -7,8 +7,8 @@
 //! after the first that varies are read only by the keys that share it.
 
 use super::digits::{Key, BUCKETS};
-use super::gather::{sort_pieces, Below};
 use super::dlsd;
+use super::gather::{sort_pieces, Below};
 use super::known::{Scratch, STAGE_BYTES};
 use super::light::{count_by, swap_by};
 use crate::engines::small::MERGE_MAX;
@@ -44,9 +44,7 @@ pub(super) fn shared_from<T: Key>(keys: &[T], mut below: u32) -> u32 {
 
 /// Sorts `keys` on the calling thread; `small` sorts those under `ROLL_MIN` and the
 /// buckets that the passes in cache leave to it.
-pub(super) fn sort<T: Key>(keys: &mut [T], small: Small<T>) {
-    sort_from(keys, small, ROLL_MIN);
-}
+pub(super) fn sort<T: Key>(keys: &mut [T], small: Small<T>) { sort_from(keys, small, ROLL_MIN); }
 
 /// `sort`, the split taken from `min` keys on (the tests: on small arrays).
 pub(super) fn sort_from<T: Key>(keys: &mut [T], small: Small<T>, min: usize) {
@@ -80,8 +78,13 @@ pub(super) fn sort_fine<T: Key>(keys: &mut [T], small: Small<T>) {
 /// `small`: a value that many keys share (or values in a narrow range) would otherwise
 /// be split bits after bits, a pass over nearly all the keys each time (Zipf keys, a
 /// million pairs: 54 ns per key against 9 by the standard sort).
-fn fine<T: Key>(keys: &mut [T], below: u32, small: Small<T>, scratch: &mut dlsd::Scratch<T>,
-                stuck: bool) {
+fn fine<T: Key>(
+    keys: &mut [T],
+    below: u32,
+    small: Small<T>,
+    scratch: &mut dlsd::Scratch<T>,
+    stuck: bool,
+) {
     // A piece and its buffer in the L1; the passes whole while both are in the L2.
     let fit = (l1_bytes() / 2 / size_of::<T>()).max(MERGE_MAX + 1);
     let whole = ROLL_MIN.min(leaf_bytes() / 2 / size_of::<T>()).max(fit);
@@ -142,8 +145,14 @@ fn whole<T: Key>(keys: &mut [T], how: Roll<T>) {
 }
 
 /// `sort_from` on `keys`, equal from bit `below` up; `stuck` as in `fine`.
-fn roll<T: Key>(keys: &mut [T], below: u32, how: Roll<T>, copy: &mut Vec<T>,
-                scratch: &mut Scratch<T>, stuck: bool) {
+fn roll<T: Key>(
+    keys: &mut [T],
+    below: u32,
+    how: Roll<T>,
+    copy: &mut Vec<T>,
+    scratch: &mut Scratch<T>,
+    stuck: bool,
+) {
     let Roll { small, under, min } = how;
     let n = keys.len();
     if keys.len() <= min {

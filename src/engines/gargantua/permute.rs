@@ -17,14 +17,16 @@ pub(super) fn destinations<P: Packed>(packed: &[P], bits: u32, crew: &Crew) -> V
     let n = packed.len();
     let mut dest = vec![0; n];
     let to = Each(dest.as_mut_ptr());
-    each_range(n, crew, |at| for j in at {
-        let i = packed[j].index(bits);
-        if i >= n {
-            std::process::abort();
+    each_range(n, crew, |at| {
+        for j in at {
+            let i = packed[j].index(bits);
+            if i >= n {
+                std::process::abort();
+            }
+            // SAFETY: `i` is below the length of `dest`; the indexes are a permutation, so no
+            // other thread writes this place.
+            unsafe { to.at(i).write(j) };
         }
-        // SAFETY: `i` is below the length of `dest`; the indexes are a permutation, so no
-        // other thread writes this place.
-        unsafe { to.at(i).write(j) };
     });
     dest
 }
@@ -78,9 +80,13 @@ pub(super) fn place_dealt<T: Send>(arr: &mut [T], dest: &mut [usize], crew: &Cre
     let Some(shift) = dealt(arr, dest, 0) else { return };
     let (cuts, bases) = parts(arr.len(), shift);
     let dests = split_at(dest, &cuts).into_iter().zip(bases).map(|(d, b)| (Mutex::new(d), b));
-    share_with(crew.threads(), split_at(arr, &cuts), dests.collect(), crew, |records, (dest, b)| {
-        place_part(records, &mut dest.lock().expect("gargantua: lock"), *b)
-    });
+    share_with(
+        crew.threads(),
+        split_at(arr, &cuts),
+        dests.collect(),
+        crew,
+        |records, (dest, b)| place_part(records, &mut dest.lock().expect("gargantua: lock"), *b),
+    );
 }
 
 /// The ends of the parts of `1 << shift` places of `n` records (but the last), and the

@@ -160,7 +160,11 @@ key_impl!(
 /// `Key::small_max` of 32-bit keys.
 pub(crate) fn small_max_32() -> usize {
     use crate::engines::simd32::{available, SIMD_MAX};
-    if cfg!(target_arch = "x86_64") && available() { SIMD_MAX } else { MERGE_MAX }
+    if cfg!(target_arch = "x86_64") && available() {
+        SIMD_MAX
+    } else {
+        MERGE_MAX
+    }
 }
 
 /// The histograms of every digit, in one read of the keys.

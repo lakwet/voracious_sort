@@ -147,8 +147,18 @@ impl<T: Key> Scatter<T> {
         let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0, block: wc_bytes };
         let (unchecked, prefetch, const_shift) = (false, false, false);
         Self {
-            pos: [0; BUCKETS], wc, pair, staggered, unchecked, prefetch, const_shift, lean: None,
-            ahead: None, counted: None, values: None, with_value: [0; BUCKETS],
+            pos: [0; BUCKETS],
+            wc,
+            pair,
+            staggered,
+            unchecked,
+            prefetch,
+            const_shift,
+            lean: None,
+            ahead: None,
+            counted: None,
+            values: None,
+            with_value: [0; BUCKETS],
             even: None,
         }
     }
@@ -388,8 +398,13 @@ impl<T: Copy> Wc<T> {
     /// Writes bucket `d`'s buffered run ending at position `end` (exclusive):
     /// one piece, or two when the run wraps around the buffer's end.
     #[inline(never)]
-    pub(crate) fn emit<G: Target<T>>(&self, d: usize, end: usize, slots: &mut Slots<'_, T>,
-                                     tg: &mut G) {
+    pub(crate) fn emit<G: Target<T>>(
+        &self,
+        d: usize,
+        end: usize,
+        slots: &mut Slots<'_, T>,
+        tg: &mut G,
+    ) {
         let w = 1 << self.w_log;
         let run = (end - 1) & !(w - 1);
         let start = run.max(self.off[d]);
@@ -556,8 +571,13 @@ const ANY: u32 = u32::MAX;
 /// is that of an evened digit (`Scatter::even_by`).
 #[inline(never)]
 fn scatter2l<
-    T: Key, G: Target<T>, const SHIFT: u32, const COUNT: bool, const WIDE: bool,
-    const VALUES: bool, const EVEN: bool,
+    T: Key,
+    G: Target<T>,
+    const SHIFT: u32,
+    const COUNT: bool,
+    const WIDE: bool,
+    const VALUES: bool,
+    const EVEN: bool,
 >(
     input: &[T],
     shift: u32,
@@ -651,8 +671,13 @@ fn scatter2l<
 /// destination is known (`Out::dst`) in all but the first run of a slot or
 /// of a pass (`flush_first`): W keys copied, both advanced.
 #[inline(never)]
-fn flush_lean<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
-                                    slots: &mut Slots<'_, T>, tg: &mut G) -> *mut T {
+fn flush_lean<T: Key, G: Target<T>>(
+    wc: &Wc<T>,
+    l: &mut Lean<T>,
+    d: usize,
+    slots: &mut Slots<'_, T>,
+    tg: &mut G,
+) -> *mut T {
     let out = l.out[d];
     if out.dst.is_null() {
         return flush_first(wc, l, d, slots, tg);
@@ -675,8 +700,13 @@ fn flush_lean<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
 /// and W keys are whole lines.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn flush_wide<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
-                                           slots: &mut Slots<'_, T>, tg: &mut G) -> *mut T {
+unsafe fn flush_wide<T: Key, G: Target<T>>(
+    wc: &Wc<T>,
+    l: &mut Lean<T>,
+    d: usize,
+    slots: &mut Slots<'_, T>,
+    tg: &mut G,
+) -> *mut T {
     let out = l.out[d];
     if out.dst.is_null() {
         return flush_first(wc, l, d, slots, tg);
@@ -695,8 +725,13 @@ unsafe fn flush_wide<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize
 /// none; the bucket's first run when it starts inside the run: the last pass).
 #[cold]
 #[inline(never)]
-fn flush_first<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
-                                     slots: &mut Slots<'_, T>, tg: &mut G) -> *mut T {
+fn flush_first<T: Key, G: Target<T>>(
+    wc: &Wc<T>,
+    l: &mut Lean<T>,
+    d: usize,
+    slots: &mut Slots<'_, T>,
+    tg: &mut G,
+) -> *mut T {
     let w = 1usize << wc.w_log;
     let run = l.out[d].run;
     let buffer = l.buffer(d, wc.block);
@@ -709,11 +744,11 @@ fn flush_first<T: Key, G: Target<T>>(wc: &Wc<T>, l: &mut Lean<T>, d: usize,
             // thread only (the slot was popped for it).
             unsafe { slots.put_run(p, std::slice::from_raw_parts(buffer, w)) };
             Out { dst: p, run }.next(w, slots.slot_keys())
-        }
+        },
         None => {
             wc.emit(d, run + w, slots, tg);
             Out { dst: std::ptr::null_mut(), run: run + w }
-        }
+        },
     };
     buffer
 }
@@ -804,7 +839,7 @@ pub(crate) fn read_chains<T: Key, G: Target<T>>(
                     ahead = ahead.wrapping_add(prefetch::STEP_BYTES);
                     per_key(step, shift, sc, slots, tg);
                 }
-            }
+            },
             _ if sc.counts_apart() => {
                 for step in input.chunks(COUNT_BYTES / size_of::<T>()) {
                     if let Some((digit, lanes)) = &mut sc.ahead {
@@ -812,7 +847,7 @@ pub(crate) fn read_chains<T: Key, G: Target<T>>(
                     }
                     per_key(step, shift, sc, slots, tg);
                 }
-            }
+            },
             _ => per_key(input, shift, sc, slots, tg),
         }
         slots.push(s);

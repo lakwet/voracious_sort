@@ -66,8 +66,12 @@ pub(super) fn sort<T: Key>(keys: &mut [T], small: fn(&mut [T])) {
 }
 
 /// `sort` on keys equal from bit `below` up, with the buffer and counters of `scratch`.
-pub(super) fn sort_in<T: Key>(keys: &mut [T], below: u32, small: fn(&mut [T]),
-                              scratch: &mut Scratch<T>) {
+pub(super) fn sort_in<T: Key>(
+    keys: &mut [T],
+    below: u32,
+    small: fn(&mut [T]),
+    scratch: &mut Scratch<T>,
+) {
     let n = keys.len();
     if n <= MERGE_MAX || n > u32::MAX as usize {
         return small(keys);

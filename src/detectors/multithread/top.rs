@@ -75,9 +75,11 @@ pub(crate) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<Span> {
         return Some(Span { lo: lo & !low, hi: lo | low, base });
     }
     let all = Mutex::new((lo, hi));
-    each_part(keys, crew, |r| if let Some((lo, hi)) = T::extremes(&keys[r]) {
-        let mut all = all.lock().expect("gargantua: lock");
-        *all = (all.0.min(lo), all.1.max(hi));
+    each_part(keys, crew, |r| {
+        if let Some((lo, hi)) = T::extremes(&keys[r]) {
+            let mut all = all.lock().expect("gargantua: lock");
+            *all = (all.0.min(lo), all.1.max(hi));
+        }
     });
     let (lo, hi) = all.into_inner().expect("gargantua: lock");
     Some(Span::of(lo, hi))
@@ -131,8 +133,14 @@ const OUTSIDE: usize = EVEN_SAMPLE / BUCKETS * 2;
 /// to the first or the last bucket of its cut.
 ///
 /// With `large` (trial), also when an even share is over a bucket sorted whole.
-pub(crate) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool,
-                           large: bool) -> Option<Evened> {
+pub(crate) fn even<T: Key>(
+    keys: &[T],
+    top: Digit,
+    bit: u32,
+    most: usize,
+    cut: bool,
+    large: bool,
+) -> Option<Evened> {
     let n = keys.len();
     let share = n.div_ceil(BUCKETS) * size_of::<T>();
     let fits = large || share <= whole_bytes();

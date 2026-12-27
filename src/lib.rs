@@ -140,11 +140,12 @@ pub(crate) mod pipelines;
 // Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
 #[cfg(kani)] mod kani;
 
+#[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
 pub use crate::api::{InPlaceSort, RadixSort, Sort, Sortable, Voracious};
-#[cfg(feature = "voracious_multithread")]
-pub use crate::api::mt::{MtSort, MtSortable};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
-pub use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
+pub use crate::pipelines::famished::{
+    famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
+};
 #[cfg(feature = "argsort")] pub use crate::pipelines::gluttonous::voracious_argsort;
 pub use crate::pipelines::ravenous::{ravenous_sort, RavenousSort};
 

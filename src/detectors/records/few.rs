@@ -4,8 +4,7 @@ use std::mem::MaybeUninit;
 
 use crate::pipelines::famished::safety::inconsistent_key;
 
-#[allow(unused_imports)]
-use crate::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
+#[allow(unused_imports)] use crate::detectors::special::{FEW_MAX, FEW_TABLE, FEW_TABLE_BITS};
 
 /// Share of the sample (`DOMINANT.0 / DOMINANT.1`) from which one key is
 /// left to the heavy step by `few_keys(dominant_aside)`. Measured, records

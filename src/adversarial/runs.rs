@@ -42,16 +42,20 @@ pub fn nested_tail_runs(n: usize, width: u32, seed: u64) -> Vec<u128> {
 ///   disorder.
 /// - `flat_quarters`: a single value but for one key in 40, larger ones at the
 ///   first quarter of each part and smaller at its last: seems to go down.
-pub fn deceptive_parts(n: usize, parts: usize, width: u32, seed: u64)
--> Vec<(&'static str, Vec<u128>)> {
+pub fn deceptive_parts(
+    n: usize,
+    parts: usize,
+    width: u32,
+    seed: u64,
+) -> Vec<(&'static str, Vec<u128>)> {
     let mut r = Rng(seed | 1);
     let m = mask(width);
     let part = n.div_ceil(parts).max(1);
     let run = (part / 8).min(1000);
     let mut random: Vec<u128> = (0..n).map(|_| r.below(m)).collect();
     let mut nearly = random.clone();
-    let mut flat: Vec<u128> = random.iter().enumerate()
-        .map(|(i, &k)| if i % 40 == 7 { k } else { m / 2 }).collect();
+    let mut flat: Vec<u128> =
+        random.iter().enumerate().map(|(i, &k)| if i % 40 == 7 { k } else { m / 2 }).collect();
     for start in (0..n).step_by(part) {
         let end = n.min(start + part);
         random[start..end.min(start + run)].sort_unstable();

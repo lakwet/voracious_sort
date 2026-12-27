@@ -72,8 +72,7 @@ pub(crate) fn sort_columns_wide(bits: &mut [u32], flip: u32) -> bool {
 /// Dev only (feature `ab`), trial: the NEON `sort_or_range` sorts by the networks on
 /// columns (8 registers up to 32 keys, 16 up to 64, 32 up to 128).
 #[cfg(feature = "ab")]
-pub(crate) static TRIAL_COLUMNS: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(0);
+pub(crate) static TRIAL_COLUMNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Whether the trial `TRIAL_COLUMNS` is on (1; 2: the 32-bit integer chain also sends its
 /// arrays of 128 keys or fewer there, before its merge sort and its order steps).
@@ -557,7 +556,9 @@ mod avx2 {
     #[target_feature(enable = "avx2")]
     #[inline]
     fn swapped<const K: usize>(v: V) -> V {
-        if K == 1 { _mm256_shuffle_epi32(v, 0b10_11_00_01) } else {
+        if K == 1 {
+            _mm256_shuffle_epi32(v, 0b10_11_00_01)
+        } else {
             _mm256_shuffle_epi32(v, 0b01_00_11_10)
         }
     }
@@ -949,7 +950,13 @@ mod avx512 {
 
     /// The lanes of the first `m` keys of a register.
     #[inline]
-    fn first(m: usize) -> u16 { if m >= LANES { u16::MAX } else { (1 << m) - 1 } }
+    fn first(m: usize) -> u16 {
+        if m >= LANES {
+            u16::MAX
+        } else {
+            (1 << m) - 1
+        }
+    }
 
     /// Sorts the `n` keys at `p` (at most `16 * R`; `R` = 16 or 32) in `R` registers: each
     /// lane sorted down the registers by a network on `R` inputs, then the 16 lanes merged,
@@ -999,7 +1006,11 @@ mod avx512 {
         let (n, p, f) = (bits.len(), bits.as_mut_ptr(), _mm512_set1_epi32(flip as i32));
         // SAFETY: `n` keys at `p`, no more than the registers hold.
         unsafe {
-            if n <= 16 * LANES { sort_columns::<16>(p, n, f) } else { sort_columns::<32>(p, n, f) }
+            if n <= 16 * LANES {
+                sort_columns::<16>(p, n, f)
+            } else {
+                sort_columns::<32>(p, n, f)
+            }
         }
     }
 }
@@ -1007,8 +1018,7 @@ mod avx512 {
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::BUF;
-    #[cfg(any(test, feature = "ab"))]
-    use crate::engines::nets::{net16, net32, net8};
+    #[cfg(any(test, feature = "ab"))] use crate::engines::nets::{net16, net32, net8};
     use std::arch::aarch64::*;
 
     type V = uint32x4_t;
@@ -1175,7 +1185,13 @@ mod neon {
     /// The lanes of `v` reversed within each group of `2 * W` lanes (`W` = 1 or 2).
     #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
-    fn mirror<const W: usize>(v: V) -> V { if W == 1 { unsafe { vrev64q_u32(v) } } else { rev(v) } }
+    fn mirror<const W: usize>(v: V) -> V {
+        if W == 1 {
+            unsafe { vrev64q_u32(v) }
+        } else {
+            rev(v)
+        }
+    }
 
     /// In each group of `2 * W` lanes: the first `W` lanes of `low`, the last `W` of `high`.
     #[cfg(any(test, feature = "ab"))]

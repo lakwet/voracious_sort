@@ -83,9 +83,9 @@ impl<const N: usize> Key for Words<N> {
     }
     fn apart(self, o: Self) -> u32 {
         let differ = |i: &usize| self.0[*i] != o.0[*i];
-        (0..N).find(differ).map_or(0, |i| {
-            64 * (N - i) as u32 - (self.0[i] ^ o.0[i]).leading_zeros()
-        })
+        (0..N)
+            .find(differ)
+            .map_or(0, |i| 64 * (N - i) as u32 - (self.0[i] ^ o.0[i]).leading_zeros())
     }
     fn with_low(self, bits: u64) -> Self {
         let mut words = self.0;
@@ -111,7 +111,11 @@ impl<const N: usize> Key for Words<N> {
     }
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32> {
         // Over four words, more places of the first bit than digits.
-        if N > 4 { None } else { magnitude::form(sample, shift, most, n, t) }
+        if N > 4 {
+            None
+        } else {
+            magnitude::form(sample, shift, most, n, t)
+        }
     }
     fn from_bits(bits: u64) -> Self { Self::default().with_low(bits) }
     #[inline(never)]

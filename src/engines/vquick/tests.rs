@@ -55,8 +55,10 @@ fn vquick_pivot() {
 #[test]
 fn vquick_sorts() {
     let mut rng = Rng(3);
-    let lengths = (0..40).chain([63, 64, 65, 511, 512, 513, 520, 527, 528, 529, 1000, 1023,
-                                 1024, 1025, 4097, 50_000, 300_001]);
+    let lengths = (0..40).chain([
+        63, 64, 65, 511, 512, 513, 520, 527, 528, 529, 1000, 1023, 1024, 1025, 4097, 50_000,
+        300_001,
+    ]);
     for n in lengths {
         let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
         check("random", &random);
@@ -308,7 +310,11 @@ fn vquick_cut() {
                 .map(|_| {
                     let k = (rng.next() % span.min(1 << 32)) as u32;
                     // Narrow spans next to the ends of both orders.
-                    if span < 1 << 32 { k.wrapping_sub(span as u32 / 2) ^ (1 << 31) } else { k }
+                    if span < 1 << 32 {
+                        k.wrapping_sub(span as u32 / 2) ^ (1 << 31)
+                    } else {
+                        k
+                    }
                 })
                 .collect();
             for flip in [0u32, 1 << 31] {
@@ -316,12 +322,9 @@ fn vquick_cut() {
                     for equal in [false, true] {
                         let mut got = keys.clone();
                         // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
-                        let first = unsafe {
-                            avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr())
-                        };
-                        let goes = |k: u32| {
-                            (k ^ flip) < (pivot ^ flip) || equal && k == pivot
-                        };
+                        let first =
+                            unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
+                        let goes = |k: u32| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
                         let tag = format!("{n} keys, flip {flip:x}, pivot {pivot:x}, {equal}");
                         assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);
                         assert!(got[..first].iter().all(|&k| goes(k)), "{}", tag);
@@ -370,8 +373,7 @@ fn miri_vquick_cut() {
         for (flip, equal) in [(0u32, false), (1 << 31, true)] {
             let (mut got, pivot) = (keys.clone(), keys[n / 2]);
             // SAFETY: AVX2 and POPCNT detected; `room` holds `TOP` keys.
-            let first =
-                unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
+            let first = unsafe { avx2::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
             let goes = |k: u32| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
             assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count());
             assert!(got[..first].iter().all(|&k| goes(k)));
@@ -498,7 +500,6 @@ fn miri_vquick_counted_many() {
     // SAFETY: AVX2 detected.
     assert!(!unsafe { avx2::counted_many::<{ MANY / 2 }>(&mut got, &values[..3]) });
 }
-
 
 /// `stream_values`: runs of every length around a register and its alignment, from every
 /// offset of the first key.
@@ -627,7 +628,9 @@ fn vquick_other_keys_apart() {
             for (values, share) in [(5u64, 0u64), (12, 1), (16, 10), (16, 60), (40, 30)] {
                 let keys: Vec<u32> = (0..n)
                     .map(|_| {
-                        if rng.next() % 100 < share { rng.next() as u32 } else {
+                        if rng.next() % 100 < share {
+                            rng.next() as u32
+                        } else {
                             (rng.next() % values) as u32 * 0x0FFF_FFFF
                         }
                     })
@@ -668,11 +671,16 @@ fn vquick_sort_floats() {
     let special = [0.0f32, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, -f32::NAN, 1e-45];
     for n in [0, 1, 2, 255, 256, 257, 1000, TOP, TOP + 1, 50_000] {
         let random: Vec<f32> = (0..n).map(|_| f32::from_bits(rng.next() as u32)).collect();
-        let mixed: Vec<f32> = (0..n)
-            .map(|i| {
-                if i % 7 == 0 { special[i / 7 % 7] } else { (rng.next() % 2000) as f32 - 1000.0 }
-            })
-            .collect();
+        let mixed: Vec<f32> =
+            (0..n)
+                .map(|i| {
+                    if i % 7 == 0 {
+                        special[i / 7 % 7]
+                    } else {
+                        (rng.next() % 2000) as f32 - 1000.0
+                    }
+                })
+                .collect();
         let negative: Vec<f32> = random.iter().map(|k| -k.abs()).collect();
         let positive: Vec<f32> = random.iter().map(|k| k.abs()).collect();
         let few: Vec<f32> = (0..n).map(|_| special[(rng.next() % 7) as usize]).collect();
@@ -722,7 +730,11 @@ fn vquick_cut_wide() {
             let keys: Vec<u32> = (0..n)
                 .map(|_| {
                     let k = (rng.next() % span.min(1 << 32)) as u32;
-                    if span < 1 << 32 { k.wrapping_sub(span as u32 / 2) ^ (1 << 31) } else { k }
+                    if span < 1 << 32 {
+                        k.wrapping_sub(span as u32 / 2) ^ (1 << 31)
+                    } else {
+                        k
+                    }
                 })
                 .collect();
             for flip in [0u32, 1 << 31] {
@@ -730,9 +742,8 @@ fn vquick_cut_wide() {
                     for equal in [false, true] {
                         let mut got = keys.clone();
                         // SAFETY: AVX-512F, AVX2 and POPCNT detected; `room` holds `TOP` keys.
-                        let first = unsafe {
-                            avx512::cut(&mut got, pivot, flip, equal, room.as_mut_ptr())
-                        };
+                        let first =
+                            unsafe { avx512::cut(&mut got, pivot, flip, equal, room.as_mut_ptr()) };
                         let goes = |k: u32| (k ^ flip) < (pivot ^ flip) || equal && k == pivot;
                         let tag = format!("{n} keys, flip {flip:x}, pivot {pivot:x}, {equal}");
                         assert_eq!(first, keys.iter().filter(|&&k| goes(k)).count(), "{}", tag);

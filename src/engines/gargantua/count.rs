@@ -51,7 +51,11 @@ pub(super) fn count_chains<T: Key>(
             }
         }
     }
-    if four { fold(&lanes) } else { one }
+    if four {
+        fold(&lanes)
+    } else {
+        one
+    }
 }
 
 /// Adds the digits at `shift` of `keys` to `h`, one counter per key.

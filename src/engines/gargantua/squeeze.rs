@@ -65,7 +65,11 @@ impl Squeeze {
         }
         let (negative, far) = sides(key, bits);
         let far = if far > self.cut { far - self.cut } else { u64::from(far != 0) };
-        if negative { MIDDLE - self.step - far } else { MIDDLE + far }
+        if negative {
+            MIDDLE - self.step - far
+        } else {
+            MIDDLE + far
+        }
     }
 
     /// The key at `place`, one of its multiples of `step`.
@@ -77,6 +81,10 @@ impl Squeeze {
         let (sign, negative) = (1 << (bits - 1), place < MIDDLE);
         let far = if negative { MIDDLE - self.step - place } else { place - MIDDLE };
         let far = if far == 0 { 0 } else { far + self.cut };
-        if negative { !far & (sign - 1) } else { far | sign }
+        if negative {
+            !far & (sign - 1)
+        } else {
+            far | sign
+        }
     }
 }

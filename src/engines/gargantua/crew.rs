@@ -142,7 +142,11 @@ pub(crate) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
 
 /// `with_pool` if `pool`, else `with`: the user's sorts never create a thread.
 pub(crate) fn team<R>(t: usize, pool: bool, work: impl FnOnce(&Crew) -> R) -> R {
-    if pool { with_pool(t, work) } else { with(t, work) }
+    if pool {
+        with_pool(t, work)
+    } else {
+        with(t, work)
+    }
 }
 
 /// The threads of a sort whose caller names no number: one per core, and no more
@@ -150,7 +154,11 @@ pub(crate) fn team<R>(t: usize, pool: bool, work: impl FnOnce(&Crew) -> R) -> R 
 /// on 2).
 pub(crate) fn default_threads(pool: bool) -> usize {
     let cores = crate::cache::core_threads();
-    if pool { cores.min(pool_threads()) } else { cores }
+    if pool {
+        cores.min(pool_threads())
+    } else {
+        cores
+    }
 }
 
 /// The threads of the caller's rayon pool (the global one outside of any).
@@ -211,9 +219,7 @@ pub(crate) fn steps() -> Vec<Step> {
 
 /// Dev builds: the four times of `WAITS`, set back to zero.
 #[cfg(any(test, feature = "ab"))]
-pub(crate) fn waits() -> [u64; 4] {
-    [0, 1, 2, 3].map(|i| WAITS[i].swap(0, Ordering::Relaxed))
-}
+pub(crate) fn waits() -> [u64; 4] { [0, 1, 2, 3].map(|i| WAITS[i].swap(0, Ordering::Relaxed)) }
 
 impl<'s> Crew<'s> {
     fn new(desk: &'s Desk, start: &'s (dyn Fn(Range<usize>) + Sync)) -> Self {

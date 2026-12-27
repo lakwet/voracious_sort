@@ -13,9 +13,7 @@
 //! order and the same records.
 
 use crate::cache::{budget, Budget};
-use crate::pipelines::famished::{
-    famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
-};
+use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
 
 /// Key first, then `N` payload bytes (the original index, little endian,
 /// in the first up to 4); packed: the record takes exactly

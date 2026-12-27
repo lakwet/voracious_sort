@@ -4,11 +4,9 @@
 
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-#[cfg(any(test, feature = "ab"))]
-use super::digits::{offsets, Hist, Key};
+#[cfg(any(test, feature = "ab"))] use super::digits::{offsets, Hist, Key};
 use super::scatter::Target;
-#[cfg(any(test, feature = "ab"))]
-use super::scatter::{read_chains, Piece, Scatter};
+#[cfg(any(test, feature = "ab"))] use super::scatter::{read_chains, Piece, Scatter};
 use super::slots::{Slots, NONE};
 
 /// The slot holding each output slice (`NONE` until touched).

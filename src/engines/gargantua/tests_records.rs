@@ -35,7 +35,10 @@ fn gargantua_records_packed() {
 #[test]
 fn gargantua_records_stable() {
     fn check<T: Clone + PartialEq + Send + Sync + std::fmt::Debug>(
-        name: &str, records: Vec<T>, enc: impl Fn(&T) -> u128 + Sync, done: bool,
+        name: &str,
+        records: Vec<T>,
+        enc: impl Fn(&T) -> u128 + Sync,
+        done: bool,
     ) {
         let mut want = records.clone();
         want.sort_by_key(&enc);
@@ -55,8 +58,12 @@ fn gargantua_records_stable() {
         check("bytes", (0..n).map(|i| [keys[i] as u8; 3]).collect(), |r| r[0].into(), true);
         let wide = |i: usize| (keys[i], [i as u64; 5]);
         check("large", (0..n).map(wide).collect(), |r| r.0.into(), true);
-        check("signed", (0..n).map(|i| (keys[i] as i64, i)).collect(),
-              |r| (r.0 as u64 ^ 1 << 63).into(), true);
+        check(
+            "signed",
+            (0..n).map(|i| (keys[i] as i64, i)).collect(),
+            |r| (r.0 as u64 ^ 1 << 63).into(),
+            true,
+        );
         check("128", (0..n).map(|i| ((keys[i] as u128) << 40, i)).collect(), |r| r.0, true);
         check("in order", (0..n).map(|i| (i / 3, keys[i])).collect(), |r| r.0 as u128, true);
         check("reversed", (0..n).map(|i| ((n - i) / 3, keys[i])).collect(), |r| r.0 as u128, true);
@@ -66,7 +73,12 @@ fn gargantua_records_stable() {
         // The largest key first, the smallest one after it: every bit between them.
         let far = |i: usize| (if i < 2 { [u128::MAX, 0][i] } else { (keys[i] as u128) << 64 }, i);
         check("too wide", (0..n).map(far).collect(), |r| r.0, n < 2);
-        check("too wide, in order", (0..n).map(|i| ((i as u128) << 100, i)).collect(), |r| r.0, true);
+        check(
+            "too wide, in order",
+            (0..n).map(|i| ((i as u128) << 100, i)).collect(),
+            |r| r.0,
+            true,
+        );
     }
 }
 
@@ -98,8 +110,13 @@ fn gargantua_records_owned() {
 fn gargantua_records_lying_key() {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let n = 100_000u64;
-    let spreads = [(1u64 << 20, Move::Room), (u64::MAX, Move::Room), (1 << 20, Move::Along),
-                   (1 << 20, Move::Dealt), (u64::MAX, Move::Dealt)];
+    let spreads = [
+        (1u64 << 20, Move::Room),
+        (u64::MAX, Move::Room),
+        (1 << 20, Move::Along),
+        (1 << 20, Move::Dealt),
+        (u64::MAX, Move::Dealt),
+    ];
     for (spread, how) in spreads {
         let calls = AtomicU64::new(1);
         let lie = |_: &u64| {

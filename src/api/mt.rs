@@ -29,7 +29,6 @@ pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
     fn alone_sort(keys: &mut [Self]);
 }
 
-
 macro_rules! mt_sortable {
     ($as_keys:path: $($t:ty),*) => {$(
         impl sealed::Sealed for $t {}
@@ -186,9 +185,8 @@ impl<'a, T> MtSort<'a, T> {
         let threads = threads_for(size_of_val(keys), threads, pool_threads(pool), cores);
         let how = if low_memory { Move::Dealt } else { Move::Room };
         let enc = |element: &T| key(element).encode();
-        let sorted = threads > 1 && in_pool(pool, || {
-            sort_by_key_cfg(keys, &enc, threads, Config::mt(low_memory), how)
-        });
+        let sorted = threads > 1
+            && in_pool(pool, || sort_by_key_cfg(keys, &enc, threads, Config::mt(low_memory), how));
         // One thread, or keys that do not fit with an index in 128 bits: the calling
         // thread's stable sort by key.
         if !sorted {

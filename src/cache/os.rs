@@ -292,7 +292,7 @@ mod imp {
             Some((a, b)) => {
                 let (a, b) = (a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?);
                 b.checked_sub(a)?.checked_add(1)
-            }
+            },
             None => part.trim().parse::<usize>().ok().map(|_| 1),
         };
         list.trim().split(',').map(len).sum()
@@ -423,6 +423,6 @@ mod imp {
 }
 
 #[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
+pub(super) use imp::{cores, l2_cores, levels, line, query};
 #[cfg(all(test, target_os = "linux", not(miri)))]
 pub(super) use imp::{distinct, is_cpu, list_len, parse_size};
-pub(super) use imp::{cores, l2_cores, levels, line, query};

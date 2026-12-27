@@ -55,12 +55,14 @@ fn api_voracious_sort() {
         let mut stable = ints.clone();
         stable.voracious().stable().sort();
         assert!(stable == want, "i64 stable n={}", n);
-        let floats: Vec<f32> = (0..n).map(|i| match i % 7 {
-            0 => -0.0,
-            1 => 0.0,
-            2 => f32::NAN,
-            _ => (r.next() % 2000) as f32 - 1000.5,
-        }).collect();
+        let floats: Vec<f32> = (0..n)
+            .map(|i| match i % 7 {
+                0 => -0.0,
+                1 => 0.0,
+                2 => f32::NAN,
+                _ => (r.next() % 2000) as f32 - 1000.5,
+            })
+            .collect();
         let mut want = floats.clone();
         want.sort_unstable_by(f32::total_cmp);
         let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
@@ -68,7 +70,8 @@ fn api_voracious_sort() {
         got.voracious().sort();
         in_place.voracious().in_place().sort();
         assert!(bits(&got) == bits(&want) && bits(&in_place) == bits(&want), "f32 n={}", n);
-        let chars: Vec<char> = (0..n).map(|_| char::from_u32((r.next() % 0xD000) as u32).unwrap()).collect();
+        let chars: Vec<char> =
+            (0..n).map(|_| char::from_u32((r.next() % 0xD000) as u32).unwrap()).collect();
         let mut want = chars.clone();
         want.sort_unstable();
         let (mut got, mut in_place) = (chars.clone(), chars);
@@ -88,7 +91,8 @@ fn api_voracious_sort_by_key() {
     let mut r = Rng(409);
     for n in [0usize, 1, 2, 500, 40_000] {
         for values in [2u64, 300, 1 << 40] {
-            let input: Vec<(i64, u32)> = (0..n).map(|at| ((r.next() % values) as i64 - 100, at as u32)).collect();
+            let input: Vec<(i64, u32)> =
+                (0..n).map(|at| ((r.next() % values) as i64 - 100, at as u32)).collect();
             let mut want = input.clone();
             want.sort_by_key(|pair| pair.0);
             let mut stable = input.clone();

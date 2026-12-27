@@ -61,8 +61,14 @@ impl Step {
 
 /// The detectors on the keys' order: `None` once the keys are sorted, else whether
 /// their values were already asked for (a sample that falls: `top::falls`).
-pub(crate) fn order<T: Key>(keys: &mut [T], crew: &Crew, cfg: Config, known: Known, slot: usize,
-                            sort: Parts<'_, T>) -> Option<bool> {
+pub(crate) fn order<T: Key>(
+    keys: &mut [T],
+    crew: &Crew,
+    cfg: Config,
+    known: Known,
+    slot: usize,
+    sort: Parts<'_, T>,
+) -> Option<bool> {
     let (n, bit) = (keys.len(), known.bit);
     let plain = cfg.again && Step::Order.on() && !known.looked;
     if plain && routes::tried(Route::Order, n, || runs::plain(keys, crew)) {
@@ -73,9 +79,10 @@ pub(crate) fn order<T: Key>(keys: &mut [T], crew: &Crew, cfg: Config, known: Kno
     // a few runs.
     let first = cfg.again && !known.looked && top::falls(keys);
     let first = first && Step::ValuesFirst.on();
-    let before = first && routes::tried(Route::Values, n, || {
-        by_values(keys, known, Turn::Before, crew, &mut *sort)
-    });
+    let before = first
+        && routes::tried(Route::Values, n, || {
+            by_values(keys, known, Turn::Before, crew, &mut *sort)
+        });
     if before {
         return None;
     }
@@ -106,13 +113,19 @@ pub(crate) enum Choice {
 
 /// The detectors on the keys' values, then the digit of the first pass. `first`: the
 /// values were already asked for (`order`); `k`: the keys of a slot.
-pub(crate) fn digit<T: Key>(keys: &mut [T], crew: &Crew, cfg: Config, known: Known, first: bool,
-                            k: usize, sort: Parts<'_, T>) -> Choice {
+pub(crate) fn digit<T: Key>(
+    keys: &mut [T],
+    crew: &Crew,
+    cfg: Config,
+    known: Known,
+    first: bool,
+    k: usize,
+    sort: Parts<'_, T>,
+) -> Choice {
     let (n, t, bit) = (keys.len(), crew.threads(), known.bit);
     let turn = if first { Turn::After } else { Turn::Once };
-    let after = Step::Values.on() && routes::tried(Route::Values, n, || {
-        by_values(keys, known, turn, crew, &mut *sort)
-    });
+    let after = Step::Values.on()
+        && routes::tried(Route::Values, n, || by_values(keys, known, turn, crew, &mut *sort));
     if after {
         return Choice::Done;
     }
@@ -158,8 +171,13 @@ pub(crate) enum Turn {
 /// Sorts `keys` if they take few values, as a sample shows, and says so: counted in
 /// the window it spans, or those of the values that hold most of them (`few`),
 /// the others left to `sort`. A wide window comes last: its table costs more a key.
-pub(crate) fn by_values<T: Key>(keys: &mut [T], known: Known, turn: Turn, crew: &Crew,
-    sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
+pub(crate) fn by_values<T: Key>(
+    keys: &mut [T],
+    known: Known,
+    turn: Turn,
+    crew: &Crew,
+    sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known),
+) -> bool {
     let mut sample = top::sample(keys);
     let wide = Window::around(&sample).is_some_and(Window::wide);
     if !wide && turn != Turn::After && in_window(keys, &sample, known.bit, crew) {

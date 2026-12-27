@@ -196,8 +196,7 @@ macro_rules! roller_width {
                 scratch: &mut Vec<MaybeUninit<$uint>>,
             ) -> bool {
                 let n = keys.len();
-                if n * std::mem::size_of::<$uint>()
-                    < SPREAD_CACHES * crate::cache::largest_bytes()
+                if n * std::mem::size_of::<$uint>() < SPREAD_CACHES * crate::cache::largest_bytes()
                 {
                     return false;
                 }

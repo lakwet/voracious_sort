@@ -31,7 +31,12 @@ impl RegionsGraph {
         RegionsGraph { countries: (0..size).map(|_| [Vec::new(), Vec::new()]).collect() }
     }
 
-    pub(super) fn add(&mut self, origin: usize, destination: usize, (weight, start): (usize, usize)) {
+    pub(super) fn add(
+        &mut self,
+        origin: usize,
+        destination: usize,
+        (weight, start): (usize, usize),
+    ) {
         if weight > 0 {
             self.countries[origin][1].push((destination, start, weight));
             self.countries[destination][0].push((origin, start, weight));
