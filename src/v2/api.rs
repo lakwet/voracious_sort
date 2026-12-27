@@ -79,6 +79,10 @@ pub trait RadixSort<T> {
     /// low memory mode (`low_memory(true)`), as this sort has always worked in
     /// place. Arrays under about 1 MiB of keys are sorted on the calling thread.
     #[cfg(feature = "voracious_multithread")]
+    #[deprecated(
+        since = "2.2.0",
+        note = "use `voracious_mt().threads(thread_n).low_memory(true).sort()` (trait `RadixSortMt`)"
+    )]
     fn voracious_mt_sort(&mut self, thread_n: usize)
     where
         T: Sortable;

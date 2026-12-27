@@ -117,31 +117,48 @@ pub(super) mod window {
     /// sizes follow.
     pub(in super::super) fn form<T: Key>(sample: &[T], shift: u32, _: usize, _: usize, _: usize)
     -> Option<u32> {
-        let uneven = |digit: &dyn Fn(T) -> usize| {
-            let mut counts = [0usize; BUCKETS];
-            sample.iter().for_each(|&k| counts[digit(k)] += 1);
-            counts.iter().map(|c| c * c).sum::<usize>()
-        };
+        let squares = |counts: &[usize; BUCKETS]| counts.iter().map(|c| c * c).sum::<usize>();
         let bits = 8 * T::BYTES as u32;
         let mantissa = if bits == 32 { f32::MANTISSA_DIGITS } else { f64::MANTISSA_DIGITS } - 1;
-        let negative = sample.iter().filter(|k| sides(k.high(0), bits).0).count();
-        let signs = if negative == 0 { 1 } else if negative == sample.len() { 2 } else { 0 };
+        // The sample in the keys' order: the keys of one value of a window follow each other.
+        let mut keys: Vec<u64> = sample.iter().map(|k| k.high(0)).collect();
+        keys.sort_unstable();
+        let negative = keys.iter().filter(|&&k| sides(k, bits).0).count();
+        let signs = if negative == 0 { 1 } else if negative == keys.len() { 2 } else { 0 };
         // The largest exponent of the window: the sample's largest key, or one of its
-        // keys of rank 1, 2, 4, 8... from the largest: a few keys far over the others
-        // (NaN, infinities among keys around 1) else put the others in the value next to
-        // 0, 4 keys in 5 in one bucket. The keys over it share the last value of their
-        // side, as said above.
-        let mut fars: Vec<u64> = sample.iter().map(|k| sides(k.high(0), bits).1).collect();
+        // keys of rank 1, 2, 4, 8... from the largest (as shares of the sample, 1 / 256 of
+        // it each): a few keys far over the others (NaN, infinities among keys around 1)
+        // else put the others in the value next to 0, 4 keys in 5 in one bucket. The keys
+        // over it share the last value of their side, as said above.
+        let mut fars: Vec<u64> = keys.iter().map(|&k| sides(k, bits).1).collect();
         fars.sort_unstable_by(|a, b| b.cmp(a));
+        let scale = (fars.len() / BUCKETS).max(1);
         let ranks = std::iter::successors(Some(0usize), |&r| Some((2 * r).max(1)));
-        let fars = ranks.take_while(|&r| r < fars.len()).map(|r| fars[r]);
-        let forms = fars.flat_map(|far| TRIED.map(move |m| {
+        let ranks = ranks.take_while(|&r| r < BUCKETS).map(|r| r * scale);
+        let fars: Vec<u64> = ranks.take_while(|&r| r < fars.len()).map(|r| fars[r]).collect();
+        let tried = TRIED.flat_map(|m| {
             let shift = mantissa - m;
-            shift | signs << 6 | ((far >> shift) as u32) << 8
-        }));
-        let tried = forms.map(|form| (uneven(&|k| digit(k.high(0), bits, form)), form));
+            // The keys that share their sign and their bits from `shift` up take one value
+            // of a window of 2^`m` values per exponent wherever it ends: counted once for
+            // all of them, then placed as one key for each end tried.
+            let class = |k: u64| {
+                let (negative, far) = sides(k, bits);
+                (negative, far >> shift)
+            };
+            let runs = keys.chunk_by(|&a, &b| class(a) == class(b));
+            let runs: Vec<(u64, usize)> = runs.map(|run| (run[0], run.len())).collect();
+            let uneven = move |far: u64| {
+                let form = shift | signs << 6 | ((far >> shift) as u32) << 8;
+                let mut counts = [0usize; BUCKETS];
+                runs.iter().for_each(|&(k, keys)| counts[digit(k, bits, form)] += keys);
+                (squares(&counts), form)
+            };
+            fars.clone().into_iter().map(uneven)
+        });
         let (window, form) = tried.min()?;
-        (2 * window < uneven(&|k| k.digit(shift))).then_some(form)
+        let mut plain = [0usize; BUCKETS];
+        sample.iter().for_each(|&k| plain[k.digit(shift)] += 1);
+        (2 * window < squares(&plain)).then_some(form)
     }
 }
 

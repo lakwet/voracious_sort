@@ -17,6 +17,9 @@
 //! the un-scramble on the threads (`par`) and on the calling thread (`one`); next to
 //! voracious_sort, voracious_mt_sort and rayon's par_sort_unstable on as many threads.
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 use rayon::prelude::*;
 use std::time::Instant;
 use voracious_radix_sort::RadixSort;

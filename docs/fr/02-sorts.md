@@ -98,7 +98,9 @@ entrées.
 fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
 ```
 
-*Depuis la 1.0.* Trie la slice sur `thread_n` threads (`0` : un par cœur
+*Depuis la 1.0, dépréciée depuis la 2.2 : appelez
+`voracious_mt().threads(thread_n).low_memory(true).sort()` (le même tri) ; elle
+reste jusqu'à la prochaine version majeure.* Trie la slice sur `thread_n` threads (`0` : un par cœur
 physique) ; les mêmes types que `voracious_sort`. Depuis la 2.2, c'est
 [`voracious_mt`](#voracious_mt) avec `threads(thread_n)` et
 `low_memory(true)` : le tri multithread de la 1.x qu'il remplace
@@ -111,6 +113,7 @@ votre propre pool rayon, appelez `voracious_mt`. Feature
 use voracious_radix_sort::RadixSort;
 
 let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
+#[allow(deprecated)]
 v.voracious_mt_sort(8);
 assert!(v.windows(2).all(|w| w[0] <= w[1]));
 ```

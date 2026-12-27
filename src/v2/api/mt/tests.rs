@@ -1,5 +1,8 @@
 //! Unit tests of `v2/api/mt.rs` (a child module: sees its private items).
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 use super::*;
 use crate::v2::testing::Rng;
 use crate::RadixSort;

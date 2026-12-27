@@ -2,6 +2,9 @@
 //! on slices and `Vec`, the free functions, the edge sizes, a key type of
 //! the user (`SortKey`).
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 use voracious_radix_sort::{devour_sort, ravenous_sort, RadixSort, SortKey};
 
 /// A small deterministic generator (xorshift).

@@ -96,7 +96,9 @@ come out in any order; faster on some inputs.
 fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
 ```
 
-*Since 1.0.* Sorts the slice on `thread_n` threads (`0`: one per physical
+*Since 1.0, deprecated since 2.2: call
+`voracious_mt().threads(thread_n).low_memory(true).sort()` (the same sort); it stays
+until the next major version.* Sorts the slice on `thread_n` threads (`0`: one per physical
 core); the same types as `voracious_sort`. Since 2.2 it is
 [`voracious_mt`](#voracious_mt) with `threads(thread_n)` and
 `low_memory(true)`: the multithread sort of 1.x that it replaces worked in
@@ -108,6 +110,7 @@ the fastest sort, the arrays of words or your own rayon pool, call
 use voracious_radix_sort::RadixSort;
 
 let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
+#[allow(deprecated)]
 v.voracious_mt_sort(8);
 assert!(v.windows(2).all(|w| w[0] <= w[1]));
 ```

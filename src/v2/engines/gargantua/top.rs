@@ -234,7 +234,33 @@ pub(super) fn falls<T: Key>(keys: &[T]) -> bool {
 
 /// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
 /// 40th key may be out of an even spread, however many keys there are.
-pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> {
-    let n = if keys.is_empty() { 0 } else { SAMPLE };
+pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> { sample_of(keys, SAMPLE) }
+
+/// `count` keys spread over `keys` (not empty), or none, as `sample`.
+pub(super) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
+    let n = if keys.is_empty() { 0 } else { count };
     (0..n).map(|i| keys[spread_at(i, keys.len())]).collect()
 }
+
+/// Keys of the sample that chooses the digit of the magnitude (`Key::form`), trial `size`:
+/// 0 `SAMPLE` keys, one per bucket, which leaves the choice to chance on keys in a bell
+/// (30 million f32 keys: 0.9 or 1.3 ns per key from one sort to the next); 1 four per
+/// bucket; 2 `EVEN_SAMPLE`, 16 per bucket; 3 one key in `SAMPLED_IN`, from `SAMPLE` to
+/// `EVEN_SAMPLE` keys: never more, however large the array. (One key in 1024 with no
+/// such bound cost 8 % of the sort of 30 million f32 keys, Apple M2.)
+pub(super) fn form_sample(n: usize, size: u32) -> usize {
+    match size {
+        0 => SAMPLE,
+        1 => (4 * SAMPLE).min(n.max(SAMPLE)),
+        2 => EVEN_SAMPLE.min(n.max(SAMPLE)),
+        _ => (n / SAMPLED_IN).clamp(SAMPLE, EVEN_SAMPLE),
+    }
+}
+
+/// Keys of the array per key of the sample that grows with it (`form_sample`): a sampled
+/// key costs a cache miss and its share of the sample's sort, about what sorting 50 keys
+/// of the array costs a thread, so that one in 4096 keeps the sample near 1 % of the
+/// sort. Measured, 8 sorts of each of 16 to 18 float distributions: `EVEN_SAMPLE` keys
+/// cost 8 to 11 % at 1 million keys, 3 to 5 % at 3 million, 0 to 2 % from 10 million
+/// (Apple M2, Snapdragon X), and 1024 keys 1 to 2 % at 1 and 3 million.
+const SAMPLED_IN: usize = 1 << 12;

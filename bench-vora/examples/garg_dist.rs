@@ -16,6 +16,9 @@
 //! random order every round. Output: one line per cell, `column=ns` per key
 //! (median).
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
 mod generators;

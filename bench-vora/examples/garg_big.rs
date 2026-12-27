@@ -7,6 +7,9 @@
 //! PEEKA=1 (`voracious_mt_sort` too). Output: a line per cell, each round's ns
 //! per key.
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 use rayon::prelude::*;
 use std::time::Instant;
 use voracious_radix_sort::RadixSort;

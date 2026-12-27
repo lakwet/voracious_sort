@@ -178,6 +178,56 @@ fn gargantua_window_form() {
     assert_eq!(window::form(&[F32(7); 256], 24, 1, 1, 8), None);
 }
 
+/// `window::form` counts the sample by runs of keys that share a window's value: the form it
+/// returns is the one found by placing every key for every form (the definition), on
+/// samples of 1 to 4096 keys of one sign, of both, in a bell, with keys far over the others.
+#[test]
+fn gargantua_window_form_by_keys() {
+    use super::squeeze::sides;
+    fn by_keys(sample: &[F32], shift: u32) -> Option<u32> {
+        let uneven = |digit: &dyn Fn(F32) -> usize| {
+            let mut counts = [0usize; BUCKETS];
+            sample.iter().for_each(|&k| counts[digit(k)] += 1);
+            counts.iter().map(|c| c * c).sum::<usize>()
+        };
+        let negative = sample.iter().filter(|k| sides(k.high(0), 32).0).count();
+        let signs = if negative == 0 { 1 } else if negative == sample.len() { 2 } else { 0 };
+        let mut fars: Vec<u64> = sample.iter().map(|k| sides(k.high(0), 32).1).collect();
+        fars.sort_unstable_by(|a, b| b.cmp(a));
+        let scale = (fars.len() / BUCKETS).max(1);
+        let ranks = [0, 1, 2, 4, 8, 16, 32, 64, 128].map(|r| r * scale);
+        let fars = ranks.iter().copied().filter(|&r| r < fars.len()).map(|r| fars[r]);
+        let forms = fars.flat_map(|far| (2..7u32).map(move |m| {
+            let shift = f32::MANTISSA_DIGITS - 1 - m;
+            shift | signs << 6 | ((far >> shift) as u32) << 8
+        }));
+        let tried = forms.map(|form| (uneven(&|k| window::digit(k.high(0), 32, form)), form));
+        let (window, form) = tried.min()?;
+        (2 * window < uneven(&|k| k.digit(shift))).then_some(form)
+    }
+    let mut rng = Rng(23);
+    let mut found = 0;
+    for round in 0..120 {
+        let n = [1, 7, 255, 256, 257, 1000, 1024, 4096][round % 8];
+        let mut unit = || rng.next() as i64 as f64 / i64::MAX as f64;
+        let sample: Vec<F32> = (0..n).map(|i| {
+            let x = match round % 5 {
+                0 => unit(),
+                1 => unit().abs(),
+                2 => -unit().abs() * 1e-3,
+                3 => unit() + unit() + unit() + unit(),
+                _ if i % 20 == 0 => f64::INFINITY,
+                _ => unit().abs(),
+            };
+            F32((x as f32).to_bits())
+        }).collect();
+        let form = window::form(&sample, 24, 1, 1, 8);
+        assert_eq!(form, by_keys(&sample, 24), "round {} n {}", round, n);
+        found += usize::from(form.is_some());
+    }
+    assert!(found > 40, "{} forms found", found);
+}
+
 /// `window::form` with a few keys far over the others (one key in 20 a NaN or an infinity
 /// among keys from 0 to 1): the window is that of the others, no value holds a quarter of
 /// the sample (with the largest key's exponent: three quarters in one), the keys over it

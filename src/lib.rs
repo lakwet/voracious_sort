@@ -6,8 +6,8 @@
 //!
 //! Version 2.0 is a rewrite of the single-thread sort and a breaking change
 //! (see `RELEASES.md`); version 1.2.2 stays available. The multithread sort
-//! (`voracious_mt_sort`, feature `voracious_multithread`) is still the one
-//! of 1.x, not reworked yet.
+//! (`voracious_mt`, feature `voracious_multithread`) is a new one since 2.2;
+//! `voracious_mt_sort`, kept from 1.x, runs it too and is deprecated.
 //!
 //! # Primitive types
 //!

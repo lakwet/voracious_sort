@@ -5,6 +5,9 @@
 //! Env: T (u32 | u64), N (keys: `5G`, `500M`), THREADS (16), VARIANT (gargantua's letters),
 //! REPS (2).
 
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
 use rayon::slice::ParallelSliceMut;
 use std::time::Instant;
 use voracious_radix_sort as v;
