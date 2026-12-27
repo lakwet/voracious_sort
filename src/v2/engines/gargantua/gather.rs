@@ -409,15 +409,30 @@ pub(super) fn sort_home_again<T: Key>(sp: Space<'_, T>, source: Source, buckets:
     }).max();
     let room = room.unwrap_or(0).max(moved.min(sp.slot_keys()));
     let list = Mutex::new(source.parts);
-    let mut bufs = vec![T::default(); room * threads];
+    // Each thread makes its own buffer: made here for all of them, the buffers of keys
+    // that are not plain integers (floats, pairs, wide keys) were filled one after the
+    // other by this thread before any other started (30 million f32 on 16 threads of a
+    // Core Ultra: 4 ms of 49). Large pages only (`below.huge`) need them in one
+    // allocation, made here.
+    let mut together = if below.huge { vec![T::default(); room * threads] } else { Vec::new() };
     if below.huge {
-        super::huge::hint(bufs.as_ptr(), bufs.len());
+        super::huge::hint(together.as_ptr(), together.len());
     }
-    let bufs: Vec<_> = bufs.chunks_mut(room).map(Mutex::new).collect();
+    let together: Vec<_> = together.chunks_mut(room.max(1)).map(Mutex::new).collect();
     #[cfg(any(test, feature = "ab"))]
     let place = TRIAL_PLACE.load(Relaxed);
     crew.run(threads, &|i| {
-        let mut buf = bufs[i].lock().expect("gargantua: lock");
+        let (mut own, mut lent);
+        let mut buf: &mut [T] = match together.get(i) {
+            Some(part) => {
+                lent = part.lock().expect("gargantua: lock");
+                &mut lent
+            }
+            None => {
+                own = vec![T::default(); room];
+                &mut own
+            }
+        };
         let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
                               group: Vec::new(), scratch: Scratch::new(), bucket: None,
                               stage: Vec::new() };

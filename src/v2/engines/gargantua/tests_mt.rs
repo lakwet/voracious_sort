@@ -971,13 +971,24 @@ fn miri_gargantua_mt() {
 /// to 6 threads, one auxiliary slot more than the ranges, the head and the
 /// tail.
 #[test]
-fn gargantua_gather_random_maps() { check_gather(300, &[1, 2, 3, 6]) }
+fn gargantua_gather_random_maps() { check_gather(300, &[1, 2, 3, 6], |k| k, |k| k.sort_unstable()) }
 
 /// The same under Miri: the locks, the slices moved, the homes written.
 #[test]
-fn miri_gargantua_gather() { check_gather(6, &[1, 3]) }
+fn miri_gargantua_gather() { check_gather(6, &[1, 3], |k| k, |k| k.sort_unstable()) }
 
-fn check_gather(rounds: usize, threads: &[usize]) {
+/// The same with keys that are not plain integers (two words): each thread makes
+/// its own buffer, or takes its part of the one made for large pages.
+#[test]
+fn gargantua_gather_buffers() {
+    use super::words::Words;
+    let wide = |k: u32| Words([0, k as u64]);
+    check_gather(120, &[1, 2, 3, 6], wide, |k| k.sort_unstable_by_key(|w| w.0));
+    check_gather(60, &[2, 5], |k| k as u128, |k| k.sort_unstable());
+}
+
+fn check_gather<T: Key + std::fmt::Debug>(rounds: usize, threads: &[usize], key: fn(u32) -> T,
+                                          order: fn(&mut [T])) {
     use super::gather::{sort_home, Below, Source};
     let mut rng = Rng(61);
     for round in 0..rounds {
@@ -986,18 +997,18 @@ fn check_gather(rounds: usize, threads: &[usize]) {
         let mut ends: Vec<usize> = (1..ranges).map(|_| (rng.next() % (n as u64 + 1)) as usize).collect();
         ends.push(n);
         ends.sort_unstable();
-        let mut placed: Vec<u32> = Vec::new();
+        let mut placed: Vec<T> = Vec::new();
         for (d, &e) in ends.iter().enumerate() {
             while placed.len() < e {
-                placed.push((d as u32) << 16 | (rng.next() as u32 & 0xFFFF));
+                placed.push(key((d as u32) << 16 | (rng.next() as u32 & 0xFFFF)));
             }
         }
         let mut want = placed.clone();
-        want.sort_unstable();
+        order(&mut want);
         let aux = ranges + 3;
         let head = (rng.next() as usize % 4).min(n);
         for &t in threads {
-            let mut keys = vec![u32::MAX; n];
+            let mut keys = vec![key(u32::MAX); n];
             {
                 let mut slots = Slots::new(&mut keys, head, 2, aux);
                 let mut ids: Vec<u32> = (0..slots.total() as u32).collect();
@@ -1015,7 +1026,7 @@ fn check_gather(rounds: usize, threads: &[usize]) {
                 let below = Below { bit: 16, split: round % 2 > 0, huge: round % 3 > 0, known: false };
                 let source = Source::placed(&slots.space(), src, &ends);
                 with(t, |c| {
-                    sort_home(slots.space(), source, &[], c, below, |k| k.sort_unstable())
+                    sort_home(slots.space(), source, &[], c, below, order)
                 });
             }
             assert_eq!(keys, want, "round {} n {} ends {:?} t {}", round, n, ends, t);
