@@ -1229,20 +1229,11 @@ fn gargantua_config_parse() {
     assert_eq!((a("a2S").resplit, a("a2").resplit, Config::MT.resplit), (true, false, false));
     assert_eq!((a("a2H").whole_shr, a("a2HH").whole_shr, Config::MT.whole_shr), (2, 4, 0));
     assert!(a("a2T").aux_parts && !a("a2").aux_parts && !Config::MT.aux_parts);
-    assert_eq!((a("a2F").form_sample, a("a2FF").form_sample, Config::MT.form_sample), (1, 2, 0));
-    let sample = super::top::form_sample;
-    assert_eq!((sample(100, 0), sample(100, 1), sample(100, 2)), (256, 256, 256));
-    assert_eq!((sample(900, 1), sample(3_000, 1), sample(3_000, 2)), (900, 1024, 3_000));
-    assert_eq!((sample(30 << 20, 0), sample(30 << 20, 1), sample(30 << 20, 2)), (256, 1024, 4096));
-    // Grown with the array, and bounded however large it is.
-    assert_eq!((sample(100, 3), sample(1 << 20, 3), sample(3 << 20, 3)), (256, 256, 768));
-    assert_eq!((sample(16 << 20, 3), sample(17 << 20, 3), sample(usize::MAX, 3)), (4096, 4096, 4096));
-    assert_eq!(a("a2FFF").form_sample, 3);
     assert_eq!((Config::MT.uneven, Config::mt(false).uneven, Config::mt(true).uneven),
                (true, true, false));
     assert_eq!((Config::MT.capped, Config::mt(true).capped), (0, super::gather::GATHER_MAX));
     assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));
-    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2J", "a2X"] {
+    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2J", "a2X"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }

@@ -133,7 +133,7 @@ pub(crate) fn digit<T: Key>(keys: &mut [T], crew: &Crew, cfg: Config, known: Kno
     let most = gather::alone::<T>(n, k, t, 0);
     // Judged on the keys that the pass moves, not on those it counts apart.
     let form = |digit: Digit| {
-        let sample = top::sample_of(keys, top::form_sample(n, cfg.form_sample));
+        let sample = top::sample_of(keys, top::form_sample(n));
         let moved = match cfg.again {
             true => apart::moved(sample, digit.shift),
             false => sample,

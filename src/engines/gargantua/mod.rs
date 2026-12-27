@@ -293,9 +293,6 @@ pub(crate) struct Config {
     /// Trial (`H`, `HH`): the gather splits the parts over a quarter, a sixteenth, of
     /// `gather::whole_bytes` (`gather::TRIAL_WHOLE_SHR`); dev builds only.
     pub(crate) whole_shr: u32,
-    /// Trial: the sample that chooses the digit of the magnitude, `F` 4 keys per bucket,
-    /// `FF` 16, `FFF` one key in 4096 between these bounds (`top::form_sample`).
-    pub(crate) form_sample: u32,
     /// Trial: the auxiliary slots in one allocation per thread's stock (`T`), given back
     /// by the crew (`Slots::in_parts`, `Slots::release`).
     pub(crate) aux_parts: bool,
@@ -371,7 +368,6 @@ impl Config {
         even_large: false,
         resplit: false,
         whole_shr: 0,
-        form_sample: 0,
         aux_parts: false,
     };
 
@@ -435,7 +431,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHTF".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHT".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -463,7 +459,6 @@ impl Config {
             again: has('A'),
             even: has('Z'),
             whole_shr: 2 * rest.matches('H').count() as u32,
-            form_sample: rest.matches('F').count() as u32,
             aux_parts: has('T'),
             resplit: has('S'),
             even_large: rest.matches('Z').count() > 1,

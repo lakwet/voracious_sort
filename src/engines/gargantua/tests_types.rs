@@ -178,6 +178,17 @@ fn gargantua_window_form() {
     assert_eq!(window::form(&[F32(7); 256], 24, 1, 1, 8), None);
 }
 
+/// `top::form_sample`: one key in 4096, one per bucket at least, 16 per bucket at most
+/// however large the array.
+#[test]
+fn gargantua_form_sample() {
+    use super::top::form_sample;
+    assert_eq!((form_sample(0), form_sample(100), form_sample(1 << 20)), (256, 256, 256));
+    assert_eq!((form_sample((1 << 20) + 4096), form_sample(3 << 20)), (257, 768));
+    assert_eq!((form_sample((16 << 20) - 1), form_sample(16 << 20)), (4095, 4096));
+    assert_eq!((form_sample(17 << 20), form_sample(usize::MAX)), (4096, 4096));
+}
+
 /// `window::form` counts the sample by runs of keys that share a window's value: the form it
 /// returns is the one found by placing every key for every form (the definition), on
 /// samples of 1 to 4096 keys of one sign, of both, in a bell, with keys far over the others.
