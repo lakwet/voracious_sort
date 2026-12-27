@@ -82,9 +82,6 @@ mod generators;
 #[cfg(feature = "voracious_multithread")]
 #[cfg(test)]
 mod tests;
-// The 1.x code: the library no longer runs it (the multithread sort has its own
-// copy in `v2::pipelines::peeka`); the tests still compare against it.
-#[cfg(all(test, feature = "voracious_multithread"))] mod v1;
 mod v2;
 
 pub use v2::api::{RadixSort, Sortable};

@@ -19,7 +19,6 @@ categories = ["algorithms", "science", "concurrency"]
 # readme and the license.
 include = [
     "src/lib.rs",
-    "src/v1/**/*.rs",
     "src/v2/**/*.rs",
     "!src/v2/testing.rs",
     "!src/**/tests.rs",

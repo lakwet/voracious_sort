@@ -38,6 +38,8 @@ mod dlsd;
 #[cfg(feature = "voracious_multithread")]
 mod light;
 #[cfg(feature = "voracious_multithread")]
+mod regions;
+#[cfg(feature = "voracious_multithread")]
 mod roller;
 mod magnitude;
 mod mt;
@@ -65,6 +67,7 @@ mod vacant;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod tests_mt;
 #[cfg(test)] mod tests_records;
+#[cfg(all(test, feature = "voracious_multithread"))] mod tests_regions;
 #[cfg(test)] mod tests_types;
 
 // The detectors of the multithread sort (`v2::detectors::multithread`), under the names

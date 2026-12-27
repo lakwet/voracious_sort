@@ -1,5 +1,6 @@
-//! The regions graph of the Regions sort (Obeya, Kahssay, Fan, Shun, SPAA 2019), copied from the
-//! 1.x peeka sort (`v1::algo::regions_graph`): after each block's local sort, the regions of the
+//! The regions graph, for the arrays sorted in place by regions (`light`), kept from the 1.x
+//! multithread sort. Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
+//! After each block's local sort, the regions of the
 //! keys that are not in their country (the digit's final range) are linked origin -> destination,
 //! then each country (largest first) swaps its 2-cycles and 2-paths with the others.
 
@@ -30,7 +31,7 @@ impl RegionsGraph {
         RegionsGraph { countries: (0..size).map(|_| [Vec::new(), Vec::new()]).collect() }
     }
 
-    fn add(&mut self, origin: usize, destination: usize, (weight, start): (usize, usize)) {
+    pub(super) fn add(&mut self, origin: usize, destination: usize, (weight, start): (usize, usize)) {
         if weight > 0 {
             self.countries[origin][1].push((destination, start, weight));
             self.countries[destination][0].push((origin, start, weight));
@@ -93,11 +94,11 @@ impl RegionsGraph {
         let p1 = self.countries[origin][1]
             .iter()
             .position(|&elt| elt.1 == i_start)
-            .expect("peeka: regions graph, incoming region not found");
+            .expect("gargantua: regions graph, incoming region not found");
         let p2 = self.countries[destination][0]
             .iter()
             .position(|&elt| elt.1 == o_start)
-            .expect("peeka: regions graph, outgoing region not found");
+            .expect("gargantua: regions graph, outgoing region not found");
         let len = if i_size == o_size {
             self.countries[origin][1].remove(p1);
             self.countries[destination][0].remove(p2);

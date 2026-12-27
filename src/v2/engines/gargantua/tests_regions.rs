@@ -1,4 +1,6 @@
-use crate::v1::algo::regions_graph::RegionsGraph;
+//! The regions graph (`regions`), on small histograms worked out by hand.
+
+use super::regions::RegionsGraph;
 
 #[test]
 fn test_regions_graph() {
@@ -15,7 +17,7 @@ fn test_regions_graph() {
     // |        |                    |           |                  | countries
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
 
     let mut check = RegionsGraph::new(4);
     check.add(0, 1, (4, 3));
@@ -44,7 +46,7 @@ fn test_regions_graph_bis() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
 
     let mut check = RegionsGraph::new(4);
     check.add(1, 3, (2, 1));
@@ -70,7 +72,7 @@ fn test_regions_graph_two_cycle_1() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
     // RegionsGraph { countries: [
     //     ([], []),
     //     ([(2, 4, 1), (3, 6, 1)], [(3, 1, 2)]),
@@ -103,7 +105,7 @@ fn test_regions_graph_two_cycle_2() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
     // RegionsGraph { countries: [
     //     ([], []),
     //     ([(2, 4, 1), (3, 6, 1)], [(3, 1, 2)]),
@@ -136,7 +138,7 @@ fn test_regions_graph_two_cycle_3() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
     // RegionsGraph { countries: [
     //     ([], []),
     //     ([(3, 6, 1)], [(3, 2, 1)]),
@@ -166,7 +168,7 @@ fn test_regions_graph_two_path_1() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
     // RegionsGraph { countries: [
     //     ([], []),
     //     ([(2, 4, 1), (3, 6, 1)], [(3, 1, 2)]),
@@ -199,7 +201,7 @@ fn test_regions_graph_two_path_2() {
     let histograms = vec![h1, h2, h3];
 
     let mut g = RegionsGraph::new(4);
-    g.build_regions_graph(&histograms);
+    g.build(&histograms);
     // RegionsGraph { countries: [
     //     ([], []),
     //     ([(2, 4, 1), (3, 6, 1)], [(3, 1, 2)]),

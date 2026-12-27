@@ -162,9 +162,9 @@ pub(super) fn groups_of(hist: &Hist, groups: usize) -> [u8; BUCKETS] {
 /// `graph` of the parts' counts (`global`: the buckets' sizes): with `paired`, the
 /// regions two buckets hold of each other first, by all the threads; the others by
 /// the calling thread, the largest bucket first. Returns the buckets' ends.
-fn exchange<T: Key>(keys: &mut [T], mut graph: crate::v2::pipelines::peeka::regions::RegionsGraph,
+fn exchange<T: Key>(keys: &mut [T], mut graph: super::regions::RegionsGraph,
                     global: &[usize], paired: bool, crew: &Crew) -> Vec<usize> {
-    use crate::v2::pipelines::peeka::regions::{swap_countries, Swap};
+    use super::regions::{swap_countries, Swap};
     let buckets = global.len();
     if paired {
         // Each exchange brings its keys home, so no other one touches them.
@@ -207,7 +207,7 @@ fn exchange<T: Key>(keys: &mut [T], mut graph: crate::v2::pipelines::peeka::regi
 /// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
 pub(super) fn sort_grouped<T: Key>(keys: &mut [T], top: Digit, crew: &Crew,
                                    leaf: &(impl Fn(&mut [T]) + Sync)) {
-    use crate::v2::pipelines::peeka::regions::RegionsGraph;
+    use super::regions::RegionsGraph;
     let n = keys.len();
     let groups = crew.threads().min(n).clamp(1, BUCKETS);
     let ends = parts(n, groups);
@@ -261,7 +261,7 @@ pub(super) fn sort_grouped<T: Key>(keys: &mut [T], top: Digit, crew: &Crew,
 /// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
 pub(super) fn sort_in_place<T: Key>(keys: &mut [T], top: Digit, bit: u32, how: InPlace,
                                     crew: &Crew, leaf: &(impl Fn(&mut [T]) + Sync)) {
-    use crate::v2::pipelines::peeka::regions::RegionsGraph;
+    use super::regions::RegionsGraph;
     let InPlace { least, known } = how;
     let n = keys.len();
     let threads = crew.threads().min(n).max(1);

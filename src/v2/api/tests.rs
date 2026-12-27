@@ -7,9 +7,8 @@ use super::*;
 use crate::v2::testing::Rng;
 
 /// The multithread sort of floats in the order of the other sorts
-/// (`total_cmp`): -0.0 before +0.0, also when the 1.x sort leaves the array
-/// as it is (two keys, presorted for its `<=` check) or takes its
-/// comparison sort (up to 800 000 keys) or peeka (beyond).
+/// (`total_cmp`): -0.0 before +0.0, on two keys, on keys in order for a `<=`
+/// check, on arrays left to one thread and on arrays sorted by several.
 #[test]
 fn mt_sort_orders_signed_zeros() {
     let mut r = Rng(101);
