@@ -35,12 +35,18 @@ stacks (1 MiB for the main thread on Windows, 2 MiB for the threads of Rust,
 rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread created with a
 smaller stack may not.
 
+The multithread sort ([`voracious_mt`](02-sorts.md#voracious_mt)) uses more
+stack, on the calling thread and on the pool's: plan for 512 KiB per thread
+(tested on keys of 8 to 64 bytes built to make it go as deep as it can;
+128 KiB is not enough).
+
 ## Memory of the multithread sort
 
 **In short.** Beside the slice, the sort takes:
 
-- in low memory mode (`low_memory(true)`): a fixed amount, 8 MiB per thread
-  at most, whatever the slice;
+- in low memory mode (`low_memory(true)`): a fixed amount, about 8 MiB per
+  thread, whatever the slice (but for keys of few possible values, which are
+  counted: up to 1/64 of the keys is then set aside);
 - by default: the same, plus a share of the slice that depends on the number
   of threads: threads / 256 on evenly spread keys (3 % on 8 threads, 6 % on
   16).

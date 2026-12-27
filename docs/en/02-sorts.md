@@ -213,7 +213,8 @@ length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
   pool it is called in (the global one outside of any pool), one per
   physical core, fewer for arrays of a few MiB; it never starts a thread.
   `threads(n)` names their number, `with_pool(&pool)` another pool, whose
-  threads it then takes (no more than it has). Arrays under
+  threads it then takes (no more than it has). Elements of more than 64
+  bytes are sorted on the calling thread (sort those by a key). Arrays under
   about 1 MiB of keys are sorted on the calling thread.
 - **Memory.** `low_memory(false)`, the default, is the fastest sort: its
   buffers grow with the slice. `low_memory(true)` caps them: the memory

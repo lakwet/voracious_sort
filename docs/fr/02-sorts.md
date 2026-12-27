@@ -218,7 +218,9 @@ d'abord.
   rayon où il est appelé (le pool global hors de tout pool), un par cœur
   physique, moins pour les tableaux de quelques Mio ; il ne crée jamais de
   thread. `threads(n)` fixe leur nombre, `with_pool(&pool)` un autre pool,
-  dont il prend alors les threads (au plus ceux qu'il a). Les
+  dont il prend alors les threads (au plus ceux qu'il a). Les éléments de
+  plus de 64 octets sont triés sur le thread appelant (pour eux, triez par
+  clé). Les
   tableaux de moins d'environ 1 Mio de clés sont triés sur le thread
   appelant.
 - **Mémoire.** `low_memory(false)`, le défaut, est le tri le plus rapide :

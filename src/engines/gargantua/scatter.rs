@@ -80,13 +80,13 @@ pub(crate) struct Scatter<T> {
     even: Option<Box<Even>>,
 }
 
-/// The lean mode's state (as Typhoon's splitter): each bucket's write
-/// pointer into its buffer, the buffers' ends aligned (on their size, up to a
-/// power of two) so that a pointer reaching an aligned address means a full buffer. A key
-/// costs a load
-/// of the pointer, a store, an increment, a test of its low bits and a store
-/// of the pointer; the positions are only computed at a flush and at the end
-/// of the pass.
+/// The lean mode's state: each bucket's write pointer into its buffer, the buffers' ends
+/// aligned (on their size, up to a power of two) so that a pointer reaching an aligned
+/// address means a full buffer. A key costs a load of the pointer, a store, an increment,
+/// a test of its low bits and a store of the pointer; the positions are only computed at
+/// a flush and at the end of the pass.
+/// Idea: write pointers whose alignment tells a full buffer (Liu, Arman, Loguinov, IEEE
+/// BigData, 2025).
 pub(crate) struct Lean<T> {
     /// A fixed-size array: the digit's mask bounds the index, so no bounds
     /// check (a `Vec` here cost one per key).

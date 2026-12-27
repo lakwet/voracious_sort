@@ -37,12 +37,19 @@ défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads
 de Rust, rayon ou tokio, 8 Mio sous Linux et macOS) suffisent ; un thread
 créé avec une pile plus petite peut ne pas suffire.
 
+Le tri multithread ([`voracious_mt`](02-sorts.md#voracious_mt)) utilise plus
+de pile, sur le thread appelant et sur ceux du pool : prévoyez 512 Kio par
+thread (testé sur des clés de 8 à 64 octets construites pour le faire
+descendre le plus profond possible ; 128 Kio ne suffisent pas).
+
 ## Mémoire du tri multithread
 
 **En bref.** En plus de la slice, le tri prend :
 
-- en mode mémoire basse (`low_memory(true)`) : une quantité fixe, 8 Mio par
-  thread au plus, quelle que soit la slice ;
+- en mode mémoire basse (`low_memory(true)`) : une quantité fixe, de
+  l'ordre de 8 Mio par thread, quelle que soit la slice (sauf pour des clés
+  de peu de valeurs possibles, comptées : jusqu'à 1/64 des clés est alors
+  mis de côté) ;
 - par défaut : la même chose, plus une part de la slice qui dépend du
   nombre de threads : threads / 256 sur des clés réparties régulièrement
   (3 % à 8 threads, 6 % à 16).
