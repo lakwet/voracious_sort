@@ -5,22 +5,24 @@
 //! `f64`) and for any element sorted by a key.
 //!
 //! Version 2.0 is a rewrite of the single-thread sort and a breaking change
-//! (see `RELEASES.md`); version 1.2.2 stays available. The multithread sort
-//! (`voracious_mt`, feature `voracious_multithread`) is a new one since 2.2;
-//! `voracious_mt_sort`, kept from 1.x, runs it too and is deprecated.
+//! (see `RELEASES.md`); version 1.2.2 stays available. Since 2.2 a sort is set up
+//! by options then started: [`Voracious::voracious`] on the calling thread,
+//! [`Voracious::voracious_mt`] on several threads (a new multithread sort, feature
+//! `voracious_multithread`). The methods of 2.0 ([`RadixSort`]) still work and are
+//! deprecated.
 //!
 //! # Primitive types
 //!
 //! ```
-//! use voracious_radix_sort::RadixSort;
+//! use voracious_radix_sort::Voracious;
 //!
 //! let mut v = vec![10i32, -3, 7, 0, -42];
-//! v.voracious_sort();
+//! v.voracious().sort();
 //! assert_eq!(v, vec![-42, -3, 0, 7, 10]);
 //!
 //! // Floats: the order of `f64::total_cmp` (NaNs of both signs, -0.0 < +0.0).
 //! let mut f = vec![2.5f64, -1.0, f64::INFINITY, -0.0, 0.0];
-//! f.voracious_sort();
+//! f.voracious().sort();
 //! assert_eq!(f.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
 //!            [-1.0, -0.0, 0.0, 2.5, f64::INFINITY].iter().map(|x: &f64| x.to_bits()).collect::<Vec<_>>());
 //! ```
@@ -28,17 +30,17 @@
 //! # Any element, by a key
 //!
 //! ```
-//! use voracious_radix_sort::RadixSort;
+//! use voracious_radix_sort::Voracious;
 //!
 //! #[derive(Clone, Copy, Debug, PartialEq)]
 //! struct Order { price: f32, id: u32 }
 //!
 //! let mut orders = vec![Order { price: 9.5, id: 1 }, Order { price: 1.25, id: 2 }, Order { price: 9.5, id: 3 }];
 //! // Stable: equal keys keep their order.
-//! orders.voracious_sort_by_key(|o| o.price);
+//! orders.voracious().stable().sort_by_key(|o| o.price);
 //! assert_eq!(orders.iter().map(|o| o.id).collect::<Vec<_>>(), vec![2, 1, 3]);
-//! // Unstable: equal keys in any order.
-//! orders.voracious_sort_unstable_by_key(|o| o.price);
+//! // Without `stable()`: equal keys in any order.
+//! orders.voracious().sort_by_key(|o| o.price);
 //! assert_eq!(orders[0].id, 2);
 //! ```
 //!
@@ -47,7 +49,7 @@
 //! Encode it into an unsigned integer of the same order:
 //!
 //! ```
-//! use voracious_radix_sort::{RadixSort, SortKey};
+//! use voracious_radix_sort::{SortKey, Voracious};
 //!
 //! #[derive(Clone, Copy)]
 //! struct Date { year: u16, month: u8, day: u8 }
@@ -59,7 +61,7 @@
 //! }
 //!
 //! let mut days = vec![Date { year: 2026, month: 11, day: 21 }, Date { year: 2020, month: 3, day: 22 }];
-//! days.voracious_sort_by_key(|d| *d);
+//! days.voracious().sort_by_key(|d| *d);
 //! assert_eq!(days[0].year, 2020);
 //! ```
 //!
@@ -138,9 +140,9 @@ pub(crate) mod pipelines;
 // Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
 #[cfg(kani)] mod kani;
 
-pub use crate::api::{RadixSort, Sortable};
+pub use crate::api::{InPlaceSort, RadixSort, Sort, Sortable, Voracious};
 #[cfg(feature = "voracious_multithread")]
-pub use crate::api::mt::{MtSort, MtSortable, RadixSortMt};
+pub use crate::api::mt::{MtSort, MtSortable};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
 pub use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
 #[cfg(feature = "argsort")] pub use crate::pipelines::gluttonous::voracious_argsort;

@@ -1,7 +1,7 @@
 //! f32 / f64: `ravenous_sort` and `RadixSort::voracious_sort`, bit for bit
 //! the `total_cmp` order (NaNs of both signs, -0.0 / +0.0, infinities).
 
-use voracious_radix_sort::{ravenous_sort, RadixSort};
+use voracious_radix_sort::{ravenous_sort, Voracious};
 
 use crate::generators::float_32::*;
 use crate::generators::float_64::*;
@@ -63,7 +63,7 @@ fn floats_f32() { check_total_order_f32(&|a| ravenous_sort(a)); }
 fn floats_f64() { check_total_order_f64(&|a| ravenous_sort(a)); }
 
 #[test]
-fn floats_f32_trait() { check_total_order_f32(&|a| a.voracious_sort()); }
+fn floats_f32_trait() { check_total_order_f32(&|a| a.voracious().sort()); }
 
 #[test]
-fn floats_f64_trait() { check_total_order_f64(&|a| a.voracious_sort()); }
+fn floats_f64_trait() { check_total_order_f64(&|a| a.voracious().sort()); }

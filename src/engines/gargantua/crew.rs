@@ -140,6 +140,11 @@ pub(crate) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
     })
 }
 
+/// `with_pool` if `pool`, else `with`: the user's sorts never create a thread.
+pub(crate) fn team<R>(t: usize, pool: bool, work: impl FnOnce(&Crew) -> R) -> R {
+    if pool { with_pool(t, work) } else { with(t, work) }
+}
+
 /// The threads of a sort whose caller names no number: one per core, and no more
 /// than its rayon pool has with `pool` (a pool of 2 threads asks for a sort
 /// on 2).

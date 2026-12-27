@@ -1,5 +1,5 @@
-//! The multithread sort's public entry (in development): `voracious_mt()`, a
-//! builder over a slice, and the types it sorts.
+//! The multithread sort's builder (in development): what `Voracious::voracious_mt` returns,
+//! and the types it sorts.
 
 use crate::api::Sortable;
 use crate::engines::gargantua::arrays::of_narrow;
@@ -97,16 +97,22 @@ pub(super) fn sort_on<T: MtSortable>(keys: &mut [T], threads: usize) {
     MtSort { keys, threads, pool: None, low_memory: true }.sort()
 }
 
-/// A multithread sort being set up: see [`RadixSortMt::voracious_mt`].
-#[must_use = "nothing is sorted before `sort()` is called"]
-pub struct MtSort<'a, T: MtSortable> {
+/// A multithread sort being set up: see [`Voracious::voracious_mt`](crate::Voracious::voracious_mt).
+#[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
+pub struct MtSort<'a, T> {
     keys: &'a mut [T],
     threads: usize,
     pool: Option<&'a rayon::ThreadPool>,
     low_memory: bool,
 }
 
-impl<'a, T: MtSortable> MtSort<'a, T> {
+impl<'a, T> MtSort<'a, T> {
+    /// The sort of `keys` with its defaults: one thread per physical core, the rayon pool
+    /// it is called in, the fastest mode.
+    pub(crate) fn new(keys: &'a mut [T]) -> Self {
+        Self { keys, threads: 0, pool: None, low_memory: false }
+    }
+
     /// Sorts on `threads` threads (no more than the pool has) rather than on
     /// one per physical core; `0`: the default again.
     pub fn threads(mut self, threads: usize) -> Self {
@@ -114,23 +120,33 @@ impl<'a, T: MtSortable> MtSort<'a, T> {
         self
     }
 
-    /// Sorts in `pool` rather than in the rayon pool this is called in.
-    pub fn pool(mut self, pool: &'a rayon::ThreadPool) -> Self {
+    /// Sorts in `pool`, on its threads, rather than in the rayon pool this is called in.
+    pub fn with_pool(mut self, pool: &'a rayon::ThreadPool) -> Self {
         self.pool = Some(pool);
         self
     }
 
+    /// Elements with equal keys keep their order. Both sorts already do: the elements
+    /// [`MtSort::sort`] takes are indistinguishable when equal, and
+    /// [`MtSort::sort_by_key`] is stable.
+    pub fn stable(self) -> Self { self }
+
     /// Whether to keep the memory used beside the slice low (`false` by default: the
     /// fastest sort). With `true`, no buffer grows with the slice: see the memory of
-    /// both modes in [`RadixSortMt::voracious_mt`].
+    /// both modes in [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). Not a
+    /// sort in place: the memory still grows with the number of threads.
     pub fn low_memory(mut self, low_memory: bool) -> Self {
         self.low_memory = low_memory;
         self
     }
 
-    /// Sorts the slice. Arrays under about 1 MiB of keys are sorted on the
-    /// calling thread, whatever was asked.
-    pub fn sort(self) {
+    /// Sorts the slice: `bool`, `char`, integers, `f32` / `f64`, and the arrays of a fixed
+    /// length of words ([`MtSortable`]). Arrays under about 1 MiB of keys are sorted on
+    /// the calling thread, whatever was asked.
+    pub fn sort(self)
+    where
+        T: MtSortable,
+    {
         // Arrays of no word: nothing to order.
         if size_of::<T>() == 0 {
             return;
@@ -141,6 +157,55 @@ impl<'a, T: MtSortable> MtSort<'a, T> {
             None => sort_here(keys, threads, low_memory),
         }
     }
+
+    /// Sorts the elements by `key` (`bool`, `char`, integers, `f32`, `f64`, or any type
+    /// implementing [`SortKey`](crate::SortKey)), stably: elements with equal keys keep
+    /// their order. In development: always right, not yet as fast as it will be.
+    ///
+    /// Memory beside the slice: 8 or 16 bytes per element, and by default a room as
+    /// large as the slice to move the elements through; with [`MtSort::low_memory`]`(true)`
+    /// 8 more bytes per element instead of that room. Slices under about 1 MiB, and keys
+    /// whose range needs more than 128 − log2(n) bits (random `u128` / `i128`: UUIDs,
+    /// hashes), are sorted on the calling thread as [`Sort::sort_by_key`](crate::Sort::sort_by_key)
+    /// does with [`Sort::stable`](crate::Sort::stable).
+    ///
+    /// The key function is called several times per element, from several threads: it
+    /// should return the same key for the same element every time and not panic. If it
+    /// panics, the panic propagates and the slice still holds all its elements. If it
+    /// returns different keys for the same element, the order is unspecified. Never
+    /// undefined behaviour.
+    pub fn sort_by_key<K, F>(self, key: F)
+    where
+        T: Send + Sync,
+        K: crate::SortKey,
+        F: Fn(&T) -> K + Sync,
+    {
+        let Self { keys, threads, pool, low_memory } = self;
+        match pool {
+            Some(pool) => pool.install(|| by_key_here(keys, &key, threads, low_memory)),
+            None => by_key_here(keys, &key, threads, low_memory),
+        }
+    }
+}
+
+/// Sorts `keys` by `key` in the rayon pool this is called in, on `asked` threads (0: the
+/// default): on one thread, or when the keys do not fit with an index in 128 bits, the
+/// single-thread stable sort by key.
+fn by_key_here<T, K, F>(keys: &mut [T], key: &F, asked: usize, low_memory: bool)
+where
+    T: Send + Sync,
+    K: crate::SortKey,
+    F: Fn(&T) -> K + Sync,
+{
+    use crate::engines::gargantua::{sort_by_key_cfg, Config, Move};
+    let cores = crate::cache::core_threads();
+    let threads = threads_for(size_of_val(keys), asked, rayon::current_num_threads(), cores);
+    let how = if low_memory { Move::Dealt } else { Move::Room };
+    let enc = |element: &T| key(element).encode();
+    let sorted = threads > 1 && sort_by_key_cfg(keys, &enc, threads, Config::mt(low_memory), how);
+    if !sorted {
+        crate::pipelines::famished::famished_sort_by_key(keys, key)
+    }
 }
 
 /// Sorts `keys` in the rayon pool this is called in, on `asked` threads (0: the default).
@@ -149,71 +214,6 @@ fn sort_here<T: MtSortable>(keys: &mut [T], asked: usize, low_memory: bool) {
     match threads_for(size_of_val(keys), asked, rayon::current_num_threads(), cores) {
         1 => T::alone_sort(keys),
         threads => T::crew_sort(keys, threads, low_memory),
-    }
-}
-
-/// The multithread radix sort of a slice (in development: its speed and its
-/// defaults may change from one release to the next, not its results).
-///
-/// ```
-/// use voracious_radix_sort::RadixSortMt;
-///
-/// let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-/// let mut keys: Vec<u64> = (0..300_000).map(mix).collect();
-/// keys.voracious_mt().sort();
-/// assert!(keys.is_sorted());
-///
-/// // Pairs of words, on 4 threads.
-/// let mut pairs: Vec<[u64; 2]> = keys.iter().map(|&k| [k >> 60, k]).collect();
-/// pairs.voracious_mt().threads(4).sort();
-/// assert!(pairs.is_sorted());
-///
-/// // In a rayon pool of the caller's.
-/// let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
-/// keys.reverse();
-/// keys.voracious_mt().pool(&pool).sort();
-/// assert!(keys.is_sorted());
-///
-/// // With a memory beside the slice that does not grow with it.
-/// keys.reverse();
-/// keys.voracious_mt().low_memory(true).sort();
-/// assert!(keys.is_sorted());
-/// ```
-pub trait RadixSortMt<T> {
-    /// A multithread sort of the slice, started by [`MtSort::sort`]: on the
-    /// calling thread and threads of the rayon pool it is called in (the
-    /// global one outside of any pool), one per physical core (fewer for
-    /// arrays of a few MiB); if the pool's threads are busy, the calling
-    /// thread sorts alone. [`MtSort::threads`] names their number,
-    /// [`MtSort::pool`] another pool. No thread is ever started by the sort.
-    ///
-    /// Unstable for the arrays of words (equal arrays are indistinguishable,
-    /// as equal integers are).
-    ///
-    /// Memory beside the slice, per thread: a few hundred slots of 4 to
-    /// 16 KiB (1 to 4 MiB), and a buffer as large as the largest group of
-    /// keys the thread sorts apart. By default such a group is a 256th of the
-    /// slice on evenly spread keys, so the buffers grow with the slice: 16
-    /// threads sorting 4 GiB of evenly spread `u32` keys take about 350 MiB
-    /// more. On keys gathered around a few values a group is up to 4 / 256 of
-    /// the slice, and the memory beside a slice under about 1 GiB can near
-    /// its size; in larger slices the groups over twice an even one are
-    /// sorted where they are. With [`MtSort::low_memory`]`(true)` a buffer is
-    /// 4 MiB at most, whatever the slice and its keys: about 90 MiB more for
-    /// the same 4 GiB on 16 threads; the sort is then slower on evenly spread
-    /// keys from a few hundred million of them (6 to 19 % measured from 300
-    /// million to a billion keys), and as fast or faster elsewhere.
-    fn voracious_mt(&mut self) -> MtSort<'_, T>
-    where
-        T: MtSortable;
-}
-
-impl<T> RadixSortMt<T> for [T] {
-    fn voracious_mt(&mut self) -> MtSort<'_, T>
-    where
-        T: MtSortable,
-    {
-        MtSort { keys: self, threads: 0, pool: None, low_memory: false }
     }
 }
 

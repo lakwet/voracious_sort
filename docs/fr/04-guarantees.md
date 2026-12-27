@@ -14,9 +14,9 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 
 | Tri | Stable |
 |---|---|
-| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`, `voracious_mt` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
-| `voracious_sort_by_key` | **oui, garanti** |
-| `voracious_sort_unstable_by_key` | **non** |
+| `voracious().sort()`, `voracious_mt().sort()` (et les anciennes `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`) | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` (et l'ancienne `voracious_sort_by_key`) | **oui, garanti** |
+| `voracious().sort_by_key(key)` sans `stable()`, `voracious().in_place().sort_by_key(key)` (et l'ancienne `voracious_sort_unstable_by_key`) | **non** |
 | `voracious_argsort` (expérimental) | pas encore garanti |
 
 ## Mémoire et pile
@@ -24,7 +24,8 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 Certaines voies utilisent un tampon aussi grand que le tableau ou que sa
 moitié, alloué et libéré à chaque appel : prévoyez un tampon aussi grand que
 le tableau. Les petits tableaux et beaucoup de grands sont triés sur place.
-Un tri strictement sur place est prévu.
+`voracious().in_place()` trie sans aucun tampon (en développement : plus
+lent pour l'instant).
 
 Certaines voies utilisent la pile : jusqu'à environ 260 Kio pour des
 tableaux `u16` / `i16` de 65 536 clés ou plus, au plus environ 50 Kio pour

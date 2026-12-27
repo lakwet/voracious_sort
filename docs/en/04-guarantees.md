@@ -14,17 +14,17 @@ A sort is stable when elements that compare equal keep their input order.
 
 | Sort | Stable |
 |---|---|
-| `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`, `voracious_mt` | yes: equal elements are identical bit for bit, no order between them can be seen |
-| `voracious_sort_by_key` | **yes, guaranteed** |
-| `voracious_sort_unstable_by_key` | **no** |
+| `voracious().sort()`, `voracious_mt().sort()` (and the older `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`) | yes: equal elements are identical bit for bit, no order between them can be seen |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` (and the older `voracious_sort_by_key`) | **yes, guaranteed** |
+| `voracious().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)` (and the older `voracious_sort_unstable_by_key`) | **no** |
 | `voracious_argsort` (experimental) | not guaranteed yet |
 
 ## Memory and stack
 
 Some paths use a buffer as large as the array or half of it, allocated and
 freed by each call: plan for a buffer as large as the array. Small arrays
-and many large ones are sorted in place. A strictly in-place sort is
-planned.
+and many large ones are sorted in place. `voracious().in_place()` sorts
+with no buffer at all (in development: slower for now).
 
 Some paths use the stack: up to about 260 KiB for `u16` / `i16` arrays of
 65 536 keys or more, at most about 50 KiB for 32-bit keys, 60 KiB for 64-bit

@@ -194,7 +194,7 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
             }
             run_crew(keys, k, w, crew, cfg, par_un, &mut audit, Known::from(8 * T::BYTES as u32))
         };
-        if cfg.pool { crew::with_pool(t, sort) } else { crew::with(t, sort) }
+        crew::team(t, cfg.pool, sort)
     }
     audit
 }

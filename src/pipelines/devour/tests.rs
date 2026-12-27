@@ -1161,7 +1161,7 @@ fn roller_from_per_instance() {
 /// large enough for the merge's band and with the machine's own.
 #[test]
 fn asc_desc_tail_longer_than_prefix() {
-    use crate::RadixSort;
+    use crate::Voracious;
     for big_l2 in [true, false] {
         let _cache = big_l2.then(|| ForcedCache::new(4 << 20));
         for n in [16_385usize, 16_386, 20_001, 32_767] {
@@ -1178,17 +1178,17 @@ fn asc_desc_tail_longer_than_prefix() {
             let mut a: Vec<u64> = (0..n).map(shape).collect();
             let mut want = a.clone();
             want.sort_unstable();
-            a.voracious_sort();
+            a.voracious().sort();
             assert_eq!(a, want, "u64 n={} big_l2={}", n, big_l2);
             let mut b: Vec<i64> = (0..n).map(|i| shape(i) as i64 - n as i64).collect();
             let mut want = b.clone();
             want.sort_unstable();
-            b.voracious_sort();
+            b.voracious().sort();
             assert_eq!(b, want, "i64 n={} big_l2={}", n, big_l2);
             let mut c: Vec<f64> = (0..n).map(|i| shape(i) as f64 * 0.5).collect();
             let mut want = c.clone();
             want.sort_by(|x, y| x.total_cmp(y));
-            c.voracious_sort();
+            c.voracious().sort();
             assert!(c.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits()), "f64 n={}", n);
         }
     }

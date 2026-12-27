@@ -45,11 +45,11 @@ mod magnitude;
 mod mt;
 mod narrow;
 mod pairs;
-#[cfg(any(test, feature = "ab"))] mod permute;
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod permute;
 mod place;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
-#[cfg(any(test, feature = "ab"))] mod records;
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod records;
 pub(crate) mod routes;
 pub(crate) mod scatter;
 pub(crate) mod share;
@@ -79,7 +79,8 @@ pub(crate) use digits::Key;
 pub(crate) use mt::{sort_mt_cfg, Known};
 #[cfg(any(test, feature = "ab"))]
 pub(crate) use mt::sort_leaf;
-#[cfg(feature = "ab")] pub(crate) use records::{sort_by_key_cfg, Move};
+#[cfg(any(feature = "ab", feature = "voracious_multithread"))]
+pub(crate) use records::{sort_by_key_cfg, Move};
 #[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
 use digits::{Hist, BUCKETS};
 #[cfg(any(test, feature = "ab"))]

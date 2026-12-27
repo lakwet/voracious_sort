@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::testing::Rng;
-use crate::RadixSort;
+use crate::{RadixSort, Voracious};
 
 /// Keys of `n` bytes worth of `T` or so, from `make`.
 fn keys<T>(bytes: usize, r: &mut Rng, make: fn(u64) -> T) -> Vec<T> {
@@ -19,10 +19,7 @@ const BYTES: [usize; 7] = [0, 16, 4000, ALONE_BYTES - 64, ALONE_BYTES, 3 * ALONE
 
 /// Sorts copies of `input` by every entry (default, 1 / 2 / 5 threads, in a rayon pool of
 /// 3 threads given or called from) and compares each with `want`.
-fn check<T: MtSortable + PartialEq + std::fmt::Debug>(input: &[T], want: &[T], what: &str)
-where
-    [T]: RadixSortMt<T>,
-{
+fn check<T: MtSortable + PartialEq + std::fmt::Debug>(input: &[T], want: &[T], what: &str) {
     let same = |got: &[T], entry: &str| {
         assert!(got == want, "{} {} keys: {}", input.len(), what, entry);
     };
@@ -36,7 +33,7 @@ where
     }
     let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
     let mut got = input.to_vec();
-    got.voracious_mt().pool(&pool).sort();
+    got.voracious_mt().with_pool(&pool).sort();
     same(&got, "pool given");
     let mut got = input.to_vec();
     pool.install(|| got.voracious_mt().threads(8).sort());
@@ -107,7 +104,7 @@ macro_rules! floats_as_total_cmp {
                 assert!(bits(&got) == bits(&want), "{} keys: threads", input.len());
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
                 let mut got = input.clone();
-                got.voracious_mt().pool(&pool).sort();
+                got.voracious_mt().with_pool(&pool).sort();
                 assert!(bits(&got) == bits(&want), "{} keys: pool", input.len());
                 let mut got = input.clone();
                 got.voracious_mt_sort(0);
@@ -207,8 +204,92 @@ fn mt_api_low_memory() {
         got.voracious_mt().low_memory(low).threads(4).sort();
         assert!(got == want, "low memory {}", low);
     }
-    use crate::RadixSort;
     let mut got = input.clone();
     got.voracious_mt_sort(4);
     assert!(got == want, "voracious_mt_sort");
+}
+
+/// A record of the sorts by key: its key, and where it was (what tells equal keys apart).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Row {
+    key: u32,
+    at: u32,
+    more: [u64; 2],
+}
+
+/// `n` records whose keys take about `values` values.
+fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
+    (0..n).map(|at| Row { key: (r.next() % values) as u32, at: at as u32, more: [r.next(); 2] }).collect()
+}
+
+/// `voracious_mt().sort_by_key`: the order of the standard stable sort (equal keys in their
+/// order), on arrays left to one thread and on arrays sorted by several, few and many
+/// values, every number of threads, a pool given, both memory modes, `stable()` or not.
+#[test]
+fn mt_api_sort_by_key() {
+    let mut r = Rng(307);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+    for n in [0, 1, 2, 1000, ALONE_BYTES / size_of::<Row>() - 1, ALONE_BYTES / size_of::<Row>(), 200_000] {
+        for values in [3, 1000, 1 << 32] {
+            let input = rows(n, values, &mut r);
+            let mut want = input.clone();
+            want.sort_by_key(|row| row.key);
+            for (threads, low) in [(0, false), (1, false), (2, true), (5, false), (5, true)] {
+                let mut got = input.clone();
+                got.voracious_mt().threads(threads).low_memory(low).sort_by_key(|row| row.key);
+                assert!(got == want, "{} rows {} values t{} low {}", n, values, threads, low);
+            }
+            let mut got = input.clone();
+            got.voracious_mt().stable().with_pool(&pool).sort_by_key(|row| row.key);
+            assert!(got == want, "{} rows {} values: pool given", n, values);
+            let mut got = input.clone();
+            pool.install(|| got.voracious_mt().threads(8).sort_by_key(|row| row.key));
+            assert!(got == want, "{} rows {} values: called in a pool", n, values);
+        }
+    }
+}
+
+/// `voracious_mt().sort_by_key` on keys too far apart to be packed with an index in 128
+/// bits (random `u128`), on signed and float keys: still the standard stable sort's order.
+#[test]
+fn mt_api_sort_by_key_wide_and_signed() {
+    let mut r = Rng(311);
+    let input = rows(150_000, 1 << 32, &mut r);
+    let wide = |row: &Row| (row.more[0] as u128) << 64 | row.more[1] as u128 >> (row.key % 2 * 60);
+    let signed = |row: &Row| row.key as i32 % 1000;
+    let float = |row: &Row| (row.key % 500) as f32 - 250.5;
+    for low in [false, true] {
+        let (mut got, mut want) = (input.clone(), input.clone());
+        got.voracious_mt().threads(4).low_memory(low).sort_by_key(wide);
+        want.sort_by_key(wide);
+        assert!(got == want, "u128 keys, low {}", low);
+        let (mut got, mut want) = (input.clone(), input.clone());
+        got.voracious_mt().threads(4).low_memory(low).sort_by_key(signed);
+        want.sort_by_key(signed);
+        assert!(got == want, "i32 keys, low {}", low);
+        let (mut got, mut want) = (input.clone(), input.clone());
+        got.voracious_mt().threads(4).low_memory(low).sort_by_key(float);
+        want.sort_by(|a, b| float(a).total_cmp(&float(b)));
+        assert!(got == want, "f32 keys, low {}", low);
+    }
+}
+
+/// `with_pool`: the sort runs on the threads of the pool given, never more of them than it
+/// has, whatever `threads` asks; `stable()` changes nothing of a sort already stable.
+#[test]
+fn mt_api_with_pool_threads() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let mut r = Rng(313);
+    let mut input = rows(300_000, 1 << 20, &mut r);
+    let seen = Mutex::new(HashSet::new());
+    let caller = std::thread::current().id();
+    input.voracious_mt().threads(8).with_pool(&pool).sort_by_key(|row| {
+        seen.lock().unwrap().insert(std::thread::current().id());
+        row.key
+    });
+    let seen = seen.into_inner().unwrap();
+    assert!(!seen.is_empty() && seen.len() <= 2 && !seen.contains(&caller), "{:?}", seen);
+    assert!(input.windows(2).all(|w| (w[0].key, w[0].at) < (w[1].key, w[1].at)));
 }

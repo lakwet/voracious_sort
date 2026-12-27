@@ -142,6 +142,7 @@ fn place<P: Packed, T: Send>(arr: &mut [T], packed: &[P], bits: u32, crew: &Crew
 /// As `place`, with no room for the records: the cycles of the permutation followed one
 /// after the other on the calling thread, one record held at a time. `packed` is used up:
 /// each index becomes its own place once its record is there.
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn place_along<P: Packed, T>(arr: &mut [T], packed: &mut [P], bits: u32) {
     let n = arr.len();
     assert!(packed.len() == n, "gargantua: records");
@@ -183,7 +184,9 @@ pub(super) fn place_along<P: Packed, T>(arr: &mut [T], packed: &mut [P], bits: u
 pub(crate) enum Move {
     /// Through a room as large as the records, on the threads.
     Room,
-    /// With no room, along the cycles of the permutation, on the calling thread.
+    /// With no room, along the cycles of the permutation, on the calling thread (a trial:
+    /// dev builds only).
+    #[cfg(any(test, feature = "ab"))]
     Along,
     /// With no room but each record's place (8 bytes per record), by the digits of the
     /// places, on the threads (`permute`).
@@ -194,12 +197,13 @@ pub(crate) enum Move {
 fn sort_packed<P: Packed, T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
     arr: &mut [T], enc: &E, lo: u128, bits: u32, t: usize, cfg: Config, how: Move,
 ) {
-    let mut packed: Vec<P> = crew::with(t, |crew| pack(arr, enc, lo, bits, crew));
+    let mut packed: Vec<P> = crew::team(t, cfg.pool, |crew| pack(arr, enc, lo, bits, crew));
     sort_mt_cfg(&mut packed, t, cfg, true);
     match how {
-        Move::Room => crew::with(t, |crew| place(arr, &packed, bits, crew)),
+        Move::Room => crew::team(t, cfg.pool, |crew| place(arr, &packed, bits, crew)),
+        #[cfg(any(test, feature = "ab"))]
         Move::Along => place_along(arr, &mut packed, bits),
-        Move::Dealt => crew::with(t, |crew| {
+        Move::Dealt => crew::team(t, cfg.pool, |crew| {
             let mut dest = super::permute::destinations(&packed, bits, crew);
             drop(packed);
             super::permute::place_dealt(arr, &mut dest, crew)
@@ -219,7 +223,8 @@ pub(crate) fn sort_by_key_cfg<T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
         return true;
     }
     let t = if t == 0 { crew::default_threads(cfg.pool) } else { t };
-    let Some((lo, hi)) = crew::with(t, |crew| disorder(arr, enc, crew)) else { return true };
+    let found = crew::team(t, cfg.pool, |crew| disorder(arr, enc, crew));
+    let Some((lo, hi)) = found else { return true };
     let bits = usize::BITS - (n - 1).leading_zeros();
     match u128::BITS - (hi - lo).leading_zeros() + bits {
         0..=64 => sort_packed::<u64, T, E>(arr, enc, lo, bits, t, cfg, how),
