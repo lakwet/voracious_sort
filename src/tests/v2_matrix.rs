@@ -1,4 +1,4 @@
-//! Every records chain of the v2 (`v2::pipelines::famished::records`: one per key type and
+//! Every records chain of the v2 (`pipelines::famished::records`: one per key type and
 //! record size) reached and checked, stable and unstable: records of exactly
 //! each size class, and between classes (12, 24, 40 bytes), for every key
 //! type (bool, u8 ... u128, i128, f32, f64, char, usize, isize). Keys of
@@ -12,8 +12,8 @@
 //! payload holds the original index when it fits). Unstable: the keys in
 //! order and the same records.
 
-use crate::v2::cache::{budget, Budget};
-use crate::v2::pipelines::famished::{
+use crate::cache::{budget, Budget};
+use crate::pipelines::famished::{
     famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
 };
 
@@ -313,7 +313,7 @@ fn test_v2_records_matrix_128() {
 /// `total_cmp` order.
 #[test]
 fn test_v2_floats_specials() {
-    use crate::v2::pipelines::ravenous::{ravenous_sort, RavenousSort};
+    use crate::pipelines::ravenous::{ravenous_sort, RavenousSort};
     fn run<K: Key + RavenousSort>(name: &str) {
         let (small, _) = sizes(std::mem::size_of::<K>());
         let specials = K::specials();

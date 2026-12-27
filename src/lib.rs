@@ -82,15 +82,69 @@ mod generators;
 #[cfg(feature = "voracious_multithread")]
 #[cfg(test)]
 mod tests;
-mod v2;
+// How the code is laid out.
+//
+// How a sort goes: `api` (the `RadixSort` trait) or the free functions
+// (`devour_sort`, `ravenous_sort`, `famished_sort_by_key`) call the
+// pipeline of the key type. The code is laid out in three roles, one
+// folder each (`detectors/`, `engines/`, `pipelines/`), beside the support:
+//
+// 1. `detectors`: what reads the keys to find a shape: already sorted or
+//    nearly so (`inspect`), distributions sorted faster than by a radix
+//    sort (`special`: narrow ranges, few values, heavy hitters, dense
+//    ranges, plateaus, floats), the shapes read on samples (`shape`), the
+//    run search of Verge (`verge`), and the detectors proper to one chain
+//    (`chain32`, `char`, `chain64`, `narrow16`, the identical ones once in
+//    `shared`);
+// 2. `engines`: what sorts: the radix engines (fused LSD, DLSD,
+//    rollercoaster, MSD), the counting sorts, the sorting networks and
+//    merges of short arrays (`small`, `simd32`), the merges of sorted runs
+//    (`merge`), and the engines proper to one chain (`chain32`, `char`,
+//    `chain64`, `narrow16`);
+// 3. `pipelines`: the chains, one per key family: `devour` (integers,
+//    `char`, `bool`), `ravenous` (floats), `famished` (records by key),
+//    `gluttonous` (argsort, feature `argsort`); each orders detectors and
+//    engines (a list of rules, the first matching one wins) and can change
+//    without touching the others. What they share sits beside them: the
+//    `chain!` macro they are written with (`pipelines/mod.rs`) and the
+//    radix path of ordered arrays (`path`).
+//
+// The multithread sort (`voracious_mt`, feature `voracious_multithread`) follows the same
+// roles: its detectors in `detectors::multithread`, its engine in `engines::gargantua`,
+// its chain and its rule for the number of threads in `pipelines::gargantua`.
+//
+// The parts of a detector or an engine proper to one chain are macros,
+// invoked in the chain's module: they keep its key type and codec (no
+// generic rewrite).
+//
+// Support: `api` (the `RadixSort` trait: `voracious_sort`, `_by_key`...),
+// `cache` (cache sizes detected at run time, the thresholds' budgets), the
+// key codecs (`pipelines::devour::keys`, the `ravenous::f32` profile...),
+// `dev` (the decision trace, feature `v2_trace`, and the switch of the
+// rule under test), `testing` (test helpers).
 
-pub use v2::api::{RadixSort, Sortable};
+pub(crate) mod api;
+#[macro_use]
+pub(crate) mod cpu;
+#[macro_use]
+pub(crate) mod dev;
+#[macro_use]
+pub(crate) mod detectors;
+pub(crate) mod cache;
+#[macro_use]
+pub(crate) mod engines;
+pub(crate) mod pipelines;
+#[cfg(test)] pub(crate) mod testing;
+// Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
+#[cfg(kani)] mod kani;
+
+pub use crate::api::{RadixSort, Sortable};
 #[cfg(feature = "voracious_multithread")]
-pub use v2::api::mt::{MtSort, MtSortable, RadixSortMt};
-pub use v2::pipelines::devour::{devour_sort, DevourSort};
-pub use v2::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
-#[cfg(feature = "argsort")] pub use v2::pipelines::gluttonous::voracious_argsort;
-pub use v2::pipelines::ravenous::{ravenous_sort, RavenousSort};
+pub use crate::api::mt::{MtSort, MtSortable, RadixSortMt};
+pub use crate::pipelines::devour::{devour_sort, DevourSort};
+pub use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key, SortKey};
+#[cfg(feature = "argsort")] pub use crate::pipelines::gluttonous::voracious_argsort;
+pub use crate::pipelines::ravenous::{ravenous_sort, RavenousSort};
 
 /// Dev only (feature `bench_api`, no dependency): what the benchmarks of
 /// `bench-vora/` read and override, as the unit tests see it: the cache sizes
@@ -98,7 +152,7 @@ pub use v2::pipelines::ravenous::{ravenous_sort, RavenousSort};
 #[cfg(feature = "bench_api")]
 #[doc(hidden)]
 pub mod bench_api {
-    pub use crate::v2::cache::{
+    pub use crate::cache::{
         l2_bytes, page_bytes, reported_l2, reported_levels, Budget, BUDGETS, BUDGET_OVERRIDE,
         L2_OVERRIDE,
     };
@@ -108,23 +162,23 @@ pub mod bench_api {
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
     /// Records: 11-bit digits in the LSD of `famished` (sweep switch).
-    pub fn lsd11() -> &'static AtomicBool { &crate::v2::pipelines::famished::LSD11 }
+    pub fn lsd11() -> &'static AtomicBool { &crate::pipelines::famished::LSD11 }
 
     /// Records: the four-way merge threshold (sweep switch).
-    pub fn four_way_min() -> &'static AtomicUsize { &crate::v2::pipelines::famished::FOUR_WAY_MIN }
+    pub fn four_way_min() -> &'static AtomicUsize { &crate::pipelines::famished::FOUR_WAY_MIN }
 
-    /// The rule under test of `v2::dev::ab` (column "v2 new").
-    pub fn new_rule() -> &'static AtomicBool { &crate::v2::dev::ab::NEW_RULE }
+    /// The rule under test of `crate::dev::ab` (column "v2 new").
+    pub fn new_rule() -> &'static AtomicBool { &crate::dev::ab::NEW_RULE }
 }
 
 /// Dev only (features `ab` and `v2_trace`): the decision labels noted
 /// since the last call.
 #[cfg(all(feature = "ab", feature = "v2_trace"))]
 #[doc(hidden)]
-pub fn ab_trace_take() -> Vec<&'static str> { v2::dev::trace::take() }
+pub fn ab_trace_take() -> Vec<&'static str> { crate::dev::trace::take() }
 
 // Dev only (feature `ab`): the A/B entry points of bench-vora's examples
-// (`v2::dev::ab_api`), not part of the API.
+// (`crate::dev::ab_api`), not part of the API.
 #[cfg(feature = "ab")]
 #[doc(hidden)]
-pub use v2::dev::ab_api::*;
+pub use crate::dev::ab_api::*;

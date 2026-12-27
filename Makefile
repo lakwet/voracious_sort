@@ -31,7 +31,7 @@ test-miri-be: ## test-miri on s390x, a big-endian target (interpreted on any hos
 	@rustup component add miri rust-src --toolchain nightly
 	@cargo +nightly miri test --target s390x-unknown-linux-gnu --lib $(FEATURES) miri_
 
-kani: ## Kani model-checker proofs (src/v2/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
+kani: ## Kani model-checker proofs (src/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
 	@cargo kani --lib
 
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
@@ -324,7 +324,7 @@ trace: ## decision trace against the reference of this CPU (no timing; TRACE_MAX
 	@$(TRACE_RUN)
 
 trace-ab: export TRACE_AB = 1
-trace-ab: ## cells moved by the rule under test (src/v2/dev/ab.rs), listed in traces/moved.txt
+trace-ab: ## cells moved by the rule under test (src/dev/ab.rs), listed in traces/moved.txt
 	@$(TRACE_RUN)
 
 trace-write: export TRACE_WRITE = 1

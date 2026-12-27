@@ -19,23 +19,30 @@ categories = ["algorithms", "science", "concurrency"]
 # readme and the license.
 include = [
     "src/lib.rs",
-    "src/v2/**/*.rs",
-    "!src/v2/testing.rs",
+    "src/api.rs",
+    "src/api/**/*.rs",
+    "src/cache/**/*.rs",
+    "src/cpu.rs",
+    "src/detectors/**/*.rs",
+    "src/dev/**/*.rs",
+    "src/engines/**/*.rs",
+    "src/kani.rs",
+    "src/pipelines/**/*.rs",
     "!src/**/tests.rs",
     # Dev only (feature `ab`, declared under it): the A/B copies, the trials'
     # switches and the entry points of bench-vora's examples.
     "!src/**/ab_copy*.rs",
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
-    "!src/v2/dev/ab_api.rs",
-    "!src/v2/engines/dlsd/sort_stack32x64.rs",
+    "!src/dev/ab_api.rs",
+    "!src/engines/dlsd/sort_stack32x64.rs",
     "/README.md",
     "/LICENSE",
 ]
 
 [features]
 voracious_multithread = ["rayon"]
-# Decision trace of the v2 sorts (tests only, see src/v2/trace.rs).
+# Decision trace of the v2 sorts (tests only, see src/dev/trace.rs).
 v2_trace = []
 # Development only (no dependency): the cache sizes and budgets the
 # benchmarks of bench-vora/ report and override (`bench_api`), as the unit
@@ -51,8 +58,8 @@ argsort = []
 
 [lints.rust]
 # The v1 also covers 8- and 128-bit pointer widths (no such target yet).
-# `kani`: set by the Kani model checker (`cargo kani`, proofs in src/v2/kani.rs).
-# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/v2/cpu.rs).
+# `kani`: set by the Kani model checker (`cargo kani`, proofs in src/kani.rs).
+# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/cpu.rs).
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(target_pointer_width, values("8", "128"))',
     'cfg(kani)',

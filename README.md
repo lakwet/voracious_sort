@@ -494,7 +494,7 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   the sorts compared (`--vs`, for an A/B of two variants), types, sizes,
   distributions, a loss threshold, a CSV of the losses (`--help`).
 - `python tools/gen_networks.py`: generates the sorting networks of the small
-  arrays (`src/v2/engines/small/networks.rs`).
+  arrays (`src/engines/small/networks.rs`).
 
 ## Articles
 
@@ -512,8 +512,8 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 ## How we change the code
 
 Each key type or family has its own chain of decisions
-(`src/v2/pipelines/devour/` for the integers, `src/v2/pipelines/ravenous/`
-for the floats, `src/v2/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through the steps below
+(`src/pipelines/devour/` for the integers, `src/pipelines/ravenous/`
+for the floats, `src/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through the steps below
 before it is kept.
 
 1. **The decision trace** (`make trace`, `make trace-ab`, `make trace-write`;

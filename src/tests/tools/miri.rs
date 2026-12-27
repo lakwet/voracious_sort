@@ -4,10 +4,10 @@
 //! LSD beyond the cache, DLSD, merges, detectors) run on a few thousand
 //! keys. Without Miri these are ordinary (fast) tests.
 
-use crate::v2::cache::L2_OVERRIDE;
-use crate::v2::pipelines::devour::devour_sort;
-use crate::v2::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key};
-use crate::v2::pipelines::ravenous::ravenous_sort;
+use crate::cache::L2_OVERRIDE;
+use crate::pipelines::devour::devour_sort;
+use crate::pipelines::famished::{famished_sort_by_key, famished_sort_unstable_by_key};
+use crate::pipelines::ravenous::ravenous_sort;
 
 /// Forced L2 (and largest cache) in bytes: thresholds of a few hundred to a
 /// few thousand keys.
@@ -209,7 +209,7 @@ fn miri_reduced_lsd() {
             let span = a.iter().max().unwrap() - min;
             let mut e = a.clone();
             e.sort_unstable();
-            crate::v2::engines::lsd::reduced::sort_span(&mut a, min, span);
+            crate::engines::lsd::reduced::sort_span(&mut a, min, span);
             assert!(a == e, "bits {} min {}", bits, min);
         }
     }
@@ -221,7 +221,7 @@ fn miri_reduced_lsd() {
 /// behaviour (the aborts run as panics here).
 #[test]
 fn miri_records_liar_keys() {
-    use crate::v2::pipelines::famished::tests::{entries_with, Counted, Liar};
+    use crate::pipelines::famished::tests::{entries_with, Counted, Liar};
     let sizes: &[usize] = if cfg!(miri) { &[1500] } else { &[300, 1500, 3000] };
     let lies = |_| vec![Liar::Draw, Liar::Late];
     let panics = |n: usize| vec![Liar::Late, Liar::PanicAt(n as u64), Liar::PanicAt(2 * n as u64)];

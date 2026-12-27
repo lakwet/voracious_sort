@@ -95,7 +95,7 @@ def main():
     print(f'### {title}: lines changed since the last release')
     print()
     print(f'- changed executable lines: {exe}')
-    print(f'- run by the unit tests (`--lib`, `v2::`): {unit_cov} ({pct(unit_cov)})')
+    print(f'- run by the library's unit tests (`--lib`): {unit_cov} ({pct(unit_cov)})')
     print(f'- run by some test: {all_cov} ({pct(all_cov)})')
     print(f'- lines with a branch never taken: {sum(len(v) for v in branch_missed.values())}')
     for head, table in [('changed lines no test runs', not_run),

@@ -9,12 +9,12 @@ name: Deep checks
 # and Linux ARM64 (part of the code differs per architecture: AVX2 / NEON
 # paths, cfg!(target_arch) rules), the mutants included (hours).
 #
-# Blocking: coverage (its test run), the v2 tests under AddressSanitizer and
-# cargo-careful, the fuzz targets and the property tests. Report only (never
-# fail the run): the mutants missed, the v1 tests (the 1.x code, src/v1/,
-# still used by the multithread sort and to be replaced, was never checked
-# by sanitizers) and the whole ThreadSanitizer job (its multithread path is
-# the v1 code on rayon).
+# Blocking: coverage (its test run), the library's tests under AddressSanitizer
+# and cargo-careful, the fuzz targets and the property tests. Report only
+# (never fail the run): the mutants missed, the tests of the generators and of
+# the dev tools (`adversarial::`, `generators::`, `tests::tools::`) under the
+# sanitizers, and the whole ThreadSanitizer job (the multithread sort was never
+# checked by it before 2.2).
 
 on:
   push:
@@ -117,7 +117,7 @@ jobs:
           # buckets of one key, the rank sort's limit); the positions of the
           # records' heavy pre-test (any 16 records do: only the operators of
           # `i * 2 + 1`, by column; the thresholds of the step stay tested); the block counts of
-          # the v1 multithread sorts; the Kani harnesses. Added after the
+          # the 1.x multithread sorts (removed in 2.2); the Kani harnesses. Added after the
           # 2.1.12 run: the merges' choices between their correct merges
           # (`merge_out`'s balance test, `merge_in_place`'s gap / two-ended /
           # one-chain choice), the heavy step's guard below `DENSE_MIN` (8
@@ -126,15 +126,15 @@ jobs:
           # the sample read by `few` of 128-bit keys (the spread sample holds
           # the keys of the same positions), and the short run at the end of
           # the records' `ends` (joined to the middle or merged apart).
-          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/v2/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$|two_way\.rs:\d+:\d+: (replace (&& with \|\||\* with \S+|>= with <)|delete !) in merge_in_place$|merge/mod\.rs:\d+:\d+: replace (\* with \S+|>= with <|\+ with \S+) in merge_out$|heavy\.rs:\d+:28: replace < with \S+ in heavy_from_spread$|special/mod\.rs:\d+:\d+: replace \+ with - in few_sample$|wide128\.rs:\d+:\d+: replace match guard \(i as usize\) < SAMPLE with false in few$|famished/mod\.rs:\d+:\d+: replace - with \+ in ends$'
+          EQUIVALENT='replace (wide_counters|bmi2|intel|vendor|few_keys_wide|heavy_keys|rank_max|kani_\w+) |in (largest_bytes|l2_bytes|l1_bytes)\b|src/cache/(mod|os).rs|replace < with \S+ in window_offset|replace (\S+::)?(available|available64|avx2) -> bool|replace simd_rev::reverse_checked_u\d+ .* with None|short16.rs.* delete match arm|delete match arm Some\(\((32|64), 2\)\) in merge_runs_simd|replace == with != in simd_flip|msd\.rs:\d+:\d+: replace (- with \+|> with >=) in pass$|heavy\.rs:\d+:(39|43): replace [*+] with \S+ in heavy_keys|in (peeka_sort_rec|<impl Radixable<u16> for u16>::voracious_mt_sort)$|two_way\.rs:\d+:\d+: (replace (&& with \|\||\* with \S+|>= with <)|delete !) in merge_in_place$|merge/mod\.rs:\d+:\d+: replace (\* with \S+|>= with <|\+ with \S+) in merge_out$|heavy\.rs:\d+:28: replace < with \S+ in heavy_from_spread$|special/mod\.rs:\d+:\d+: replace \+ with - in few_sample$|wide128\.rs:\d+:\d+: replace match guard \(i as usize\) < SAMPLE with false in few$|famished/mod\.rs:\d+:\d+: replace - with \+ in ends$'
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
             --features voracious_multithread --profile release \
-            --exclude 'src/v2/dev/**' --exclude 'src/tests/**' --exclude 'src/generators/**' \
+            --exclude 'src/dev/**' --exclude 'src/tests/**' --exclude 'src/generators/**' \
             --exclude '**/tests.rs' --exclude '**/ab_copy*.rs' --exclude '**/*_ab.rs' \
-            --exclude '**/ab_flags.rs' --exclude 'src/v2/engines/small/short64.rs' \
-            --exclude 'src/v2/testing.rs' --exclude 'src/v2/kani.rs' \
+            --exclude '**/ab_flags.rs' --exclude 'src/engines/small/short64.rs' \
+            --exclude 'src/testing.rs' --exclude 'src/kani.rs' \
             --exclude-re "$EQUIVALENT" \
             -- --lib
           rc=$?
@@ -284,16 +284,16 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
-      # The unit tests of v2 first, reported on their own, then the other
-      # library tests added to the same profile.
+      # The library's unit tests first, reported on their own, then the tests of
+      # the generators and of the dev tools added to the same profile.
       - name: Library tests with coverage
         if: matrix.part == 'unit'
         run: |
           cargo +nightly llvm-cov --no-report --branch --release --lib \
-            --features voracious_multithread -- v2::
+            --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
           cargo +nightly llvm-cov report --branch --release --lcov --output-path lcov-unit.info
           cargo +nightly llvm-cov --no-report --branch --release --lib \
-            --features voracious_multithread -- --skip v2::
+            --features voracious_multithread -- adversarial:: generators:: tests::tools::
       # The public API tests (tests/correctness), one group of modules per
       # part.
       - name: Public API tests with coverage
@@ -369,8 +369,8 @@ jobs:
             diff_coverage.md
 
   # AddressSanitizer (nightly, std rebuilt with it): out-of-bounds accesses,
-  # use after free, leaks, in release. Blocking on the v2 tests; the v1 and
-  # other tests (the 1.x code) are report only.
+  # use after free, leaks, in release. Blocking on the library's tests; those
+  # of the generators and of the dev tools are report only.
   asan:
     name: AddressSanitizer (${{ matrix.arch }})
     needs: plan
@@ -398,21 +398,20 @@ jobs:
       # The sanitizer's shadow memory needs the address space layout of the
       # older kernels (fewer random bits).
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
-      - name: v2 tests (blocking)
+      - name: Library tests (blocking)
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- v2:: tests::v2_cases:: tests::v2_matrix::
-      - name: v1 and other tests (report only)
-        id: v1
+          --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
+      - name: Generators and dev tools tests (report only)
+        id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- --skip v2:: --skip tests::v2_cases::
-          --skip tests::v2_matrix::
-      - if: ${{ !cancelled() && steps.v1.outcome == 'failure' }}
+          --features voracious_multithread -- adversarial:: generators:: tests::tools::
+      - if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
         run: |
-          echo "AddressSanitizer (${{ matrix.arch }}): the v1 / other tests failed" \
+          echo "AddressSanitizer (${{ matrix.arch }}): the generators / dev tools tests failed" \
             "(report only, see the log)." >> "$GITHUB_STEP_SUMMARY"
 
   # MemorySanitizer: reads of uninitialised memory at full sizes (Miri sees
@@ -431,12 +430,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src
-      - name: v2 tests (report only)
+      - name: Library tests (report only)
         id: msan
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --release --lib
-          --features voracious_multithread -- v2:: tests::v2_cases:: tests::v2_matrix:: adversarial::
+          --features voracious_multithread -- --skip generators:: --skip tests::tools::
       - if: ${{ !cancelled() && steps.msan.outcome == 'failure' }}
         run: |
           echo "MemorySanitizer: the v2 tests failed (report only, see the log)." \
@@ -461,9 +460,9 @@ jobs:
       - run: cargo test --profile checked --test correctness --features voracious_multithread
 
   # ThreadSanitizer (nightly, std rebuilt with it): data races. Report only
-  # for now: the multithread sort is the v1 code on rayon, never checked
-  # before. The v2 tests run first, then the v1 / multithread tests (sizes
-  # up to 100k, TSan is slow).
+  # for now: the multithread sort (new in 2.2) was never checked by it
+  # before. The library's tests run first, then those of the generators and
+  # of the dev tools (TSan is slow).
   tsan:
     name: ThreadSanitizer (${{ matrix.arch }}, report only)
     needs: plan
@@ -487,30 +486,30 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
-      - name: v2 tests (report only)
+      - name: Library tests (report only)
         id: v2
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- v2:: tests::v2_cases:: tests::v2_matrix::
-      - name: v1 and multithread tests (report only)
-        id: v1
+          --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
+      - name: Generators and dev tools tests (report only)
+        id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- --skip v2:: --skip tests::v2_cases::
-          --skip tests::v2_matrix::
+          --features voracious_multithread -- adversarial:: generators:: tests::tools::
       - if: ${{ !cancelled() }}
         run: |
           echo "ThreadSanitizer (${{ matrix.arch }}, report only):" \
-            "v2 tests ${{ steps.v2.outcome }}," \
-            "v1 / multithread tests ${{ steps.v1.outcome }}." >> "$GITHUB_STEP_SUMMARY"
+            "library tests ${{ steps.v2.outcome }}," \
+            "generators / dev tools tests ${{ steps.other.outcome }}." >> "$GITHUB_STEP_SUMMARY"
 
   # cargo-careful (nightly): the tests against a standard library built with
   # its debug assertions and extra undefined-behaviour checks (slice bounds
   # in unsafe code, alignment, overlapping copies...), in release. Blocking
-  # on the v2 tests; the v1 and other tests are report only.
+  # on the library's tests; those of the generators and of the dev tools are
+  # report only.
   careful:
     name: cargo-careful (${{ matrix.arch }})
     needs: plan
@@ -526,20 +525,20 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-careful
-      - name: v2 tests (blocking)
+      - name: Library tests (blocking)
         run: >
           cargo +nightly careful test --release --lib --features voracious_multithread
-          -- v2:: tests::v2_cases:: tests::v2_matrix::
-      - name: v1 and other tests (report only)
-        id: v1
+          -- --skip adversarial:: --skip generators:: --skip tests::tools::
+      - name: Generators and dev tools tests (report only)
+        id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
           cargo +nightly careful test --release --lib --features voracious_multithread
-          -- --skip v2:: --skip tests::v2_cases:: --skip tests::v2_matrix::
-      - if: ${{ !cancelled() && steps.v1.outcome == 'failure' }}
+          -- adversarial:: generators:: tests::tools::
+      - if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
         run: |
-          echo "cargo-careful (${{ matrix.arch }}): the v1 / other tests failed" \
+          echo "cargo-careful (${{ matrix.arch }}): the generators / dev tools tests failed" \
             "(report only, see the log)." >> "$GITHUB_STEP_SUMMARY"
 
   # Fuzzing (cargo-fuzz, libFuzzer + AddressSanitizer, nightly): one target
@@ -614,7 +613,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --release --manifest-path checks/Cargo.toml
 
-  # Kani proofs (src/v2/kani.rs, `make kani`): the unsafe code's write bounds
+  # Kani proofs (src/kani.rs, `make kani`): the unsafe code's write bounds
   # and the index arithmetic, for every input up to the proofs' sizes. Linux
   # x86-64 (the proofs do not depend on the architecture), every run.
   kani:

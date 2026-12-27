@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! make trace        # compare with the reference of this CPU
-//! make trace-ab     # rule under test (v2::dev::ab) off against on
+//! make trace-ab     # rule under test (dev::ab) off against on
 //! make trace-write  # write the reference
 //! ```
 //!
@@ -21,9 +21,9 @@
 #![cfg(feature = "v2_trace")]
 
 use super::cells::{env_list, env_size, parse_key, visit, Visit};
-use crate::v2::cache::{l2_bytes, largest_bytes};
-use crate::v2::dev::ab::NEW_RULE;
-use crate::v2::dev::trace;
+use crate::cache::{l2_bytes, largest_bytes};
+use crate::dev::ab::NEW_RULE;
+use crate::dev::trace;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::Relaxed;
 
