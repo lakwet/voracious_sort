@@ -148,7 +148,10 @@ impl Window {
 /// meanwhile (`Crew::beside`: `t` is 1): the table then fits in this thread's share of
 /// an L2 that several cores have (a part of 2.5 million keys of a bell, counted by one
 /// of 12 threads in a table of 4 to 8 MiB on a Snapdragon X: 10.9 ns per key).
-pub(super) fn tables(last: u64, n: usize, t: usize, beside: bool) -> usize {
+///
+/// `least`: the fewest tables worth counting in when a table takes over half of a
+/// thread's share of the L2 (`least`), none if fewer count.
+pub(super) fn tables(last: u64, n: usize, t: usize, least: usize, beside: bool) -> usize {
     let (l2, shared) = (crate::v2::cache::l2_bytes(), crate::v2::cache::l2_cores());
     let own = if beside { l2 / shared } else { l2 };
     if last >= (own / size_of::<u32>()) as u64 || n > u32::MAX as usize {
@@ -159,8 +162,21 @@ pub(super) fn tables(last: u64, n: usize, t: usize, beside: bool) -> usize {
         true => 1,
         false => fitting(values * size_of::<u32>(), l2, shared, crate::v2::cache::core_threads()),
     };
-    (n / 2 / values).min(t).min(fit)
+    let tables = (n / 2 / values).min(t).min(fit);
+    let near = 2 * values * size_of::<u32>() <= l2 / shared;
+    if near || tables >= least { tables } else { 0 }
 }
+
+/// The fewest tables that count keys of `bytes` bytes faster than the `threads` threads
+/// of their crew sort them, when a table takes over half of a thread's share of the L2
+/// (the keys read pass there too). Such a table misses that cache at most keys: counting
+/// a key then costs about what a pass of the sort costs it, and the sort makes a pass
+/// per byte of key at most, all the threads at work: fewer tables than threads / bytes
+/// lose to it (3 million 32-bit keys of 2^20 values on the 8 threads of an M2: one
+/// table, 1.47 ns per key, against 0.74 for their sort; 30 million, two tables: 0.62
+/// against 0.70). A smaller table stays worth one thread: 2^16 values of a million keys
+/// counted in 0.56 ns per key on a Snapdragon X, sorted in 1.8.
+pub(super) fn least(threads: usize, bytes: usize) -> usize { threads.div_ceil(bytes.max(1)) }
 
 /// The tables of `bytes` bytes (an L2 of `l2` at most) that the L2s of `cores` cores
 /// hold, when `shared` of them share one: one per L2, or as many as take half of it

@@ -2294,6 +2294,25 @@ fn gargantua_values() {
     }
 }
 
+/// `apart::moved`: the sample without the values counted apart (each bucket's most
+/// frequent one), whole when too few keys repeat, empty when every key is counted.
+#[test]
+fn gargantua_values_moved() {
+    use super::apart::moved;
+    assert_eq!(moved::<u32>(vec![], 24), vec![]);
+    let sample = |fives: usize| -> Vec<u32> {
+        (0..256).map(|i| if i < fives { 5 } else { (i as u32) << 24 | 9 }).rev().collect()
+    };
+    // Too few repeated keys: nothing is counted, every key moves.
+    assert_eq!(moved(sample(15), 24), sample(15));
+    // 16 keys of one value: they are counted, the 240 others move, in their order.
+    assert_eq!(moved(sample(16), 24), sample(0)[..240].to_vec());
+    // Two repeated values in bucket 0: the most frequent is counted, the other moves.
+    let keys = [vec![3u32; 40], vec![9; 41], vec![3 << 24; 2], vec![4 << 24]].concat();
+    assert_eq!(moved(keys, 24), [vec![3u32; 40], vec![4 << 24]].concat());
+    assert_eq!(moved(vec![7u32; 256], 24), vec![]);
+}
+
 /// `apart::fill`: gaps at the start, inside and at the end of the buckets,
 /// left by `cut` or opened, empty buckets, none counted.
 #[test]
@@ -2730,12 +2749,12 @@ fn gargantua_count_adversary() {
 #[test]
 fn gargantua_count_tables() {
     use super::dense::tables;
-    let of = |values: u64, n, t| tables(values - 1, n, t, false);
+    let of = |values: u64, n, t| tables(values - 1, n, t, 1, false);
     assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)), (8, 7, 7));
     assert_eq!((of(100, 200, 8), of(100, 199, 8), of(1, 2, 8), of(1, 1, 8)), (1, 0, 1, 0));
     let l2 = crate::v2::cache::l2_bytes() as u64 / 4;
     assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (2, 0));
-    assert_eq!((tables(u64::MAX, 800, 1, false), of(1, u32::MAX as usize, 8)), (0, 8));
+    assert_eq!((tables(u64::MAX, 800, 1, 1, false), of(1, u32::MAX as usize, 8)), (0, 8));
     if let Some(n) = (u32::MAX as usize).checked_add(1) {
         assert_eq!(of(1, n, 8), 0);
     }
@@ -2750,12 +2769,35 @@ fn gargantua_count_tables() {
     // Beside other threads at work: one table, in this thread's share of the L2.
     let (l2, shared) = (crate::v2::cache::l2_bytes() as u64, crate::v2::cache::l2_cores() as u64);
     let share = l2 / shared / 4;
-    assert_eq!((tables(share - 1, 1 << 30, 1, true), tables(share, 1 << 30, 1, true)), (1, 0));
-    assert_eq!((tables(99, 200, 8, true), tables(99, 199, 8, true)), (1, 0));
+    assert_eq!((tables(share - 1, 1 << 30, 1, 1, true), tables(share, 1 << 30, 1, 1, true)), (1, 0));
+    assert_eq!((tables(99, 200, 1, 1, true), tables(99, 199, 1, 1, true)), (1, 0));
     // A forced cache size is one core's.
     let _l2 = crate::v2::testing::ForcedCache::new(1 << 16);
     assert_eq!((crate::v2::cache::l2_cores(), of(1 << 13, 1 << 30, 8)), (1, 8));
-    assert_eq!(tables((1 << 14) - 1, 1 << 30, 1, true), 1);
+    assert_eq!(tables((1 << 14) - 1, 1 << 30, 1, 1, true), 1);
+}
+
+/// `dense::tables`, tables over half of a thread's share of the L2: `least` of them or
+/// none (their sort is faster); smaller tables: as before, down to one. `dense::least`:
+/// the threads over the bytes of a key, rounded up, one at least.
+#[test]
+fn gargantua_count_tables_far() {
+    use super::dense::{least, tables};
+    assert_eq!((least(8, 4), least(8, 8), least(12, 8), least(16, 4), least(1, 16)), (2, 1, 2, 4, 1));
+    assert_eq!((least(3, 1), least(0, 4), least(5, 0)), (3, 0, 5));
+    // A forced L2 of 4 MiB is one core's: tables over 2 MiB (2^19 counters) are far.
+    let _l2 = crate::v2::testing::ForcedCache::new(1 << 22);
+    let far = (1u64 << 19) + 1;
+    let n = |tables: u64| (2 * far * tables) as usize;
+    // One table where two are needed: none; where one is: it counts.
+    assert_eq!((tables(far - 1, n(1), 8, 2, false), tables(far - 1, n(1), 8, 1, false)), (0, 1));
+    if crate::v2::cache::core_threads() >= 2 {
+        assert_eq!((tables(far - 1, n(2), 2, 2, false), tables(far - 1, n(2), 2, 3, false)), (2, 0));
+    }
+    // One thread (a part sorted beside the others): its table counts.
+    assert_eq!(tables(far - 1, n(1), 1, 1, true), 1);
+    // Half of the L2 or less: one table still counts, whatever the least.
+    assert_eq!(tables(far - 2, 2 * (far as usize - 1), 8, 4, false), 1);
 }
 
 /// `share::each_range_on`: every position once, on that many threads at most.

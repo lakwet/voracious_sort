@@ -316,7 +316,14 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         // the buckets it leaves far over an even share (with the cap, a few MiB, it leaves
         // as many keys over it as the plain digit on large arrays, and was never chosen).
         let most = super::gather::alone::<T>(n, k, t, 0);
-        let form = |top: Digit| T::form(&super::top::sample(keys), top.shift, most, n, t);
+        // Judged on the keys that the pass moves, not on those it counts apart.
+        let form = |top: Digit| {
+            let moved = match cfg.again {
+                true => super::apart::moved(super::top::sample(keys), top.shift),
+                false => super::top::sample(keys),
+            };
+            T::form(&moved, top.shift, most, n, t)
+        };
         if let Some(form) = top.filter(|_| Step::Magnitude.on()).and_then(form) {
             let known = Known { bit, looked: true, varied: true, form };
             return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
@@ -517,7 +524,8 @@ pub(super) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bo
 fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
     // A narrow key costs a counter as a 32-bit one does.
     let threads = crew.light(keys.len() * size_of::<T>().max(size_of::<u32>()));
-    super::dense::tables(window.last, keys.len(), threads, crew.beside())
+    let least = super::dense::least(crew.threads(), size_of::<T>());
+    super::dense::tables(window.last, keys.len(), threads, least, crew.beside())
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:

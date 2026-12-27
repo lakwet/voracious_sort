@@ -35,6 +35,19 @@ pub(super) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<[T; BUCKE
     (taken * SHARE >= sample.len()).then_some(values)
 }
 
+/// The keys of `sample` that a split pass on the digit at `shift` moves: all of them, or
+/// those that are not the value counted in their bucket (`values`). What a choice
+/// between two digits is judged on: the counted keys go nowhere, whatever the digit, and
+/// with them in, a few values that hold half of the keys decided for the others (four
+/// values of 60 % of 3 million floats: the digit of the magnitude chosen or not from
+/// one array to the next, 1.0 or 2.3 ns per key).
+pub(super) fn moved<T: Key>(mut sample: Vec<T>, shift: u32) -> Vec<T> {
+    if let Some(values) = values(sample.clone(), shift) {
+        sample.retain(|&k| k != values[k.digit(shift)]);
+    }
+    sample
+}
+
 /// A bucket of the split pass and its place in the output.
 pub(super) struct Bucket<T> {
     /// Its first position, its keys moved by the pass.
