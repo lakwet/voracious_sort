@@ -11,6 +11,15 @@ use crate::pipelines::devour::{chain32, chain64, devour_sort};
 /// Buckets of a pass: one per value of an 8-bit digit.
 pub(crate) const BUCKETS: usize = 256;
 
+/// `N` copies of `value`, on the heap: a table of one key per bucket, made on the stack,
+/// grows with the key, and the sort keeps several at each level it goes down (keys of 64
+/// bytes equal on their first bytes, level after level, overflowed a 1 MiB stack).
+pub(crate) fn boxed<T: Copy, const N: usize>(value: T) -> Box<[T; N]> {
+    use std::convert::TryFrom;
+    let all = vec![value; N].into_boxed_slice();
+    Box::<[T; N]>::try_from(all).unwrap_or_else(|_| unreachable!("gargantua: a table of N keys"))
+}
+
 /// A histogram of one digit.
 pub(crate) type Hist = [usize; BUCKETS];
 

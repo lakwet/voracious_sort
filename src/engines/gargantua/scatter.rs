@@ -11,7 +11,7 @@
 //! the buffer in two pieces but lands in RAM unchanged.
 
 use super::count::{count4, fold, two_lanes, Hists};
-use super::digits::{Hist, Key, BUCKETS};
+use super::digits::{boxed, Hist, Key, BUCKETS};
 use super::prefetch;
 use super::slots::Slots;
 use crate::cache::{line_bytes, page_bytes};
@@ -204,8 +204,12 @@ impl<T: Key> Scatter<T> {
 
     /// The passes count the keys equal to their bucket's value of `values`
     /// instead of moving them (the lean mode only: the others move them).
-    pub(crate) fn count_values(&mut self, values: [T; BUCKETS]) {
-        self.values = self.lean.is_some().then(|| Box::new(values));
+    pub(crate) fn count_values(&mut self, values: &[T; BUCKETS]) {
+        self.values = self.lean.is_some().then(|| {
+            let mut own = boxed::<T, BUCKETS>(values[0]);
+            own.copy_from_slice(values);
+            own
+        });
     }
 
     /// The passes split the keys into the buckets of `even` (the lean mode only), whatever

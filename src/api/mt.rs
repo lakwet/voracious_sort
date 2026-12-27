@@ -7,7 +7,7 @@ use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
 use crate::engines::gargantua::words::of_arrays;
 #[cfg(test)] use crate::engines::gargantua::Config;
-use crate::pipelines::gargantua::{self as pipeline, threads_for};
+use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of};
 #[cfg(test)] use crate::pipelines::gargantua::{ALONE_BYTES, THREAD_BYTES};
 
 mod sealed {
@@ -141,8 +141,8 @@ impl<'a, T> MtSort<'a, T> {
     }
 
     /// Sorts the slice: `bool`, `char`, integers, `f32` / `f64`, and the arrays of a fixed
-    /// length of words ([`MtSortable`]). Arrays under about 1 MiB of keys are sorted on
-    /// the calling thread, whatever was asked.
+    /// length of words ([`MtSortable`]). Arrays under about 1 MiB of keys, and elements of
+    /// more than 64 bytes, are sorted on the calling thread, whatever was asked.
     pub fn sort(self)
     where
         T: MtSortable,
@@ -152,9 +152,9 @@ impl<'a, T> MtSort<'a, T> {
             return;
         }
         let Self { keys, threads, pool, low_memory } = self;
-        match pool {
-            Some(pool) => pool.install(|| sort_here(keys, threads, low_memory)),
-            None => sort_here(keys, threads, low_memory),
+        match threads_of(keys, threads, pool_threads(pool), crate::cache::core_threads()) {
+            1 => T::alone_sort(keys),
+            threads => in_pool(pool, || T::crew_sort(keys, threads, low_memory)),
         }
     }
 
@@ -180,40 +180,33 @@ impl<'a, T> MtSort<'a, T> {
         K: crate::SortKey,
         F: Fn(&T) -> K + Sync,
     {
+        use crate::engines::gargantua::{sort_by_key_cfg, Config, Move};
         let Self { keys, threads, pool, low_memory } = self;
-        match pool {
-            Some(pool) => pool.install(|| by_key_here(keys, &key, threads, low_memory)),
-            None => by_key_here(keys, &key, threads, low_memory),
+        let cores = crate::cache::core_threads();
+        let threads = threads_for(size_of_val(keys), threads, pool_threads(pool), cores);
+        let how = if low_memory { Move::Dealt } else { Move::Room };
+        let enc = |element: &T| key(element).encode();
+        let sorted = threads > 1 && in_pool(pool, || {
+            sort_by_key_cfg(keys, &enc, threads, Config::mt(low_memory), how)
+        });
+        // One thread, or keys that do not fit with an index in 128 bits: the calling
+        // thread's stable sort by key.
+        if !sorted {
+            crate::pipelines::famished::famished_sort_by_key(keys, &key)
         }
     }
 }
 
-/// Sorts `keys` by `key` in the rayon pool this is called in, on `asked` threads (0: the
-/// default): on one thread, or when the keys do not fit with an index in 128 bits, the
-/// single-thread stable sort by key.
-fn by_key_here<T, K, F>(keys: &mut [T], key: &F, asked: usize, low_memory: bool)
-where
-    T: Send + Sync,
-    K: crate::SortKey,
-    F: Fn(&T) -> K + Sync,
-{
-    use crate::engines::gargantua::{sort_by_key_cfg, Config, Move};
-    let cores = crate::cache::core_threads();
-    let threads = threads_for(size_of_val(keys), asked, rayon::current_num_threads(), cores);
-    let how = if low_memory { Move::Dealt } else { Move::Room };
-    let enc = |element: &T| key(element).encode();
-    let sorted = threads > 1 && sort_by_key_cfg(keys, &enc, threads, Config::mt(low_memory), how);
-    if !sorted {
-        crate::pipelines::famished::famished_sort_by_key(keys, key)
-    }
+/// The threads of the pool a sort runs in: `pool`, or the rayon pool it is called in.
+fn pool_threads(pool: Option<&rayon::ThreadPool>) -> usize {
+    pool.map_or_else(rayon::current_num_threads, |pool| pool.current_num_threads())
 }
 
-/// Sorts `keys` in the rayon pool this is called in, on `asked` threads (0: the default).
-fn sort_here<T: MtSortable>(keys: &mut [T], asked: usize, low_memory: bool) {
-    let cores = crate::cache::core_threads();
-    match threads_for(size_of_val(keys), asked, rayon::current_num_threads(), cores) {
-        1 => T::alone_sort(keys),
-        threads => T::crew_sort(keys, threads, low_memory),
+/// Runs `sort` in `pool`, or where it is called.
+fn in_pool<R: Send>(pool: Option<&rayon::ThreadPool>, sort: impl FnOnce() -> R + Send) -> R {
+    match pool {
+        Some(pool) => pool.install(sort),
+        None => sort(),
     }
 }
 

@@ -122,7 +122,7 @@ struct Shared<'a, T> {
     /// Each lot's buckets' first positions in the output.
     offs: Vec<Hist>,
     /// The values the pass counts instead of moving them (`apart`).
-    values: Option<[T; BUCKETS]>,
+    values: Option<Box<[T; BUCKETS]>>,
     /// The buckets of the digit, if it is evened (`top::even`).
     even: Option<Even>,
     /// The slot of each output slice (`NONE` until touched).
@@ -143,7 +143,7 @@ struct Lot<'a, T> {
 /// and gathered buckets, with nothing around it (their own speed): `leaf0` the crate's
 /// sort, `leaf1` to `leaf4` the sorts on trial (`Key::trial_leaf`), `leafq` the
 /// vectorised quicksort; false (keys untouched) for another name.
-#[cfg(any(test, feature = "ab"))]
+#[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) fn sort_leaf<T: Key>(keys: &mut [T], name: &str) -> bool {
     match name {
         "leaf0" => T::leaf_sort(keys),
@@ -199,6 +199,35 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     audit
 }
 
+thread_local! {
+    /// The levels of `run_crew` this thread is in (`Level`).
+    static LEVELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The levels of `run_crew` a thread may be in at once: as many as a 64-bit key has bytes.
+/// `run_crew` calls itself for each part too large for one thread, a level down the key
+/// at each call, and a level takes 30 to 40 KiB of stack: keys that share a byte, most of
+/// them the next one too and so on down the key, took one level per byte (keys of 32
+/// bytes overflowed a 1 MiB stack, keys of 16 bytes a stack of 512 KiB). Deeper, a part
+/// goes to the sort of its type, on the thread that has it: the keys of such a part are
+/// equal on 8 bytes that the levels above could not tell apart with all the threads.
+const LEVEL_MAX: usize = size_of::<u64>();
+
+/// One level of `run_crew` on this thread, until dropped.
+struct Level;
+
+impl Level {
+    /// A level more, unless the thread is `LEVEL_MAX` deep.
+    fn enter() -> Option<Self> {
+        LEVELS.with(|levels| (levels.get() < LEVEL_MAX).then(|| levels.set(levels.get() + 1)))?;
+        Some(Self)
+    }
+}
+
+impl Drop for Level {
+    fn drop(&mut self) { LEVELS.with(|levels| levels.set(levels.get() - 1)) }
+}
+
 /// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config, par_un: bool,
@@ -207,6 +236,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     if bit == 0 {
         return; // all equal
     }
+    let Some(_level) = Level::enter() else { return T::leaf_sort(keys) };
     let slot = super::slot_keys_cfg::<T>(cfg);
     let mut sort = |keys: &mut [T], parts, known| {
         sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, known)
@@ -328,7 +358,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         let locked = read_set(&sh, cur);
         let rows: Vec<_> =
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
-        let buckets = buckets(&locked, sh.values.as_ref(), first);
+        let buckets = buckets(&locked, sh.values.as_deref(), first);
         let bits = evened.as_ref().map(|e| &e.bits);
         // Split again on their way home: the buckets over `most` that one thread
         // would sort (`sort_parts`), but those of keys split on their magnitude.
@@ -531,7 +561,7 @@ impl<'a, T: Key> Shared<'a, T> {
         if self.ahead {
             sc.count_ahead(self.last);
         }
-        if let Some(values) = self.values {
+        if let Some(values) = &self.values {
             sc.count_values(values);
         }
         if let Some(even) = &self.even {

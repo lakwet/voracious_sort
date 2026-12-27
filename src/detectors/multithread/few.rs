@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use super::apart::fill_ranges;
 use super::crew::Crew;
-use super::digits::Key;
+use super::digits::{boxed, Key};
 use super::share::{share_with, PARTS_PER_THREAD};
 
 /// The places of the values looked for: one byte of their hash. The table lies
@@ -33,7 +33,7 @@ const HELD: usize = 3;
 /// key of that place equals it.
 pub(crate) struct Values<T> {
     pub(crate) factor: u64,
-    at: [T; PLACES],
+    at: Box<[T; PLACES]>,
     /// Those of `at`, in order, with their places.
     pub(crate) sorted: Vec<(T, usize)>,
 }
@@ -67,7 +67,7 @@ impl<T: Key> Values<T> {
     /// The values of `often`, first come first placed, and the sampled keys they hold.
     fn placed(often: &[(usize, T)], factor: u64) -> (usize, Self) {
         let (mut taken, mut held) = ([false; PLACES], 0);
-        let (mut at, mut sorted) = ([often[0].1; PLACES], Vec::new());
+        let (mut at, mut sorted) = (boxed::<T, PLACES>(often[0].1), Vec::new());
         for &(times, value) in often {
             let p = place(value, factor);
             if !std::mem::replace(&mut taken[p], true) {

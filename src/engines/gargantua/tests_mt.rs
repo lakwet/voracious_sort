@@ -906,7 +906,7 @@ fn gargantua_fitted_slots() {
     for (whole, quarter, w) in [("a24slot", "a24slow", w), ("a24slmgbot", "a24slmgbow", 1024)] {
         for (n, t, want) in [(0, 1, w), (1, 32, w), (256 * 32 * w, 32, w),
             (256 * 32 * 2 * w - 1, 32, w), (256 * 32 * 2 * w, 32, 2 * w),
-            (256 * 8 * k - 1, 8, k / 2), (256 * 8 * k, 8, k), (1 << 40, 8, k)]
+            (256 * 8 * k - 1, 8, k / 2), (256 * 8 * k, 8, k), (usize::MAX / 2, 8, k)]
         {
             assert_eq!(slot_keys_mt::<u32>(cfg(whole), n, t), want, "{} n {} t {}", whole, n, t);
             assert_eq!(slot_keys_mt::<u32>(cfg(quarter), 4 * n, t), want, "{} n {}", quarter, n);
@@ -2295,7 +2295,7 @@ fn gargantua_values() {
         (0..256).map(|i| if i < fives { 5 } else { (i as u32) << 24 | 9 }).rev().collect()
     };
     assert!(values(sample(15), 24).is_none());
-    assert_eq!(values(sample(16), 24), Some([5; BUCKETS]));
+    assert_eq!(values(sample(16), 24), Some(Box::new([5; BUCKETS])));
     // Two in bucket 0, the second more frequent, and one in bucket 3.
     let keys = [vec![3u32; 40], vec![9; 41], vec![3 << 24; 2], vec![4 << 24]].concat();
     let got = values(keys, 24).unwrap();
@@ -2383,7 +2383,7 @@ fn gargantua_scatter_values() {
             let mut array = keys.clone();
             let mut slots = Slots::new(&mut array, 0, 4, n + 2 * BUCKETS + 2);
             let mut sc = Scatter::new(2, true, false).lean();
-            sc.count_values(values);
+            sc.count_values(&values);
             let mut chains = Chains::new();
             let first = slots.first_chain();
             split_pass(Some(vec![(first.as_slice(), n)]), 24, &mut sc, &mut slots, &mut chains);
@@ -2761,11 +2761,17 @@ fn gargantua_count_adversary() {
 fn gargantua_count_tables() {
     use super::dense::tables;
     let of = |values: u64, n, t| tables(values - 1, n, t, 1, false);
-    assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)), (8, 7, 7));
+    // No more tables than this machine's L2s hold (2 cores on some: `fitting`, below).
+    let (bytes, shared) = (crate::cache::l2_bytes(), crate::cache::l2_cores());
+    let most = |values: u64, t: usize| {
+        t.min(super::dense::fitting(values as usize * 4, bytes, shared, crate::cache::core_threads()))
+    };
+    assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)),
+               (most(100, 8), most(100, 7), most(101, 7)));
     assert_eq!((of(100, 200, 8), of(100, 199, 8), of(1, 2, 8), of(1, 1, 8)), (1, 0, 1, 0));
     let l2 = crate::cache::l2_bytes() as u64 / 4;
-    assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (2, 0));
-    assert_eq!((tables(u64::MAX, 800, 1, 1, false), of(1, u32::MAX as usize, 8)), (0, 8));
+    assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (most(l2, 2), 0));
+    assert_eq!((tables(u64::MAX, 800, 1, 1, false), of(1, u32::MAX as usize, 8)), (0, most(1, 8)));
     if let Some(n) = (u32::MAX as usize).checked_add(1) {
         assert_eq!(of(1, n, 8), 0);
     }
@@ -2784,7 +2790,8 @@ fn gargantua_count_tables() {
     assert_eq!((tables(99, 200, 1, 1, true), tables(99, 199, 1, 1, true)), (1, 0));
     // A forced cache size is one core's.
     let _l2 = crate::testing::ForcedCache::new(1 << 16);
-    assert_eq!((crate::cache::l2_cores(), of(1 << 13, 1 << 30, 8)), (1, 8));
+    let cores = crate::cache::core_threads().min(8);
+    assert_eq!((crate::cache::l2_cores(), of(1 << 13, 1 << 30, 8)), (1, cores));
     assert_eq!(tables((1 << 14) - 1, 1 << 30, 1, 1, true), 1);
 }
 
@@ -3047,9 +3054,11 @@ fn gargantua_alone_sizes() {
     assert_eq!(alone::<u32>(16 * whole, 64, 4, max), whole);
     assert_eq!(alone::<u32>(64 * cap, 64, 4, max), cap);
     assert_eq!(alone::<u32>(64 * cap + 256, 64, 4, max), cap);
-    assert_eq!(alone::<u32>(1 << 40, 64, 192, max), cap);
-    assert_eq!(alone::<u64>(1 << 40, 64, 192, max), cap / 2);
-    assert_eq!(alone::<u32>(1 << 40, 2 * cap, 192, max), 2 * cap);
+    // Arrays as large as can be (a 32-bit target has no 2^40 keys).
+    let huge = usize::MAX / 16;
+    assert_eq!(alone::<u32>(huge, 64, 192, max), cap);
+    assert_eq!(alone::<u64>(huge, 64, 192, max), cap / 2);
+    assert_eq!(alone::<u32>(huge, 2 * cap, 192, max), 2 * cap);
     assert_eq!(alone::<u32>(1 << 20, 64, 4, 4096), 1024);
     // No cap asked: none, or with `uneven` two even shares (n / 256) once they are as
     // many bytes as `GATHER_MAX`; a cap asked stays.
@@ -3431,13 +3440,14 @@ fn quick_buckets(cfg: super::Config) {
 #[test]
 fn gargantua_routes_watched() {
     use super::routes::{on, taken, tried, watch, Route};
-    assert_eq!(on(Route::Again, 1 << 40, || 7), 7);
-    assert!(!tried(Route::Again, 1 << 40, || false));
+    let huge = usize::MAX / 4;
+    assert_eq!(on(Route::Again, huge, || 7), 7);
+    assert!(!tried(Route::Again, huge, || false));
     watch(true);
     assert_eq!(on(Route::Again, 5, || 9), 9);
     assert!(tried(Route::Again, 6, || true));
-    assert!(!tried(Route::Again, 1 << 41, || false));
+    assert!(!tried(Route::Again, huge, || false));
     let again = taken().into_iter().find(|&(name, ..)| name == "again").expect("counted");
     watch(false);
-    assert!(again.1 >= 11 && again.1 < 1 << 40, "keys counted: {}", again.1);
+    assert!(again.1 >= 11 && again.1 < huge as u64, "keys counted: {}", again.1);
 }

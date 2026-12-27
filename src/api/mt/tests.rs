@@ -3,6 +3,8 @@
 // `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
 #![allow(deprecated)]
 
+use std::convert::{TryFrom, TryInto};
+
 use super::*;
 use crate::testing::Rng;
 use crate::{RadixSort, Voracious};
@@ -293,3 +295,132 @@ fn mt_api_with_pool_threads() {
     assert!(!seen.is_empty() && seen.len() <= 2 && !seen.contains(&caller), "{:?}", seen);
     assert!(input.windows(2).all(|w| (w[0].key, w[0].at) < (w[1].key, w[1].at)));
 }
+
+/// Runs `work` on a thread whose stack is `kib` KiB (1024: the main thread's on Windows).
+fn on_stack(kib: usize, work: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(kib << 10).spawn(work).unwrap();
+    thread.join().expect("the sort panicked");
+}
+
+fn on_small_stack(work: impl FnOnce() + Send + 'static) { on_stack(1024, work) }
+
+/// Elements wider than a cache line (up to 8 KiB each) are sorted, from a 1 MiB stack and
+/// in a pool: the calling thread sorts them (`WIDEST`), where the crew's tables of 256
+/// keys overflowed the stack. Just under and over the limit too.
+#[test]
+fn mt_api_wide_elements() {
+    use crate::pipelines::gargantua::{threads_of, WIDEST};
+    assert_eq!(WIDEST, 64);
+    assert_eq!(threads_of(&[[0u64; 8]; 40_000], 4, 8, 8), 4);
+    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], 4, 8, 8), 1);
+    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], 0, 8, 8), 1);
+    assert_eq!(threads_of(&[[0u8; 64]; 10], 4, 8, 8), 1);
+    on_small_stack(|| {
+        let mut r = Rng(331);
+        macro_rules! wide {
+            ($t:ty, $n:expr, $make:expr) => {{
+                let input: Vec<$t> = (0..$n).map(|_| $make(&mut r)).collect();
+                let mut want = input.clone();
+                want.sort_unstable();
+                let mut got = input.clone();
+                got.voracious_mt().threads(4).sort();
+                assert!(got == want, "{} threads(4)", stringify!($t));
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+                let mut got = input.clone();
+                got.voracious_mt().with_pool(&pool).low_memory(true).sort();
+                assert!(got == want, "{} in a pool", stringify!($t));
+            }};
+        }
+        wide!([u8; 8192], 200, |r: &mut Rng| {
+            let mut e = [0u8; 8192];
+            e[..8].copy_from_slice(&(r.next() % 50).to_be_bytes());
+            e[8191] = r.next() as u8;
+            e
+        });
+        wide!([u64; 1024], 200, |r: &mut Rng| {
+            let mut e = [0u64; 1024];
+            (e[0], e[1023]) = (r.next() % 9, r.next());
+            e
+        });
+        wide!([u64; 9], 40_000, |r: &mut Rng| [r.next() % 7, 0, 0, 0, 0, 0, 0, 0, r.next()]);
+        wide!([u8; 65], 60_000, |r: &mut Rng| {
+            let mut e = [0u8; 65];
+            (e[0], e[64]) = (r.next() as u8 % 5, r.next() as u8);
+            e
+        });
+        wide!([u64; 8], 60_000, |r: &mut Rng| [r.next() % 7, 0, 0, 0, 0, 0, r.next() % 3, r.next()]);
+        wide!([u8; 64], 60_000, |r: &mut Rng| {
+            let mut e = [0u8; 64];
+            (e[0], e[40], e[63]) = (r.next() as u8 % 5, r.next() as u8, r.next() as u8);
+            e
+        });
+    });
+}
+
+/// Keys of 8 to 64 bytes whose values nest (most keys share the top byte, most of these
+/// the next one, and so on down the key; the shared byte 0, which the digit of the
+/// magnitude takes in one pass, or another): the sort stops going down a level per byte
+/// (`LEVEL_MAX`) and holds in a stack of 512 KiB, several threads, both memory modes.
+#[test]
+fn mt_api_nested_keys_on_a_small_stack() {
+    for shared in [0u8, 0x55] {
+        on_stack(512, move || {
+            let mut r = Rng(337 + u64::from(shared));
+            // A key of `bytes` bytes: the shared byte down to a depth that 49 keys in 50
+            // pass at each byte, then random bytes.
+            let mut nested = |bytes: usize| {
+                let mut key = vec![shared; bytes];
+                let mut depth = 0;
+                while depth < bytes - 1 && r.next() % 50 != 0 {
+                    depth += 1;
+                }
+                key[depth..].iter_mut().for_each(|b| *b = r.next() as u8 | 1);
+                key
+            };
+            macro_rules! deep {
+                ($t:ty, $n:expr, $of:expr) => {{
+                    let input: Vec<$t> = (0..$n).map(|_| $of(nested(size_of::<$t>()))).collect();
+                    let mut want = input.clone();
+                    want.sort_unstable();
+                    for low in [false, true] {
+                        let mut got = input.clone();
+                        got.voracious_mt().threads(4).low_memory(low).sort();
+                        assert!(got == want, "{} shared {} low {}", stringify!($t), shared, low);
+                    }
+                }};
+            }
+            let words = |key: Vec<u8>| -> Vec<u64> {
+                key.chunks(8).map(|w| u64::from_be_bytes(w.try_into().unwrap())).collect()
+            };
+            deep!(u64, 400_000, |k: Vec<u8>| u64::from_be_bytes(k.try_into().unwrap()));
+            deep!(u128, 400_000, |k: Vec<u8>| u128::from_be_bytes(k.try_into().unwrap()));
+            deep!([u8; 16], 400_000, |k: Vec<u8>| <[u8; 16]>::try_from(k).unwrap());
+            deep!([u64; 2], 400_000, |k: Vec<u8>| <[u64; 2]>::try_from(words(k)).unwrap());
+            deep!([u64; 3], 300_000, |k: Vec<u8>| <[u64; 3]>::try_from(words(k)).unwrap());
+            deep!([u64; 4], 300_000, |k: Vec<u8>| <[u64; 4]>::try_from(words(k)).unwrap());
+            deep!([u8; 32], 300_000, |k: Vec<u8>| <[u8; 32]>::try_from(k).unwrap());
+            deep!([u8; 64], 300_000, |k: Vec<u8>| <[u8; 64]>::try_from(k).unwrap());
+            deep!([u64; 8], 300_000, |k: Vec<u8>| <[u64; 8]>::try_from(words(k)).unwrap());
+        });
+    }
+}
+
+/// With a pool given, a slice too small for threads is sorted on the calling thread, not
+/// on one of the pool's: the key function tells where.
+#[test]
+fn mt_api_small_slices_on_the_calling_thread() {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+    let mut r = Rng(347);
+    let mut input = rows(1000, 1 << 20, &mut r);
+    let seen = Mutex::new(HashSet::new());
+    input.voracious_mt().threads(8).with_pool(&pool).sort_by_key(|row| {
+        seen.lock().unwrap().insert(std::thread::current().id());
+        row.key
+    });
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen, HashSet::from([std::thread::current().id()]));
+    assert!(input.is_sorted_by_key(|row| row.key));
+}
+

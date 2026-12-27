@@ -77,7 +77,7 @@ use crate::detectors::multithread::{apart, dense, runs, top};
 #[cfg(test)] use crate::detectors::multithread::{few, near, plateaus};
 pub(crate) use digits::Key;
 pub(crate) use mt::{sort_mt_cfg, Known};
-#[cfg(any(test, feature = "ab"))]
+#[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) use mt::sort_leaf;
 #[cfg(any(feature = "ab", feature = "voracious_multithread"))]
 pub(crate) use records::{sort_by_key_cfg, Move};

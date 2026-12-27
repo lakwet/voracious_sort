@@ -39,6 +39,23 @@ pub(crate) fn threads_for(bytes: usize, asked: usize, pool: usize, cores: usize)
     .max(1)
 }
 
+/// The widest key the crew sorts, in bytes: a cache line. A wider one no longer fits
+/// several times in a bucket's buffer of the split pass (8 lines), and the engine's tables
+/// of one key per bucket (256 keys each, several per level of its recursion, on the
+/// stack) grow with it: 200 elements of 8 KiB overflowed a 1 MiB stack. Wider elements
+/// are records: the calling thread sorts them, or `sort_by_key` on several.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) const WIDEST: usize = crate::engines::STAGING_LINE;
+
+/// The threads that sort `keys`: `threads_for` their bytes, one for keys over `WIDEST`.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn threads_of<T>(keys: &[T], asked: usize, pool: usize, cores: usize) -> usize {
+    match size_of::<T>() > WIDEST {
+        true => 1,
+        false => threads_for(size_of_val(keys), asked, pool, cores),
+    }
+}
+
 /// Sorts `keys` on `threads` threads (2 or more: the calling one and threads of the rayon
 /// pool it is called in), with a memory beside them that stays low if `low_memory`
 /// (`Config::mt`).

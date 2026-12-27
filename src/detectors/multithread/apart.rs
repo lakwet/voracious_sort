@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use super::crew::Crew;
-use super::digits::{Key, BUCKETS};
+use super::digits::{boxed, Key, BUCKETS};
 use super::share::{share_with, PARTS_PER_THREAD};
 
 /// The share of the sample (one key in `SHARE`) that repeated values take, from
@@ -22,16 +22,19 @@ const SHARE: usize = 16;
 /// For each value of the digit at `shift`, the value counted among the keys that
 /// have it: the most frequent of `sample`, or one of another bucket, that no
 /// key of this one equals. `None` when the repeated ones are too few.
-pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<[T; BUCKETS]> {
+pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<Box<[T; BUCKETS]>> {
     sample.sort_unstable();
-    let mut best = [(0, T::default()); BUCKETS];
+    let mut best = vec![(0, T::default()); BUCKETS];
     for same in sample.chunk_by(|a, b| a == b).filter(|same| same.len() > 1) {
         let best = &mut best[same[0].digit(shift)];
         *best = (*best).max((same.len(), same[0]));
     }
     let taken: usize = best.iter().map(|(times, _)| times).sum();
     let other = best.iter().find(|(times, _)| *times > 0)?.1;
-    let values = best.map(|(times, value)| if times > 0 { value } else { other });
+    let mut values = boxed::<T, BUCKETS>(other);
+    for (of_bucket, &(_, value)) in values.iter_mut().zip(&best).filter(|(_, (times, _))| *times > 0) {
+        *of_bucket = value;
+    }
     (taken * SHARE >= sample.len()).then_some(values)
 }
 

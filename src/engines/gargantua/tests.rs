@@ -1627,6 +1627,7 @@ fn gargantua_depth_and_groups() {
     assert_eq!(depth(256 * leaf, 4), Some(1));
     assert_eq!(depth(256 * leaf + 1, 4), Some(2));
     assert_eq!(depth(100_000_000, 4), Some(2));
+    #[cfg(target_pointer_width = "64")]
     assert_eq!(depth(256 * 256 * leaf + 1, 4), Some(3));
     assert_eq!(depth(100_000_000, 2), None);
     assert_eq!(depth(1000, 1), None);
