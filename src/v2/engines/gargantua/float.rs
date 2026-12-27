@@ -82,7 +82,7 @@ float!(F64, f64, u64, f64_bits, of_f64, leaf_f64, chain_f64, chain64::cu64::sort
 /// then the largest value.
 pub(super) mod window {
     use super::super::digits::{Key, BUCKETS};
-    use super::super::squeeze::sides;
+    use super::super::squeeze::{sides, sides_masked};
 
     /// The signs of the sample's keys, and the values next to 0 of the negative then
     /// the positive ones: a key of the sign not sampled gets that value.
@@ -95,10 +95,12 @@ pub(super) mod window {
 
     #[inline(always)]
     pub(in super::super) fn digit(key: u64, bits: u32, form: u32) -> usize {
-        let (negative, far) = sides(key, bits);
+        let (negative, far) = sides_masked(key, bits);
         let (under, over) = NEXT_TO_ZERO[(form >> 6) as usize % 4 % 3];
         let down = (form >> 8).saturating_sub((far >> (form % 64)) as u32).min(LAST);
-        (if negative { down.min(under) } else { (LAST - down).max(over) }) as usize
+        // Both sides computed, one kept by a mask: no branch on the sign (`sides_masked`).
+        let (below, above) = (down.min(under), (LAST - down).max(over));
+        (above ^ ((below ^ above) & (negative as u32).wrapping_neg())) as usize
     }
 
     pub(in super::super) fn equal_from(d: usize, bits: u32, form: u32) -> u32 {

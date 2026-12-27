@@ -1117,3 +1117,22 @@ fn gargantua_arrays_sorted() {
     check::<u16, 4>();
     check::<u32, 3>();
 }
+
+/// `squeeze::sides` and `sides_masked` on keys in the floats' order (sign bit set:
+/// positive): the sign, and the bits without it, those of a negative key turned over so
+/// that they grow with its magnitude; for both widths, at the ends of each side.
+#[test]
+fn gargantua_float_sides() {
+    use super::squeeze::{sides as branched, sides_masked};
+    for (sides, bits) in [(branched as fn(u64, u32) -> (bool, u64), 32u32), (branched, 64),
+                          (sides_masked, 32), (sides_masked, 64)] {
+        let sign = 1u64 << (bits - 1);
+        let low = sign - 1;
+        assert_eq!(sides(sign, bits), (false, 0));
+        assert_eq!(sides(sign | 5, bits), (false, 5));
+        assert_eq!(sides(sign | low, bits), (false, low));
+        assert_eq!(sides(low, bits), (true, 0));
+        assert_eq!(sides(low - 5, bits), (true, 5));
+        assert_eq!(sides(0, bits), (true, low));
+    }
+}
