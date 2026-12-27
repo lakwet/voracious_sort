@@ -69,6 +69,8 @@ pub(super) struct Desk {
     bed: Mutex<()>,
     bell: Condvar,
     caller: Thread,
+    /// Whether other threads sort other keys meanwhile (`beside`).
+    beside: bool,
 }
 
 /// Sends the helpers home when dropped, also when the sort panics.
@@ -89,6 +91,15 @@ pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
         let _end = End(desk);
         work(&Crew::new(desk, &|helpers| start(s, desk, helpers)))
     })
+}
+
+/// Runs `work` with a crew of the calling thread alone, one of several threads that
+/// each sort a part of an array at the same time: the caches they share are not its
+/// own (`Crew::beside`).
+pub(super) fn beside<R>(work: impl FnOnce(&Crew) -> R) -> R {
+    let desk = &Desk { beside: true, ..Desk::new(1) };
+    let _end = End(desk);
+    work(&Crew::new(desk, &|_| ()))
 }
 
 /// Starts `helpers`, half of them left to the first one started, and so on: a
@@ -207,6 +218,10 @@ impl<'s> Crew<'s> {
     /// The threads, the calling one among them.
     pub(super) fn threads(&self) -> usize { self.desk.t }
 
+    /// Whether other threads work beside this crew's, on other keys: a cache that
+    /// several cores share is then not this crew's alone.
+    pub(super) fn beside(&self) -> bool { self.desk.beside }
+
     /// The threads worth calling to read or write `bytes` once: those there already,
     /// or more if the work is worth starting them.
     pub(super) fn light(&self, bytes: usize) -> usize {
@@ -270,6 +285,7 @@ impl Desk {
             bed: Mutex::new(()),
             bell: Condvar::new(),
             caller: std::thread::current(),
+            beside: false,
         }
     }
 

@@ -65,17 +65,19 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 # The rival sorts of the benchmarks are dependencies of bench-vora/ only.
 rayon = { version = "1.12.0", optional = true }
 
-# Release speed with the checks of a debug build (integer overflow, debug
-# assertions): the "Checked arithmetic" job of the deep CI runs the tests with it.
-# The unit tests while developing (`cargo test --profile quicktest`): built in a
-# fraction of the release build's time (less optimisation, many codegen units,
-# incremental), the tests a little slower to run. Never for benchmarks.
+# The unit tests while developing (`cargo test --profile quicktest`). The release
+# build of the tests spends 15 of its 17 minutes in LLVM (Core Ultra 185H, time per
+# compiler pass): 7 in its optimisation passes, 8 in the thin LTO done between the
+# codegen units of the crate; so: no LTO, more units compiled side by side, one
+# level of optimisation less. Never for benchmarks.
 [profile.quicktest]
 inherits = "release"
 opt-level = 2
-codegen-units = 256
-incremental = true
+lto = "off"
+codegen-units = 64
 
+# Release speed with the checks of a debug build (integer overflow, debug
+# assertions): the "Checked arithmetic" job of the deep CI runs the tests with it.
 [profile.checked]
 inherits = "release"
 overflow-checks = true

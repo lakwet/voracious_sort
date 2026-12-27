@@ -37,7 +37,7 @@ pub(super) fn sort_ranges<T: Key>(keys: &mut [T], at: &[Range<usize>], crew: &Cr
     parts.sort_by_key(|p| p.len());
     let whole = super::gather::whole_bytes();
     share(parts, crew, |part| match size_of_val(part) <= whole {
-        true => T::leaf_sort(part),
+        true => super::routes::on(super::routes::Route::Leaf, part.len(), || T::leaf_sort(part)),
         false => over_caches(part),
     });
 }

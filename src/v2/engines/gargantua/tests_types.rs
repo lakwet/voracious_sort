@@ -178,6 +178,40 @@ fn gargantua_window_form() {
     assert_eq!(window::form(&[F32(7); 256], 24, 1, 1, 8), None);
 }
 
+/// `window::form` with a few keys far over the others (one key in 20 a NaN or an infinity
+/// among keys from 0 to 1): the window is that of the others, no value holds a quarter of
+/// the sample (with the largest key's exponent: three quarters in one), the keys over it
+/// share the last value; the digit stays in order and equal from the bit said.
+#[test]
+fn gargantua_window_far_keys() {
+    let mut rng = Rng(11);
+    let unit = |r: u64| (r >> 11) as f64 / (1u64 << 53) as f64;
+    let key = |i: usize, r: u64| match i % 20 {
+        0 if i % 40 == 0 => f64::NAN,
+        0 => f64::INFINITY,
+        _ => unit(r),
+    };
+    let floats: Vec<f64> = (0..256).map(|i| key(i, rng.next())).collect();
+    let f64s: Vec<F64> = floats.iter().map(|x| F64(x.to_bits())).collect();
+    let f32s: Vec<F32> = floats.iter().map(|&x| F32((x as f32).to_bits())).collect();
+    let form = window::form(&f64s, 56, 1, 1, 8).expect("f64: a window");
+    let mut counts = [0; BUCKETS];
+    f64s.iter().for_each(|k| counts[window::digit(k.high(0), 64, form)] += 1);
+    assert!(counts.iter().all(|&c| c < 256 / 4), "f64 {:?}", counts);
+    // The 13 keys far over the others, and the few of the others over the window.
+    assert!(counts[BUCKETS - 1] >= 13, "the keys over the window: its last value");
+    let all = bits(4000, 3);
+    let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
+    check_digit(keys.collect(), |k| window::digit(k, 64, form), |d| window::equal_from(d, 64, form));
+    let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: a window");
+    let mut counts = [0; BUCKETS];
+    f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
+    assert!(counts.iter().all(|&c| c < 256 / 4), "f32 {:?}", counts);
+    let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
+    let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
+    check_digit(keys.collect(), |k| window::digit(k, 32, form), |d| window::equal_from(d, 32, form));
+}
+
 /// Every type end to end: random bits, the shapes of the integers' tests around 0 and
 /// around the middle, keys over many magnitudes, a sample that hides others, one thread and
 /// four, small caches and those of the machine.

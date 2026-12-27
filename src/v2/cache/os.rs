@@ -150,6 +150,37 @@ mod imp {
         cores
     }
 
+    /// The physical cores that share the L2 of the fastest cores (`fastest(2)`:
+    /// the smallest such cache): those whose logical processors are in its
+    /// mask. Entries: as `fastest`.
+    pub(crate) fn l2_cores() -> Option<usize> {
+        let b = entries(RELATION_CACHE)?;
+        let (fast, cores) = (fastest_cores(), core_masks());
+        let mut best: Option<(usize, usize)> = None;
+        let mut off = 0;
+        while off + 20 <= b.len() {
+            let (rel, size) = (u32_at(&b, off)?, u32_at(&b, off + 4)? as usize);
+            if size == 0 {
+                break;
+            }
+            let (level, kind) = (b[off + 8], u32_at(&b, off + 16)?);
+            let data = kind == CACHE_DATA || kind == CACHE_UNIFIED;
+            if rel == RELATION_CACHE && level == 2 && data {
+                if let Some((mask, group)) = group_mask_at(&b, off + 40) {
+                    let bytes = u32_at(&b, off + 12)? as usize;
+                    let within = |g: u16, m: u64| g == group && m & mask != 0;
+                    let shared = cores.iter().filter(|c| within(c.1, c.2)).count();
+                    let serves_fast = fast.iter().any(|&(g, m)| within(g, m));
+                    if serves_fast && best.is_none_or(|(least, _)| bytes < least) {
+                        best = Some((bytes, shared));
+                    }
+                }
+            }
+            off += size;
+        }
+        best.map(|(_, shared)| shared)
+    }
+
     /// The data or unified cache of `wanted` level that serves the fastest
     /// cores (the smallest such, in bytes); without core classes, the
     /// smallest of that level. Hybrid CPUs report a cache per core type: the
@@ -237,6 +268,34 @@ mod imp {
             std::fs::read_to_string(cpu.join("topology/thread_siblings_list")).ok()
         };
         Some(distinct(cpus()?.filter_map(siblings)))
+    }
+
+    /// The physical cores that share the first CPU's L2 (data or unified): the
+    /// CPUs of its `shared_cpu_list`, by the logical CPUs of a core.
+    pub(crate) fn l2_cores() -> Option<usize> {
+        let cpu = std::path::Path::new("/sys/devices/system/cpu/cpu0");
+        let read = |f: std::path::PathBuf| std::fs::read_to_string(f).ok();
+        let per_core = list_len(&read(cpu.join("topology/thread_siblings_list"))?)?;
+        for index in std::fs::read_dir(cpu.join("cache")).ok()?.flatten() {
+            let of = |f: &str| read(index.path().join(f));
+            let (Some(level), Some(kind)) = (of("level"), of("type")) else { continue };
+            if level.trim() == "2" && matches!(kind.trim(), "Data" | "Unified") {
+                return Some(list_len(&of("shared_cpu_list")?)? / per_core.max(1));
+            }
+        }
+        None
+    }
+
+    /// The CPUs of a list like "0-3,8,10-11".
+    pub(crate) fn list_len(list: &str) -> Option<usize> {
+        let len = |part: &str| match part.split_once('-') {
+            Some((a, b)) => {
+                let (a, b) = (a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?);
+                b.checked_sub(a)?.checked_add(1)
+            }
+            None => part.trim().parse::<usize>().ok().map(|_| 1),
+        };
+        list.trim().split(',').map(len).sum()
     }
 
     /// The number of different lists.
@@ -337,6 +396,9 @@ mod imp {
     /// The physical cores.
     pub(crate) fn cores() -> Option<usize> { sysctl(b"hw.physicalcpu\0") }
 
+    /// The performance cores that share an L2 (Apple Silicon: a cluster's).
+    pub(crate) fn l2_cores() -> Option<usize> { sysctl(b"hw.perflevel0.cpusperl2\0") }
+
     /// The cache line size, in bytes (Apple Silicon: 128).
     pub(crate) fn line() -> Option<usize> { sysctl(b"hw.cachelinesize\0") }
 }
@@ -355,8 +417,12 @@ mod imp {
 
     /// The physical cores.
     pub(crate) fn cores() -> Option<usize> { None }
+
+    /// Unknown.
+    pub(crate) fn l2_cores() -> Option<usize> { None }
 }
 
 #[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
-#[cfg(all(test, target_os = "linux", not(miri)))] pub(super) use imp::{distinct, is_cpu, parse_size};
-pub(super) use imp::{cores, levels, line, query};
+#[cfg(all(test, target_os = "linux", not(miri)))]
+pub(super) use imp::{distinct, is_cpu, list_len, parse_size};
+pub(super) use imp::{cores, l2_cores, levels, line, query};

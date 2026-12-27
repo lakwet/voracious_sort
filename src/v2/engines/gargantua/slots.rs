@@ -93,7 +93,6 @@ impl<T: Copy> Space<'_, T> {
 
     /// The address of the output's position `a`, counted as the gather's homes are (from
     /// `first`): inside the array for the positions of its keys.
-    #[cfg(any(test, feature = "ab"))]
     pub(super) fn place(&self, a: usize) -> *mut T {
         self.arr.wrapping_sub(self.heads() << self.k_log).wrapping_add(a)
     }

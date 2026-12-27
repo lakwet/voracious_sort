@@ -68,6 +68,16 @@ pub fn ab_gargantua_steps() -> Vec<(&'static str, u64, u64, u64)> {
     v2::engines::gargantua::steps()
 }
 
+/// Dev only (feature `ab`): where the keys of gargantua's sorts went since the last call:
+/// each route's name, its keys and the nanoseconds the threads spent on it.
+#[doc(hidden)]
+pub fn ab_gargantua_routes() -> Vec<(&'static str, u64, u64)> { v2::engines::gargantua::routes() }
+
+/// Dev only (feature `ab`): starts (`true`) or stops counting the routes of gargantua's
+/// sorts (off at first: counting costs the sorts whose parts are many and small).
+#[doc(hidden)]
+pub fn ab_gargantua_watch_routes(on: bool) { v2::engines::gargantua::watch_routes(on) }
+
 /// Dev only (feature `ab`): nanoseconds over gargantua's jobs of several tasks since the
 /// last call: spent in the tasks, the jobs' durations times their tasks, their durations,
 /// from the jobs' starts to their tasks' starts.

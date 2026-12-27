@@ -24,6 +24,8 @@ mod count;
 mod crew;
 #[cfg(feature = "ab")]
 pub(crate) use crew::{steps, waits};
+#[cfg(feature = "ab")]
+pub(crate) use routes::{taken as routes, watch as watch_routes};
 mod dense;
 mod digits;
 mod few;
@@ -51,6 +53,7 @@ mod plateaus;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
 #[cfg(any(test, feature = "ab"))] mod records;
+mod routes;
 mod runs;
 mod scatter;
 mod share;
@@ -287,6 +290,17 @@ pub(crate) struct Config {
     /// Trial, with `again`: the top digit evened (`top::even`) when it would leave much of
     /// the keys in buckets too large for the gather.
     pub(crate) even: bool,
+    /// Trial (`H`, `HH`): the gather splits the parts over a quarter, a sixteenth, of
+    /// `gather::whole_bytes` (`gather::TRIAL_WHOLE_SHR`); dev builds only.
+    pub(crate) whole_shr: u32,
+    /// Trial, with `again` (`S`): the buckets too large to be gathered in a buffer, and
+    /// smaller than what all the threads sort together, are split again on their way home
+    /// by one thread each (`gather::Homes::split_home`), not written home then sorted by
+    /// the single-thread sort.
+    pub(crate) resplit: bool,
+    /// Trial, with `even` (`ZZ`): evened too when an even share of the keys is over a bucket
+    /// sorted whole (large arrays).
+    pub(crate) even_large: bool,
     /// Trial, with `even`: the cells of the evened digit that hold several buckets' worth
     /// of keys are cut (`top::even`).
     pub(crate) cut: bool,
@@ -348,6 +362,9 @@ impl Config {
         by_word: 0,
         capped: 0,
         uneven: false,
+        even_large: false,
+        resplit: false,
+        whole_shr: 0,
     };
 
     /// The default of `sort`.
@@ -410,7 +427,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGW".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSH".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -437,6 +454,9 @@ impl Config {
             pool: has('R'),
             again: has('A'),
             even: has('Z'),
+            whole_shr: 2 * rest.matches('H').count() as u32,
+            resplit: has('S'),
+            even_large: rest.matches('Z').count() > 1,
             cut: has('C'),
             // Trial: `E` the whole digit, `EE` buckets of a group's size, `EEE` of four.
             regions: least('E'),
@@ -547,18 +567,31 @@ fn gathered<T: Key>(cfg: Config, finish_at: Option<Finish>, slots: &Slots<'_, T>
 fn gather_home<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
                        buckets: &[apart::Bucket<T>], crew: &crew::Crew,
                        source: impl FnOnce() -> gather::Source) {
+    // No part split again here.
+    gather_home_again(cfg, sp, at, buckets, crew, source, &|keys: &mut [T], _| T::leaf_sort(keys))
+}
+
+/// `gather_home`, with the sort of what a part split again leaves out of the caches
+/// (`gather::sort_home_again`).
+fn gather_home_again<T: Key>(cfg: Config, sp: slots::Space<'_, T>, at: u32,
+                             buckets: &[apart::Bucket<T>], crew: &crew::Crew,
+                             source: impl FnOnce() -> gather::Source,
+                             alone: &(impl Fn(&mut [T], u32) + Sync)) {
     let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
+    #[cfg(any(test, feature = "ab"))]
+    gather::TRIAL_WHOLE_SHR.store(cfg.whole_shr, std::sync::atomic::Ordering::Relaxed);
     #[cfg(any(test, feature = "ab"))]
     if cfg.quick {
         let below = gather::Below { known: false, ..below };
         gather::TRIAL_PLACE.store(cfg.place, std::sync::atomic::Ordering::Relaxed);
         timed_unscramble(|| {
-            gather::sort_home(sp, source(), buckets, crew, below, quick::sort::<T>)
+            let work = quick::sort::<T>;
+            gather::sort_home_again(sp, source(), buckets, crew, below, &work, alone)
         });
         return gather::TRIAL_PLACE.store(false, std::sync::atomic::Ordering::Relaxed);
     }
     timed_unscramble(|| {
-        gather::sort_home(sp, source(), buckets, crew, below, T::leaf_sort)
+        gather::sort_home_again(sp, source(), buckets, crew, below, &T::leaf_sort, alone)
     });
 }
 

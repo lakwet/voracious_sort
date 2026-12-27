@@ -39,6 +39,7 @@ use super::crew::{self, Crew};
 use super::dense::Window;
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
 use super::place::SharedPlaces;
+use super::routes::{self, Route};
 use super::scatter::Even;
 use super::scatter::{read_chains, Piece, Scatter};
 use super::share::PARTS_PER_THREAD;
@@ -247,7 +248,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     };
     crew::mark("start");
 
-    if cfg.again && Step::Order.on() && !known.looked && super::runs::plain(keys, crew) {
+    let n = keys.len();
+    let plain = cfg.again && Step::Order.on() && !known.looked;
+    if plain && routes::tried(Route::Order, n, || super::runs::plain(keys, crew)) {
         return;
     }
     crew::mark("plain");
@@ -255,7 +258,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     // a few runs.
     let first = cfg.again && !known.looked && super::top::falls(keys);
     let first = first && Step::ValuesFirst.on();
-    if first && by_values(keys, known, Turn::Before, crew, &mut sort) {
+    let before = first && routes::tried(Route::Values, n, || {
+        by_values(keys, known, Turn::Before, crew, &mut sort)
+    });
+    if before {
         return;
     }
     if cfg.again && Step::Runs.on() && !known.looked {
@@ -266,7 +272,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
             let looked = parts.iter().any(|part| part.len() == keys.len());
             sort(keys, parts, Known { looked, ..Known::from(bit) })
         };
-        if super::runs::settled(keys, slot, crew, sort) {
+        if routes::tried(Route::Runs, n, || super::runs::settled(keys, slot, crew, sort)) {
             return;
         }
     }
@@ -289,7 +295,10 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         top = Some(Digit { shift: known.form, first: 0 });
     } else if chained && cfg.again {
         let turn = if first { Turn::After } else { Turn::Once };
-        if Step::Values.on() && by_values(keys, known, turn, crew, &mut sort) {
+        let after = Step::Values.on() && routes::tried(Route::Values, n, || {
+            by_values(keys, known, turn, crew, &mut sort)
+        });
+        if after {
             return;
         }
         crew::mark("values");
@@ -297,7 +306,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         crew.call(crew.threads());
         let Some(span) = super::top::span(keys, bit, crew) else { return };
         let all = Window::all(span).filter(|_| Step::Span.on());
-        if all.is_some_and(|window| counted(keys, window, crew)) {
+        let count = |window| routes::tried(Route::Span, n, || counted(keys, window, crew));
+        if all.is_some_and(count) {
             return;
         }
         crew::mark("span");
@@ -352,7 +362,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n);
     let most = super::gather::alone::<T>(n, k, t, capped);
     let evened = spanned.filter(|_| cfg.even && values.is_none());
-    let evened = evened.and_then(|_| super::top::even(keys, top, bit, most, cfg.cut));
+    let even = |_| super::top::even(keys, top, bit, most, cfg.cut, cfg.even_large);
+    let evened = evened.and_then(even);
     if evened.is_some() {
         top.first = 0;
         crew::mark("evened");
@@ -363,6 +374,9 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
     let head = super::line_head(keys, k);
     let aux = if chained && cfg.again { aux_gather(n, lots) } else { aux_mt(n, lots) };
+    // A bucket split again writes 256 sub-buckets at once: as many homes claimed before
+    // the slots of their keys are all read, per thread at work.
+    let aux = aux + if cfg.resplit { t * BUCKETS } else { 0 };
     let aux = aux + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
     crew::mark("frequent");
@@ -393,15 +407,28 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
             locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
         let buckets = buckets(&locked, sh.values.as_ref(), first);
         let bits = evened.as_ref().map(|e| &e.bits);
-        let source =
-            || super::gather::Source::chained(&sh.sp, &rows, &buckets, top, most, bits);
+        // Split again on their way home: the buckets over `most` that one thread
+        // would sort (`sort_parts`), but those of keys split on their magnitude.
+        let work: usize = buckets.iter().map(|b| b.moved).filter(|&m| m > most).sum();
+        let again = |m: usize| {
+            cfg.resplit && !T::MAGNITUDE && m > most && !by_all::<T>(cfg, m, n, work, t)
+        };
+        let source = || {
+            super::gather::Source::chained_again(&sh.sp, &rows, &buckets, top, most, bits, again)
+        };
         crew::mark("buckets");
-        super::gather_home(cfg, sh.sp, last, &buckets, crew, source);
+        let alone = |part: &mut [T], bit: u32| {
+            let lots = super::lots::<T>(cfg, part.len(), 1);
+            let k = k.min(super::slot_keys_mt::<T>(cfg, part.len(), lots)).max(w);
+            sort_alone(T::plain(part), k, w, cfg, par_un, Known::from(bit));
+        };
+        super::gather_home_again(cfg, sh.sp, last, &buckets, crew, source, &alone);
         crew::mark("gather");
         // The large buckets, by the bit from which their keys are equal (one bit for
         // all of them but with evened buckets); none of keys all equal.
         let mut large = std::collections::BTreeMap::<u32, Vec<_>>::new();
-        for (i, b) in buckets.iter().enumerate().filter(|(_, b)| b.moved > most) {
+        let left = |b: &&Bucket<T>| b.moved > most && !again(b.moved);
+        for (i, b) in buckets.iter().enumerate().filter(|(_, b)| left(b)) {
             let bit = bits.map_or(last, |bits| bits[i]);
             large.entry(bit).or_default().push(b.home..b.home + b.moved);
         }
@@ -490,7 +517,7 @@ pub(super) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bo
 fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
     // A narrow key costs a counter as a 32-bit one does.
     let threads = crew.light(keys.len() * size_of::<T>().max(size_of::<u32>()));
-    super::dense::tables(window.last, keys.len(), threads)
+    super::dense::tables(window.last, keys.len(), threads, crew.beside())
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:
@@ -514,12 +541,15 @@ fn sort_parts<T: Key>(keys: &mut [T], parts: Vec<std::ops::Range<usize>>, k: usi
         parts.into_iter().partition(|p| by_all::<T>(cfg, p.len(), n, work, t));
     super::leaves::sort_ranges(keys, &medium, crew, |part| {
         let (known, k) = (known(part), slot(part.len(), 1));
-        sort_alone(T::plain(part), k, w, cfg, par_un, known);
+        let len = part.len();
+        routes::on(Route::Alone, len, || sort_alone(T::plain(part), k, w, cfg, par_un, known));
     });
     for part in large {
         let (k, part) = (slot(part.len(), t), &mut keys[part]);
         let known = known(part);
-        run_crew(T::plain(part), k, w, crew, cfg, par_un, audit, known);
+        let len = part.len();
+        let again = || run_crew(T::plain(part), k, w, crew, cfg, par_un, audit, known);
+        routes::on(Route::Crew, len, again);
     }
 }
 
@@ -540,7 +570,7 @@ fn sort_alone<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config, par_un: b
     let known = Known { looked: true, ..known };
     T::chain_with(keys, &|piece| match size_of_val(piece) <= super::gather::whole_bytes() {
         true => trial_leaf::<T>(cfg)(piece),
-        false => crew::with(1, |one| {
+        false => crew::beside(|one| {
             run_crew(piece, k, w, one, cfg, par_un, &mut None, known)
         }),
     });

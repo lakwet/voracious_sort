@@ -45,6 +45,28 @@ fn cores_read() {
     }
 }
 
+/// The cores that share an L2: one at least, no more than the cores, on the systems that
+/// report them; one while the cache size is forced.
+#[test]
+fn l2_cores_read() {
+    assert!((1..=64).contains(&l2_cores()));
+    if cfg!(any(windows, target_os = "linux")) && !cfg!(miri) {
+        let shared = os::l2_cores();
+        assert!(shared.is_some_and(|s| s >= 1 && Some(s) <= os::cores()), "{:?}", shared);
+    }
+    let _forced = crate::v2::testing::ForcedCache::new(1 << 16);
+    assert_eq!(l2_cores(), 1);
+}
+
+/// Linux: the CPUs of a list.
+#[cfg(all(target_os = "linux", not(miri)))]
+#[test]
+fn cpu_lists_counted() {
+    use super::os::list_len;
+    assert_eq!((list_len("0-3"), list_len("0-3,8,10-11\n"), list_len("5")), (Some(4), Some(7), Some(1)));
+    assert_eq!((list_len(""), list_len("3-1"), list_len("a-b")), (None, None, None));
+}
+
 /// Linux: a core per different list of siblings, the CPUs' folders only.
 #[cfg(all(target_os = "linux", not(miri)))]
 #[test]

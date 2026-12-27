@@ -143,13 +143,33 @@ impl Window {
 /// time on the Snapdragon X and the M2); fewer threads then count, down to
 /// one: still 0.2 to 0.7 of the split's time (saws and 16 bits, 200k to 5M
 /// keys, three machines). Each table in its thread's L2, or most keys miss it
-/// (4 MB: 2 to 4 times slower on the i5-4690K). The counts fit in 32 bits.
-pub(super) fn tables(last: u64, n: usize, t: usize) -> usize {
-    let counters = crate::v2::cache::l2_bytes() / size_of::<u32>();
-    if last >= counters as u64 || n > u32::MAX as usize {
+/// (4 MB: 2 to 4 times slower on the i5-4690K), and no more tables than the L2s hold
+/// (`fitting`). The counts fit in 32 bits. `beside`: other threads sort other keys
+/// meanwhile (`Crew::beside`: `t` is 1): the table then fits in this thread's share of
+/// an L2 that several cores have (a part of 2.5 million keys of a bell, counted by one
+/// of 12 threads in a table of 4 to 8 MiB on a Snapdragon X: 10.9 ns per key).
+pub(super) fn tables(last: u64, n: usize, t: usize, beside: bool) -> usize {
+    let (l2, shared) = (crate::v2::cache::l2_bytes(), crate::v2::cache::l2_cores());
+    let own = if beside { l2 / shared } else { l2 };
+    if last >= (own / size_of::<u32>()) as u64 || n > u32::MAX as usize {
         return 0;
     }
-    (n / 2 / (last as usize + 1)).min(t)
+    let values = last as usize + 1;
+    let fit = match beside {
+        true => 1,
+        false => fitting(values * size_of::<u32>(), l2, shared, crate::v2::cache::core_threads()),
+    };
+    (n / 2 / values).min(t).min(fit)
+}
+
+/// The tables of `bytes` bytes (an L2 of `l2` at most) that the L2s of `cores` cores
+/// hold, when `shared` of them share one: one per L2, or as many as take half of it
+/// (the keys read and written pass there too), one per core at most. On a Snapdragon X
+/// (12 MiB for 4 cores) 12 tables of 4 MiB counted 50 million keys of 2^20 values in
+/// 0.96 ns per key, more than their sort (0.55).
+pub(super) fn fitting(bytes: usize, l2: usize, shared: usize, cores: usize) -> usize {
+    let shared = shared.max(1);
+    cores.div_ceil(shared) * (l2 / (2 * bytes.max(1))).clamp(1, shared)
 }
 
 /// What a thread has counted.

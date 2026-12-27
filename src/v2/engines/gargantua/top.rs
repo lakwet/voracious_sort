@@ -129,11 +129,14 @@ const OUTSIDE: usize = EVEN_SAMPLE / BUCKETS * 2;
 /// clusters far apart, or made of fields, whose cells else hold a cluster each. The buckets
 /// still follow the keys' order whatever the sample: a key of the cell outside these goes
 /// to the first or the last bucket of its cut.
-pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool)
--> Option<Evened> {
+///
+/// With `large` (trial), also when an even share is over a bucket sorted whole.
+pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool,
+                           large: bool) -> Option<Evened> {
     let n = keys.len();
     let share = n.div_ceil(BUCKETS) * size_of::<T>();
-    if T::BYTES > size_of::<u64>() || n < HEAVY * EVEN_SAMPLE || share > whole_bytes() {
+    let fits = large || share <= whole_bytes();
+    if T::BYTES > size_of::<u64>() || n < HEAVY * EVEN_SAMPLE || !fits {
         return None;
     }
     let mut sample: Vec<T> = (0..EVEN_SAMPLE).map(|i| keys[spread_at(i, n)]).collect();

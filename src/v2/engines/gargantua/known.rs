@@ -16,7 +16,7 @@ use super::pairs;
 use super::tight::{sort_tight, Sample};
 
 /// Passes over a group: two, so that the keys come back where they were.
-const PASSES: u32 = 2;
+pub(super) const PASSES: u32 = 2;
 
 /// Widest digit: 2^11 counters of 4 bytes, an L1 half full on x86 (the
 /// crate's LSD's wide digits). The groups aimed at (`gather::SPLIT_BYTES`: 2^14 keys

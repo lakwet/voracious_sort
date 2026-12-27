@@ -119,10 +119,10 @@ fn gargantua_even() {
         0 => (1 << 50) + (rng.next() >> 40),
         _ => (3 << 44) + (rng.next() >> 34),
     }).collect();
-    assert!(even(&clusters, of(&clusters), bit, most, false).is_none());
+    assert!(even(&clusters, of(&clusters), bit, most, false, false).is_none());
     for keys in [&bell, &bells] {
         let top = of(keys);
-        let got = even(keys, top, bit, most, false).expect("evened");
+        let got = even(keys, top, bit, most, false, false).expect("evened");
         let mut sorted = keys.clone();
         sorted.sort_unstable();
         let buckets: Vec<usize> = sorted.iter().map(|&k| got.even.bucket(k)).collect();
@@ -142,16 +142,17 @@ fn gargantua_even() {
     }
     let top = of(&bell);
     let flat: Vec<u64> = (0..n).map(|_| rng.next() >> 20).collect();
-    assert!(even(&flat, of(&flat), bit, most, false).is_none());
-    assert!(even(&bell[..10_000], top, bit, most, false).is_none());
+    assert!(even(&flat, of(&flat), bit, most, false, false).is_none());
+    assert!(even(&bell[..10_000], top, bit, most, false, false).is_none());
     let wide: Vec<u128> = bell.iter().map(|&k| u128::from(k)).collect();
-    assert!(even(&wide, top, 128, most, true).is_none());
+    assert!(even(&wide, top, 128, most, true, false).is_none());
     let same = |i: u64| if i.is_multiple_of(997) { i << 30 } else { 5 << 40 };
     let same: Vec<u64> = (0..n as u64).map(same).collect();
-    assert!(even(&same, of(&same), bit, most, true).is_none());
+    assert!(even(&same, of(&same), bit, most, true, false).is_none());
     // An even share of the keys (12.5 KiB) over a bucket sorted whole (2 KiB here).
     let _l2 = crate::v2::testing::ForcedCache::new(1 << 10);
-    assert!(even(&bell, top, bit, most, false).is_none());
+    assert!(even(&bell, top, bit, most, false, false).is_none());
+    assert!(even(&bell, top, bit, most, false, true).is_some(), "large: evened all the same");
 }
 
 /// `top::even` with cut cells: keys in two narrow clusters far apart, in 16 of them, and made
@@ -190,8 +191,8 @@ fn gargantua_even_cut() {
     });
     for keys in [&two, &many, &fields, &ends] {
         let top = of(keys);
-        assert!(even(keys, top, bit, most, false).is_none(), "evened without a cut");
-        let got = even(keys, top, bit, most, true).expect("evened");
+        assert!(even(keys, top, bit, most, false, false).is_none(), "evened without a cut");
+        let got = even(keys, top, bit, most, true, false).expect("evened");
         // Keys of the cells that the sample did not show: around every key, near and far.
         let mut all = keys.clone();
         for &k in keys.iter().step_by(97) {
@@ -219,7 +220,7 @@ fn gargantua_even_cut() {
     }
     // One value for most keys: its cell is not cut.
     let same = make(&mut |a, b| if b % 997 == 0 { a >> 20 } else { 5 << 40 });
-    assert!(even(&same, of(&same), bit, most, true).is_none());
+    assert!(even(&same, of(&same), bit, most, true, false).is_none());
     assert_eq!(cut_of(100, 100, 5), None);
     assert_eq!(cut_of(100, 900, 0), None);
     assert_eq!(cut_of(100, 103, 3), Some(Cut { lo: 100, shift: 0, last: 3 }));
@@ -1093,6 +1094,181 @@ fn gargantua_gather_chained() {
     }
 }
 
+/// `Source::chained_again` and `Homes::split_home`: the buckets over `most` keys that
+/// `again` accepts come home sorted, split again on their way (keys spread on 24 bits,
+/// on 8, in two far clusters, all equal; up to a few thousand keys in slots of 4), their
+/// sub-buckets over the caches (forced small) given to `alone` with the bit from which
+/// their keys are equal; the other large buckets come home as they are; the small ones
+/// sorted as ever; counted keys get their gap after; a head or not, 1 and 3 threads.
+#[test]
+fn gargantua_gather_split_home() {
+    use super::gather::{sort_home_again, Below, Source};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let mut rng = Rng(83);
+    for round in 0..60 {
+        let rows = 1 + round % 3;
+        let most = 16 + round % 5;
+        // A small cache every third round: sub-buckets of more than 512 keys go to `alone`
+        // (on the calling thread: the other threads see the machine's).
+        let _l2 = (round % 3 == 0).then(|| crate::v2::testing::ForcedCache::new(1 << 10));
+        let low = |d: u32, r: u64| match d % 5 {
+            0 => r as u32 & 0xFF_FFFF,
+            1 => 0x12_3400 | (r as u32 & 0xFF),
+            2 => if r % 2 == 0 { 7 + (r >> 8) as u32 % 3 } else { 0xFF_0000 | (r >> 8) as u32 % 900 },
+            3 => 0x55_5555,
+            _ => r as u32 & 0xFFFF,
+        };
+        let mut buckets: Vec<Vec<Vec<u32>>> = (0..rows).map(|_| {
+            (0..BUCKETS as u32).map(|d| {
+                let len = match d % 16 {
+                    // The bucket of two clusters: one of them over 512 keys.
+                    0 if d == 32 => 3000 + rng.next() % 1000,
+                    0 if d < 96 => 200 + rng.next() % 3000,
+                    1 => rng.next() % 12,
+                    2 if d < 40 => 20 + rng.next() % 60,
+                    _ => 0,
+                };
+                (0..len).map(|_| d << 24 | low(d, rng.next())).collect()
+            }).collect()
+        }).collect();
+        buckets[0][0].push(5);
+        let mut want: Vec<u32> = buckets.iter().flatten().flatten().copied().collect();
+        let counted: Vec<usize> =
+            (0..BUCKETS).map(|d| if round % 2 == 1 && d % 32 == 0 { 5 } else { 0 }).collect();
+        let value = |d: usize| (d as u32) << 24 | 0x80_0000;
+        for (d, &times) in counted.iter().enumerate() {
+            want.extend(std::iter::repeat_n(value(d), times));
+        }
+        want.sort_unstable();
+        let n = want.len();
+        let head = (rng.next() as usize % 4).min(n);
+        for t in [1, 3] {
+            let mut keys = vec![u32::MAX; n];
+            let mut end = 0;
+            let places: Vec<_> = (0..BUCKETS).map(|d| {
+                let moved = buckets.iter().map(|row| row[d].len()).sum::<usize>();
+                let home = end;
+                end += moved + counted[d];
+                Bucket::new(home, moved, value(d), counted[d])
+            }).collect();
+            // Every other large bucket in the rounds of 3 rows, all of them else.
+            let again = |len: usize| rows < 3 || len % 2 == 0;
+            let (given, split) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            {
+                let mut slots = Slots::new(&mut keys, head, 2, n + (t + 1) * BUCKETS + 8);
+                let mut ids: Vec<u32> = (0..slots.total() as u32).collect();
+                for i in (1..ids.len()).rev() {
+                    ids.swap(i, (rng.next() % (i as u64 + 1)) as usize);
+                }
+                let mut chains: Vec<(Vec<Vec<u32>>, Vec<usize>)> = Vec::new();
+                for row in &buckets {
+                    let mut lists = Vec::new();
+                    for keys in row {
+                        let chain: Vec<u32> = keys.chunks(4).map(|c| {
+                            let s = ids.pop().unwrap();
+                            slots.write(s, 0, c);
+                            s
+                        }).collect();
+                        lists.push(chain);
+                    }
+                    chains.push((lists, row.iter().map(Vec::len).collect()));
+                }
+                let rows: Vec<_> =
+                    chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
+                let top = super::top::Digit { shift: 24, first: 0 };
+                let sp = slots.space();
+                let source = Source::chained_again(&sp, &rows, &places, top, most, None, again);
+                let below = Below { bit: 24, split: round % 2 > 0, huge: false, known: round % 4 > 1 };
+                let work = |k: &mut [u32]| {
+                    split.fetch_add(1, Relaxed);
+                    k.sort_unstable()
+                };
+                let alone = |k: &mut [u32], bit: u32| {
+                    assert!(size_of_val(k) > super::gather::whole_bytes(), "in the caches");
+                    assert!(bit < 24 && k.iter().all(|x| x >> bit == k[0] >> bit), "bit {}", bit);
+                    given.fetch_add(1, Relaxed);
+                    k.sort_unstable()
+                };
+                with(t, |c| sort_home_again(sp, source, &places, c, below, &work, &alone));
+            }
+            // The large buckets left as they came: all their keys, to be sorted.
+            for b in places.iter().filter(|b| b.moved > most && !again(b.moved)) {
+                keys[b.home..b.home + b.moved].sort_unstable();
+            }
+            with(t, |c| super::apart::fill(&mut keys, &places, most, c));
+            assert_eq!(keys, want, "round {} n {} t {}", round, n, t);
+            assert!(split.load(Relaxed) > 0, "round {}: no sort in the caches", round);
+            // The forced cache is the calling thread's, which works alone when t is 1.
+            if round % 3 == 0 && t == 1 {
+                assert!(given.load(Relaxed) > 0, "round {}: nothing over the caches", round);
+            }
+        }
+    }
+}
+
+/// `Homes::equal_from`: a gathered bucket whose keys share 8 bits under its digit is split
+/// on the bits that tell them apart (two groups of about half of it, not one of all its
+/// keys); one whose sample shares them, a late key not, is read whole and split
+/// on its digit's bits as ever; even keys are not read twice; everything comes home sorted.
+#[test]
+fn gargantua_gather_own_bit() {
+    use super::gather::{sort_home, Below, Source};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    // Parts over 2 KiB are split (the calling thread's cache), in groups of 64 KiB.
+    let _l2 = crate::v2::testing::ForcedCache::new(1 << 10);
+    let mut rng = Rng(89);
+    let n = 20_000;
+    // Bucket 0: even on 24 bits; 1: 8 bits shared; 2: the sample shares them, the last key
+    // (of a slice that is not looked at) does not; 3: all equal.
+    let low = |d: u32, i: usize, r: u64| match d {
+        0 => r as u32 & 0xFF_FFFF,
+        1 => 0xAB_0000 | (r as u32 & 0xFFFF),
+        2 if i == n - 1 => 0x12_3456,
+        2 => 0xAB_0000 | (r as u32 & 0xFFFF),
+        _ => 0x77_7777,
+    };
+    let buckets: Vec<Vec<u32>> =
+        (0..4u32).map(|d| (0..n).map(|i| d << 24 | low(d, i, rng.next())).collect()).collect();
+    let mut want: Vec<u32> = buckets.iter().flatten().copied().collect();
+    want.sort_unstable();
+    let mut keys = vec![u32::MAX; want.len()];
+    let largest: Vec<AtomicUsize> = (0..4).map(|_| AtomicUsize::new(0)).collect();
+    {
+        let mut slots = Slots::new(&mut keys, 0, 2, want.len() + BUCKETS + 8);
+        let mut ids: Vec<u32> = (0..slots.total() as u32).rev().collect();
+        let mut lists = vec![Vec::new(); BUCKETS];
+        let mut counts = vec![0; BUCKETS];
+        let mut places = Vec::new();
+        let mut end = 0;
+        for d in 0..BUCKETS {
+            let of = buckets.get(d).map_or(&[][..], |b| b.as_slice());
+            lists[d] = of.chunks(4).map(|c| {
+                let s = ids.pop().unwrap();
+                slots.write(s, 0, c);
+                s
+            }).collect();
+            counts[d] = of.len();
+            places.push(Bucket::new(end, of.len(), 0, 0));
+            end += of.len();
+        }
+        let rows = [(lists.as_slice(), counts.as_slice())];
+        let top = super::top::Digit { shift: 24, first: 0 };
+        let source = Source::chained(&slots.space(), &rows, &places, top, usize::MAX, None);
+        let below = Below { bit: 24, split: true, huge: false, known: false };
+        with(1, |c| sort_home(slots.space(), source, &places, c, below, |k: &mut [u32]| {
+            largest[(k[0] >> 24) as usize].fetch_max(k.len(), Relaxed);
+            k.sort_unstable()
+        }));
+    }
+    assert_eq!(keys, want);
+    let largest: Vec<usize> = largest.iter().map(|l| l.load(Relaxed)).collect();
+    // 80 KiB of keys: two groups. Even keys and the bucket of the late key: on bit 23.
+    assert!(largest[0] < 6 * n / 10 && largest[0] > 4 * n / 10, "even: {}", largest[0]);
+    assert!(largest[1] < 6 * n / 10 && largest[1] > 4 * n / 10, "shared bits: {}", largest[1]);
+    assert_eq!(largest[2], n - 1, "the late key's bucket: split on its digit's bit");
+    assert_eq!(largest[3], 0, "equal keys are not sorted");
+}
+
 /// `gather::fits`: even buckets do, one bucket past four even shares does
 /// not, small arrays do up to a slot.
 #[test]
@@ -1233,8 +1409,9 @@ fn gargantua_gather_known() {
 
 /// A bucket larger than `whole_bytes` split on its way to the buffer: the
 /// sorts get groups of the split only (the largest far below the bucket),
-/// and the array ends sorted; random keys, all keys in one group, one key
-/// value; u32 and u64, a bucket's top digit at 24 and 56.
+/// and the array ends sorted; random keys, keys that share bits under the bucket's (split
+/// on those that vary), one key value (not sorted); u32 and u64, a bucket's top digit at
+/// 24 and 56.
 #[test]
 fn gargantua_gather_split() {
     use super::gather::{sort_home, split_bits, whole_bytes, Below, Source};
@@ -1268,8 +1445,11 @@ fn gargantua_gather_split() {
     assert!(g < 15_000, "8 groups of about 12 500: {}", g);
     let g = case(|x| (x & 1) << 56 | x >> 8, 56, "u64");
     assert!(g < 8_000, "16 groups of about 6 250: {}", g);
-    assert_eq!(case(|x| ((x & 1) << 24 | x >> 8 & 0xFFFF) as u32, 24, "one group"), 100_000);
-    assert_eq!(case(|x| ((x & 1) << 24) as u32, 24, "one value"), 100_000);
+    // Keys that share 8 bits under the bucket's are split on those that vary; equal keys
+    // are not sorted at all (`Homes::equal_from`).
+    let g = case(|x| ((x & 1) << 24 | x >> 8 & 0xFFFF) as u32, 24, "16 bits vary");
+    assert!(g < 15_000, "8 groups of about 12 500: {}", g);
+    assert_eq!(case(|x| ((x & 1) << 24) as u32, 24, "one value"), 0);
 }
 
 /// `groups::Groups` alone: each group's keys in the input's order, whatever
@@ -2550,15 +2730,32 @@ fn gargantua_count_adversary() {
 #[test]
 fn gargantua_count_tables() {
     use super::dense::tables;
-    let of = |values: u64, n, t| tables(values - 1, n, t);
+    let of = |values: u64, n, t| tables(values - 1, n, t, false);
     assert_eq!((of(100, 1600, 8), of(100, 1599, 8), of(101, 1600, 8)), (8, 7, 7));
     assert_eq!((of(100, 200, 8), of(100, 199, 8), of(1, 2, 8), of(1, 1, 8)), (1, 0, 1, 0));
     let l2 = crate::v2::cache::l2_bytes() as u64 / 4;
     assert_eq!((of(l2, 1 << 30, 2), of(l2 + 1, 1 << 30, 2)), (2, 0));
-    assert_eq!((tables(u64::MAX, 800, 1), of(1, u32::MAX as usize, 8)), (0, 8));
+    assert_eq!((tables(u64::MAX, 800, 1, false), of(1, u32::MAX as usize, 8)), (0, 8));
     if let Some(n) = (u32::MAX as usize).checked_add(1) {
         assert_eq!(of(1, n, 8), 0);
     }
+    // No more tables than the L2s hold: one per core when each has its own; when 4
+    // cores share one, as many as take half of it, one at least, 4 at most.
+    use super::dense::fitting;
+    let mib = 1 << 20;
+    assert_eq!((fitting(2 * mib, 2 * mib, 1, 16), fitting(64, 2 * mib, 1, 16)), (16, 16));
+    assert_eq!((fitting(4 * mib, 12 * mib, 4, 12), fitting(12 * mib, 12 * mib, 4, 12)), (3, 3));
+    assert_eq!((fitting(2 * mib, 12 * mib, 4, 12), fitting(mib, 12 * mib, 4, 12)), (9, 12));
+    assert_eq!((fitting(mib, 16 * mib, 4, 6), fitting(0, mib, 0, 3)), (8, 3));
+    // Beside other threads at work: one table, in this thread's share of the L2.
+    let (l2, shared) = (crate::v2::cache::l2_bytes() as u64, crate::v2::cache::l2_cores() as u64);
+    let share = l2 / shared / 4;
+    assert_eq!((tables(share - 1, 1 << 30, 1, true), tables(share, 1 << 30, 1, true)), (1, 0));
+    assert_eq!((tables(99, 200, 8, true), tables(99, 199, 8, true)), (1, 0));
+    // A forced cache size is one core's.
+    let _l2 = crate::v2::testing::ForcedCache::new(1 << 16);
+    assert_eq!((crate::v2::cache::l2_cores(), of(1 << 13, 1 << 30, 8)), (1, 8));
+    assert_eq!(tables((1 << 14) - 1, 1 << 30, 1, true), 1);
 }
 
 /// `share::each_range_on`: every position once, on that many threads at most.
@@ -2841,14 +3038,19 @@ fn gargantua_again_uneven() {
                 want.sort_unstable();
                 let variants = ["a24slmgbonewA", "a24slmgbewA", "umgeA", "a24slmgbonewAR",
                                 "a24slmgbonewAZ", "a24slmgbonewAZC", "a24slmgbonewAM",
-                                "capped", "a24slmgbonewARU", "a24slmgbonewARME", "a24slmgboewARMEE",
+                                "capped", "resplit", "a24slmgbonewARUS", "a24slmgbonewARU", "a24slmgbonewARME", "a24slmgboewARMEE",
                                 "a24slmgboewARMEEQ", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
                                 "a24slmgboewARMEGW", "a24slmgboewARMEGWW", "a24slmgboewARMEGWWW",
                                 "a24slmgboewARMEGWWWW"];
                 for variant in variants {
                     // The cap brought down to 2 KiB, so that buckets of these arrays pass it.
                     let capped = Config { capped: 2 << 10, ..Config::MT };
-                    let cfg = Config::parse(variant).unwrap_or(capped);
+                    // The same, its medium buckets split again on their way home.
+                    let named = match variant {
+                        "resplit" => Config { resplit: true, ..capped },
+                        _ => capped,
+                    };
+                    let cfg = Config::parse(variant).unwrap_or(named);
                     let mut got = keys.clone();
                     let (_, errors) = sort_mt_audited(&mut got, 16, 4, t, cfg);
                     assert!(errors.is_empty(), "{} {} n {} t {}: {:?}", variant, name, n, t, errors);
@@ -3166,4 +3368,22 @@ fn quick_buckets(cfg: super::Config) {
             assert!(wide == want, "i64 {} keys, few {}", n, few);
         }
     }
+}
+
+/// The route trace counts only while it is watched: a route run while it is not leaves no
+/// key of its own (other tests may sort meanwhile: only lower bounds are checked), one
+/// run while it is counts its keys, and both return what their work returns; a step that
+/// gives up counts no key.
+#[test]
+fn gargantua_routes_watched() {
+    use super::routes::{on, taken, tried, watch, Route};
+    assert_eq!(on(Route::Again, 1 << 40, || 7), 7);
+    assert!(!tried(Route::Again, 1 << 40, || false));
+    watch(true);
+    assert_eq!(on(Route::Again, 5, || 9), 9);
+    assert!(tried(Route::Again, 6, || true));
+    assert!(!tried(Route::Again, 1 << 41, || false));
+    let again = taken().into_iter().find(|&(name, ..)| name == "again").expect("counted");
+    watch(false);
+    assert!(again.1 >= 11 && again.1 < 1 << 40, "keys counted: {}", again.1);
 }

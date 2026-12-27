@@ -32,7 +32,8 @@ use super::digits::{from_first, Key, BUCKETS};
 use super::groups::{self, Groups};
 use super::known::{copy, room, Passes, Scratch, Way};
 use super::prefetch;
-use super::top::Digit;
+use super::routes::{self, Route};
+use super::top::{Digit, Span};
 use super::slots::{Space, NONE};
 use super::stream;
 use super::vacant::{Stock, Vacant};
@@ -149,6 +150,12 @@ fn ranges(ends: &[usize]) -> Vec<(usize, usize)> {
 #[cfg(any(test, feature = "ab"))]
 pub(super) static TRIAL_PLACE: AtomicBool = AtomicBool::new(false);
 
+/// Trial (dev builds, variant letters `H`, `HH`): the largest part sorted whole by the
+/// gather is `whole_bytes` shifted right by this (2: a quarter; 4: a sixteenth, a group of
+/// a split part); the larger ones are split in groups first.
+#[cfg(any(test, feature = "ab"))]
+pub(super) static TRIAL_WHOLE_SHR: AtomicU32 = AtomicU32::new(0);
+
 /// What a range's keys share, how they are read.
 #[derive(Clone, Copy)]
 pub(super) struct Below {
@@ -178,7 +185,20 @@ pub(super) struct Part {
     bucket: Option<usize>,
     /// The bit from which its keys are equal, if not that of all (`Below::bit`).
     bit: Option<u32>,
+    /// Whether it is too large to be sorted in a buffer: split again on its way home
+    /// (`Homes::split_home`).
+    again: bool,
 }
+
+/// Slices of a part looked at before it is sorted (`Homes::equal_from`): two keys of
+/// each, 64 keys in all: even keys share the bit under their digit once in 2^63 samples,
+/// and 32 slices that each lock a slot and miss the cache cost microseconds per part.
+const LOOKS: usize = 32;
+
+/// Bytes of the keys of a sub-bucket held back while a part is split again
+/// (`Homes::split_home`), before they are written home at once: the buffers of a split
+/// pass of the multithread sort (8 lines of 64 bytes), 256 of them in a thread's L2.
+const AGAIN_BYTES: usize = 512;
 
 /// Copies of the keys of an array out of its slots of `k` keys, before the
 /// first and after the last (`Slots::new`).
@@ -211,7 +231,7 @@ impl Source {
         let parts = ranges(ends).into_iter().map(|(a, b)| {
             let (home, len, mut from) = (a + sp.first(), b - a, Vec::new());
             pieces(home, len, sp.slot_keys(), |j, at, r| from.push((j as u32, at..at + r.len())));
-            Part { home, len, from, sort: true, bucket: None, bit: None }
+            Part { home, len, from, sort: true, bucket: None, bit: None, again: false }
         });
         let spans = (0..src.len()).map(|j| sp.slice(j)).collect();
         Self { slots: src.to_vec(), spans, parts: parts.collect() }
@@ -225,9 +245,20 @@ impl Source {
     /// The first of `buckets` is that of the value `first` of the `digit`, the next
     /// ones follow modulo 256. `bits`: the bit from which the keys of each bucket are equal,
     /// when the buckets are not those of a digit (`top::even`).
+    #[cfg(test)]
     pub(super) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
                                   buckets: &[Bucket<T>], digit: Digit, most: usize,
                                   bits: Option<&[u32; BUCKETS]>) -> Self {
+        Self::chained_again(sp, rows, buckets, digit, most, bits, |_| false)
+    }
+
+    /// `chained`, the buckets of more than `most` keys whose number of keys `again`
+    /// accepts being sorted all the same, by one thread each: split again on their way
+    /// home (`Homes::split_home`).
+    pub(super) fn chained_again<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
+                                        buckets: &[Bucket<T>], digit: Digit, most: usize,
+                                        bits: Option<&[u32; BUCKETS]>,
+                                        again: impl Fn(usize) -> bool) -> Self {
         let share = sp.len().div_ceil(BUCKETS);
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
         for (i, (d, bucket)) in from_first(digit.first).zip(buckets).enumerate() {
@@ -241,13 +272,17 @@ impl Source {
                 }
             }
             let (home, len) = (sp.first() + bucket.home, bucket.moved);
-            if len > most {
+            let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift));
+            let bit = bit.or(bits.map(|bits| bits[i]));
+            if len > most && again(len) {
+                // Its counted keys, if any, get their gap once it is sorted (`apart::fill`).
+                out.parts.push(Part { home, len, from, sort: true, bucket: None, bit,
+                                      again: true });
+            } else if len > most {
                 out.push_unsorted(home, from, share);
             } else if len > 0 {
                 let bucket = (bucket.counted > 0).then_some(i);
-                let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift));
-                let bit = bit.or(bits.map(|bits| bits[i]));
-                out.parts.push(Part { home, len, from, sort: true, bucket, bit });
+                out.parts.push(Part { home, len, from, sort: true, bucket, bit, again: false });
             }
         }
         out.parts.sort_by_key(|p| p.len);
@@ -283,7 +318,8 @@ impl Source {
                 });
             }
             let len = ranges.iter().map(|r| r.len()).sum();
-            Part { home: home + sp.first(), len, from, sort: true, bucket: None, bit: None }
+            Part { home: home + sp.first(), len, from, sort: true, bucket: None, bit: None,
+                   again: false }
         }).filter(|p| p.len > 0).collect();
         // Taken from the end.
         parts.reverse();
@@ -300,7 +336,7 @@ impl Source {
             part.push(slice);
             if len >= share || i + 1 == left {
                 self.parts.push(Part { home, len, from: std::mem::take(&mut part), sort: false,
-                                       bucket: None, bit: None });
+                                       bucket: None, bit: None, again: false });
                 home += std::mem::take(&mut len);
             }
         }
@@ -340,20 +376,34 @@ struct Homes<'a, T> {
 /// them (`apart::fill`).
 pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
                                 crew: &Crew, below: Below, work: impl Fn(&mut [T]) + Sync) {
+    // No part split again (`Source::chained_again` alone makes some): never called.
+    let alone = |keys: &mut [T], _| work(keys);
+    sort_home_again(sp, source, buckets, crew, below, &work, &alone)
+}
+
+/// `sort_home`, with the sort of what a part split again leaves out of the caches
+/// (`Homes::split_home`): `alone`, given such keys and the bit from which they are equal.
+pub(super) fn sort_home_again<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
+                                      crew: &Crew, below: Below, work: &(impl Fn(&mut [T]) + Sync),
+                                      alone: &(impl Fn(&mut [T], u32) + Sync)) {
     if source.parts.is_empty() {
         return;
     }
     let threads = crew.threads().min(source.parts.len());
     let most = |sort| source.parts.iter().filter(|p| p.sort == sort).map(|p| p.len).max();
-    let moved = most(false).unwrap_or(0);
+    // A part split again is read slot by slot, as one moved.
+    let again = source.parts.iter().any(|p| p.again);
+    let moved = most(false).unwrap_or(0).max(if again { sp.slot_keys() } else { 0 });
     let homes = Homes::new(sp, &source, threads);
+    #[cfg(any(test, feature = "ab"))]
+    let whole_bytes = || whole_bytes() >> TRIAL_WHOLE_SHR.load(Relaxed);
     let whole = if below.split { whole_bytes() } else { usize::MAX };
     // No more bits than those left to sort.
     let bit = |p: &Part| p.bit.unwrap_or(below.bit);
     let bits = |p: &Part| split_bits(p.len * size_of::<T>(), whole).min(bit(p));
     // One allocation for the threads' buffers: a large page each needs them
     // together.
-    let room = source.parts.iter().filter(|p| p.sort).map(|p| match bits(p) {
+    let room = source.parts.iter().filter(|p| p.sort && !p.again).map(|p| match bits(p) {
         0 => p.len,
         bits => groups::capacity::<T>(p.len, bits),
     }).max();
@@ -369,21 +419,37 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
     crew.run(threads, &|i| {
         let mut buf = bufs[i].lock().expect("gargantua: lock");
         let mut hand = Hand { stock: homes.vacant.stock(), groups: Groups::new(),
-                              group: Vec::new(), scratch: Scratch::new(), bucket: None };
+                              group: Vec::new(), scratch: Scratch::new(), bucket: None,
+                              stage: Vec::new() };
         loop {
             let next = list.lock().expect("gargantua: lock").pop();
             let Some(part) = next else { break };
             hand.bucket = part.bucket.map(|b| &buckets[b]);
-            let below = Below { bit: bit(&part), ..below };
-            match bits(&part) {
+            // The bit from which this part's own keys are equal, if they share some under
+            // the digit that made it (`Homes::equal_from`): no bit of a split is then
+            // spent on bits that tell none of them apart.
+            let own = match part.sort && !part.again && !T::MAGNITUDE {
+                true => homes.equal_from(&part, bit(&part)),
+                false => bit(&part),
+            };
+            let below = Below { bit: own, ..below };
+            let bits = |p: &Part| split_bits(p.len * size_of::<T>(), whole).min(own);
+            let route = match bits(&part) {
+                _ if !part.sort => Route::Moved,
+                _ if part.again => Route::Again,
+                0 => Route::Whole,
+                _ => Route::Split,
+            };
+            routes::on(route, part.len, || match bits(&part) {
                 _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
+                _ if part.again => homes.split_home(&part, &mut buf, &mut hand, below, work, alone),
                 #[cfg(any(test, feature = "ab"))]
                 _ if place && hand.bucket.is_none() => {
-                    homes.sort_in_place(&part, &mut buf, &mut hand.stock, &work)
+                    homes.sort_in_place(&part, &mut buf, &mut hand.stock, work)
                 }
-                0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, &work),
-                bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, &work),
-            }
+                0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, work),
+                bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, work),
+            });
         }
         stream::fence();
     });
@@ -398,6 +464,8 @@ struct Hand<'h, T> {
     scratch: Scratch<T>,
     /// The bucket its part is, if a gap is to be left in it.
     bucket: Option<&'h Bucket<T>>,
+    /// The keys held back per sub-bucket while a part is split again (`split_home`).
+    stage: Vec<T>,
 }
 
 /// Sorts into `out` the keys, equal from bit `bit` up, that `read` hands out
@@ -473,6 +541,49 @@ impl<'a, T: Key> Homes<'a, T> {
 
     fn unlock(&self, s: u32) { self.locks[s as usize].store(false, Release) }
 
+    /// The bit from which the keys of `part` are equal, `bit` at most (that of the digit
+    /// that made the part). A sample first: the first and the last key of `LOOKS` of its
+    /// slices, spread over them (those of one slice came together in the array: of
+    /// timestamps, one slice alone spans a 128th of its bucket's range and shares 7 bits).
+    /// If the sample's keys differ on the bit under `bit`, the part is taken to spread over
+    /// its digit's range and nothing more is read (uniform keys: always); if they share
+    /// it, every key of the part is read, and the answer is exact. So a sample that
+    /// misleads costs a read of the part, never a wrong bit: keys of two fields, of a
+    /// tenant, in a narrow cluster share 8 to 32 bits under their digit, and a split on
+    /// those leaves the part whole (measured on a Snapdragon X: 11 to 58 ns of thread time
+    /// per key, against 4 to 13 on even keys).
+    fn equal_from(&self, part: &Part, bit: u32) -> u32 {
+        let mut like: Option<T> = None;
+        // The bit from which the keys of `from` (their ends only, or all of them) and
+        // the first key read are equal.
+        let mut apart = |from: &[(u32, Range<usize>)], ends: bool, ahead: bool| {
+            let mut apart = 0;
+            self.read(None, from, ahead, &mut |piece| {
+                let like = *like.get_or_insert(piece[0]);
+                let far = |most: u32, k: &T| most.max(k.apart(like));
+                apart = match ends {
+                    true => far(far(apart, &piece[0]), &piece[piece.len() - 1]),
+                    false => piece.iter().fold(apart, far),
+                };
+            });
+            apart
+        };
+        let step = part.from.len().div_ceil(LOOKS).max(1);
+        let mut sample = 0;
+        for slice in part.from.iter().step_by(step) {
+            sample = sample.max(apart(std::slice::from_ref(slice), true, false));
+        }
+        if sample >= bit {
+            return bit;
+        }
+        // A bit per pass of the sort in the caches at least (`known::layout`), unless
+        // the keys are all equal: nothing to sort then.
+        match apart(&part.from, false, true) {
+            0 => 0,
+            own => own.max(super::known::PASSES).min(bit),
+        }
+    }
+
     /// Sorts a part into `keys`, then writes it home.
     fn sort_part(&self, part: &Part, keys: &mut [T], hand: &mut Hand<'_, T>, below: Below,
                  work: &impl Fn(&mut [T])) {
@@ -524,12 +635,82 @@ impl<'a, T: Key> Homes<'a, T> {
         work(keys);
     }
 
+    /// Sorts a part too large for a buffer (`Part::again`), as the first pass did the
+    /// array: its keys' span read, they are counted on the lowest digit that covers it,
+    /// then written home in that digit's order (through `buf`, a slot, and `AGAIN_BYTES`
+    /// held back per value), and each of the 256 sub-buckets is sorted where it lies: in
+    /// the caches as a part is, or by `alone` if it is still over them. No buffer grows
+    /// with the part; its keys are read three times from the slots and written once.
+    fn split_home(&self, part: &Part, buf: &mut [T], hand: &mut Hand<'_, T>, below: Below,
+                  work: &impl Fn(&mut [T]), alone: &impl Fn(&mut [T], u32)) {
+        let Hand { stock, group, scratch, stage, .. } = hand;
+        let mut ends: Option<(T, T)> = None;
+        self.read(None, &part.from, true, &mut |piece| {
+            let (lo, hi) = T::extremes(piece).expect("gargantua: an empty piece");
+            ends = Some(ends.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        });
+        let digit = ends.and_then(|(lo, hi)| Digit::of_span(Span::of(lo, hi)));
+        // Keys all equal: as they come.
+        let Some(Digit { shift, first }) = digit else { return self.move_part(part, buf, stock) };
+        let mut counts = [0usize; BUCKETS];
+        self.read(None, &part.from, false, &mut |piece| {
+            piece.iter().for_each(|k| counts[k.digit(shift)] += 1);
+        });
+        let mut next = [0usize; BUCKETS];
+        let mut home = part.home;
+        for d in from_first(first) {
+            (next[d], home) = (home, home + counts[d]);
+        }
+        let held = (AGAIN_BYTES / size_of::<T>()).max(1);
+        let stage = room(stage, held * BUCKETS);
+        let mut fill = [0usize; BUCKETS];
+        for slice in &part.from {
+            let keys = &mut buf[..slice.1.len()];
+            let mut at = 0;
+            self.read(Some(stock), std::slice::from_ref(slice), false, &mut |piece| {
+                keys[at..at + piece.len()].copy_from_slice(piece);
+                at += piece.len();
+            });
+            for &key in keys.iter() {
+                let d = key.digit(shift);
+                stage[d * held + fill[d]] = key;
+                fill[d] += 1;
+                if fill[d] == held {
+                    self.store(stock, next[d], &stage[d * held..(d + 1) * held]);
+                    (next[d], fill[d]) = (next[d] + held, 0);
+                }
+            }
+        }
+        for d in (0..BUCKETS).filter(|&d| fill[d] > 0) {
+            self.store(stock, next[d], &stage[d * held..d * held + fill[d]]);
+        }
+        // Read back by this thread: what it streamed is written first.
+        stream::fence();
+        let mut home = part.home;
+        for len in from_first(first).map(|d| counts[d]).filter(|&len| len > 0) {
+            // SAFETY: the part's positions lie in the array (`Space::place`), each of them
+            // was just written by this thread, whose stores claimed their slots; no other
+            // thread reads or writes a position of this part (each part has its own), and
+            // the sub-buckets, one after the other from its first position, do not overlap.
+            let keys = unsafe { std::slice::from_raw_parts_mut(self.sp.place(home), len) };
+            home += len;
+            if size_of_val(keys) > whole_bytes() {
+                alone(keys, shift);
+                continue;
+            }
+            let (sorted, from) = (room(group, len), &*keys);
+            let read = |_, f: &mut dyn FnMut(&[T])| f(from);
+            sort_pieces(read, sorted, Below { bit: shift, ..below }, scratch, work);
+            keys.copy_from_slice(sorted);
+        }
+    }
+
     /// Splits a part on the `bits` bits under those its keys share, into
     /// `buf`; then each group sorted and written home, from cache to RAM at
     /// once.
     fn sort_split(&self, part: &Part, buf: &mut [T], bits: u32, hand: &mut Hand<'_, T>,
                   below: Below, work: &impl Fn(&mut [T])) {
-        let Hand { stock, groups, group, scratch, bucket } = hand;
+        let Hand { stock, groups, group, scratch, bucket, .. } = hand;
         let bit = below.bit - bits;
         groups.start::<T>(bit, bits);
         self.read(Some(stock), &part.from, true, &mut |piece| groups.add(piece, buf));

@@ -265,14 +265,28 @@ fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -
 fn steps<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
     let mut a = input.to_vec();
     voracious_radix_sort::ab_gargantua_steps();
+    voracious_radix_sort::ab_gargantua_routes();
+    voracious_radix_sort::ab_gargantua_watch_routes(true);
     sort(&mut a);
+    voracious_radix_sort::ab_gargantua_watch_routes(false);
     let ms = |x: u64| x as f64 / 1e6;
-    voracious_radix_sort::ab_gargantua_steps().iter().map(|&(name, alone, job, tasks)| {
+    // The routes first (`ROUTES=1` alone: only them): the share of the keys on each and
+    // the thread nanoseconds per key there.
+    let share = |keys: u64| 100.0 * keys as f64 / input.len().max(1) as f64;
+    let routes: String = voracious_radix_sort::ab_gargantua_routes().iter().map(|&(name, keys, ns)| {
+        format!(" {name}={:.0}%@{:.2}", share(keys), ns as f64 / keys.max(1) as f64)
+    }).collect();
+    let steps = voracious_radix_sort::ab_gargantua_steps();
+    if env("ROUTES", "0") == "1" {
+        return format!(" routes:{routes}");
+    }
+    let steps: String = steps.iter().map(|&(name, alone, job, tasks)| {
         match tasks {
             0 => format!(" {name}:{:.3}", ms(alone)),
             _ => format!(" {:.2}>{:.2}*{tasks}", ms(alone), ms(job)),
         }
-    }).collect()
+    }).collect();
+    format!("{steps} routes:{routes}")
 }
 
 /// How the threads of `sort` (gargantua) spend three calls: the share of the jobs' thread
@@ -355,7 +369,7 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                 let ns = cell(&input, &cols, reps, &mut s);
                 print!("{name} {n} t{t} {title}");
                 cols.iter().zip(ns).for_each(|((c, _), x)| print!(" {c}={x:.2}"));
-                if env("STEPS", "0") == "1" {
+                if env("STEPS", "0") == "1" || env("ROUTES", "0") == "1" {
                     print!(" steps:{}", steps(&input, &cols[0].1));
                 }
                 if env("WAIT", "0") == "1" {

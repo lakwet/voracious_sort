@@ -109,9 +109,10 @@ pub(super) mod window {
         }
     }
 
-    /// The window whose values the sample fills most evenly, if it does so twice as much as
-    /// the digit at `shift`: the sum of the squares of its keys in each value, which the
-    /// buckets' sizes follow.
+    /// The window whose values the sample fills most evenly (its values per exponent and
+    /// its largest exponent, both tried), if it does so twice as much as the digit at
+    /// `shift`: the sum of the squares of its keys in each value, which the buckets'
+    /// sizes follow.
     pub(in super::super) fn form<T: Key>(sample: &[T], shift: u32, _: usize, _: usize, _: usize)
     -> Option<u32> {
         let uneven = |digit: &dyn Fn(T) -> usize| {
@@ -123,11 +124,19 @@ pub(super) mod window {
         let mantissa = if bits == 32 { f32::MANTISSA_DIGITS } else { f64::MANTISSA_DIGITS } - 1;
         let negative = sample.iter().filter(|k| sides(k.high(0), bits).0).count();
         let signs = if negative == 0 { 1 } else if negative == sample.len() { 2 } else { 0 };
-        let far = sample.iter().map(|k| sides(k.high(0), bits).1).max()?;
-        let forms = TRIED.map(|m| {
+        // The largest exponent of the window: the sample's largest key, or one of its
+        // keys of rank 1, 2, 4, 8... from the largest: a few keys far over the others
+        // (NaN, infinities among keys around 1) else put the others in the value next to
+        // 0, 4 keys in 5 in one bucket. The keys over it share the last value of their
+        // side, as said above.
+        let mut fars: Vec<u64> = sample.iter().map(|k| sides(k.high(0), bits).1).collect();
+        fars.sort_unstable_by(|a, b| b.cmp(a));
+        let ranks = std::iter::successors(Some(0usize), |&r| Some((2 * r).max(1)));
+        let fars = ranks.take_while(|&r| r < fars.len()).map(|r| fars[r]);
+        let forms = fars.flat_map(|far| TRIED.map(move |m| {
             let shift = mantissa - m;
             shift | signs << 6 | ((far >> shift) as u32) << 8
-        });
+        }));
         let tried = forms.map(|form| (uneven(&|k| digit(k.high(0), bits, form)), form));
         let (window, form) = tried.min()?;
         (2 * window < uneven(&|k| k.digit(shift))).then_some(form)

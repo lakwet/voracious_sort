@@ -253,6 +253,21 @@ pub(crate) fn core_threads() -> usize {
     CORES.get_or_init(os::cores).filter(|&c| c > 0).map_or(usable, |c| c.min(usable))
 }
 
+/// The physical cores that share an L2 of `l2_bytes` (1 when each core has its own, or
+/// when it is not known): 4 on a Snapdragon X or an Apple M2, whose L2 is a cluster's.
+/// The sorts on one thread take the whole of it (an idle machine); threads working side
+/// by side each have their share. 1 while a test forces the cache size.
+// Gargantua alone calls it, as `core_threads`.
+#[cfg_attr(not(any(test, feature = "ab", feature = "voracious_multithread")), allow(dead_code))]
+pub(crate) fn l2_cores() -> usize {
+    static SHARED: OnceLock<Option<usize>> = OnceLock::new();
+    #[cfg(test)]
+    if TEST_CACHE.with(|c| c.get()) != 0 {
+        return 1;
+    }
+    SHARED.get_or_init(os::l2_cores).filter(|&c| c > 0).unwrap_or(1)
+}
+
 /// Cache line size in bytes (Apple Silicon: 128; x86 and the Snapdragon X:
 /// 64).
 #[inline]
