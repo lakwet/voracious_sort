@@ -89,6 +89,15 @@ impl Lane for u64 {
     }
 }
 
+/// Whether AVX2 is available on this CPU (x86-64 only, respecting
+/// `--cfg voracious_scalar`).
+pub(super) fn avx2_available() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return avx2::on();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Whether the vector merge of 64-bit keys is available on this CPU
 /// (x86: `pcmpgtq`, SSE4.2).
 pub(crate) fn available64() -> bool {
@@ -104,6 +113,15 @@ pub(crate) fn available64() -> bool {
 pub(crate) fn merge_u64<const M: u8>(a: &[u64], b: &[u64], dst: &mut [u64]) {
     assert_eq!(dst.len(), a.len() + b.len());
     if a.len() >= 4 && b.len() >= 4 && available64() {
+        // x86: the 64-bit block merge on AVX2, eight keys per step across up
+        // to two register-resident streams.
+        #[cfg(target_arch = "x86_64")]
+        if a.len() >= 8 && b.len() >= 8 && avx2::on() {
+            let k2 = if a.len() + b.len() >= 2 * SPLIT_MIN { 2 } else { 1 };
+            // SAFETY: AVX2 detected in `on`; lengths checked.
+            unsafe { avx2_64::merge_split::<M>(a, b, dst, k2) };
+            return;
+        }
         #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         let k = if STREAMS > 1 && a.len() + b.len() >= STREAMS * SPLIT_MIN { STREAMS } else { 1 };
         // SAFETY: the vector unit is present (`available64`); lengths checked.
@@ -348,5 +366,7 @@ macro_rules! streams {
 #[cfg(target_arch = "aarch64")] mod neon64;
 
 #[cfg(target_arch = "x86_64")] mod sse64;
+
+#[cfg(target_arch = "x86_64")] mod avx2_64;
 
 #[cfg(test)] mod tests;

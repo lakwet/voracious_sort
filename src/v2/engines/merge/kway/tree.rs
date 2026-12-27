@@ -90,7 +90,7 @@ struct Plan<'a, T> {
     work: ShrinkWork,
 }
 
-impl<T: Copy + PartialOrd> Plan<'_, T> {
+impl<T: Copy + PartialOrd + 'static> Plan<'_, T> {
     /// Costs (home, buffer) of the node of runs `i..j`, split at boundary
     /// `x` (unused for one run), and the positions of its lowest and highest
     /// values (with `vals`); its way stored at `x`.
@@ -281,7 +281,13 @@ impl<T: Copy + PartialOrd> Plan<'_, T> {
 
 /// The left run in `bp[..mid - s]`, the right one home at `v[mid..e]`:
 /// merged into `v[s..e]`.
-unsafe fn hole_left<T: Copy + PartialOrd>(v: &mut [T], bp: *mut T, s: usize, mid: usize, e: usize) {
+unsafe fn hole_left<T: Copy + PartialOrd + 'static>(
+    v: &mut [T],
+    bp: *mut T,
+    s: usize,
+    mid: usize,
+    e: usize,
+) {
     let la = mid - s;
     let a = std::slice::from_raw_parts(bp as *const T, la);
     let last = a[la - 1];
@@ -300,7 +306,7 @@ unsafe fn hole_left<T: Copy + PartialOrd>(v: &mut [T], bp: *mut T, s: usize, mid
 }
 
 /// The right run in `bp[..e - mid]`, the left one home at `v[s..mid]`.
-unsafe fn hole_right<T: Copy + PartialOrd>(
+unsafe fn hole_right<T: Copy + PartialOrd + 'static>(
     v: &mut [T],
     bp: *mut T,
     s: usize,
@@ -326,7 +332,7 @@ unsafe fn hole_right<T: Copy + PartialOrd>(
 }
 
 /// The plan, its root boundary and its cost.
-fn plan<'a, T: Copy + PartialOrd>(
+fn plan<'a, T: Copy + PartialOrd + 'static>(
     bounds: &'a [usize],
     vals: *const T,
     cap: usize,
@@ -366,11 +372,11 @@ fn plan<'a, T: Copy + PartialOrd>(
 
 /// Powersort tree, home / buffer / rotation / in place per node by cost,
 /// looking at the runs' ends.
-pub fn hybrid<T: Copy + PartialOrd>(v: &mut [T], bounds: &[usize], scratch: &mut Vec<T>) {
+pub fn hybrid<T: Copy + PartialOrd + 'static>(v: &mut [T], bounds: &[usize], scratch: &mut Vec<T>) {
     run(v, bounds, scratch, true, true)
 }
 
-fn run<T: Copy + PartialOrd>(
+fn run<T: Copy + PartialOrd + 'static>(
     v: &mut [T],
     bounds: &[usize],
     scratch: &mut Vec<T>,

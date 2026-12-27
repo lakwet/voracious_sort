@@ -21,7 +21,7 @@ const INSERT_MAX: usize = 16;
 
 /// Stable merge of `v[start..mid]` and `v[mid..end]`; `buf` holds at least
 /// `min(mid - start, end - mid)` elements.
-pub fn merge_two<T: Copy + PartialOrd>(
+pub fn merge_two<T: Copy + PartialOrd + 'static>(
     v: &mut [T],
     buf: *mut T,
     start: usize,

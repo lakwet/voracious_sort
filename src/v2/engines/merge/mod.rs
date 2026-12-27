@@ -64,6 +64,60 @@ pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
 
+/// Dispatches an out-of-place balanced merge to the x86-64 AVX2 block merge
+/// when it beats the scalar 4-chain merge: 32-bit primitive keys from 8 + 8
+/// elements, 64-bit primitive keys from 8 + 8 and at least 512 total elements
+/// (where `avx2_64` runs two register-resident streams).
+pub(super) fn try_merge_avx2<T: Copy + PartialOrd + 'static>(
+    a: &[T],
+    b: &[T],
+    dst: &mut [T],
+) -> bool {
+    if !simd::avx2_available() || a.len() < 8 || b.len() < 8 {
+        return false;
+    }
+    // SAFETY: `T` is one of the primitive key types matched by `simd_flip`,
+    // with the exact same layout as `u32` or `u64`.
+    unsafe {
+        macro_rules! go {
+            ($u:ty, $f:ident, $m:literal) => {
+                simd::$f::<$m>(
+                    std::slice::from_raw_parts(a.as_ptr() as *const $u, a.len()),
+                    std::slice::from_raw_parts(b.as_ptr() as *const $u, b.len()),
+                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut $u, dst.len()),
+                )
+            };
+        }
+        match simd_flip::<T>() {
+            Some((32, 0)) => {
+                go!(u32, merge_u32, 0);
+                true
+            },
+            Some((32, 1)) => {
+                go!(u32, merge_u32, 1);
+                true
+            },
+            Some((32, _)) => {
+                go!(u32, merge_u32, 2);
+                true
+            },
+            Some((_, 0)) if a.len() + b.len() >= 512 => {
+                go!(u64, merge_u64, 0);
+                true
+            },
+            Some((_, 1)) if a.len() + b.len() >= 512 => {
+                go!(u64, merge_u64, 1);
+                true
+            },
+            Some((_, _)) if a.len() + b.len() >= 512 => {
+                go!(u64, merge_u64, 2);
+                true
+            },
+            _ => false,
+        }
+    }
+}
+
 /// Balanced merge of `a` and `b` into `dst`, two-ended: branchy when the
 /// interleaving is predictable, else the SIMD block merge where it applies,
 /// else branch-free.
