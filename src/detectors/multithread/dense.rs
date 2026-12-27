@@ -96,7 +96,7 @@ impl Window {
     }
 
     /// Whether a table of its values is over the smallest L1 of today's cores.
-    pub(crate) fn wide(self) -> bool { self.last as usize >= L1 / size_of::<u32>() }
+    pub(crate) fn wide(self) -> bool { self.last >= (L1 / size_of::<u32>()) as u64 }
 
     /// The value `key` is, from 0; more than `last` when it is none.
     #[inline(always)]
@@ -133,10 +133,12 @@ impl Window {
         Some(gaps)
     }
 
-    /// Its value `i`, the other words of a key, if any, those of `like`.
+    /// Its value `i`, the other words of a key, if any, those of `like`. Past the last
+    /// value (the end of a block of counts, all 0 there) the sum may wrap: a key never
+    /// written.
     #[inline(always)]
     fn key<T: Key>(self, i: usize, like: T) -> T {
-        T::unsqueezed(self.lo + ((i as u64) << self.shift), self.squeeze, like)
+        T::unsqueezed(self.lo.wrapping_add((i as u64) << self.shift), self.squeeze, like)
     }
 }
 
@@ -336,15 +338,17 @@ fn count_by<T: Key, const LANES: usize>(
     most: usize,
 ) {
     let table = table.as_chunks_mut::<LANES>().0;
-    let values = table.len();
+    // Compared as 64-bit places: narrowed to a 32-bit `usize` first, a far key would
+    // fall on a value of the window.
+    let values = table.len() as u64;
     let (blocks, rest) = keys.as_chunks::<4>();
     for block in blocks {
-        let [a, b, c, d] = block.map(|k| place(k) as usize);
+        let [a, b, c, d] = block.map(&place);
         if (a < values) & (b < values) & (c < values) & (d < values) {
-            table[a][0] += 1;
-            table[b][1 % LANES] += 1;
-            table[c][2 % LANES] += 1;
-            table[d][3 % LANES] += 1;
+            table[a as usize][0] += 1;
+            table[b as usize][1 % LANES] += 1;
+            table[c as usize][2 % LANES] += 1;
+            table[d as usize][3 % LANES] += 1;
         } else if !count_some(block, window, table, aside, most) {
             return;
         }
@@ -417,9 +421,12 @@ fn count_some<T: Key, const LANES: usize>(
     most: usize,
 ) -> bool {
     for &k in keys {
-        match table.get_mut(window.place(k) as usize) {
-            Some(counters) => counters[0] += 1,
-            None => aside.push(k),
+        // As a 64-bit place: see `count_by`.
+        let place = window.place(k);
+        if place < table.len() as u64 {
+            table[place as usize][0] += 1;
+        } else {
+            aside.push(k);
         }
     }
     aside.len() <= most

@@ -985,7 +985,7 @@ fn gargantua_fitted_slots() {
             (256 * 32 * 2 * w, 32, 2 * w),
             (256 * 8 * k - 1, 8, k / 2),
             (256 * 8 * k, 8, k),
-            (usize::MAX / 2, 8, k),
+            (usize::MAX / 8, 8, k),
         ] {
             assert_eq!(slot_keys_mt::<u32>(cfg(whole), n, t), want, "{} n {} t {}", whole, n, t);
             assert_eq!(slot_keys_mt::<u32>(cfg(quarter), 4 * n, t), want, "{} n {}", quarter, n);
@@ -2454,8 +2454,10 @@ fn gargantua_span_straddles() {
             let span = 1u64 << bits;
             let keys: Vec<u64> =
                 (0..400_000).map(|_| (1 << 40) - span / 3 + rng.next() % span).collect();
-            let narrow: Vec<u32> =
-                keys.iter().map(|&k| (k - (1 << 40) + (1 << 31)) as u32).collect();
+            let narrow: Vec<u32> = keys
+                .iter()
+                .map(|&k| k.wrapping_sub(1 << 40).wrapping_add(1 << 31) as u32)
+                .collect();
             for name in ["a24slmgbonewA", "a24slmgbewA"] {
                 let cfg = Config::parse(name).unwrap();
                 let (mut got, mut want) = (keys.clone(), keys.clone());

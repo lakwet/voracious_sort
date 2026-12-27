@@ -14,7 +14,7 @@ fn cfg() -> Config { Config::parse("a24slmgbonewA").unwrap() }
 #[test]
 fn gargantua_records_packed() {
     fn check<P: Packed + std::fmt::Debug + Into<u128>>() {
-        for bits in [0, 1, 7, 20, 33] {
+        for bits in [0u32, 1, 7, 20, 33].iter().copied().filter(|&bits| bits < usize::BITS) {
             let last = (1usize << bits) - 1;
             for (key, index) in [(0u128, 0), (1, last), (5, last / 2), (u128::MAX, last)] {
                 let packed = P::pack(key, bits, index);

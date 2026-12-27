@@ -34,7 +34,13 @@ fn simd64_sorts() {
         for _ in 0..4 {
             let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
             check("random", &random);
-            check("few", &random.iter().map(|k| k % 5 * 0x4000_0000_0000_0001).collect::<Vec<_>>());
+            check(
+                "few",
+                &random
+                    .iter()
+                    .map(|k| (k % 5).wrapping_mul(0x4000_0000_0000_0001))
+                    .collect::<Vec<_>>(),
+            );
             let ends = |k: &u64| [0, u64::MAX, 1 << 63, i64::MAX as u64, k >> 1][*k as usize % 5];
             check("ends", &random.iter().map(ends).collect::<Vec<_>>());
             // Keys that differ in their low half only, or their high half only.

@@ -33,7 +33,8 @@ impl Digits {
 /// a few hundred keys take two passes of 5 or 6 bits, not one of 11), down to the
 /// prefix's lowest bit (the first shift); none for `top` 0.
 pub(super) fn digits(n: usize, top: u32) -> Digits {
-    let log = n.next_power_of_two().trailing_zeros();
+    // The bits that number `n` keys (the power of two itself may not fit in a `usize`).
+    let log = usize::BITS - n.saturating_sub(1).leading_zeros();
     let prefix = (log + PREFIX_EXTRA).min(top);
     let passes = prefix.div_ceil(MAX_WIDTH.min(log.max(PREFIX_EXTRA)));
     let (mut digits, mut at) = (Digits::default(), top - prefix);

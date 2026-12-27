@@ -262,7 +262,7 @@ impl<'c, T: Key> Passes<'c, T> {
         let Counted { heads: [h0, h1], under, .. } = &*self.counted;
         let of = |h: &[u32], (_, w): Digit| squares(&h[..1 << w]);
         let [d0, d1, d2] = self.digits;
-        let mut sums = [of(h0, d1), of(h1, d2), (self.n * self.n) as u64];
+        let mut sums = [of(h0, d1), of(h1, d2), (self.n as u64).saturating_mul(self.n as u64)];
         if self.third() {
             sums[2] = of(under, d0);
         }

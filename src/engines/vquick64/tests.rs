@@ -65,7 +65,10 @@ fn vquick64_sorts() {
     for n in lengths {
         let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
         check("random", &random);
-        check("few", &random.iter().map(|k| k % 5 * 0x4000_0000_0000_0001).collect::<Vec<_>>());
+        check(
+            "few",
+            &random.iter().map(|k| (k % 5).wrapping_mul(0x4000_0000_0000_0001)).collect::<Vec<_>>(),
+        );
         check("two", &random.iter().map(|k| k % 2 * u64::MAX).collect::<Vec<_>>());
         check("one", &vec![0x8000_0000_0000_0000; n]);
         let ends = |k: &u64| [0, u64::MAX, 1 << 63, k >> 1][*k as usize % 4];
@@ -189,7 +192,7 @@ fn vquick64_narrow_form_sorts() {
         let random: Vec<u64> = (0..n).map(|_| rng.next()).collect();
         let shapes = [
             random.clone(),
-            random.iter().map(|k| k % 5 * 0x4000_0000_0000_0001).collect(),
+            random.iter().map(|k| (k % 5).wrapping_mul(0x4000_0000_0000_0001)).collect(),
             (0..n as u64).rev().collect(),
             (0..n as u64).map(|i| i % 97).collect(),
         ];

@@ -148,7 +148,8 @@ fn mt_api_arrays() {
         let mut want = input.clone();
         want.sort_unstable();
         check(&input, &want, "[u16; 3]");
-        let input: Vec<[u8; 16]> = keys(bytes, &mut r, |x| u128::from(x * x).to_be_bytes());
+        let input: Vec<[u8; 16]> =
+            keys(bytes, &mut r, |x| u128::from(x.wrapping_mul(x)).to_be_bytes());
         let mut want = input.clone();
         want.sort_unstable();
         check(&input, &want, "[u8; 16]");

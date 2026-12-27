@@ -62,7 +62,7 @@ fn vquick_sorts() {
     for n in lengths {
         let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
         check("random", &random);
-        check("few", &random.iter().map(|k| k % 5 * 0x4000_0001).collect::<Vec<_>>());
+        check("few", &random.iter().map(|k| (k % 5).wrapping_mul(0x4000_0001)).collect::<Vec<_>>());
         check("two", &random.iter().map(|k| k % 2 * u32::MAX).collect::<Vec<_>>());
         check("one", &vec![0x8000_0000; n]);
         let ends = |k: &u32| [0, u32::MAX, 1 << 31, k >> 1][*k as usize % 4];
@@ -194,7 +194,7 @@ fn vquick_narrow_form_sorts() {
         let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
         let shapes = [
             random.clone(),
-            random.iter().map(|k| k % 5 * 0x4000_0001).collect(),
+            random.iter().map(|k| (k % 5).wrapping_mul(0x4000_0001)).collect(),
             (0..n as u32).rev().collect(),
             (0..n as u32).map(|i| i % 97).collect(),
         ];
@@ -631,7 +631,7 @@ fn vquick_other_keys_apart() {
                         if rng.next() % 100 < share {
                             rng.next() as u32
                         } else {
-                            (rng.next() % values) as u32 * 0x0FFF_FFFF
+                            ((rng.next() % values) as u32).wrapping_mul(0x0FFF_FFFF)
                         }
                     })
                     .collect();

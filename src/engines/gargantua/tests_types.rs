@@ -1094,7 +1094,9 @@ fn gargantua_sized() {
     assert_eq!(of_usize(&mut []).len() + of_isize(&mut []).len(), 0);
     for (n, t) in [(0, 2), (1, 2), (2, 1), (33, 3), (3000, 1), (3000, 4), (200_000, 4)] {
         let mut rng = Rng(n as u64 + 11);
-        let key = |j: usize| bits[j % bits.len()] as usize ^ rng.next() as usize >> (j % 64);
+        let key = |j: usize| {
+            bits[j % bits.len()] as usize ^ rng.next() as usize >> (j % usize::BITS as usize)
+        };
         let a: Vec<usize> = (0..n).map(key).collect();
         let b: Vec<isize> = a.iter().map(|&x| x as isize).collect();
         let (mut want_a, mut want_b) = (a.clone(), b.clone());
