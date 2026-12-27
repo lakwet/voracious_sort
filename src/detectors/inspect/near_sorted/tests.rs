@@ -168,3 +168,52 @@ fn local_limits() {
         assert_eq!(slot, want, "local_slot {} back", d);
     }
 }
+
+/// `repair_ascending` on 4000 random arrays (duplicates, far and adjacent swaps, a quarter
+/// of the keys moved, reversed): the sorted result when it says so, a permutation of the
+/// input in every case.
+#[test]
+fn repair_random_disorder() {
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for case in 0..4000 {
+        let n = 1 + (next() % 3000) as usize;
+        let dups = case % 3 == 0;
+        let mut arr: Vec<u32> =
+            (0..n).map(|i| if dups { (i / 7) as u32 } else { i as u32 }).collect();
+        // Disorder: a few far swaps, adjacent swaps, moved blocks, or random.
+        let swaps = match case % 5 {
+            0 => 0,
+            1 => 1 + (next() % 4) as usize,
+            2 => 1 + (next() % 40) as usize,
+            3 => n / 4 + 1,
+            _ => 3,
+        };
+        for _ in 0..swaps {
+            let i = (next() % n as u64) as usize;
+            let j = if case % 2 == 0 { (next() % n as u64) as usize } else { (i + 1).min(n - 1) };
+            arr.swap(i, j);
+        }
+        if case % 7 == 0 {
+            arr.reverse();
+        }
+        let mut expected = arr.clone();
+        expected.sort_unstable();
+        {
+            let mut a = arr.clone();
+            let sorted = repair_ascending(&mut a);
+            if sorted {
+                assert!(a == expected, "case {} n {} sorted wrongly", case, n);
+            } else {
+                let mut b = a.clone();
+                b.sort_unstable();
+                assert!(b == expected, "case {} n {} not a permutation", case, n);
+            }
+        }
+    }
+}

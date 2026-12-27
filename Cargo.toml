@@ -29,6 +29,7 @@ include = [
     "src/kani.rs",
     "src/pipelines/**/*.rs",
     "!src/**/tests.rs",
+    "!src/**/tests_*.rs",
     # Dev only (feature `ab`, declared under it): the A/B copies, the trials'
     # switches and the entry points of bench-vora's examples.
     "!src/**/ab_copy*.rs",
@@ -36,6 +37,11 @@ include = [
     "!src/**/ab_flags.rs",
     "!src/dev/ab_api.rs",
     "!src/engines/dlsd/sort_stack32x64.rs",
+    # Engines on trial, declared under `cfg(any(test, feature = "ab"))`.
+    "!src/engines/pantagruel.rs",
+    "!src/engines/simd64.rs",
+    "!src/engines/vquick.rs",
+    "!src/engines/vquick64.rs",
     "/README.md",
     "/LICENSE",
 ]
