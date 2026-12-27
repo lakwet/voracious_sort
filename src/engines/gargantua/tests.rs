@@ -222,58 +222,19 @@ fn gargantua_slots_write_copy_tail() {
     assert_eq!(keys, vec![40, 41, 42, 43, 4, 5, 90, 91, 70, 71]);
 }
 
-/// The allocations of the auxiliary slots: the loose keys' slots first, then `per` each,
-/// the rest last; none of no slot.
+/// `tuned`: the default unless a value was given, by its name; 0 gives the default back; an
+/// unknown name is refused. (`shares` alone is set here: the other sorts of the test
+/// process read it while it is, and are as right with 5 as with 4.)
 #[test]
-fn gargantua_slots_parts_of() {
-    use super::slots::parts_of;
-    assert_eq!(parts_of(9, 0, 9), vec![9]);
-    assert_eq!(parts_of(9, 2, 3), vec![2, 3, 3, 1]);
-    assert_eq!(parts_of(8, 2, 3), vec![2, 3, 3]);
-    assert_eq!(parts_of(7, 0, 3), vec![3, 3, 1]);
-    assert_eq!(parts_of(5, 1, 1), vec![1; 5]);
-    assert_eq!(parts_of(3, 5, 2), vec![3]);
-    assert_eq!(parts_of(4, 0, 100), vec![4]);
-}
-
-/// Auxiliary slots in several allocations hold what one allocation holds: each slot
-/// written then read back, the loose keys kept, the keys copied home the same; the
-/// allocations given back by as many calls as asked, each of them once.
-#[test]
-fn gargantua_slots_in_parts() {
-    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-    for (head, n) in [(0, 10), (3, 14), (0, 8), (1, 9)] {
-        for per in [1, 2, 3, 4, 7, 50] {
-            let start: Vec<u32> = (0..n).collect();
-            let (mut one, mut several) = (start.clone(), start.clone());
-            let mut whole = Slots::new(&mut one, head, 2, 7);
-            let mut parts = Slots::in_parts(&mut several, head, 2, 7, per);
-            assert_eq!(whole.take_free(), parts.take_free(), "head {} n {} per {}", head, n, per);
-            let (full, total) = (parts.full() as u32, parts.total() as u32);
-            for slots in [&mut whole, &mut parts] {
-                for s in (0..total).rev() {
-                    slots.write(s, 0, &[s * 10, s * 10 + 1, s * 10 + 2, s * 10 + 3]);
-                }
-                for s in 0..total {
-                    let want: Vec<u32> = (0..4).map(|i| s * 10 + i).collect();
-                    assert_eq!(chain_keys(slots, &[s], 4), want, "per {} slot {}", per, s);
-                }
-                slots.copy_slot(total - 1, 0);
-                assert_eq!(chain_keys(slots, &[0], 4)[0], (total - 1) * 10);
-            }
-            let calls = AtomicUsize::new(0);
-            let loose = (head as usize + (n as usize - head as usize) % 4).div_ceil(4);
-            let lead = if per < 7 { loose } else { 0 };
-            let allocations = super::slots::parts_of(7, lead, per).len();
-            let freed = parts.release(3, |tasks, work| (0..tasks).for_each(|i| {
-                calls.fetch_add(1, Relaxed);
-                work(i)
-            }));
-            let want = if allocations >= 2 { (allocations.min(3), allocations) } else { (0, 0) };
-            assert_eq!((calls.load(Relaxed), freed), want, "per {} full {}", per, full);
-            assert_eq!(parts.release(3, |_, _| panic!("nothing left")), 0);
-        }
-    }
+fn gargantua_tuned() {
+    use super::tuned::{get, set, Tuned};
+    assert_eq!((get(Tuned::Shares, 4), get(Tuned::Whole, 7)), (4, 7));
+    assert!(!set("other", 3) && !set("", 3));
+    assert!(set("shares", 5));
+    assert_eq!((get(Tuned::Shares, 4), get(Tuned::Uneven, 2)), (5, 2));
+    assert!(set("shares", 0));
+    assert_eq!(get(Tuned::Shares, 4), 4);
+    assert!(set("whole", 0) && set("again", 0) && set("uneven", 0));
 }
 
 #[test]
@@ -1228,12 +1189,11 @@ fn gargantua_config_parse() {
     assert!(!Config::MT.even_large);
     assert_eq!((a("a2S").resplit, a("a2").resplit, Config::MT.resplit), (true, false, false));
     assert_eq!((a("a2H").whole_shr, a("a2HH").whole_shr, Config::MT.whole_shr), (2, 4, 0));
-    assert!(a("a2T").aux_parts && !a("a2").aux_parts && !Config::MT.aux_parts);
     assert_eq!((Config::MT.uneven, Config::mt(false).uneven, Config::mt(true).uneven),
                (true, true, false));
     assert_eq!((Config::MT.capped, Config::mt(true).capped), (0, super::gather::GATHER_MAX));
     assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));
-    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2J", "a2X"] {
+    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2J", "a2T", "a2X"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }

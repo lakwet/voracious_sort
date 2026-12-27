@@ -34,6 +34,7 @@ use super::known::{copy, room, Passes, Scratch, Way};
 use super::prefetch;
 use super::routes::{self, Route};
 use super::top::{Digit, Span};
+use super::tuned::{self, Tuned};
 use super::slots::{Space, NONE};
 use super::stream;
 use super::vacant::{Stock, Vacant};
@@ -65,7 +66,7 @@ const WHOLE_MAX: usize = 1 << 20;
 /// splitting costs 20 to 25 % of a one-thread sort (Ryzen 3950X, Snapdragon
 /// X, 5M to 20M u32 keys); on the Haswell's 256 KiB 1 MiB loses 5 to 12 %.
 pub(crate) fn whole_bytes() -> usize {
-    (2 * crate::cache::l2_bytes()).min(WHOLE_MAX)
+    tuned::get(Tuned::Whole, (2 * crate::cache::l2_bytes()).min(WHOLE_MAX))
 }
 
 /// The bits a bucket of `bytes` bytes is split on when `whole` is the largest
@@ -83,7 +84,7 @@ pub(crate) fn split_bits(bytes: usize, whole: usize) -> u32 {
 pub(crate) fn fits(ends: &[usize], k: usize) -> bool {
     let n = ends.last().copied().unwrap_or(0);
     let max = ranges(ends).last().map_or(0, |&(a, b)| b - a);
-    max <= (MAX_SHARES * n.div_ceil(BUCKETS)).max(k)
+    max <= (tuned::get(Tuned::Shares, MAX_SHARES) * n.div_ceil(BUCKETS)).max(k)
 }
 
 /// Bytes of the largest bucket gathered when the buckets are capped (`Config::capped`):
@@ -108,7 +109,7 @@ pub(crate) const GATHER_MAX: usize = 4 << 20;
 pub(crate) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
     let share = (n / t).min(whole_bytes() / size_of::<T>());
     let cap = if capped > 0 { capped / size_of::<T>() } else { usize::MAX };
-    share.max(MAX_SHARES * n.div_ceil(BUCKETS)).min(cap).max(k)
+    share.max(tuned::get(Tuned::Shares, MAX_SHARES) * n.div_ceil(BUCKETS)).min(cap).max(k)
 }
 
 /// Even shares of the array (n / 256) over which a bucket is taken for one of uneven keys
@@ -129,7 +130,7 @@ pub(crate) const UNEVEN_SHARES: usize = 2;
 /// `UNEVEN_SHARES` even shares once that is `GATHER_MAX` or more (the arrays measured;
 /// under it the limit would be lower than the one a caller gets by asking for a cap).
 pub(crate) fn gathered_max<T>(capped: usize, uneven: bool, n: usize) -> usize {
-    let shares = UNEVEN_SHARES * n.div_ceil(BUCKETS) * size_of::<T>();
+    let shares = tuned::get(Tuned::Uneven, UNEVEN_SHARES) * n.div_ceil(BUCKETS) * size_of::<T>();
     match (capped, uneven && shares >= GATHER_MAX) {
         (0, true) => shares,
         _ => capped,
@@ -676,7 +677,7 @@ impl<'a, T: Key> Homes<'a, T> {
         for d in from_first(first) {
             (next[d], home) = (home, home + counts[d]);
         }
-        let held = (AGAIN_BYTES / size_of::<T>()).max(1);
+        let held = (tuned::get(Tuned::Again, AGAIN_BYTES) / size_of::<T>()).max(1);
         let stage = room(stage, held * BUCKETS);
         let mut fill = [0usize; BUCKETS];
         for slice in &part.from {

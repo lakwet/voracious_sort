@@ -18,12 +18,12 @@ use super::{slot_keys, sort_mt_cfg, wc_keys, Config, AUX_MAX};
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 12];
 
 /// Variants tested end to end (`Config::parse` names).
-const MT_VARIANTS: [&str; 41] = [
+const MT_VARIANTS: [&str; 39] = [
     "a24", "a234", "u", "u23x", "a24s", "us", "a24p", "a24sp", "a24f", "a24c", "a24sxc", "ud", "a24scd",
     "a24sl", "a24sld", "um", "a24slm", "ur", "a24slr", "umg",
     "a24slmg", "umgb", "a24slmgb", "a24slpv", "a24slmgbpv", "a24slo", "a24slmgbi", "umgn", "a24slmgbn", "uy", "a24slmgbny",
     "a24e", "a24slde", "umge", "a24slmgbe", "a24slmgbR", "a24slmgbonewR",
-    "umgeA", "a24slmgbonewA", "a24slmgbonewAT", "umgT",
+    "umgeA", "a24slmgbonewA",
 ];
 
 // ---- crew ----
@@ -3091,7 +3091,7 @@ fn gargantua_again_uneven() {
                 want.sort_unstable();
                 let variants = ["a24slmgbonewA", "a24slmgbewA", "umgeA", "a24slmgbonewAR",
                                 "a24slmgbonewAZ", "a24slmgbonewAZC", "a24slmgbonewAM",
-                                "capped", "resplit", "a24slmgbonewARUS", "a24slmgbonewARU", "a24slmgbonewARUT", "a24slmgbonewARME", "a24slmgboewARMEE",
+                                "capped", "resplit", "a24slmgbonewARUS", "a24slmgbonewARU", "a24slmgbonewARME", "a24slmgboewARMEE",
                                 "a24slmgboewARMEEQ", "a24slmgboewARMEG", "a24slmgboewARMEGQ",
                                 "a24slmgboewARMEGW", "a24slmgboewARMEGWW", "a24slmgboewARMEGWWW",
                                 "a24slmgboewARMEGWWWW"];

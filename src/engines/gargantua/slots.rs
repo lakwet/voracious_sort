@@ -42,15 +42,8 @@ pub(crate) struct Space<'a, T> {
     /// The array's first full slot (its head before it, its tail after the
     /// full slots).
     arr: *mut T,
-    /// The auxiliary slots: the first key of each of their allocations (`Slots::parts`),
-    /// the first one of `lead` slots, the next ones of `per` slots each.
-    aux: *const *mut T,
-    /// Auxiliary slots of the first allocation.
-    lead: usize,
-    /// Auxiliary slots of each later allocation (1 at least).
-    per: usize,
-    /// Every allocation of auxiliary slots starts on a 64-byte line.
-    aux_lines: bool,
+    /// The auxiliary slots.
+    aux: *mut T,
     /// Keys of the array's head.
     head: usize,
     /// Full slots of the array.
@@ -144,20 +137,7 @@ impl<T: Copy> Space<'_, T> {
         if s < self.full {
             self.arr.wrapping_add(s << self.k_log)
         } else {
-            let (part, at) = self.aux_at(s - self.full);
-            // SAFETY: `aux` holds one pointer per allocation of the auxiliary slots,
-            // alive as long as the owner this space is borrowed from; `part` is one
-            // of them, `s` being a slot of the space.
-            unsafe { *self.aux.add(part) }.wrapping_add(at << self.k_log)
-        }
-    }
-
-    /// The allocation holding auxiliary slot `a` and the slot's place in it.
-    #[inline]
-    fn aux_at(&self, a: usize) -> (usize, usize) {
-        match a.checked_sub(self.lead) {
-            None => (0, a),
-            Some(past) => ((self.lead > 0) as usize + past / self.per, past % self.per),
+            self.aux.wrapping_add((s - self.full) << self.k_log)
         }
     }
 
@@ -310,40 +290,9 @@ pub(crate) struct Slots<'a, T> {
     sp: Space<'a, T>,
     /// Slots holding nothing to read.
     free: Vec<u32>,
-    /// Owns the auxiliary slots (empty in a view), one allocation or several
-    /// (`in_parts`): never touched after `new` but through `sp` (moving a Vec keeps
-    /// its heap block in place).
-    aux_mem: Vec<Vec<MaybeUninit<T>>>,
-    /// The first key of each allocation of `aux_mem`, read through `sp.aux`.
-    _aux_at: Firsts<T>,
-}
-
-/// The first key of each allocation of auxiliary slots.
-struct Firsts<T>(Vec<*mut T>);
-
-// SAFETY: addresses kept for `Space::ptr` alone, never dereferenced through this
-// type; the keys they point at are reached under `Space`'s own contract.
-unsafe impl<T: Send> Send for Firsts<T> {}
-// SAFETY: as for `Send`.
-unsafe impl<T: Send> Sync for Firsts<T> {}
-
-/// `slots` slots of 2^`k_log` keys, not written: the allocation and its first key, on a
-/// line boundary.
-fn fresh<T>(slots: usize, k_log: u32) -> (Vec<MaybeUninit<T>>, *mut T) {
-    let mut mem = Vec::with_capacity((slots << k_log) + LINE / size_of::<T>());
-    let skip = to_line(mem.as_ptr() as *const T);
-    let first = (mem.as_mut_ptr() as *mut T).wrapping_add(skip);
-    (mem, first)
-}
-
-/// The slots of each allocation of `aux_n` auxiliary slots: `lead` first (if any), then
-/// `per` at most each.
-pub(crate) fn parts_of(aux_n: usize, lead: usize, per: usize) -> Vec<usize> {
-    let lead = lead.min(aux_n);
-    let rest = aux_n - lead;
-    let whole = std::iter::repeat_n(per, rest / per);
-    let all = std::iter::once(lead).chain(whole).chain(std::iter::once(rest % per));
-    all.filter(|&slots| slots > 0).collect()
+    /// Owns the auxiliary slots (empty in a view): never touched after `new`
+    /// but through `sp` (moving the Vec keeps its heap block in place).
+    _aux_mem: Vec<MaybeUninit<T>>,
 }
 
 impl<'a, T: Copy> Slots<'a, T> {
@@ -352,69 +301,23 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// auxiliary slots, the other ones on the free stack (popped in ascending
     /// order).
     pub(crate) fn new(keys: &'a mut [T], head: usize, k_log: u32, aux_n: usize) -> Self {
-        Self::in_parts(keys, head, k_log, aux_n, aux_n.max(1))
-    }
-
-    /// As `new`, the auxiliary slots in several allocations: the slots of the loose keys
-    /// first (if any), then `per` slots each, so that the `per` free slots each thread
-    /// of a pass starts with (popped in ascending order) are an allocation of their own:
-    /// the pages a thread writes first are mapped, and later given back (`release`), by
-    /// allocations of its own and no longer as one block by the calling thread.
-    pub(crate) fn in_parts(keys: &'a mut [T], head: usize, k_log: u32, aux_n: usize,
-                           per: usize) -> Self {
         let n = keys.len();
         assert!(head <= n && head >> k_log == 0, "gargantua: a head of {} keys", head);
-        assert!(per > 0, "gargantua: allocations of no slot");
         let full = (n - head) >> k_log;
         let tail_at = head + (full << k_log);
-        let tail = n - tail_at;
-        let loose = (head + tail).div_ceil(1 << k_log);
-        assert!(aux_n > loose, "gargantua: {} auxiliary slots", aux_n);
-        let lead = if per < aux_n { loose } else { 0 };
-        let parts = parts_of(aux_n, lead, per);
-        let (mut aux_mem, aux_at): (Vec<_>, Vec<_>) =
-            parts.iter().map(|&slots| fresh::<T>(slots, k_log)).unzip();
-        // The loose keys, in the first slots (one allocation holds them all).
-        let first = &mut aux_mem[0];
-        first.resize(to_line(first.as_ptr() as *const T), MaybeUninit::uninit());
-        let loose_keys = keys[tail_at..].iter().chain(&keys[..head]);
-        first.extend(loose_keys.map(|&k| MaybeUninit::new(k)));
+        let mut aux_mem = Vec::with_capacity((aux_n << k_log) + LINE / size_of::<T>());
+        let skip = to_line(aux_mem.as_ptr() as *const T);
+        aux_mem.resize(skip, MaybeUninit::uninit());
+        let loose = keys[tail_at..].iter().chain(&keys[..head]);
+        aux_mem.extend(loose.map(|&k| MaybeUninit::new(k)));
+        let aux = (aux_mem.as_mut_ptr() as *mut T).wrapping_add(skip);
         let arr = keys.as_mut_ptr().wrapping_add(head);
-        let aux_lines = aux_at.iter().all(|&p| (p as usize).is_multiple_of(LINE));
-        let sp = Space { arr, aux: aux_at.as_ptr(), lead, per, aux_lines, head, full, tail,
-                         aux_n, k_log,
-                         stream: false, wide: false, ahead: false, fixed: false,
-                         _keys: PhantomData };
-        debug_assert_eq!(loose, sp.loose_slots());
+        let sp = Space { arr, aux, head, full, tail: n - tail_at, aux_n, k_log, stream: false,
+                         wide: false, ahead: false, fixed: false, _keys: PhantomData };
+        let loose = sp.loose_slots();
+        assert!(aux_n > loose, "gargantua: {} auxiliary slots", aux_n);
         let free = (full + loose..full + aux_n).rev().map(|s| s as u32).collect();
-        Self { sp, free, aux_mem, _aux_at: Firsts(aux_at) }
-    }
-
-    /// Gives the auxiliary slots back to the system, each allocation by one of `tasks`
-    /// calls of `run` (a crew's job: `run(tasks, work)` calls `work` that many times, on
-    /// as many threads as it has), where they were one block freed by the calling
-    /// thread. The slots are not to be used after it. The allocations given back by
-    /// the calls (none if one call would do: the calling thread then frees them here).
-    pub(crate) fn release(&mut self, tasks: usize, run: impl FnOnce(usize, &(dyn Fn(usize) + Sync)))
-    -> usize
-    where
-        T: Send,
-    {
-        let parts = std::sync::Mutex::new(std::mem::take(&mut self.aux_mem));
-        let all = parts.lock().expect("gargantua: lock").len();
-        let tasks = tasks.min(all);
-        if tasks < 2 {
-            return 0;
-        }
-        run(tasks, &|_| loop {
-            let part = parts.lock().expect("gargantua: lock").pop();
-            match part {
-                Some(part) => drop(part),
-                None => break,
-            }
-        });
-        let left = parts.lock().expect("gargantua: lock").len();
-        all - left
+        Self { sp, free, _aux_mem: aux_mem }
     }
 
     /// A thread's view of `sp` with the free stack `free`.
@@ -428,7 +331,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// wrote (a barrier between them), and a slot goes on a stack only once
     /// its reader is done with it. The space's owner is not used meanwhile.
     pub(crate) unsafe fn view(sp: Space<'a, T>, free: Vec<u32>) -> Self {
-        Self { sp, free, aux_mem: Vec::new(), _aux_at: Firsts(Vec::new()) }
+        Self { sp, free, _aux_mem: Vec::new() }
     }
 
     /// The address of slot `s`'s first key (a prefetch hint).
@@ -462,7 +365,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// size's alignment, which no line boundary fits).
     pub(crate) fn wide_lines(&self) -> bool {
         let on_line = |p: *mut T| (p as usize).is_multiple_of(LINE);
-        self.sp.wide && on_line(self.sp.arr) && self.sp.aux_lines
+        self.sp.wide && on_line(self.sp.arr) && on_line(self.sp.aux)
             && size_of::<T>() << self.sp.k_log >= LINE
     }
 
@@ -499,9 +402,7 @@ impl<'a, T: Copy> Slots<'a, T> {
 
     /// Asks for large pages under the auxiliary slots (`huge`).
     pub(crate) fn ask_huge(&self) {
-        for (mem, &at) in self.aux_mem.iter().zip(&self._aux_at.0) {
-            super::huge::hint(at, mem.capacity() - LINE / size_of::<T>())
-        }
+        super::huge::hint(self.sp.aux, self.sp.aux_n << self.sp.k_log)
     }
 
     /// The output's first position (`Space::first`).

@@ -59,6 +59,7 @@ pub(crate) mod squeeze;
 mod split;
 mod stream;
 mod tight;
+pub(crate) mod tuned;
 pub(crate) mod words;
 mod unscramble;
 mod unscramble_mt;
@@ -293,9 +294,6 @@ pub(crate) struct Config {
     /// Trial (`H`, `HH`): the gather splits the parts over a quarter, a sixteenth, of
     /// `gather::whole_bytes` (`gather::TRIAL_WHOLE_SHR`); dev builds only.
     pub(crate) whole_shr: u32,
-    /// Trial: the auxiliary slots in one allocation per thread's stock (`T`), given back
-    /// by the crew (`Slots::in_parts`, `Slots::release`).
-    pub(crate) aux_parts: bool,
     /// Trial, with `again` (`S`): the buckets too large to be gathered in a buffer, and
     /// smaller than what all the threads sort together, are split again on their way home
     /// by one thread each (`gather::Homes::split_home`), not written home then sorted by
@@ -368,7 +366,6 @@ impl Config {
         even_large: false,
         resplit: false,
         whole_shr: 0,
-        aux_parts: false,
     };
 
     /// The default of `sort`.
@@ -431,7 +428,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHT".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSH".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -459,7 +456,6 @@ impl Config {
             again: has('A'),
             even: has('Z'),
             whole_shr: 2 * rest.matches('H').count() as u32,
-            aux_parts: has('T'),
             resplit: has('S'),
             even_large: rest.matches('Z').count() > 1,
             cut: has('C'),

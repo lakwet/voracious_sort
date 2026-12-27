@@ -410,6 +410,12 @@ fn made_of<T: 'static>(gens: Gens<u128>, of: fn(u128) -> T) -> Gens<T> {
 fn wide(x: u64) -> u128 { u128::from(x) << 64 | u128::from(x.wrapping_mul(0x9E37_79B9_7F4A_7C15)) }
 
 fn main() {
+    // TUNE=whole=2097152,again=1024: gargantua's measured sizes given other values (a sweep).
+    for given in env("TUNE", "").split(',').filter(|given| !given.is_empty()) {
+        let (name, value) = given.split_once('=').expect("TUNE: name=value");
+        let value = value.parse().expect("TUNE: a number");
+        assert!(voracious_radix_sort::ab_gargantua_tune(name, value), "TUNE: no size named {name}");
+    }
     use generators::*;
     use voracious_radix_sort as v;
     macro_rules! bench {

@@ -72,6 +72,14 @@ pub fn ab_gargantua_steps() -> Vec<(&'static str, u64, u64, u64)> {
 #[doc(hidden)]
 pub fn ab_gargantua_routes() -> Vec<(&'static str, u64, u64)> { crate::engines::gargantua::routes() }
 
+/// Dev only (feature `ab`): gives one of gargantua's measured sizes (`whole`, `again`,
+/// `uneven`, `shares`: `engines::gargantua::tuned`) the value `value` for every sort of
+/// the process, 0 its default again; false for another name.
+#[doc(hidden)]
+pub fn ab_gargantua_tune(name: &str, value: usize) -> bool {
+    crate::engines::gargantua::tuned::set(name, value)
+}
+
 /// Dev only (feature `ab`): starts (`true`) or stops counting the routes of gargantua's
 /// sorts (off at first: counting costs the sorts whose parts are many and small).
 #[doc(hidden)]

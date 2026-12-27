@@ -303,8 +303,7 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     let aux = aux + super::short_slots(n, head, k);
     assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
     crew::mark("frequent");
-    let per = if cfg.aux_parts { a0(n) } else { aux };
-    let mut slots = Slots::in_parts(keys, head, k.trailing_zeros(), aux, per);
+    let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
     crew::mark("slots");
     slots.set_stream(cfg.stream);
     slots.set_wide(cfg.wide);
@@ -360,7 +359,6 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         drop(rows);
         drop(locked);
         drop(sh);
-        slots.release(crew.threads(), |tasks, work| crew.run(tasks, work));
         drop(slots);
         for (bit, parts) in large.into_iter().filter(|&(bit, _)| bit > 0) {
             sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit));
