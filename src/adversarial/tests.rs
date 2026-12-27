@@ -768,6 +768,43 @@ fn float_grid_hides_others() {
     }
 }
 
+/// `float_exponents_nested`: finite keys but the sampled ones of the last case, half of them
+/// 16 exponents under the top or lower and some at the bottom, many exponents; the signs, the
+/// values per exponent and the sampled keys as each case says.
+#[test]
+fn float_exponents_nest() {
+    for (width, exponents, mantissa) in [(32u32, 8u32, 23u32), (64, 11, 52)] {
+        let n = 100_000;
+        let made = float_exponents_nested(n, width, 7);
+        assert_eq!(made.len(), 5);
+        let exponent = |k: u128| (k >> mantissa) & ((1 << exponents) - 1);
+        let top = (1u128 << exponents) - 2;
+        let sample = |a: &[u128]| (0..256).map(|i| a[spread_position(i, n)]).collect::<Vec<_>>();
+        for (i, (name, a)) in made.iter().enumerate() {
+            assert!(a.len() == n && a.iter().all(|&k| k >> width == 0), "{}", name);
+            let lower = a.iter().filter(|&&k| exponent(k) <= top - 16).count();
+            let bottom = a.iter().filter(|&&k| exponent(k) <= 16).count();
+            assert!(lower > n / 2 && bottom > 0, "{} {} {}", name, lower, bottom);
+            let mut seen: Vec<u128> = a.iter().map(|&k| exponent(k)).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert!(seen.len() > 100 && seen[0] >= 1, "{} {} exponents", name, seen.len());
+            let negative = a.iter().filter(|&&k| k >> (width - 1) == 1).count();
+            assert_eq!(negative > n / 3, i == 1 || i == 2, "{}", name);
+            let low = a.iter().all(|&k| k & ((1 << mantissa) - 1) < 256);
+            assert_eq!(low, i == 2, "{}", name);
+            let sampled = sample(a);
+            let least = a.iter().map(|&k| exponent(k)).min().unwrap();
+            match i {
+                3 => assert!(sampled.iter().all(|&k| exponent(k) == 1) && least == 1),
+                4 => assert!(sampled.iter().all(|&k| exponent(k) >= top), "{}", name),
+                _ => assert!(a.iter().all(|&k| exponent(k) <= top), "{}", name),
+            }
+        }
+        assert!(float_exponents_nested(0, width, 7).iter().all(|(_, a)| a.is_empty()));
+    }
+}
+
 /// `far_words`: the spans of the last word, the key elsewhere out of the sample, the groups.
 #[test]
 fn far_words_hide_in_the_last_ones() {

@@ -293,6 +293,50 @@ pub fn float_grid(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u12
     ]
 }
 
+/// Exponents of one step down of `float_exponents_nested`.
+const EXPONENT_GROUP: u128 = 16;
+
+/// Floats of `width` bits (32 or 64, their raw bits) whose exponents nest: from the largest
+/// finite one, 49 keys in 50 are 16 exponents lower, and so on down to the smallest; of one
+/// sign, of both, or with 256 values per exponent only (the keys of an exponent share their
+/// high mantissa bits); then with the keys where a sample of 256 reads (`spread_position`)
+/// under all the others, or over them (infinities, NaN, the largest exponent). Attacks a
+/// digit of the floats' magnitude whose window comes from a sample: the keys out of the
+/// window share one of its values, and are split again on a sample of their own, level
+/// after level.
+pub fn float_exponents_nested(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let (exponents, mantissa) = if width == 32 { (8, 23) } else { (11, 52) };
+    let top = (1u128 << exponents) - 2;
+    let mut r = Rng(seed | 1);
+    let mut made = |signs: bool, low: u32, sampled: &dyn Fn(&mut Rng, usize) -> Option<u128>| {
+        let key = |r: &mut Rng| {
+            let mut exponent = top;
+            while exponent > EXPONENT_GROUP && r.below(50) != 0 {
+                exponent -= EXPONENT_GROUP;
+            }
+            let exponent = exponent.saturating_sub(r.below(EXPONENT_GROUP)).max(1);
+            let sign = if signs { r.below(2) } else { 0 };
+            sign << (width - 1) | exponent << mantissa | r.below(1 << low)
+        };
+        let mut a: Vec<u128> = (0..n).map(|_| key(&mut r)).collect();
+        for i in 0..256.min(n) {
+            if let Some(k) = sampled(&mut r, i) {
+                a[spread_position(i, n)] = k;
+            }
+        }
+        a
+    };
+    let under = |r: &mut Rng, _: usize| Some(1 << mantissa | r.below(1 << mantissa));
+    let over = |r: &mut Rng, i: usize| Some((top + (i % 2) as u128) << mantissa | r.below(2));
+    vec![
+        ("exponents nested", made(false, mantissa, &|_, _| None)),
+        ("exponents nested, both signs", made(true, mantissa, &|_, _| None)),
+        ("exponents nested, few values each", made(true, 8, &|_, _| None)),
+        ("exponents nested, sample under", made(false, mantissa, &under)),
+        ("exponents nested, sample over", made(false, mantissa, &over)),
+    ]
+}
+
 /// Keys over every order of magnitude where a sample of 256 keys reads
 /// (`spread_position`), all of one magnitude elsewhere, then the reverse. Attacks a
 /// split on the magnitude chosen on that sample: most keys stay in a few

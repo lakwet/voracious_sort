@@ -700,6 +700,62 @@ fn gargantua_gather_few_vacant() {
     }
 }
 
+/// The gather with more threads than lots: arrays of 1 to 2 MiB on 8 and 16 threads of
+/// the engine's own (not a pool's, which gives fewer), one top byte for all the keys but
+/// 255: uniform under it, most of them one more byte equal and so on (parts that are not
+/// sorted where they are gathered), or all equal; both memory modes, 50 times each. Sorted,
+/// and the sort ends: a thread that waits for a vacant slot gets one.
+#[test]
+fn gargantua_gather_more_threads_than_lots() {
+    let (sent, done) = std::sync::mpsc::channel();
+    let work = std::thread::spawn(move || {
+        let mut rng = Rng(433);
+        for round in 0..50usize {
+            let n = 140_000 + 2500 * round;
+            // The top byte in 1 to 7 of the bytes from the top, 7 for three keys in four.
+            let nested = |r: u64| {
+                let low = 8 * (1 + ((r as u16).trailing_ones() / 2).min(6));
+                (0x4040_4040_4040_4040u64 >> low << low) | (r >> 16) & ((1 << low) - 1)
+            };
+            let shapes: [(&str, &dyn Fn(u64) -> u64); 3] = [
+                ("uniform", &|r| 0x40 << 56 | r >> 8),
+                ("nested", &nested),
+                ("equal", &|_| 0x40 << 56 | 99),
+            ];
+            for (shape, key) in shapes {
+                let mut keys: Vec<u64> = (0..n).map(|_| key(rng.next())).collect();
+                for top in (0..256u64).filter(|&top| top != 0x40) {
+                    keys[rng.next() as usize % n] = top << 56 | 7;
+                }
+                let narrow: Vec<u32> =
+                    keys.iter().map(|&k| (k >> 32) as u32 ^ k as u32 >> 8).collect();
+                let narrow: Vec<u32> = narrow.iter().chain(&narrow).copied().collect();
+                let (mut want, mut want_narrow) = (keys.clone(), narrow.clone());
+                want.sort_unstable();
+                want_narrow.sort_unstable();
+                for low in [false, true] {
+                    let cfg = Config { pool: false, ..Config::mt(low) };
+                    for t in [8, 16] {
+                        let (mut got, mut got_narrow) = (keys.clone(), narrow.clone());
+                        sort_mt_cfg(&mut got, t, cfg, true);
+                        sort_mt_cfg(&mut got_narrow, t, cfg, true);
+                        let what = (shape, round, t, low);
+                        assert!(got == want && got_narrow == want_narrow, "{:?}", what);
+                    }
+                }
+            }
+        }
+        sent.send(()).unwrap();
+    });
+    // Ten minutes: far over the seconds these sorts take, a hang told apart from a slow run.
+    let ended = done.recv_timeout(std::time::Duration::from_secs(600));
+    if ended.is_err() && work.is_finished() {
+        std::panic::resume_unwind(work.join().unwrap_err());
+    }
+    assert!(ended.is_ok(), "the sort did not end");
+    work.join().unwrap();
+}
+
 /// Sorts `keys` on t threads with every pass's slots checked (one check
 /// per digit sorted, no error), then the result.
 fn audited<T: Key + Ord + std::fmt::Debug>(keys: &[T], t: usize, name: &str) {

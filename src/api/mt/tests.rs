@@ -419,6 +419,66 @@ fn mt_api_nested_keys_on_a_small_stack() {
     }
 }
 
+/// Floats whose exponents nest, level after level, with the sampled keys under or over
+/// the others (`float_exponents_nested`): the digit of their magnitude puts the keys out
+/// of its window in one bucket, split again on a sample of its own; sorted all the same,
+/// from a 1 MiB stack, on 1 and 4 threads, both memory modes, in the floats' total order.
+#[test]
+fn mt_api_floats_exponents_nested() {
+    on_small_stack(|| {
+        let n = 600_000;
+        for (name, bits) in crate::adversarial::float_exponents_nested(n, 32, 11) {
+            let input: Vec<f32> = bits.iter().map(|&b| f32::from_bits(b as u32)).collect();
+            let mut want: Vec<u32> = input.iter().map(|k| k.to_bits()).collect();
+            want.sort_unstable_by(|a, b| f32::from_bits(*a).total_cmp(&f32::from_bits(*b)));
+            for (t, low) in [(1, false), (4, false), (4, true)] {
+                let mut got = input.clone();
+                got.voracious_mt().threads(t).low_memory(low).sort();
+                let got: Vec<u32> = got.iter().map(|k| k.to_bits()).collect();
+                assert!(got == want, "f32 {} t {} low {}", name, t, low);
+            }
+        }
+        for (name, bits) in crate::adversarial::float_exponents_nested(n, 64, 11) {
+            let input: Vec<f64> = bits.iter().map(|&b| f64::from_bits(b as u64)).collect();
+            let mut want: Vec<u64> = input.iter().map(|k| k.to_bits()).collect();
+            want.sort_unstable_by(|a, b| f64::from_bits(*a).total_cmp(&f64::from_bits(*b)));
+            for (t, low) in [(1, false), (4, false), (4, true)] {
+                let mut got = input.clone();
+                got.voracious_mt().threads(t).low_memory(low).sort();
+                let got: Vec<u64> = got.iter().map(|k| k.to_bits()).collect();
+                assert!(got == want, "f64 {} t {} low {}", name, t, low);
+            }
+        }
+    });
+}
+
+/// Arrays of 1 to 2 MiB with one top byte for all the keys but 255, 8 and 16 threads asked,
+/// both memory modes, 50 times each: sorted, and the sort ends (the threads that gather
+/// the buckets wait for vacant slots).
+#[test]
+fn mt_api_one_bucket_many_threads() {
+    let mut r = Rng(431);
+    for round in 0..50usize {
+        let n = 150_000 + 2000 * round;
+        let mut wide: Vec<u64> = (0..n).map(|_| 0x40 << 56 | r.next() >> 8).collect();
+        let mut narrow: Vec<u32> = (0..2 * n).map(|_| 0x40 << 24 | r.next() as u32 >> 8).collect();
+        for top in (0..256usize).filter(|&top| top != 0x40) {
+            wide[r.next() as usize % n] = (top as u64) << 56 | 7;
+            narrow[r.next() as usize % (2 * n)] = (top as u32) << 24 | 7;
+        }
+        let (mut want, mut want_narrow) = (wide.clone(), narrow.clone());
+        want.sort_unstable();
+        want_narrow.sort_unstable();
+        for (t, low) in [(8, false), (16, false), (8, true), (16, true)] {
+            let (mut got, mut got_narrow) = (wide.clone(), narrow.clone());
+            got.voracious_mt().threads(t).low_memory(low).sort();
+            got_narrow.voracious_mt().threads(t).low_memory(low).sort();
+            assert!(got == want, "u64 round {} t {} low {}", round, t, low);
+            assert!(got_narrow == want_narrow, "u32 round {} t {} low {}", round, t, low);
+        }
+    }
+}
+
 /// With a pool given, a slice too small for threads is sorted on the calling thread, not
 /// on one of the pool's: the key function tells where.
 #[test]
