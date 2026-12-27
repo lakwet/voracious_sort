@@ -9,6 +9,7 @@ use super::digits::{key_impl, small_max_32, Key, BUCKETS};
 use super::runs::{find, Way};
 use crate::v2::engines::small::MERGE_MAX;
 use crate::v2::pipelines::devour::{chain32, devour_sort};
+use crate::v2::pipelines::gargantua::chain;
 
 /// The threads that reading the keys once must be worth, for more than one to sort them: one
 /// alone counts a MB of them in 0.2 ms, what it takes to start two others (1M keys of 8 or 16
@@ -32,7 +33,7 @@ pub(super) fn sort<T: Key>(keys: &mut [T], crew: &Crew) {
     let bits = 8 * T::BYTES as u32;
     let every = Window::exact(0, T::from_bits(u64::MAX).high(0));
     let sample = super::top::sample(keys);
-    if !super::mt::in_window(keys, &sample, bits, crew) && !super::mt::counted(keys, every, crew) {
+    if !chain::in_window(keys, &sample, bits, crew) && !chain::counted(keys, every, crew) {
         T::leaf_sort(keys);
     }
 }

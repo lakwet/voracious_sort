@@ -36,7 +36,7 @@ use super::apart::Bucket;
 use super::batch::batch;
 use super::count::count_chains;
 use super::crew::{self, Crew};
-use super::dense::Window;
+use crate::v2::pipelines::gargantua::chain::{self, Choice};
 use super::digits::{active_digits, from_first, histograms, Hist, Key, BUCKETS};
 use super::place::SharedPlaces;
 use super::routes::{self, Route};
@@ -68,15 +68,15 @@ pub(super) fn aux_gather(n: usize, t: usize) -> usize { t * a0(n) + 2 }
 
 /// What is known of keys before their sort.
 #[derive(Clone, Copy)]
-pub(super) struct Known {
+pub(crate) struct Known {
     /// They are equal from this bit up.
-    bit: u32,
+    pub(crate) bit: u32,
     /// Their order was looked at: neither runs nor nearly sorted.
-    looked: bool,
+    pub(crate) looked: bool,
     /// No few values hold most of them, as far as a sample can tell (`few`).
-    varied: bool,
+    pub(crate) varied: bool,
     /// The form of the digit of their magnitude, if they are split on it.
-    form: u32,
+    pub(crate) form: u32,
 }
 
 impl From<u32> for Known {
@@ -199,41 +199,6 @@ fn run<T: Key>(keys: &mut [T], k: usize, w: usize, t: usize, cfg: Config, par_un
     audit
 }
 
-#[cfg(any(test, feature = "ab"))]
-thread_local! {
-    /// Dev builds: the steps in front of the engine left out by the sorts this thread
-    /// calls, one bit each (`Step`): to measure what each one costs and brings.
-    pub(crate) static STEPS_OFF: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// A step in front of the engine.
-#[derive(Clone, Copy)]
-enum Step {
-    /// The look at the keys' order (`runs::plain`).
-    Order = 1,
-    /// The values counted before the look at the runs (`by_values`, `Turn::Before`).
-    ValuesFirst = 2,
-    /// The runs (`runs::settled`).
-    Runs = 4,
-    /// The values counted after it (`by_values`, `Turn::After` or `Turn::Once`).
-    Values = 8,
-    /// Every value of the span counted (`counted`).
-    Span = 16,
-    /// The digit of the magnitude (`Key::form`).
-    Magnitude = 32,
-}
-
-impl Step {
-    /// Whether it is taken (always, but in dev builds where `STEPS_OFF` leaves it out).
-    #[inline(always)]
-    fn on(self) -> bool {
-        #[cfg(any(test, feature = "ab"))]
-        return STEPS_OFF.with(|off| off.get()) & self as u32 == 0;
-        #[cfg(not(any(test, feature = "ab")))]
-        true
-    }
-}
-
 /// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config, par_un: bool,
@@ -248,34 +213,8 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     };
     crew::mark("start");
 
-    let n = keys.len();
-    let plain = cfg.again && Step::Order.on() && !known.looked;
-    if plain && routes::tried(Route::Order, n, || super::runs::plain(keys, crew)) {
-        return;
-    }
-    crew::mark("plain");
-    // Before the look at the order, which such keys make long, unless they may be in
-    // a few runs.
-    let first = cfg.again && !known.looked && super::top::falls(keys);
-    let first = first && Step::ValuesFirst.on();
-    let before = first && routes::tried(Route::Values, n, || {
-        by_values(keys, known, Turn::Before, crew, &mut sort)
-    });
-    if before {
-        return;
-    }
-    if cfg.again && Step::Runs.on() && !known.looked {
-        // A stretch that is the whole array (nearly in order, too many keys out of place
-        // to repair it) comes back as it is: its order is not looked at again, or it
-        // would come back for ever.
-        let sort = |keys: &mut [T], parts: Vec<std::ops::Range<usize>>| {
-            let looked = parts.iter().any(|part| part.len() == keys.len());
-            sort(keys, parts, Known { looked, ..Known::from(bit) })
-        };
-        if routes::tried(Route::Runs, n, || super::runs::settled(keys, slot, crew, sort)) {
-            return;
-        }
-    }
+    // The detectors on the keys' order, in the pipeline's order (`pipelines::gargantua`).
+    let Some(first) = chain::order(keys, crew, cfg, known, slot, &mut sort) else { return };
     crew::mark("order");
     let (n, t) = (keys.len(), crew.threads());
     let lots = super::lots::<T>(cfg, n, t);
@@ -294,42 +233,18 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
     if T::MAGNITUDE {
         top = Some(Digit { shift: known.form, first: 0 });
     } else if chained && cfg.again {
-        let turn = if first { Turn::After } else { Turn::Once };
-        let after = Step::Values.on() && routes::tried(Route::Values, n, || {
-            by_values(keys, known, turn, crew, &mut sort)
-        });
-        if after {
-            return;
+        // The detectors on the keys' values, then the digit of the split pass.
+        match chain::digit(keys, crew, cfg, known, first, k, &mut sort) {
+            Choice::Done => return,
+            Choice::Magnitude(form) => {
+                let known = Known { bit, looked: true, varied: true, form };
+                return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
+            }
+            Choice::Digit(digit, span) => {
+                top = digit;
+                spanned = Some(span);
+            }
         }
-        crew::mark("values");
-        // In disorder: all of them have work, soon.
-        crew.call(crew.threads());
-        let Some(span) = super::top::span(keys, bit, crew) else { return };
-        let all = Window::all(span).filter(|_| Step::Span.on());
-        let count = |window| routes::tried(Route::Span, n, || counted(keys, window, crew));
-        if all.is_some_and(count) {
-            return;
-        }
-        crew::mark("span");
-        top = Digit::of_span(span);
-        // Without the cap of the gathered buckets: the digit of the magnitude is judged on
-        // the buckets it leaves far over an even share (with the cap, a few MiB, it leaves
-        // as many keys over it as the plain digit on large arrays, and was never chosen).
-        let most = super::gather::alone::<T>(n, k, t, 0);
-        // Judged on the keys that the pass moves, not on those it counts apart.
-        let form = |top: Digit| {
-            let sample = super::top::sample_of(keys, super::top::form_sample(n, cfg.form_sample));
-            let moved = match cfg.again {
-                true => super::apart::moved(sample, top.shift),
-                false => sample,
-            };
-            T::form(&moved, top.shift, most, n, t)
-        };
-        if let Some(form) = top.filter(|_| Step::Magnitude.on()).and_then(form) {
-            let known = Known { bit, looked: true, varied: true, form };
-            return run_crew(T::split(keys), k, w, crew, cfg, par_un, audit, known);
-        }
-        spanned = Some(span);
     }
     crew::mark("form");
     let Some(mut top) = top else { return };
@@ -471,64 +386,6 @@ fn run_crew<T: Key>(keys: &mut [T], k: usize, w: usize, crew: &Crew, cfg: Config
         Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, crew, parts),
         None => {}
     }
-}
-
-/// When the values of the keys are asked for: before the look at their order (all but
-/// a wide window, dearer than that look), after it (what is left), or once.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Turn {
-    Before,
-    After,
-    Once,
-}
-
-/// Sorts `keys` if they take few values, as a sample shows, and says so: counted in
-/// the window it spans, or those of the values that hold most of them (`few`),
-/// the others left to `sort`. A wide window comes last: its table costs more a key.
-pub(super) fn by_values<T: Key>(keys: &mut [T], known: Known, turn: Turn, crew: &Crew,
-    sort: &mut dyn FnMut(&mut [T], Vec<std::ops::Range<usize>>, Known)) -> bool {
-    let mut sample = super::top::sample(keys);
-    let wide = Window::around(&sample).is_some_and(Window::wide);
-    if !wide && turn != Turn::After && in_window(keys, &sample, known.bit, crew) {
-        return true;
-    }
-    let asked = known.varied || turn == Turn::After;
-    if let Some(values) = (!asked).then(|| super::few::Values::of(&mut sample)).flatten() {
-        super::few::sort(keys, &values, crew, |others, enough| {
-            let known = Known { varied: !enough, ..Known::from(known.bit) };
-            let all = 0..others.len();
-            sort(others, if all.is_empty() { Vec::new() } else { vec![all] }, known);
-        });
-        return true;
-    }
-    wide && turn != Turn::Before && in_window(keys, &sample, known.bit, crew)
-}
-
-/// Counts `keys`, equal from `bit` up, in the window that `sample` spans; when too
-/// many are out of it (a sample at the same places in each array may miss
-/// the ends of keys that come back periodically), from the smallest to the largest.
-pub(super) fn in_window<T: Key>(keys: &mut [T], sample: &[T], bit: u32, crew: &Crew) -> bool {
-    let Some(window) = Window::around(sample) else { return false };
-    if tables(keys, window, crew) == 0 {
-        return false;
-    }
-    let exact = |keys: &[T]| super::top::span(keys, bit, crew);
-    counted(keys, window, crew)
-        || exact(keys).is_some_and(|span| counted(keys, window.spanning::<T>(span), crew))
-}
-
-/// Counts `keys` in `window` if that costs less than their sort, and says so.
-pub(super) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bool {
-    let tables = tables(keys, window, crew);
-    tables > 0 && super::dense::count_sort(keys, window, tables, crew)
-}
-
-/// The threads that count `keys` in `window`, 0 when it is not worth it.
-fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
-    // A narrow key costs a counter as a 32-bit one does.
-    let threads = crew.light(keys.len() * size_of::<T>().max(size_of::<u32>()));
-    let least = super::dense::least(crew.threads(), size_of::<T>());
-    super::dense::tables(window.last, keys.len(), threads, least, crew.beside())
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:

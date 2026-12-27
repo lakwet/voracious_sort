@@ -22,7 +22,7 @@ const SHARE: usize = 16;
 /// For each value of the digit at `shift`, the value counted among the keys that
 /// have it: the most frequent of `sample`, or one of another bucket, that no
 /// key of this one equals. `None` when the repeated ones are too few.
-pub(super) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<[T; BUCKETS]> {
+pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<[T; BUCKETS]> {
     sample.sort_unstable();
     let mut best = [(0, T::default()); BUCKETS];
     for same in sample.chunk_by(|a, b| a == b).filter(|same| same.len() > 1) {
@@ -41,7 +41,7 @@ pub(super) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<[T; BUCKE
 /// with them in, a few values that hold half of the keys decided for the others (four
 /// values of 60 % of 3 million floats: the digit of the magnitude chosen or not from
 /// one array to the next, 1.0 or 2.3 ns per key).
-pub(super) fn moved<T: Key>(mut sample: Vec<T>, shift: u32) -> Vec<T> {
+pub(crate) fn moved<T: Key>(mut sample: Vec<T>, shift: u32) -> Vec<T> {
     if let Some(values) = values(sample.clone(), shift) {
         sample.retain(|&k| k != values[k.digit(shift)]);
     }
@@ -49,25 +49,25 @@ pub(super) fn moved<T: Key>(mut sample: Vec<T>, shift: u32) -> Vec<T> {
 }
 
 /// A bucket of the split pass and its place in the output.
-pub(super) struct Bucket<T> {
+pub(crate) struct Bucket<T> {
     /// Its first position, its keys moved by the pass.
-    pub(super) home: usize,
-    pub(super) moved: usize,
+    pub(crate) home: usize,
+    pub(crate) moved: usize,
     /// The value counted instead (`values`), how many keys have it.
     value: T,
-    pub(super) counted: usize,
+    pub(crate) counted: usize,
     /// The moved keys under the value, once sorted.
     under: AtomicUsize,
 }
 
 impl<T: Key> Bucket<T> {
-    pub(super) fn new(home: usize, moved: usize, value: T, counted: usize) -> Self {
+    pub(crate) fn new(home: usize, moved: usize, value: T, counted: usize) -> Self {
         Self { home, moved, value, counted, under: AtomicUsize::new(0) }
     }
 
     /// Told of all of the bucket's moved keys, sorted, a part at a time: how many
     /// of these go before the gap left for the value.
-    pub(super) fn cut(&self, keys: &[T]) -> usize {
+    pub(crate) fn cut(&self, keys: &[T]) -> usize {
         let under = keys.partition_point(|&k| k < self.value);
         self.under.fetch_add(under, Relaxed);
         under
@@ -89,7 +89,7 @@ impl<T: Key> Bucket<T> {
 
 /// Writes the counted values of `buckets` (in the array's order) in their gaps,
 /// opened first in those of more than `most` moved keys, sorted in place.
-pub(super) fn fill<T: Key>(keys: &mut [T], buckets: &[Bucket<T>], most: usize, crew: &Crew) {
+pub(crate) fn fill<T: Key>(keys: &mut [T], buckets: &[Bucket<T>], most: usize, crew: &Crew) {
     let gaps: Vec<_> = buckets.iter().filter(|b| b.counted > 0).collect();
     gaps.iter().filter(|b| b.moved > most).for_each(|b| b.open(keys));
     let at: Vec<_> = gaps.iter().map(|b| (b.range(), b.value)).collect();
@@ -97,7 +97,7 @@ pub(super) fn fill<T: Key>(keys: &mut [T], buckets: &[Bucket<T>], most: usize, c
 }
 
 /// Fills the ranges `at` of `keys` (disjoint, in order), each with its value.
-pub(super) fn fill_ranges<T: Key>(keys: &mut [T], at: &[(Range<usize>, T)], crew: &Crew) {
+pub(crate) fn fill_ranges<T: Key>(keys: &mut [T], at: &[(Range<usize>, T)], crew: &Crew) {
     let part = keys.len().div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let ranges: Vec<_> = at.iter().map(|(r, _)| r.clone()).collect();
     let (mut parts, mut values) = (Vec::new(), Vec::new());

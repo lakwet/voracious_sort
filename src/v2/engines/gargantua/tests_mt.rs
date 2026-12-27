@@ -320,7 +320,7 @@ fn gargantua_even_sorted() {
 /// and without the step that counts the values first.
 #[test]
 fn gargantua_whole_stretch_once() {
-    use super::mt::STEPS_OFF;
+    use crate::v2::pipelines::gargantua::chain::STEPS_OFF;
     use crate::v2::detectors::special::spread_at;
     let sorted = |n: usize, one_in: u64, mask: u32| {
         // The keys that first showed it (a bench generator): splitmix64 from the seed
@@ -366,7 +366,7 @@ fn gargantua_whole_stretch_once() {
 /// of them, the keys are sorted all the same; the mask is this thread's only.
 #[test]
 fn gargantua_steps_off() {
-    use super::mt::STEPS_OFF;
+    use crate::v2::pipelines::gargantua::chain::STEPS_OFF;
     let inputs: Vec<Vec<u64>> = super::tests::shapes(40_000, 64, 17);
     for mask in [1, 2, 4, 8, 16, 32, 63] {
         STEPS_OFF.with(|off| off.set(mask));
@@ -2674,7 +2674,7 @@ fn gargantua_count_window() {
 /// (left as they were).
 #[test]
 fn gargantua_in_window() {
-    use super::mt::in_window;
+    use crate::v2::pipelines::gargantua::chain::in_window;
     use crate::adversarial::{narrow_sampled, out_of_window};
     let n = 100_000;
     let narrow = narrow_sampled(n, 64, 3);
@@ -3355,7 +3355,8 @@ fn gargantua_parts_over_caches() {
 #[test]
 fn gargantua_by_values_turns() {
     use super::dense::Window;
-    use super::mt::{by_values, Known, Turn};
+    use super::mt::Known;
+    use crate::v2::pipelines::gargantua::chain::{by_values, Turn};
     // The last window whose table lies in 32 KiB, the first that does not.
     let wide = [8190, 8191, 8192].map(|last| Window::exact(5, 5 + last).wide());
     assert_eq!(wide, [false, false, true]);

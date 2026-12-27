@@ -6,7 +6,9 @@ use crate::v2::engines::gargantua::arrays::of_narrow;
 use crate::v2::engines::gargantua::float::{of_f32, of_f64};
 use crate::v2::engines::gargantua::sized::{of_isize, of_usize};
 use crate::v2::engines::gargantua::words::of_arrays;
-use crate::v2::engines::gargantua::{sort_mt_cfg, Config};
+#[cfg(test)] use crate::v2::engines::gargantua::Config;
+use crate::v2::pipelines::gargantua::{self as pipeline, threads_for};
+#[cfg(test)] use crate::v2::pipelines::gargantua::{ALONE_BYTES, THREAD_BYTES};
 
 mod sealed {
     pub trait Sealed {}
@@ -33,7 +35,7 @@ macro_rules! mt_sortable {
         impl sealed::Sealed for $t {}
         impl MtSortable for $t {
             fn crew_sort(keys: &mut [$t], threads: usize, low_memory: bool) {
-                sort_mt_cfg($as_keys(keys), threads, Config::mt(low_memory), true)
+                pipeline::sort($as_keys(keys), threads, low_memory)
             }
 
             fn alone_sort(keys: &mut [$t]) { <$t as Sortable>::sort_impl(keys) }
@@ -49,7 +51,7 @@ mt_sortable!(of_f64: f64);
 impl<const N: usize> sealed::Sealed for [u64; N] {}
 impl<const N: usize> MtSortable for [u64; N] {
     fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-        sort_mt_cfg(of_arrays(keys), threads, Config::mt(low_memory), true)
+        pipeline::sort(of_arrays(keys), threads, low_memory)
     }
 
     fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
@@ -60,7 +62,7 @@ macro_rules! mt_sortable_arrays {
         impl<const N: usize> sealed::Sealed for [$w; N] {}
         impl<const N: usize> MtSortable for [$w; N] {
             fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-                sort_mt_cfg(of_narrow(keys), threads, Config::mt(low_memory), true)
+                pipeline::sort(of_narrow(keys), threads, low_memory)
             }
 
             fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
@@ -87,32 +89,6 @@ impl<const N: usize> MtSortable for [usize; N] {
     }
 
     fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
-}
-
-/// Bytes of keys under which one thread sorts them: the threads cost more than
-/// they bring (a sweep of 1 to 22 threads on 250 000 to 100 million keys, Core
-/// Ultra 185H: the single-thread sort ahead under about 1 MiB of keys).
-/// Provisional: one machine, to be measured on others.
-pub(super) const ALONE_BYTES: usize = 1 << 20;
-
-/// Bytes of keys per thread at least, when the caller names no number of
-/// threads (the same sweep: about one thread per 512 KiB of keys does best
-/// between `ALONE_BYTES` and the arrays that every core serves). Provisional.
-pub(super) const THREAD_BYTES: usize = 1 << 19;
-
-/// The threads for `bytes` of keys in a pool of `pool` threads on `cores`
-/// physical cores: one under `ALONE_BYTES`; else `asked`, no more than the
-/// pool has; with no number asked (0), one per core (the pool's threads at
-/// most), and no more than one per `THREAD_BYTES`.
-pub(super) fn threads_for(bytes: usize, asked: usize, pool: usize, cores: usize) -> usize {
-    if bytes < ALONE_BYTES {
-        return 1;
-    }
-    match asked {
-        0 => cores.min(pool).min(bytes / THREAD_BYTES),
-        _ => asked.min(pool),
-    }
-    .max(1)
 }
 
 /// `RadixSort::voracious_mt_sort`: `keys` on `threads` threads (0: one per core), with

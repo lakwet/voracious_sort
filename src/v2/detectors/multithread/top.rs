@@ -26,25 +26,25 @@ const SAMPLE: usize = BUCKETS;
 
 /// The gather mode's digit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Digit {
-    pub(super) shift: u32,
+pub(crate) struct Digit {
+    pub(crate) shift: u32,
     /// The value the keys' order starts from, modulo `BUCKETS`: that of the
     /// smallest keys, or one before it that no key takes.
-    pub(super) first: usize,
+    pub(crate) first: usize,
 }
 
 /// The 64 bits from `base` up of the smallest and the largest keys, which are equal over
 /// them; or bounds of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Span {
-    pub(super) lo: u64,
-    pub(super) hi: u64,
-    pub(super) base: u32,
+pub(crate) struct Span {
+    pub(crate) lo: u64,
+    pub(crate) hi: u64,
+    pub(crate) base: u32,
 }
 
 impl Span {
     /// From the key `lo` to the key `hi`.
-    pub(super) fn of<T: Key>(lo: T, hi: T) -> Self {
+    pub(crate) fn of<T: Key>(lo: T, hi: T) -> Self {
         let base = lo.apart(hi).saturating_sub(u64::BITS);
         Self { lo: lo.high(base), hi: hi.high(base), base }
     }
@@ -52,7 +52,7 @@ impl Span {
 
 impl Digit {
     /// The lowest digit whose values cover the span, `None` if its ends are equal.
-    pub(super) fn of_span(Span { lo, hi, base }: Span) -> Option<Self> {
+    pub(crate) fn of_span(Span { lo, hi, base }: Span) -> Option<Self> {
         let bits = 64 - (hi - lo).leading_zeros();
         let shift = bits.saturating_sub(BUCKETS.trailing_zeros());
         // One bit more when the keys start inside a value of the digit and
@@ -66,7 +66,7 @@ impl Digit {
 /// The span of `keys`, equal from `bit` (1 or more) up, or bounds of it: those of the keys
 /// that share the bits from `bit` up, when the sample already takes more than half of the
 /// values of the first digit under it. `None` without keys.
-pub(super) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<Span> {
+pub(crate) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<Span> {
     let shift = bit.saturating_sub(BUCKETS.trailing_zeros());
     let (lo, hi) = T::extremes(&sample(keys))?;
     if hi.high(shift) - lo.high(shift) > BUCKETS as u64 / 2 {
@@ -94,9 +94,9 @@ const EVEN_SAMPLE: usize = 16 * BUCKETS;
 const HEAVY: usize = 16;
 
 /// The buckets of an evened digit, and the bit from which the keys of each one are equal.
-pub(super) struct Evened {
-    pub(super) even: Even,
-    pub(super) bits: [u32; BUCKETS],
+pub(crate) struct Evened {
+    pub(crate) even: Even,
+    pub(crate) bits: [u32; BUCKETS],
 }
 
 /// How many keys of the sample are in buckets (`counts` of the sample's keys each) that
@@ -131,7 +131,7 @@ const OUTSIDE: usize = EVEN_SAMPLE / BUCKETS * 2;
 /// to the first or the last bucket of its cut.
 ///
 /// With `large` (trial), also when an even share is over a bucket sorted whole.
-pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool,
+pub(crate) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: bool,
                            large: bool) -> Option<Evened> {
     let n = keys.len();
     let share = n.div_ceil(BUCKETS) * size_of::<T>();
@@ -186,7 +186,7 @@ pub(super) fn even<T: Key>(keys: &[T], top: Digit, bit: u32, most: usize, cut: b
 /// The cut of a cell whose keys of the sample go from `lo` to `hi` and are worth `last` + 1
 /// buckets: the narrowest parts that put `hi` in the last one at most. `None` for one
 /// bucket, or one value (nothing to cut).
-pub(super) fn cut_of(lo: u64, hi: u64, last: usize) -> Option<Cut> {
+pub(crate) fn cut_of(lo: u64, hi: u64, last: usize) -> Option<Cut> {
     let shift = (0..u64::BITS).find(|&s| (hi - lo) >> s <= last as u64)?;
     (last > 0 && hi > lo).then_some(Cut { lo, shift: shift as u8, last: last as u8 })
 }
@@ -227,17 +227,17 @@ fn bits_of(even: &Even, bit: u32) -> [u32; BUCKETS] {
 
 /// Whether a key of the sample is over the next one of the array: keys in order,
 /// or in a few runs, are not (the same cache lines as the sample).
-pub(super) fn falls<T: Key>(keys: &[T]) -> bool {
+pub(crate) fn falls<T: Key>(keys: &[T]) -> bool {
     let over = |i| keys[i + 1..].first().is_some_and(|next| *next < keys[i]);
     !keys.is_empty() && (0..SAMPLE).any(|i| over(spread_at(i, keys.len())))
 }
 
 /// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
 /// 40th key may be out of an even spread, however many keys there are.
-pub(super) fn sample<T: Key>(keys: &[T]) -> Vec<T> { sample_of(keys, SAMPLE) }
+pub(crate) fn sample<T: Key>(keys: &[T]) -> Vec<T> { sample_of(keys, SAMPLE) }
 
 /// `count` keys spread over `keys` (not empty), or none, as `sample`.
-pub(super) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
+pub(crate) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
     let n = if keys.is_empty() { 0 } else { count };
     (0..n).map(|i| keys[spread_at(i, keys.len())]).collect()
 }
@@ -248,7 +248,7 @@ pub(super) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
 /// bucket; 2 `EVEN_SAMPLE`, 16 per bucket; 3 one key in `SAMPLED_IN`, from `SAMPLE` to
 /// `EVEN_SAMPLE` keys: never more, however large the array. (One key in 1024 with no
 /// such bound cost 8 % of the sort of 30 million f32 keys, Apple M2.)
-pub(super) fn form_sample(n: usize, size: u32) -> usize {
+pub(crate) fn form_sample(n: usize, size: u32) -> usize {
     match size {
         0 => SAMPLE,
         1 => (4 * SAMPLE).min(n.max(SAMPLE)),

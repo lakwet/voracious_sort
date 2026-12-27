@@ -7,7 +7,7 @@
 
 /// A route of the keys.
 #[derive(Clone, Copy)]
-pub(super) enum Route {
+pub(crate) enum Route {
     /// Found in order, or put in order by the look at their order (`runs::plain`).
     Order,
     /// Sorted by their runs (`runs::settled`).
@@ -43,13 +43,13 @@ mod counted {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
     /// Whether the routes are counted (`super::watch`).
-    pub(super) static WATCHED: AtomicBool = AtomicBool::new(false);
+    pub(crate) static WATCHED: AtomicBool = AtomicBool::new(false);
 
     /// Keys and nanoseconds per route since the last `super::taken`.
-    pub(super) static KEYS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
-    pub(super) static NANOS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+    pub(crate) static KEYS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+    pub(crate) static NANOS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
 
-    pub(super) fn add(route: usize, keys: usize, nanos: u64) {
+    pub(crate) fn add(route: usize, keys: usize, nanos: u64) {
         KEYS[route].fetch_add(keys as u64, Relaxed);
         NANOS[route].fetch_add(nanos, Relaxed);
     }
@@ -58,7 +58,7 @@ mod counted {
 /// Runs `work` on `keys` keys of `route`; dev builds count them and the time it takes
 /// the calling thread.
 #[inline(always)]
-pub(super) fn on<R>(_route: Route, _keys: usize, work: impl FnOnce() -> R) -> R {
+pub(crate) fn on<R>(_route: Route, _keys: usize, work: impl FnOnce() -> R) -> R {
     #[cfg(any(test, feature = "ab"))]
     {
         if !watched() {
@@ -75,7 +75,7 @@ pub(super) fn on<R>(_route: Route, _keys: usize, work: impl FnOnce() -> R) -> R 
 
 /// `on`, the keys counted only if `work` says it sorted them (the steps that may give up).
 #[inline(always)]
-pub(super) fn tried(route: Route, keys: usize, work: impl FnOnce() -> bool) -> bool {
+pub(crate) fn tried(route: Route, keys: usize, work: impl FnOnce() -> bool) -> bool {
     #[cfg(any(test, feature = "ab"))]
     {
         if !watched() {

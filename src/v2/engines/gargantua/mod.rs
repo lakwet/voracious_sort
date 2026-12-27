@@ -17,21 +17,18 @@
 //! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). Not compiled for
 //! users (A/B and tests only).
 
-mod apart;
 pub(crate) mod arrays;
 mod batch;
 mod count;
-mod crew;
+pub(crate) mod crew;
 #[cfg(feature = "ab")]
 pub(crate) use crew::{steps, waits};
 #[cfg(feature = "ab")]
 pub(crate) use routes::{taken as routes, watch as watch_routes};
-mod dense;
-mod digits;
-mod few;
+pub(crate) mod digits;
 mod finish;
 pub(crate) mod float;
-mod gather;
+pub(crate) mod gather;
 mod groups;
 mod huge;
 mod known;
@@ -45,25 +42,21 @@ mod roller;
 mod magnitude;
 mod mt;
 mod narrow;
-mod near;
 mod pairs;
 #[cfg(any(test, feature = "ab"))] mod permute;
 mod place;
-mod plateaus;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
 #[cfg(any(test, feature = "ab"))] mod records;
-mod routes;
-mod runs;
-mod scatter;
-mod share;
+pub(crate) mod routes;
+pub(crate) mod scatter;
+pub(crate) mod share;
 pub(crate) mod sized;
-mod slots;
-mod squeeze;
+pub(crate) mod slots;
+pub(crate) mod squeeze;
 mod split;
 mod stream;
 mod tight;
-mod top;
 pub(crate) mod words;
 mod unscramble;
 mod unscramble_mt;
@@ -74,12 +67,16 @@ mod vacant;
 #[cfg(test)] mod tests_records;
 #[cfg(test)] mod tests_types;
 
+// The detectors of the multithread sort (`v2::detectors::multithread`), under the names
+// this folder's files know them by.
+use crate::v2::detectors::multithread::{apart, dense, runs, top};
+#[cfg(test)] use crate::v2::detectors::multithread::{few, near, plateaus};
 pub(crate) use digits::Key;
-pub(crate) use mt::sort_mt_cfg;
+pub(crate) use mt::{sort_mt_cfg, Known};
 #[cfg(any(test, feature = "ab"))]
 pub(crate) use mt::sort_leaf;
 #[cfg(feature = "ab")] pub(crate) use records::{sort_by_key_cfg, Move};
-#[cfg(feature = "ab")] pub(crate) use mt::STEPS_OFF;
+#[cfg(feature = "ab")] pub(crate) use crate::v2::pipelines::gargantua::chain::STEPS_OFF;
 use digits::{Hist, BUCKETS};
 #[cfg(any(test, feature = "ab"))]
 use digits::{active_digits, histograms};
@@ -177,7 +174,7 @@ fn aux_slots(n: usize, k: usize) -> usize { AUX_MAX.min(n + 1 - n / k) }
 /// array on a line boundary (glibc: 16 bytes past a page for a large one);
 /// without this, each flush ends on two partial lines (one thread, u32: 8 %
 /// of the sort on the i5-4690K, 4 threads 20 %).
-fn line_head<T>(keys: &[T], k: usize) -> usize {
+pub(crate) fn line_head<T>(keys: &[T], k: usize) -> usize {
     let head = slots::to_line(keys.as_ptr());
     if head < k.min(keys.len()) { head } else { 0 }
 }

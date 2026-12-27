@@ -24,6 +24,8 @@ mod chain64;
 #[macro_use]
 pub(crate) mod char;
 pub(crate) mod inspect;
+// The multithread sort's (`voracious_mt`).
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod multithread;
 #[macro_use]
 mod narrow16;
 #[macro_use]

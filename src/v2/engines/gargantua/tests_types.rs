@@ -453,7 +453,8 @@ fn gargantua_squeeze() {
 /// small magnitudes; sorted by `mt::in_window` with keys between and under them, few.
 #[test]
 fn gargantua_floats_counted() {
-    use super::{crew::with, dense::Window, mt::in_window};
+    use super::{crew::with, dense::Window};
+    use crate::v2::pipelines::gargantua::chain::in_window;
     let n = 200_000;
     // Keys between the values are in too many places; many small ones would take a table of
     // every magnitude.

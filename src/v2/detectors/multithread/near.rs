@@ -30,17 +30,17 @@ struct Part<T> {
 
 /// The keys of a part: half of the largest bucket sorted whole, read then
 /// moved in the L2.
-pub(super) fn part_keys<T>() -> usize { (whole_bytes() / 2 / size_of::<T>()).max(1) }
+pub(crate) fn part_keys<T>() -> usize { (whole_bytes() / 2 / size_of::<T>()).max(1) }
 
 /// The most misplaced keys of `n` nearly sorted ones: as `set_aside`.
-pub(super) fn budget(n: usize) -> usize { 8 + n / 32 }
+pub(crate) fn budget(n: usize) -> usize { 8 + n / 32 }
 
 /// A stretch of the array, and whether it is sorted (else nearly so).
-pub(super) type Stretch = (Range<usize>, bool);
+pub(crate) type Stretch = (Range<usize>, bool);
 
 /// Sorts `keys`, made of `stretches`, by parts of `part` keys at most, and says
 /// so; `false` when too many are out of place, a permutation of them left.
-pub(super) fn repair<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, crew: &Crew)
+pub(crate) fn repair<T: Key>(keys: &mut [T], stretches: &[Stretch], part: usize, crew: &Crew)
                              -> bool {
     let Some(mut parts) = set_all_aside(keys, stretches, part, crew) else { return false };
     if !in_line(keys, &mut parts, budget(part)) {
@@ -110,7 +110,7 @@ impl<T: Key> Part<T> {
 /// `after`, both sorted, for the rest to be in order: the fewer of those over
 /// `after`'s first, of those under `before`'s last, and of as many of each
 /// (the last key of the one and the first of the other both misplaced).
-pub(super) fn clash<T: Key>(before: &[T], after: &[T]) -> (usize, usize) {
+pub(crate) fn clash<T: Key>(before: &[T], after: &[T]) -> (usize, usize) {
     let (Some(&high), Some(&low)) = (before.last(), after.first()) else { return (0, 0) };
     let over = before.len() - before.partition_point(|&k| k <= low);
     let under = after.partition_point(|&k| k < high);

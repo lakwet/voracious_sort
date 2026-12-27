@@ -16,7 +16,7 @@ use super::share::{share_with, PARTS_PER_THREAD};
 
 /// The places of the values looked for: one byte of their hash. The table lies
 /// in the L1 (2 KiB of 64-bit keys, 4 KiB of counters).
-pub(super) const PLACES: usize = 1 << 8;
+pub(crate) const PLACES: usize = 1 << 8;
 
 /// The hashes tried, of which the one that keeps the most keys is taken: two
 /// values in one place, the rarest is left with the other keys. 16 values fall
@@ -31,15 +31,15 @@ const HELD: usize = 3;
 
 /// The values counted, each in its place; in the others, one of them too: no
 /// key of that place equals it.
-pub(super) struct Values<T> {
-    pub(super) factor: u64,
+pub(crate) struct Values<T> {
+    pub(crate) factor: u64,
     at: [T; PLACES],
     /// Those of `at`, in order, with their places.
-    pub(super) sorted: Vec<(T, usize)>,
+    pub(crate) sorted: Vec<(T, usize)>,
 }
 
 /// The keys of each place that equal its value.
-pub(super) type Counts = [[u32; 4]; PLACES];
+pub(crate) type Counts = [[u32; 4]; PLACES];
 
 #[inline(always)]
 fn place<T: Key>(key: T, factor: u64) -> usize {
@@ -48,7 +48,7 @@ fn place<T: Key>(key: T, factor: u64) -> usize {
 
 impl<T: Key> Values<T> {
     /// The values repeated in `sample` (sorted here), if they hold `HELD` quarters.
-    pub(super) fn of(sample: &mut [T]) -> Option<Self> {
+    pub(crate) fn of(sample: &mut [T]) -> Option<Self> {
         sample.sort_unstable();
         let mut often: Vec<_> = sample.chunk_by(|a, b| a == b)
             .filter(|same| same.len() > 1).map(|same| (same.len(), same[0])).collect();
@@ -83,7 +83,7 @@ impl<T: Key> Values<T> {
     /// Counts the `keys` that are a value; the others, in their order, are put
     /// at the start: how many there are.
     #[inline(never)]
-    pub(super) fn count(&self, keys: &mut [T], counts: &mut Counts) -> usize {
+    pub(crate) fn count(&self, keys: &mut [T], counts: &mut Counts) -> usize {
         let (n, mut others) = (keys.len(), 0);
         for i in 0..n {
             let k = keys[i];
@@ -100,7 +100,7 @@ impl<T: Key> Values<T> {
 
 /// Sorts `keys`, the `values` counted, the others by `sort`; it is told whether the
 /// values held enough of them (a quarter) to look for others in what is left.
-pub(super) fn sort<T: Key>(keys: &mut [T], values: &Values<T>, crew: &Crew,
+pub(crate) fn sort<T: Key>(keys: &mut [T], values: &Values<T>, crew: &Crew,
                            sort: impl FnOnce(&mut [T], bool)) {
     let n = keys.len();
     let (others, counts) = split(keys, values, crew);

@@ -52,7 +52,7 @@ const MAX_SHARES: usize = 4;
 /// the 128 KiB from which common allocators (glibc) map new pages at each
 /// allocation, whose faults cost 10 to 15 % of a 16-thread sort (Ryzen
 /// 3950X, buckets of 1.6 MB).
-pub(super) const SPLIT_BYTES: usize = 64 << 10;
+pub(crate) const SPLIT_BYTES: usize = 64 << 10;
 
 /// The largest bucket not split, whatever the L2: with its sort's buffer it
 /// then holds 2 MiB of the last cache, which the threads share. From 1.6 MB
@@ -64,14 +64,14 @@ const WHOLE_MAX: usize = 1 << 20;
 /// out of it still costs less than one more pass), up to `WHOLE_MAX`. Below,
 /// splitting costs 20 to 25 % of a one-thread sort (Ryzen 3950X, Snapdragon
 /// X, 5M to 20M u32 keys); on the Haswell's 256 KiB 1 MiB loses 5 to 12 %.
-pub(super) fn whole_bytes() -> usize {
+pub(crate) fn whole_bytes() -> usize {
     (2 * crate::v2::cache::l2_bytes()).min(WHOLE_MAX)
 }
 
 /// The bits a bucket of `bytes` bytes is split on when `whole` is the largest
 /// not split: the fewest that bring its groups to `SPLIT_BYTES` if the keys
 /// are even, a digit's 8 at most.
-pub(super) fn split_bits(bytes: usize, whole: usize) -> u32 {
+pub(crate) fn split_bits(bytes: usize, whole: usize) -> u32 {
     if bytes <= whole {
         return 0;
     }
@@ -80,7 +80,7 @@ pub(super) fn split_bits(bytes: usize, whole: usize) -> u32 {
 
 /// Whether the buckets ending at `ends` are small enough to be gathered
 /// (`MAX_SHARES`; at least a slot of `k` keys).
-pub(super) fn fits(ends: &[usize], k: usize) -> bool {
+pub(crate) fn fits(ends: &[usize], k: usize) -> bool {
     let n = ends.last().copied().unwrap_or(0);
     let max = ranges(ends).last().map_or(0, |&(a, b)| b - a);
     max <= (MAX_SHARES * n.div_ceil(BUCKETS)).max(k)
@@ -98,14 +98,14 @@ pub(super) fn fits(ends: &[usize], k: usize) -> bool {
 /// at 300 million and 6 to 13 % at a billion (their buckets, just over the cap, all go
 /// home), and the memory beside a billion keys goes from 9 % of the array (78 % on keys
 /// of two fields) to 2.3 %. So the cap is the caller's choice (`Config::mt`).
-pub(super) const GATHER_MAX: usize = 4 << 20;
+pub(crate) const GATHER_MAX: usize = 4 << 20;
 
 /// The largest bucket one thread sorts alone (`Config::again`), when `t`
 /// threads sort `n` keys: an even share of the array per thread, or the others
 /// would wait for it, `whole_bytes` at most (a private buffer in cache);
 /// `MAX_SHARES` where that is more (large arrays), `capped` bytes at most
 /// (`Config::capped`; 0: no cap), and a slot of `k` keys.
-pub(super) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
+pub(crate) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
     let share = (n / t).min(whole_bytes() / size_of::<T>());
     let cap = if capped > 0 { capped / size_of::<T>() } else { usize::MAX };
     share.max(MAX_SHARES * n.div_ceil(BUCKETS)).min(cap).max(k)
@@ -122,13 +122,13 @@ pub(super) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
 /// bell or of every magnitude 4 to 15 % faster, even keys the same; slower: clustered
 /// 32-bit keys at 200 and 300 million (10 to 21 %), Zipf 32-bit keys at 200 million and
 /// a billion (7 to 12 %). One share and a half did the same in one round.
-pub(super) const UNEVEN_SHARES: usize = 2;
+pub(crate) const UNEVEN_SHARES: usize = 2;
 
 /// Bytes of the largest bucket gathered (0: no limit but `alone`'s) among `n` keys:
 /// `capped` if the caller caps them (`Config::capped`); else, with `uneven`,
 /// `UNEVEN_SHARES` even shares once that is `GATHER_MAX` or more (the arrays measured;
 /// under it the limit would be lower than the one a caller gets by asking for a cap).
-pub(super) fn gathered_max<T>(capped: usize, uneven: bool, n: usize) -> usize {
+pub(crate) fn gathered_max<T>(capped: usize, uneven: bool, n: usize) -> usize {
     let shares = UNEVEN_SHARES * n.div_ceil(BUCKETS) * size_of::<T>();
     match (capped, uneven && shares >= GATHER_MAX) {
         (0, true) => shares,
@@ -148,30 +148,30 @@ fn ranges(ends: &[usize]) -> Vec<(usize, usize)> {
 /// comes, then sorted there, in the cache, with no private buffer as large as it is
 /// (`Homes::sort_in_place`). Set by `gather_home` around `sort_home`.
 #[cfg(any(test, feature = "ab"))]
-pub(super) static TRIAL_PLACE: AtomicBool = AtomicBool::new(false);
+pub(crate) static TRIAL_PLACE: AtomicBool = AtomicBool::new(false);
 
 /// Trial (dev builds, variant letters `H`, `HH`): the largest part sorted whole by the
 /// gather is `whole_bytes` shifted right by this (2: a quarter; 4: a sixteenth, a group of
 /// a split part); the larger ones are split in groups first.
 #[cfg(any(test, feature = "ab"))]
-pub(super) static TRIAL_WHOLE_SHR: AtomicU32 = AtomicU32::new(0);
+pub(crate) static TRIAL_WHOLE_SHR: AtomicU32 = AtomicU32::new(0);
 
 /// What a range's keys share, how they are read.
 #[derive(Clone, Copy)]
-pub(super) struct Below {
+pub(crate) struct Below {
     /// The bit from which they are equal.
-    pub(super) bit: u32,
+    pub(crate) bit: u32,
     /// Whether a large range is split on the bits under it while gathered.
-    pub(super) split: bool,
+    pub(crate) split: bool,
     /// Whether to ask for large pages under the buffers (`huge`).
-    pub(super) huge: bool,
+    pub(crate) huge: bool,
     /// The keys sorted on their way from the slots, or from a split's
     /// chunks, by `known`'s two passes (`sort_pieces`).
-    pub(super) known: bool,
+    pub(crate) known: bool,
 }
 
 /// A range of the output to sort and write home.
-pub(super) struct Part {
+pub(crate) struct Part {
     /// Its first position (from `Space::first`) and its keys.
     home: usize,
     len: usize,
@@ -202,13 +202,13 @@ const AGAIN_BYTES: usize = 512;
 
 /// Copies of the keys of an array out of its slots of `k` keys, before the
 /// first and after the last (`Slots::new`).
-pub(super) struct Ends<T> {
+pub(crate) struct Ends<T> {
     head: Vec<T>,
     tail: Vec<T>,
 }
 
 impl<T: Copy> Ends<T> {
-    pub(super) fn of(keys: &[T], k: usize) -> Self {
+    pub(crate) fn of(keys: &[T], k: usize) -> Self {
         let head = super::line_head(keys, k);
         let tail = head + (keys.len() - head) / k * k;
         Self { head: keys[..head].to_vec(), tail: keys[tail..].to_vec() }
@@ -218,7 +218,7 @@ impl<T: Copy> Ends<T> {
 /// The passes' output: the slot of each slice (an output slice, or a slot of
 /// a bucket's chain), the places it holds in it; the parts to sort, smallest
 /// first.
-pub(super) struct Source {
+pub(crate) struct Source {
     slots: Vec<u32>,
     spans: Vec<Range<usize>>,
     parts: Vec<Part>,
@@ -227,7 +227,7 @@ pub(super) struct Source {
 impl Source {
     /// After the placement pass: slice j of the output in slot `src[j]`,
     /// a part per range ending at `ends`.
-    pub(super) fn placed<T: Copy>(sp: &Space<'_, T>, src: &[u32], ends: &[usize]) -> Self {
+    pub(crate) fn placed<T: Copy>(sp: &Space<'_, T>, src: &[u32], ends: &[usize]) -> Self {
         let parts = ranges(ends).into_iter().map(|(a, b)| {
             let (home, len, mut from) = (a + sp.first(), b - a, Vec::new());
             pieces(home, len, sp.slot_keys(), |j, at, r| from.push((j as u32, at..at + r.len())));
@@ -246,7 +246,7 @@ impl Source {
     /// ones follow modulo 256. `bits`: the bit from which the keys of each bucket are equal,
     /// when the buckets are not those of a digit (`top::even`).
     #[cfg(test)]
-    pub(super) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
+    pub(crate) fn chained<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
                                   buckets: &[Bucket<T>], digit: Digit, most: usize,
                                   bits: Option<&[u32; BUCKETS]>) -> Self {
         Self::chained_again(sp, rows, buckets, digit, most, bits, |_| false)
@@ -255,7 +255,7 @@ impl Source {
     /// `chained`, the buckets of more than `most` keys whose number of keys `again`
     /// accepts being sorted all the same, by one thread each: split again on their way
     /// home (`Homes::split_home`).
-    pub(super) fn chained_again<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
+    pub(crate) fn chained_again<T: Key>(sp: &Space<'_, T>, rows: &[(&[Vec<u32>], &[usize])],
                                         buckets: &[Bucket<T>], digit: Digit, most: usize,
                                         bits: Option<&[u32; BUCKETS]>,
                                         again: impl Fn(usize) -> bool) -> Self {
@@ -292,7 +292,7 @@ impl Source {
     /// The array as it is, before any pass: each of `parts` is made of the ranges
     /// of the array listed with its first position in the output. The parts are
     /// taken in this order.
-    pub(super) fn laid<T: Copy>(sp: &Space<'_, T>, ends: &Ends<T>,
+    pub(crate) fn laid<T: Copy>(sp: &Space<'_, T>, ends: &Ends<T>,
                                 parts: impl Iterator<Item = (usize, Vec<Range<usize>>)>)
     -> Self {
         let (heads, full, k) = (sp.heads(), sp.full(), sp.slot_keys());
@@ -374,7 +374,7 @@ struct Homes<'a, T> {
 /// a large one; with `below.known`, only those `known`'s two passes do not
 /// take. In the `buckets` some keys of which were counted, a gap is left for
 /// them (`apart::fill`).
-pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
+pub(crate) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
                                 crew: &Crew, below: Below, work: impl Fn(&mut [T]) + Sync) {
     // No part split again (`Source::chained_again` alone makes some): never called.
     let alone = |keys: &mut [T], _| work(keys);
@@ -383,7 +383,7 @@ pub(super) fn sort_home<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Buc
 
 /// `sort_home`, with the sort of what a part split again leaves out of the caches
 /// (`Homes::split_home`): `alone`, given such keys and the bit from which they are equal.
-pub(super) fn sort_home_again<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
+pub(crate) fn sort_home_again<T: Key>(sp: Space<'_, T>, source: Source, buckets: &[Bucket<T>],
                                       crew: &Crew, below: Below, work: &(impl Fn(&mut [T]) + Sync),
                                       alone: &(impl Fn(&mut [T], u32) + Sync)) {
     if source.parts.is_empty() {

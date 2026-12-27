@@ -14,10 +14,10 @@ use super::crew::Crew;
 /// stays large next to the cost of taking it. Against one part per thread:
 /// 0 to 10 % faster on a CPU with fast and slow cores (Core Ultra 185H),
 /// equal on 16 equal cores (Ryzen 3950X), uniform keys.
-pub(super) const PARTS_PER_THREAD: usize = 8;
+pub(crate) const PARTS_PER_THREAD: usize = 8;
 
 /// `keys` split at `cuts` (increasing, inside the array), in order.
-pub(super) fn split_at<'k, T>(keys: &'k mut [T], cuts: &[usize]) -> Vec<&'k mut [T]> {
+pub(crate) fn split_at<'k, T>(keys: &'k mut [T], cuts: &[usize]) -> Vec<&'k mut [T]> {
     let mut parts = Vec::with_capacity(cuts.len() + 1);
     let (mut rest, mut at) = (keys, 0);
     for &c in cuts {
@@ -31,7 +31,7 @@ pub(super) fn split_at<'k, T>(keys: &'k mut [T], cuts: &[usize]) -> Vec<&'k mut 
 }
 
 /// The ranges `at` of `keys` (disjoint, in order).
-pub(super) fn ranges<'k, T>(keys: &'k mut [T], at: &[Range<usize>]) -> Vec<&'k mut [T]> {
+pub(crate) fn ranges<'k, T>(keys: &'k mut [T], at: &[Range<usize>]) -> Vec<&'k mut [T]> {
     let cuts: Vec<usize> = at.iter().flat_map(|r| [r.start, r.end]).collect();
     // Before, inside, between, inside, ..., after.
     split_at(keys, &cuts).into_iter().skip(1).step_by(2).collect()
@@ -39,7 +39,7 @@ pub(super) fn ranges<'k, T>(keys: &'k mut [T], at: &[Range<usize>]) -> Vec<&'k m
 
 /// Runs `work` on each of `parts`, taken from the end of the list by the
 /// threads of `crew`.
-pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&mut [T]) + Sync) {
+pub(crate) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&mut [T]) + Sync) {
     let threads = crew.threads().min(parts.len());
     let list = Mutex::new(parts);
     crew.run(threads, &|_| loop {
@@ -56,7 +56,7 @@ pub(super) fn share<T: Send>(parts: Vec<&mut [T]>, crew: &Crew, work: impl Fn(&m
 
 /// Runs `work` on each of `parts` and its companion in `with`, taken in order by
 /// `threads` of the crew's threads at most.
-pub(super) fn share_with<T: Send, C: Send>(threads: usize, parts: Vec<&mut [T]>, with: Vec<C>,
+pub(crate) fn share_with<T: Send, C: Send>(threads: usize, parts: Vec<&mut [T]>, with: Vec<C>,
                                            crew: &Crew, work: impl Fn(&mut [T], &C) + Sync) {
     let list = Mutex::new(parts.into_iter().zip(with));
     let tasks = list.lock().expect("gargantua: lock").len();
@@ -69,13 +69,13 @@ pub(super) fn share_with<T: Send, C: Send>(threads: usize, parts: Vec<&mut [T]>,
 
 /// Runs `read` on ranges that cover the `n` positions, each thread of `crew`
 /// taking the next one when it is done with one.
-pub(super) fn each_range(n: usize, crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
+pub(crate) fn each_range(n: usize, crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
     each_range_on(crew.threads(), n, crew, |_, range| read(range));
 }
 
 /// `each_range` for a `read` that goes once over its range of `keys`, on the
 /// threads that this is worth.
-pub(super) fn each_part<T>(keys: &[T], crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
+pub(crate) fn each_part<T>(keys: &[T], crew: &Crew, read: impl Fn(Range<usize>) + Sync) {
     let threads = crew.light(size_of_val(keys));
     each_range_on(threads, keys.len(), crew, |_, range| read(range));
 }
@@ -83,7 +83,7 @@ pub(super) fn each_part<T>(keys: &[T], crew: &Crew, read: impl Fn(Range<usize>) 
 /// `each_range` on `threads` of the crew's threads only, `read` told the thread's
 /// number, below `threads`. As many ranges as for all of them: a range is also what
 /// one key in disorder costs (`runs`).
-pub(super) fn each_range_on(threads: usize, n: usize, crew: &Crew,
+pub(crate) fn each_range_on(threads: usize, n: usize, crew: &Crew,
                             read: impl Fn(usize, Range<usize>) + Sync) {
     let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     let (taken, parts) = (AtomicUsize::new(0), n.div_ceil(part));

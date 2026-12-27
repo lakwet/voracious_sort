@@ -51,7 +51,7 @@ const PROBES: usize = 16;
 
 /// How the keys of a run go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Way {
+pub(crate) enum Way {
     Up,
     Down,
     /// Many runs, long ones: a few keys out of place in keys that go up, or
@@ -77,18 +77,18 @@ impl Way {
 }
 
 /// A run of an array.
-pub(super) type Run = (Range<usize>, Way);
+pub(crate) type Run = (Range<usize>, Way);
 
 /// Sorts `keys` if they are reversed or made of long plateaus, and says so; else
 /// leaves them as they were.
-pub(super) fn plain<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
+pub(crate) fn plain<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
     goes_down(keys) && turned(keys, crew) || super::plateaus::settled(keys, crew)
 }
 
 /// Sorts `keys` if they are in order, nearly, or made of few runs, and says
 /// so; else leaves a permutation of them. `sort` sorts the stretches in disorder;
 /// `slot`: keys per slot.
-pub(super) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
+pub(crate) fn settled<T: Key>(keys: &mut [T], slot: usize, crew: &Crew,
                               sort: impl FnOnce(&mut [T], Vec<Range<usize>>)) -> bool {
     let Some(mut runs) = look(keys, crew) else { return false };
     if let [] | [(_, Way::Up)] = &runs[..] {
@@ -147,7 +147,7 @@ fn look<T: Key>(keys: &mut [T], crew: &Crew) -> Option<Vec<Run>> {
 /// Whether a run going `way` is better reversed alone. One nearly in order only
 /// if its keys go down from its first quarter to its last: among many equal
 /// keys, the few others make half of its short runs go down, for nothing.
-pub(super) fn sinks<T: Key>(run: &[T], way: Way) -> bool {
+pub(crate) fn sinks<T: Key>(run: &[T], way: Way) -> bool {
     let quarter = run.len() / 4;
     way == Way::Down || way == Way::NearlyDown && run[quarter] > run[run.len() - 1 - quarter]
 }
@@ -157,7 +157,7 @@ pub(super) fn sinks<T: Key>(run: &[T], way: Way) -> bool {
 /// middle keys: a key out of place often starts or ends a run. A stretch in
 /// disorder counts too: over the keys that go down after it, it is in its place
 /// once all are reversed, with nothing to merge.
-pub(super) fn falls<T: Key>(keys: &[T], runs: &[Run]) -> bool {
+pub(crate) fn falls<T: Key>(keys: &[T], runs: &[Run]) -> bool {
     let middle = |at: &Range<usize>| keys[at.start + at.len() / 2];
     let steps = runs.windows(2).map(|pair| {
         let (one, next) = (middle(&pair[0].0), middle(&pair[1].0));
@@ -222,7 +222,7 @@ fn joined<T: Key>(keys: &[T], ends: impl Iterator<Item = usize>) -> Vec<usize> {
 
 /// The runs of `keys`, in order; `None` when more than half of the keys are in
 /// disorder.
-pub(super) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Run>> {
+pub(crate) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Run>> {
     let disorder = AtomicUsize::new(0);
     let found = Mutex::new(Vec::new());
     each_part(keys, crew, |r| {
@@ -328,7 +328,7 @@ fn goes_on<T: Key>(keys: &[T], i: usize, way: Way) -> bool {
 
 /// Merges the sorted runs of `keys` ending at `ends` (two at least, none
 /// empty), by parts of about `part` keys, in slots of `slot` keys.
-pub(super) fn merge<T: Key>(keys: &mut [T], ends: &[usize], part: usize, slot: usize, crew: &Crew) {
+pub(crate) fn merge<T: Key>(keys: &mut [T], ends: &[usize], part: usize, slot: usize, crew: &Crew) {
     let cuts = cuts(keys, ends, part, crew);
     let loose = Ends::of(keys, slot);
     // Enough for a thread to find a vacant slot always, the parts taken in the
@@ -365,7 +365,7 @@ type Sampled<T> = (T, usize, usize);
 
 /// Where each part of the output of about `part` keys (half of it to one and a
 /// half) ends in each run: a row per part, a position per run.
-pub(super) fn cuts<T: Key>(keys: &[T], ends: &[usize], part: usize, crew: &Crew)
+pub(crate) fn cuts<T: Key>(keys: &[T], ends: &[usize], part: usize, crew: &Crew)
 -> Vec<Vec<usize>> {
     let runs = ends.len();
     // One key in `step` of each run, and a cut every 2 x runs of them: between
@@ -411,7 +411,7 @@ fn before<T: Key>(keys: &[T], r: usize, &(value, run, _): &Sampled<T>) -> usize 
 /// Whether `keys` seem to go down, not all equal: `PROBES` of them do, then
 /// `SWAPS` that follow each other. Where these do not, the look for runs is
 /// better: it leaves a part after a few runs, and the repair reads it.
-pub(super) fn goes_down<T: Key>(keys: &[T]) -> bool {
+pub(crate) fn goes_down<T: Key>(keys: &[T]) -> bool {
     let n = keys.len();
     if n < PROBES {
         return false;
@@ -427,7 +427,7 @@ pub(super) fn goes_down<T: Key>(keys: &[T]) -> bool {
 /// in one read. The whole array, even once seen not to be: half reversed, it
 /// would be left in more runs than it had (keys that go down after a tenth of
 /// random ones: 3 times slower on 8 threads than on one).
-pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
+pub(crate) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
     let broken = AtomicBool::new(false);
     // In 32 bits, for as many keys per vector as the loop can take.
     let breaks = |keys: &[T]| -> u32 { keys.windows(2).map(|w| u32::from(w[0] > w[1])).sum() };
@@ -454,7 +454,7 @@ pub(super) fn turned<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
 
 /// Reverses `keys`, the threads each swapping a part of the first half with
 /// its mirror in the second.
-pub(super) fn reverse<T: Key>(keys: &mut [T], crew: &Crew) {
+pub(crate) fn reverse<T: Key>(keys: &mut [T], crew: &Crew) {
     mirrored_parts(keys, halves(keys, crew).1, crew, swap_mirrored);
 }
 

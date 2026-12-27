@@ -42,7 +42,7 @@ unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 /// The threads of a sort (`with`).
-pub(super) struct Crew<'s> {
+pub(crate) struct Crew<'s> {
     desk: &'s Desk,
     /// Starts the helpers of a range, called once with each.
     start: &'s (dyn Fn(Range<usize>) + Sync),
@@ -51,7 +51,7 @@ pub(super) struct Crew<'s> {
 }
 
 /// Where the threads of a crew find their work.
-pub(super) struct Desk {
+pub(crate) struct Desk {
     t: usize,
     /// The job's number (high half) and its tasks (low half).
     news: AtomicU64,
@@ -85,7 +85,7 @@ impl Drop for End<'_> {
 
 /// Runs `work` with a crew of `t` threads, the calling thread among them, the
 /// others created for it, when a job needs them.
-pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
+pub(crate) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
     let desk = &Desk::new(t);
     std::thread::scope(|s| {
         let _end = End(desk);
@@ -96,7 +96,7 @@ pub(super) fn with<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
 /// Runs `work` with a crew of the calling thread alone, one of several threads that
 /// each sort a part of an array at the same time: the caches they share are not its
 /// own (`Crew::beside`).
-pub(super) fn beside<R>(work: impl FnOnce(&Crew) -> R) -> R {
+pub(crate) fn beside<R>(work: impl FnOnce(&Crew) -> R) -> R {
     let desk = &Desk { beside: true, ..Desk::new(1) };
     let _end = End(desk);
     work(&Crew::new(desk, &|_| ()))
@@ -116,7 +116,7 @@ fn start<'s>(s: &'s Scope<'s, '_>, desk: &'s Desk, helpers: Range<usize>) {
 
 /// The upper half of `helpers`, that of the others, and so on: the first helper of
 /// each, and those it starts.
-pub(super) fn halved(helpers: Range<usize>) -> impl Iterator<Item = (usize, Range<usize>)> {
+pub(crate) fn halved(helpers: Range<usize>) -> impl Iterator<Item = (usize, Range<usize>)> {
     let mut left = helpers;
     std::iter::from_fn(move || {
         let first = left.start + left.len() / 2;
@@ -132,7 +132,7 @@ pub(super) fn halved(helpers: Range<usize>) -> impl Iterator<Item = (usize, Rang
 /// If they are busy, the calling thread does the work alone, then waits for
 /// each to have seen that it is over.
 #[cfg(any(test, feature = "voracious_multithread"))]
-pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
+pub(crate) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
     let desk = &Desk::new(t);
     rayon::in_place_scope(|s| {
         let _end = End(desk);
@@ -143,7 +143,7 @@ pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
 /// The threads of a sort whose caller names no number: one per core, and no more
 /// than its rayon pool has with `pool` (a pool of 2 threads asks for a sort
 /// on 2).
-pub(super) fn default_threads(pool: bool) -> usize {
+pub(crate) fn default_threads(pool: bool) -> usize {
     let cores = crate::v2::cache::core_threads();
     if pool { cores.min(pool_threads()) } else { cores }
 }
@@ -158,7 +158,7 @@ fn pool_threads() -> usize { usize::MAX }
 
 /// Without rayon: `with`.
 #[cfg(not(any(test, feature = "voracious_multithread")))]
-pub(super) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }
+pub(crate) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R { with(t, work) }
 
 /// Dev builds: nanoseconds, over the jobs of several tasks since the last `waits`: spent
 /// in their tasks; their durations times their tasks (what the tasks would spend with
@@ -191,7 +191,7 @@ fn step(name: &'static str, job: u64, tasks: u64) {
 /// Marks the end of what the calling thread did alone since the last step, as `name`
 /// (dev builds; nothing otherwise).
 #[inline(always)]
-pub(super) fn mark(_name: &'static str) {
+pub(crate) fn mark(_name: &'static str) {
     #[cfg(any(test, feature = "ab"))]
     step(_name, 0, 0);
 }
@@ -216,27 +216,27 @@ impl<'s> Crew<'s> {
     }
 
     /// The threads, the calling one among them.
-    pub(super) fn threads(&self) -> usize { self.desk.t }
+    pub(crate) fn threads(&self) -> usize { self.desk.t }
 
     /// Whether other threads work beside this crew's, on other keys: a cache that
     /// several cores share is then not this crew's alone.
-    pub(super) fn beside(&self) -> bool { self.desk.beside }
+    pub(crate) fn beside(&self) -> bool { self.desk.beside }
 
     /// The threads worth calling to read or write `bytes` once: those there already,
     /// or more if the work is worth starting them.
-    pub(super) fn light(&self, bytes: usize) -> usize {
+    pub(crate) fn light(&self, bytes: usize) -> usize {
         let worth = (bytes / START_BYTES).isqrt();
         worth.max(self.there()).min(self.desk.t)
     }
 
     /// The threads there, the calling one among them.
-    pub(super) fn there(&self) -> usize { self.started.load(Ordering::Relaxed) }
+    pub(crate) fn there(&self) -> usize { self.started.load(Ordering::Relaxed) }
 
     /// Calls `work` once with each number below `tasks` (the threads at
     /// most), on the threads that come; returns when every call has returned.
     /// A panic of `work` goes on here, once the other tasks are done. Called
     /// by the crew's calling thread, never from a task.
-    pub(super) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync)) {
+    pub(crate) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync)) {
         if tasks <= 1 {
             return (0..tasks).for_each(work);
         }
@@ -266,14 +266,14 @@ impl<'s> Crew<'s> {
 
     /// Starts the helpers that are not there yet, up to `threads` threads: ahead of a
     /// job, while the calling one prepares it.
-    pub(super) fn call(&self, threads: usize) {
+    pub(crate) fn call(&self, threads: usize) {
         let there = self.started.fetch_max(threads, Ordering::Relaxed);
         (self.start)(there..threads.max(there));
     }
 }
 
 impl Desk {
-    pub(super) fn new(t: usize) -> Self {
+    pub(crate) fn new(t: usize) -> Self {
         Self {
             t: t.max(1),
             news: AtomicU64::new(0),
@@ -291,7 +291,7 @@ impl Desk {
 
     /// `Crew::run` for two tasks or more; `call` brings the helpers that are not there
     /// yet, the job known.
-    pub(super) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync), call: impl FnOnce()) {
+    pub(crate) fn run(&self, tasks: usize, work: &(dyn Fn(usize) + Sync), call: impl FnOnce()) {
         assert!(tasks <= self.t, "gargantua: {} tasks for {} threads", tasks, self.t);
         // SAFETY: only the lifetime changes. The pointer is followed by the
         // takers of this job's tasks alone (`help`), and this function

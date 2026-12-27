@@ -37,7 +37,7 @@ type Plateau<T> = (T, usize);
 
 /// Sorts `keys` if they are made of long plateaus, and says so; else leaves
 /// them as they were.
-pub(super) fn settled<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
+pub(crate) fn settled<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
     if !probed(keys) {
         return false;
     }
@@ -50,7 +50,7 @@ pub(super) fn settled<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
 }
 
 /// Whether half of the probes fall inside a plateau.
-pub(super) fn probed<T: Key>(keys: &[T]) -> bool {
+pub(crate) fn probed<T: Key>(keys: &[T]) -> bool {
     let Some(last) = keys.len().checked_sub(LEAST * TRIED) else { return false };
     let flat = |i: &usize| {
         let at = spread(*i, PROBES, last);
@@ -65,7 +65,7 @@ fn all_are<T: Key>(keys: &[T], key: T) -> bool { keys.iter().fold(true, |ok, &k|
 
 /// The plateaus of `keys`, in order (one that spans two parts of the search
 /// makes two); `None` when they are too short.
-pub(super) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Plateau<T>>> {
+pub(crate) fn find<T: Key>(keys: &[T], crew: &Crew) -> Option<Vec<Plateau<T>>> {
     let short = AtomicBool::new(false);
     let found = Mutex::new(Vec::new());
     each_part(keys, crew, |r| {

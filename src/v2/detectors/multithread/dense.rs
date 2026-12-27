@@ -35,28 +35,28 @@ const L1: usize = 32 << 10;
 
 /// The values counted: `last` + 1 of them from `lo` on, 2^`shift` apart, once squeezed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Window {
-    pub(super) lo: u64,
-    pub(super) shift: u32,
-    pub(super) last: u64,
+pub(crate) struct Window {
+    pub(crate) lo: u64,
+    pub(crate) shift: u32,
+    pub(crate) last: u64,
     /// Taken out of the keys first.
-    pub(super) squeeze: Squeeze,
+    pub(crate) squeeze: Squeeze,
 }
 
 impl Window {
     /// Every value from `lo` to `hi`.
-    pub(super) fn exact(lo: u64, hi: u64) -> Self {
+    pub(crate) fn exact(lo: u64, hi: u64) -> Self {
         Self { lo, shift: 0, last: hi - lo, squeeze: Squeeze::default() }
     }
 
     /// Every value of `span`; `None` if the keys may differ over 64 bits.
-    pub(super) fn all(span: Span) -> Option<Self> {
+    pub(crate) fn all(span: Span) -> Option<Self> {
         (span.base == 0).then(|| Self::exact(span.lo, span.hi))
     }
 
     /// The span of keys of 64 bits or fewer: the multiples of the step of this window's
     /// squeeze, small ones too; without a step, every value.
-    pub(super) fn spanning<T: Key>(self, Span { lo, hi, .. }: Span) -> Self {
+    pub(crate) fn spanning<T: Key>(self, Span { lo, hi, .. }: Span) -> Self {
         let squeeze = Squeeze { cut: 0, ..self.squeeze };
         let [first, last] = [lo, hi].map(|bits| T::from_bits(bits).squeezed(squeeze));
         if squeeze.step == 0 || (first | last) % squeeze.step != 0 {
@@ -69,7 +69,7 @@ impl Window {
     /// The values `sample` spans, squeezed if that leaves half of them or fewer: a squeezed
     /// key takes longer to place (whole floats: x1.3 to x1.5 of the time to count them;
     /// Snapdragon X). `None` for keys of several words.
-    pub(super) fn around<T: Key>(sample: &[T]) -> Option<Self> {
+    pub(crate) fn around<T: Key>(sample: &[T]) -> Option<Self> {
         if T::BYTES > size_of::<u64>() {
             return None;
         }
@@ -96,7 +96,7 @@ impl Window {
     }
 
     /// Whether a table of its values is over the smallest L1 of today's cores.
-    pub(super) fn wide(self) -> bool { self.last as usize >= L1 / size_of::<u32>() }
+    pub(crate) fn wide(self) -> bool { self.last as usize >= L1 / size_of::<u32>() }
 
     /// The value `key` is, from 0; more than `last` when it is none.
     #[inline(always)]
@@ -151,7 +151,7 @@ impl Window {
 ///
 /// `least`: the fewest tables worth counting in when a table takes over half of a
 /// thread's share of the L2 (`least`), none if fewer count.
-pub(super) fn tables(last: u64, n: usize, t: usize, least: usize, beside: bool) -> usize {
+pub(crate) fn tables(last: u64, n: usize, t: usize, least: usize, beside: bool) -> usize {
     let (l2, shared) = (crate::v2::cache::l2_bytes(), crate::v2::cache::l2_cores());
     let own = if beside { l2 / shared } else { l2 };
     if last >= (own / size_of::<u32>()) as u64 || n > u32::MAX as usize {
@@ -176,14 +176,14 @@ pub(super) fn tables(last: u64, n: usize, t: usize, least: usize, beside: bool) 
 /// table, 1.47 ns per key, against 0.74 for their sort; 30 million, two tables: 0.62
 /// against 0.70). A smaller table stays worth one thread: 2^16 values of a million keys
 /// counted in 0.56 ns per key on a Snapdragon X, sorted in 1.8.
-pub(super) fn least(threads: usize, bytes: usize) -> usize { threads.div_ceil(bytes.max(1)) }
+pub(crate) fn least(threads: usize, bytes: usize) -> usize { threads.div_ceil(bytes.max(1)) }
 
 /// The tables of `bytes` bytes (an L2 of `l2` at most) that the L2s of `cores` cores
 /// hold, when `shared` of them share one: one per L2, or as many as take half of it
 /// (the keys read and written pass there too), one per core at most. On a Snapdragon X
 /// (12 MiB for 4 cores) 12 tables of 4 MiB counted 50 million keys of 2^20 values in
 /// 0.96 ns per key, more than their sort (0.55).
-pub(super) fn fitting(bytes: usize, l2: usize, shared: usize, cores: usize) -> usize {
+pub(crate) fn fitting(bytes: usize, l2: usize, shared: usize, cores: usize) -> usize {
     let shared = shared.max(1);
     cores.div_ceil(shared) * (l2 / (2 * bytes.max(1))).clamp(1, shared)
 }
@@ -199,7 +199,7 @@ struct Tally<T> {
 /// Sorts `keys`, counted in `window` by `threads` of the threads, and says so;
 /// `false`, the keys left as they were, when too many are out of it or they take too many places
 /// between its values.
-pub(super) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
+pub(crate) fn count_sort<T: Key>(keys: &mut [T], window: Window, threads: usize,
                                  crew: &Crew) -> bool {
     let (n, values) = (keys.len(), window.last as usize + 1);
     let Some(&like) = keys.first() else { return true };

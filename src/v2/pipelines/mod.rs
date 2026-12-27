@@ -51,6 +51,8 @@ macro_rules! chain {
 
 pub(crate) mod devour;
 pub(crate) mod famished;
+// The multithread sort (`voracious_mt`); its chain alone in the A/B builds and the tests.
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod gargantua;
 #[cfg(any(feature = "argsort", test))]
 #[cfg_attr(not(feature = "argsort"), allow(dead_code))]
 pub(crate) mod gluttonous;

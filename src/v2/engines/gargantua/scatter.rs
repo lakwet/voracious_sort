@@ -17,7 +17,7 @@ use super::slots::Slots;
 use crate::v2::cache::{line_bytes, page_bytes};
 
 /// Where a pass writes its flushes.
-pub(super) trait Target<T> {
+pub(crate) trait Target<T> {
     /// Writes `keys`, the positions from `start` of bucket `d`.
     fn write(&mut self, slots: &mut Slots<'_, T>, d: usize, start: usize, keys: &[T]);
 
@@ -30,13 +30,13 @@ pub(super) trait Target<T> {
 }
 
 /// The write-combining buffers.
-pub(super) struct Wc<T> {
+pub(crate) struct Wc<T> {
     /// W keys per bucket.
-    pub(super) buf: Vec<T>,
+    pub(crate) buf: Vec<T>,
     /// Each bucket's first position.
     off: Hist,
     /// Each bucket's rotation in its buffer, in keys (below W).
-    pub(super) stag: Hist,
+    pub(crate) stag: Hist,
     /// log2 of W.
     w_log: u32,
     /// Bytes of `buf` before the first buffer (0, or those that put the buffers' ends on
@@ -47,10 +47,10 @@ pub(super) struct Wc<T> {
 }
 
 /// The buffers, the buckets' write positions and the per-key loop to use.
-pub(super) struct Scatter<T> {
+pub(crate) struct Scatter<T> {
     /// Each bucket's next position.
-    pub(super) pos: Hist,
-    pub(super) wc: Wc<T>,
+    pub(crate) pos: Hist,
+    pub(crate) wc: Wc<T>,
     /// Two keys per step (`scatter2`), else one (`scatter1`).
     pair: bool,
     /// Whether the buffers are rotated (`stagger`), else all at 0.
@@ -66,7 +66,7 @@ pub(super) struct Scatter<T> {
     /// BMI2; pair mode without stagger only.
     const_shift: bool,
     /// The lean mode (`lean`): one pointer per bucket into its buffer.
-    pub(super) lean: Option<Lean<T>>,
+    pub(crate) lean: Option<Lean<T>>,
     /// The digit counted while the next pass reads the keys
     /// (`count_ahead`): its shift, its interleaved counts.
     ahead: Option<(u32, Box<Hists>)>,
@@ -75,7 +75,7 @@ pub(super) struct Scatter<T> {
     /// The values counted instead of moved (`count_values`), and how many
     /// keys of each bucket had its own.
     values: Option<Box<[T; BUCKETS]>>,
-    pub(super) with_value: Hist,
+    pub(crate) with_value: Hist,
     /// The buckets of an evened digit (`even_by`).
     even: Option<Box<Even>>,
 }
@@ -87,7 +87,7 @@ pub(super) struct Scatter<T> {
 /// of the pointer, a store, an increment, a test of its low bits and a store
 /// of the pointer; the positions are only computed at a flush and at the end
 /// of the pass.
-pub(super) struct Lean<T> {
+pub(crate) struct Lean<T> {
     /// A fixed-size array: the digit's mask bounds the index, so no bounds
     /// check (a `Vec` here cost one per key).
     ptr: [*mut T; BUCKETS],
@@ -136,7 +136,7 @@ impl<T: Key> Scatter<T> {
     /// Buffers of 2^`w_log` keys per bucket; two keys per step if `pair`;
     /// the buffers rotated by `stagger` (this machine's line and page) if
     /// `staggered`; bounds checks on the buffer writes.
-    pub(super) fn new(w_log: u32, pair: bool, staggered: bool) -> Self {
+    pub(crate) fn new(w_log: u32, pair: bool, staggered: bool) -> Self {
         let buf = vec![T::default(); BUCKETS << w_log];
         let wc_bytes = size_of::<T>() << w_log;
         let stag = if staggered {
@@ -154,20 +154,20 @@ impl<T: Key> Scatter<T> {
     }
 
     /// The buffer writes of the per-key loop without bounds checks.
-    pub(super) fn unchecked(mut self) -> Self {
+    pub(crate) fn unchecked(mut self) -> Self {
         self.unchecked = true;
         self
     }
 
     /// The next input slot requested while each slot is read.
-    pub(super) fn prefetching(mut self) -> Self {
+    pub(crate) fn prefetching(mut self) -> Self {
         self.prefetch = true;
         self
     }
 
     /// The digit's shift a constant of the per-key loop (pair mode without
     /// stagger; otherwise no effect).
-    pub(super) fn const_shift(mut self) -> Self {
+    pub(crate) fn const_shift(mut self) -> Self {
         self.const_shift = true;
         self
     }
@@ -175,7 +175,7 @@ impl<T: Key> Scatter<T> {
     /// The lean mode (pair mode without stagger; otherwise no effect): the
     /// buffers reallocated a block longer, so that they can end on an address aligned on
     /// their size, up to a power of two (three words: 8 keys of 24 bytes, in 256).
-    pub(super) fn lean(mut self) -> Self {
+    pub(crate) fn lean(mut self) -> Self {
         if !self.pair || self.staggered {
             return self;
         }
@@ -198,19 +198,19 @@ impl<T: Key> Scatter<T> {
     /// whose count then costs no read of its own from RAM: in the per-key
     /// loop in the lean mode if it is the top digit, else `COUNT_BYTES` at a
     /// time just before those keys are scattered.
-    pub(super) fn count_ahead(&mut self, shift: u32) {
+    pub(crate) fn count_ahead(&mut self, shift: u32) {
         self.ahead = Some((shift, Box::new([0; size_of::<Hists>() / size_of::<usize>()])));
     }
 
     /// The passes count the keys equal to their bucket's value of `values`
     /// instead of moving them (the lean mode only: the others move them).
-    pub(super) fn count_values(&mut self, values: [T; BUCKETS]) {
+    pub(crate) fn count_values(&mut self, values: [T; BUCKETS]) {
         self.values = self.lean.is_some().then(|| Box::new(values));
     }
 
     /// The passes split the keys into the buckets of `even` (the lean mode only), whatever
     /// the shift they are given.
-    pub(super) fn even_by(&mut self, even: Even) {
+    pub(crate) fn even_by(&mut self, even: Even) {
         self.even = self.lean.is_some().then(|| Box::new(even));
     }
 
@@ -221,10 +221,10 @@ impl<T: Key> Scatter<T> {
     }
 
     /// The count of the pass that followed `count_ahead`.
-    pub(super) fn counted(&self) -> Option<Hist> { self.counted }
+    pub(crate) fn counted(&self) -> Option<Hist> { self.counted }
 
     /// Starts a pass whose buckets begin at `off`.
-    pub(super) fn start(&mut self, off: &Hist) {
+    pub(crate) fn start(&mut self, off: &Hist) {
         self.wc.off = *off;
         self.pos = *off;
         self.with_value = [0; BUCKETS];
@@ -248,7 +248,7 @@ impl<T: Key> Scatter<T> {
     }
 
     /// Flushes the buffers holding keys at the end of a pass.
-    pub(super) fn drain<G: Target<T>>(&mut self, slots: &mut Slots<'_, T>, tg: &mut G) {
+    pub(crate) fn drain<G: Target<T>>(&mut self, slots: &mut Slots<'_, T>, tg: &mut G) {
         self.lean_positions();
         let mask = (1 << self.wc.w_log) - 1;
         for d in 0..BUCKETS {
@@ -346,7 +346,7 @@ const STAGGER_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// buffer), so that buckets written in lockstep (a round-robin input) spread
 /// over all the sets instead of piling onto one; then the rotations are
 /// shuffled (fixed seed).
-pub(super) fn stagger(wc_bytes: usize, line: usize, way: usize, key_bytes: usize) -> Hist {
+pub(crate) fn stagger(wc_bytes: usize, line: usize, way: usize, key_bytes: usize) -> Hist {
     let group = (way / wc_bytes).max(1);
     let mut stag = [0; BUCKETS];
     for (i, s) in stag.iter_mut().enumerate() {
@@ -384,7 +384,7 @@ impl<T: Copy> Wc<T> {
     /// Writes bucket `d`'s buffered run ending at position `end` (exclusive):
     /// one piece, or two when the run wraps around the buffer's end.
     #[inline(never)]
-    pub(super) fn emit<G: Target<T>>(&self, d: usize, end: usize, slots: &mut Slots<'_, T>,
+    pub(crate) fn emit<G: Target<T>>(&self, d: usize, end: usize, slots: &mut Slots<'_, T>,
                                      tg: &mut G) {
         let w = 1 << self.w_log;
         let run = (end - 1) & !(w - 1);
@@ -476,20 +476,20 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 }
 
 /// Cells of an evened digit: a page of bytes, in the L1 next to the buckets' buffers.
-pub(super) const CELLS: usize = 4096;
+pub(crate) const CELLS: usize = 4096;
 
 /// Cells of an evened digit that may be cut, one more: the number of a cell's cut is a byte,
 /// 0 for the cells left whole.
-pub(super) const CUTS: usize = 256;
+pub(crate) const CUTS: usize = 256;
 
 /// A cell cut in `last` + 1 buckets that follow each other: the keys from `lo` on by
 /// 2^`shift` values each, those under `lo` in the first one, those over them in the last.
 /// With `last` 0, the cell whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Cut {
-    pub(super) lo: u64,
-    pub(super) shift: u8,
-    pub(super) last: u8,
+pub(crate) struct Cut {
+    pub(crate) lo: u64,
+    pub(crate) shift: u8,
+    pub(crate) last: u8,
 }
 
 /// An evened digit (`top::even`): `CELLS` cells of 2^`shift` values from `lo` on, each cell
@@ -497,17 +497,17 @@ pub(super) struct Cut {
 /// cells' order. The keys under `lo` are of the first cell, those over the last cell of
 /// that one.
 #[derive(Clone)]
-pub(super) struct Even {
-    pub(super) lo: u64,
-    pub(super) shift: u32,
-    pub(super) cells: [u8; CELLS],
-    pub(super) cut: [u8; CELLS],
-    pub(super) cuts: [Cut; CUTS],
+pub(crate) struct Even {
+    pub(crate) lo: u64,
+    pub(crate) shift: u32,
+    pub(crate) cells: [u8; CELLS],
+    pub(crate) cut: [u8; CELLS],
+    pub(crate) cuts: [Cut; CUTS],
 }
 
 impl Even {
     /// No cell cut, every key in bucket 0.
-    pub(super) const WHOLE: Self = Self {
+    pub(crate) const WHOLE: Self = Self {
         lo: 0,
         shift: 0,
         cells: [0; CELLS],
@@ -517,14 +517,14 @@ impl Even {
 
     /// The cell of the key whose bits are `bits`.
     #[inline(always)]
-    pub(super) fn cell(&self, bits: u64) -> usize {
+    pub(crate) fn cell(&self, bits: u64) -> usize {
         (bits.saturating_sub(self.lo) >> self.shift).min(CELLS as u64 - 1) as usize
     }
 
     /// Its bucket: the cell's, and the place of the key in the cell's cut (0 in a cell
     /// left whole: no branch on it).
     #[inline(always)]
-    pub(super) fn bucket(&self, bits: u64) -> usize {
+    pub(crate) fn bucket(&self, bits: u64) -> usize {
         let cell = self.cell(bits);
         let cut = &self.cuts[self.cut[cell] as usize];
         let place = (bits.saturating_sub(cut.lo) >> cut.shift).min(u64::from(cut.last));
@@ -743,7 +743,7 @@ fn scatter2c<T: Key, G: Target<T>, const SHIFT: u32, const UNCHECKED: bool>(
 
 /// The per-key loop of `sc`'s mode on `input` at digit `shift`.
 #[cfg(test)]
-pub(super) fn scatter<T: Key, G: Target<T>>(
+pub(crate) fn scatter<T: Key, G: Target<T>>(
     input: &[T],
     shift: u32,
     sc: &mut Scatter<T>,
@@ -754,11 +754,11 @@ pub(super) fn scatter<T: Key, G: Target<T>>(
 }
 
 /// A run of one chain: its slots (all full but maybe the last) and its keys.
-pub(super) type Piece<'c> = (&'c [u32], usize);
+pub(crate) type Piece<'c> = (&'c [u32], usize);
 
 /// The chains `chains` (`counts` keys each) as pieces, in order.
 #[cfg(any(test, feature = "ab"))]
-pub(super) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'c>> {
+pub(crate) fn whole<'c>(chains: &'c [Vec<u32>], counts: &[usize]) -> Vec<Piece<'c>> {
     chains.iter().zip(counts).map(|(c, &n)| (c.as_slice(), n)).collect()
 }
 
@@ -771,7 +771,7 @@ const COUNT_BYTES: usize = 4096;
 /// slots in order) through the per-key loop, each slot freed once read; if
 /// `sc` prefetches, the next slot is requested at the pace of the reading
 /// (`prefetch`).
-pub(super) fn read_chains<T: Key, G: Target<T>>(
+pub(crate) fn read_chains<T: Key, G: Target<T>>(
     pieces: &[Piece<'_>],
     shift: u32,
     sc: &mut Scatter<T>,

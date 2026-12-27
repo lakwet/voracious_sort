@@ -9,10 +9,10 @@ use crate::v2::engines::small::MERGE_MAX;
 use crate::v2::pipelines::devour::{chain32, chain64, devour_sort};
 
 /// Buckets of a pass: one per value of an 8-bit digit.
-pub(super) const BUCKETS: usize = 256;
+pub(crate) const BUCKETS: usize = 256;
 
 /// A histogram of one digit.
-pub(super) type Hist = [usize; BUCKETS];
+pub(crate) type Hist = [usize; BUCKETS];
 
 /// Keys sorted by gargantua as the unsigned integers of their order (their bits): digit b
 /// is byte b of these, from the least significant (`shift` = 8 b).
@@ -122,7 +122,7 @@ macro_rules! key_impl {
         }
     )*};
 }
-pub(super) use key_impl;
+pub(crate) use key_impl;
 
 /// A signed integer's bits in its order: the sign bit flipped; and the integer back.
 macro_rules! flipped {
@@ -149,14 +149,14 @@ key_impl!(
 );
 
 /// `Key::small_max` of 32-bit keys.
-pub(super) fn small_max_32() -> usize {
+pub(crate) fn small_max_32() -> usize {
     use crate::v2::engines::simd32::{available, SIMD_MAX};
     if cfg!(target_arch = "x86_64") && available() { SIMD_MAX } else { MERGE_MAX }
 }
 
 /// The histograms of every digit, in one read of the keys.
 #[inline(never)]
-pub(super) fn histograms<T: Key>(keys: &[T]) -> Vec<Hist> {
+pub(crate) fn histograms<T: Key>(keys: &[T]) -> Vec<Hist> {
     let mut hist = vec![[0usize; BUCKETS]; T::BYTES];
     for &k in keys {
         for (b, h) in hist.iter_mut().enumerate() {
@@ -168,18 +168,18 @@ pub(super) fn histograms<T: Key>(keys: &[T]) -> Vec<Hist> {
 
 /// The digits worth a pass, least significant first: those where the n
 /// keys do not all share one value.
-pub(super) fn active_digits(hist: &[Hist], n: usize) -> Vec<usize> {
+pub(crate) fn active_digits(hist: &[Hist], n: usize) -> Vec<usize> {
     (0..hist.len()).filter(|&b| !hist[b].contains(&n)).collect()
 }
 
 /// The buckets in the keys' order when `first` holds the smallest ones
 /// (`top::Digit`).
-pub(super) fn from_first(first: usize) -> impl Iterator<Item = usize> {
+pub(crate) fn from_first(first: usize) -> impl Iterator<Item = usize> {
     (first..first + BUCKETS).map(|d| d % BUCKETS)
 }
 
 /// Each bucket's first position in the sorted output (exclusive prefix sums).
-pub(super) fn offsets(hist: &Hist) -> Hist {
+pub(crate) fn offsets(hist: &Hist) -> Hist {
     let mut off = [0usize; BUCKETS];
     let mut sum = 0;
     for (o, &c) in off.iter_mut().zip(hist) {
