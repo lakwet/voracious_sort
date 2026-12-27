@@ -38,6 +38,19 @@ créé avec une pile plus petite peut ne pas suffire.
 
 ## Mémoire du tri multithread
 
+**En bref.** En plus de la slice, le tri prend :
+
+- en mode mémoire basse (`low_memory(true)`) : une quantité fixe, 8 Mio par
+  thread au plus, quelle que soit la slice ;
+- par défaut : la même chose, plus une part de la slice qui dépend du
+  nombre de threads : threads / 256 sur des clés réparties régulièrement
+  (3 % à 8 threads, 6 % à 16).
+
+Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads. Mémoire
+basse : 90 Mo de plus, mesurés. Défaut : 350 Mo de plus, et un tri 2 à 15 %
+plus rapide selon les clés. Sous environ 1 Go de clés régulières, les deux
+modes prennent la même mémoire. Le détail :
+
 [`voracious_mt`](02-sorts.md#voracious_mt) alloue, à côté de la slice et le
 temps de l'appel, deux choses par thread :
 

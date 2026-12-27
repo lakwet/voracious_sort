@@ -37,6 +37,19 @@ smaller stack may not.
 
 ## Memory of the multithread sort
 
+**In short.** Beside the slice, the sort takes:
+
+- in low memory mode (`low_memory(true)`): a fixed amount, 8 MiB per thread
+  at most, whatever the slice;
+- by default: the same, plus a share of the slice that depends on the number
+  of threads: threads / 256 on evenly spread keys (3 % on 8 threads, 6 % on
+  16).
+
+Example: 4 GB of `u32` (a billion keys) on 16 threads. Low memory: 90 MB
+more, measured. Default: 350 MB more, and a sort 2 to 15 % faster depending
+on the keys. Under about 1 GB of evenly spread keys, both modes take the
+same memory. In detail:
+
 [`voracious_mt`](02-sorts.md#voracious_mt) allocates, beside the slice and
 for the time of the call, two things per thread:
 
