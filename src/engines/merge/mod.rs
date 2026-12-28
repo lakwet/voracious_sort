@@ -5,7 +5,7 @@ mod classic;
 mod gallop;
 mod gap;
 pub(crate) use gap::merge_asc_desc;
-mod kway;
+pub(crate) mod kway;
 mod predictable;
 pub(crate) mod simd;
 mod two_way;
@@ -347,6 +347,12 @@ fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     dst[k..k + (a.len() - i)].copy_from_slice(&a[i..]);
     k += a.len() - i;
     dst[k..].copy_from_slice(&b[j..]);
+}
+
+/// `merge_out`, for the engines on trial that merge runs of their own.
+#[cfg(any(test, feature = "ab"))]
+pub(crate) fn merge_two_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
+    merge_out(a, b, dst)
 }
 
 #[cfg(test)] mod tests;

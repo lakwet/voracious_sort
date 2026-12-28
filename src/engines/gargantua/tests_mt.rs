@@ -3337,6 +3337,183 @@ fn miri_gargantua_regions() {
     assert!(got == want, "rollercoaster");
 }
 
+/// `pieces::paired`: every second end and the last. `pieces::slices`: the slices, each
+/// merged alone and written where it says, give the merges two by two of the runs; a
+/// last run alone, an empty run, runs of equal keys, a share larger than the array or of
+/// one key.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_pieces_slices() {
+    use super::pieces::{paired, slices, Slice};
+    assert_eq!(paired(&[3, 7, 9, 20]), [7, 20]);
+    assert_eq!(paired(&[3, 7, 9]), [7, 9]);
+    assert_eq!(paired(&[5]), [5]);
+    let mut rng = Rng(77);
+    for (ends, share, modulo) in [
+        (vec![40, 100], 13, u64::MAX),
+        (vec![40, 100, 130], 1, 7),
+        (vec![1, 2, 3, 4, 500], 1000, 3),
+        (vec![64, 64, 90], 9, 50),
+        (vec![300, 1000, 1001, 2000], 250, 1),
+    ] {
+        let n = ends[ends.len() - 1];
+        let mut keys: Vec<u64> = (0..n).map(|_| rng.next() % modulo).collect();
+        let mut start = 0;
+        for &end in &ends {
+            keys[start..end].sort_unstable();
+            start = end;
+        }
+        // What the merges two by two give, and what the slices give when each is merged
+        // alone and written at its place.
+        let mut want = keys.clone();
+        let mut start = 0;
+        for pair in ends.chunks(2) {
+            want[start..pair[pair.len() - 1]].sort_unstable();
+            start = pair[pair.len() - 1];
+        }
+        let mut got: Vec<u64> = Vec::new();
+        for Slice { a, b, out } in slices(&keys, &ends, share) {
+            assert_eq!(out, got.len(), "{:?} {}", ends, share);
+            let at = got.len();
+            got.extend(keys[a].iter().chain(&keys[b]));
+            got[at..].sort_unstable();
+        }
+        assert!(got == want, "{:?} {}", ends, share);
+    }
+}
+
+/// `pieces::sort` against the standard sort: random keys, few values, keys in order and
+/// in reverse; fewer keys than threads, one thread, odd counts of pieces (a last piece
+/// alone, the result left in the buffer); 32, 64 and 128-bit keys, signed ones, floats;
+/// pieces by the crate's sort and by the vectorised quicksort.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_pieces_sorted() {
+    fn check<T: Key + std::fmt::Debug>(keys: &[T], t: usize, what: &str) {
+        let mut want = keys.to_vec();
+        want.sort_unstable();
+        let mut got = keys.to_vec();
+        super::crew::with(t, |crew| super::pieces::sort(&mut got, crew, &T::leaf_sort));
+        assert!(got == want, "{:?}", (what, keys.len(), t));
+        let mut quick = keys.to_vec();
+        let leaf = &super::quick::sort::<T>;
+        super::crew::with(t, |crew| super::pieces::sort(&mut quick, crew, leaf));
+        assert!(quick == want, "{:?}: pieces by the quicksort", (what, keys.len(), t));
+        let mut alone = keys.to_vec();
+        let leaf = &T::leaf_sort;
+        super::crew::with(t, |crew| super::pieces::sort_merged_alone(&mut alone, crew, leaf));
+        assert!(alone == want, "{:?}: merged by one thread", (what, keys.len(), t));
+        let mut once = keys.to_vec();
+        super::crew::with(t, |crew| super::pieces::sort_one_round(&mut once, crew, leaf));
+        assert!(once == want, "{:?}: merged in one round", (what, keys.len(), t));
+    }
+    let mut rng = Rng(533);
+    for (n, t) in [
+        (0usize, 4usize),
+        (1, 4),
+        (3, 8),
+        (300, 1),
+        (301, 2),
+        (5_000, 3),
+        (70_000, 4),
+        (70_001, 5),
+        (100_000, 8),
+        (300_000, 16),
+    ] {
+        let mut make = |f: &mut dyn FnMut(u64, usize) -> u64| -> Vec<u64> {
+            (0..n).map(|i| f(rng.next(), i)).collect()
+        };
+        let random = make(&mut |r, _| r);
+        let few = make(&mut |r, _| r % 5);
+        let order = make(&mut |_, i| 3 * i as u64);
+        let reverse = make(&mut |_, i| u64::MAX - i as u64);
+        for (what, keys) in
+            [("random", &random), ("few", &few), ("order", &order), ("reverse", &reverse)]
+        {
+            check(keys, t, what);
+            let signed: Vec<i64> = keys.iter().map(|&k| k as i64).collect();
+            check(&signed, t, what);
+            let small: Vec<u32> = keys.iter().map(|&k| (k >> 13) as u32).collect();
+            check(&small, t, what);
+            let wide: Vec<u128> = keys.iter().map(|&k| u128::from(k) << 50 | 9).collect();
+            check(&wide, t, what);
+            let mut floats: Vec<f64> = keys.iter().map(|&k| k as f64 - 1e15).collect();
+            check(super::float::of_f64(&mut floats), t, what);
+        }
+    }
+}
+
+/// `pieces::cuts`: for every rank, what each run gives of the first keys of the merge:
+/// that many keys in all, none over a key left out, equal keys from the first runs first;
+/// runs of random keys, of few values, of one value, empty runs, one run, no run.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_pieces_cuts() {
+    use super::pieces::cuts;
+    assert_eq!(cuts::<u64>(&[], 0), Vec::<usize>::new());
+    assert_eq!(cuts(&[&[1u64, 1, 1][..], &[1, 1][..], &[][..], &[1][..]], 4), [3, 1, 0, 0]);
+    let mut rng = Rng(909);
+    for (lens, modulo) in [
+        (vec![40usize, 60, 30], u64::MAX),
+        (vec![100, 0, 1, 77], 5),
+        (vec![64, 64, 64, 64, 64, 64, 64, 64], 1),
+        (vec![500], 9),
+        (vec![0, 0, 3], 2),
+        (vec![1000, 10, 300, 5, 5, 700], 40),
+    ] {
+        let runs: Vec<Vec<u64>> = lens
+            .iter()
+            .map(|&len| {
+                let mut run: Vec<u64> = (0..len).map(|_| rng.next() % modulo).collect();
+                run.sort_unstable();
+                run
+            })
+            .collect();
+        let views: Vec<&[u64]> = runs.iter().map(|run| &run[..]).collect();
+        let n: usize = lens.iter().sum();
+        for r in (0..=n).step_by(1 + n / 97).chain([n]) {
+            let cut = cuts(&views, r);
+            assert_eq!(cut.iter().sum::<usize>(), r, "{:?} rank {}", lens, r);
+            let last = views.iter().zip(&cut).filter_map(|(run, &c)| run[..c].last()).max();
+            let next = views.iter().zip(&cut).filter_map(|(run, &c)| run[c..].first()).min();
+            assert!(last.zip(next).is_none_or(|(l, x)| l <= x), "{:?} rank {}", lens, r);
+            // Equal keys from the first runs first: none left in a run before one taken.
+            if let Some(&v) = last {
+                let left =
+                    views.iter().zip(&cut).position(|(run, &c)| run[c..].first() == Some(&v));
+                let taken =
+                    views.iter().zip(&cut).rposition(|(run, &c)| run[..c].last() == Some(&v));
+                assert!(left.zip(taken).is_none_or(|(l, t)| t <= l), "{:?} rank {}", lens, r);
+            }
+        }
+    }
+}
+
+/// The pieces through the engine's entry (letters `K`, `KK`, `KKK`, with `Q`): sorted on
+/// 1 to 16 threads, both sides of the largest array they take.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_pieces_by_letters() {
+    let mut rng = Rng(4242);
+    for name in [
+        "a24slmgbonewARMK",
+        "a24slmgbonewARMKK",
+        "a24slmgbonewARMKKK",
+        "a24slmgbonewARMKQ",
+        "a24slmgbonewARMKKKQ",
+    ] {
+        let cfg = Config::parse(name).unwrap();
+        for (n, t) in [(1_000usize, 2usize), (200_000, 4), (333_333, 7), (1_000_000, 16)] {
+            let keys: Vec<u32> = (0..n).map(|i| (rng.next() >> (i % 40)) as u32).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            sort_mt_cfg(&mut got, t, cfg, true);
+            assert!(got == want, "{} n {} t {}", name, n, t);
+        }
+    }
+}
+
 // ---- the buckets sorted again by every thread (letter A) ----
 
 /// `gather::alone`: a thread's share up to the largest bucket kept whole,

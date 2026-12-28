@@ -38,6 +38,7 @@ mod mt;
 mod narrow;
 mod pairs;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod permute;
+#[cfg(all(feature = "voracious_multithread", any(test, feature = "ab")))] mod pieces;
 mod place;
 mod prefetch;
 #[cfg(any(test, feature = "ab"))] mod quick;
@@ -305,6 +306,11 @@ pub(crate) struct Config {
     /// Trial, with `even`: the cells of the evened digit that hold several buckets' worth
     /// of keys are cut (`top::even`).
     pub(crate) cut: bool,
+    /// Trial: the arrays that fit the largest cache are sorted by pieces, a thread each,
+    /// then merged (`pieces`): 0 not; 1 by all the threads, two by two through a buffer of
+    /// their size; 2 by the calling thread alone (the merge of k runs); 3 in one round, a
+    /// part of the output per thread.
+    pub(crate) pieces: usize,
     /// Trial, with `again`: the arrays that fit the largest cache are split in place by
     /// each thread, their regions exchanged, their buckets sorted where they are
     /// (`light::sort_in_place`): 0 not; 1 on the whole digit; else into buckets of this
@@ -358,6 +364,7 @@ impl Config {
         again: false,
         even: false,
         cut: false,
+        pieces: 0,
         regions: 0,
         grouped: false,
         by_word: 0,
@@ -419,7 +426,8 @@ impl Config {
     /// (one part, a quarter, `fitted`), `R` (`pool`), `A` (`again`), `Q` (`quick`), `P`
     /// (`place`), `Z` (`even`), `C` (`cut`), `M` (`capped`), `E` (`regions`; `EE`,
     /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`; `WW` to `WWWW`:
-    /// the type's other sorts on trial); e.g. `a234`.
+    /// the type's other sorts on trial), `K` (`pieces`; `KK`: merged by one thread; `KKK`:
+    /// in one round); e.g. `a234`.
     #[cfg(any(test, feature = "ab"))]
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
@@ -428,7 +436,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSH".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHK".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -477,6 +485,7 @@ impl Config {
             even_large: rest.matches('Z').count() > 1,
             cut: has('C'),
             // Trial: `E` the whole digit, `EE` buckets of a group's size, `EEE` of four.
+            pieces: rest.matches('K').count().min(3),
             regions: least('E'),
             grouped: has('G'),
             by_word: rest.matches('W').count(),

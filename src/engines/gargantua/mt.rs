@@ -338,6 +338,21 @@ fn run_crew<T: Key>(
         super::light::sort_in_place(keys, top, bit, how, crew, &T::leaf_sort);
         return crew::mark("regions");
     }
+    // Trial `K`: pieces sorted by a thread each, then merged (`Q`: by the vectorised
+    // quicksort), for the arrays that fit the largest cache with their buffer.
+    #[cfg(all(feature = "voracious_multithread", any(test, feature = "ab")))]
+    if cfg.pieces > 0 && size_of_val(keys) <= super::light::max_bytes() {
+        let sort = |keys: &mut [T], leaf: &(dyn Fn(&mut [T]) + Sync)| match cfg.pieces {
+            1 => super::pieces::sort(keys, crew, &leaf),
+            2 => super::pieces::sort_merged_alone(keys, crew, &leaf),
+            _ => super::pieces::sort_one_round(keys, crew, &leaf),
+        };
+        match cfg.quick {
+            true => sort(keys, &super::quick::sort::<T>),
+            false => sort(keys, &T::leaf_sort),
+        }
+        return crew::mark("pieces");
+    }
     let frequent = || super::apart::values(super::top::sample(keys), top.shift);
     let values = (chained && cfg.again).then(frequent).flatten();
     // Buckets evened, when no value is counted apart: their order starts at 0.
