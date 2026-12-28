@@ -17,7 +17,7 @@ use core::ptr;
 /// One piece of a hole merge (inputs disjoint from the output); `pred`: the
 /// decision of the whole merge, if taken.
 #[inline]
-unsafe fn piece<T: Copy + PartialOrd>(
+unsafe fn piece<T: Copy + PartialOrd + 'static>(
     a: *const T,
     la: usize,
     b: *const T,
@@ -314,7 +314,7 @@ pub fn skewed(short: usize, len: usize) -> bool { 4 * (short as u64) < len as u6
 /// `merge_out`): ordered → copied; head and tail blocks already ordered
 /// against the other run copied; balanced → predictable ? branchy
 /// two-ended : 4 chains; skewed → galloping stretches.
-pub unsafe fn merge_out<T: Copy + PartialOrd>(
+pub unsafe fn merge_out<T: Copy + PartialOrd + 'static>(
     a: *const T,
     la: usize,
     b: *const T,
@@ -325,7 +325,7 @@ pub unsafe fn merge_out<T: Copy + PartialOrd>(
 }
 
 /// `merge_out` with the predictability already decided (`Some`).
-pub unsafe fn merge_out_p<T: Copy + PartialOrd>(
+pub unsafe fn merge_out_p<T: Copy + PartialOrd + 'static>(
     a: *const T,
     la: usize,
     b: *const T,
@@ -355,7 +355,8 @@ pub unsafe fn merge_out_p<T: Copy + PartialOrd>(
     if !skewed(la.min(lb), la + lb) {
         if pred.unwrap_or_else(|| predictable(sa, sb)) {
             bidir::<T, true>(sa.as_ptr(), la, sb.as_ptr(), lb, d);
-        } else {
+        } else if !super::super::try_merge_avx2(sa, sb, std::slice::from_raw_parts_mut(d, la + lb))
+        {
             four(sa.as_ptr(), la, sb.as_ptr(), lb, d);
         }
         return;
@@ -400,7 +401,7 @@ const HOLE_MIN: usize = 64;
 
 /// Stable merge into `out[0..la + lb)`; the run marked in place (`a` if
 /// `a_in_place`, else `b`) lies at the end of `out`, the other elsewhere.
-pub unsafe fn hole_fwd<T: Copy + PartialOrd>(
+pub unsafe fn hole_fwd<T: Copy + PartialOrd + 'static>(
     mut a: *const T,
     mut la: usize,
     mut b: *const T,
@@ -436,7 +437,7 @@ pub unsafe fn hole_fwd<T: Copy + PartialOrd>(
 
 /// Mirror of `hole_fwd`: the run in place lies at the start of `out`, the
 /// merge goes from the end.
-pub unsafe fn hole_bwd<T: Copy + PartialOrd>(
+pub unsafe fn hole_bwd<T: Copy + PartialOrd + 'static>(
     a: *const T,
     mut la: usize,
     b: *const T,

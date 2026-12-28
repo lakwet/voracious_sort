@@ -135,7 +135,7 @@ pub fn order(a: usize, b: usize) -> Option<[(usize, usize); 4]> {
 /// bounds of a range starting at `off`), with the buffer `bp` (room for
 /// `v.len() / 2 + 1`); `sh`: the halves shrunk first (`shrink`). One
 /// allocation (the run lengths), none for the order of the moves.
-pub fn rotation_in<T: Copy + PartialOrd>(
+pub fn rotation_in<T: Copy + PartialOrd + 'static>(
     v: &mut [T],
     bounds: &[usize],
     off: usize,

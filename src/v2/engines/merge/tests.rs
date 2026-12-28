@@ -432,3 +432,121 @@ fn insert_and_merge_tail() {
         }
     }
 }
+
+/// Verifies `kway::hybrid`, `gap::merge_two_gap`, `gap::merge_asc_desc`, and
+/// public `voracious_sort` across the AVX2 merge dispatch thresholds (`n` from
+/// 512 through out-of-cache sizes) on `u64`, `i64`, `u32`, `i32`, and `f64`,
+/// including duplicates, extremes, and multi-run inputs.
+#[test]
+fn avx2_kway_and_gap_merge_parity() {
+    use crate::RadixSort;
+    let mut r = Rng(2027);
+
+    // kway::hybrid and gap::merge_two_gap on u64, i64, u32, i32 (random & duplicates).
+    for &n in &[512usize, 1025, 4097, 20_000] {
+        for &distinct in &[5u64, u64::MAX] {
+            let mut u64_a: Vec<u64> = (0..n).map(|_| r.next() % distinct).collect();
+            let mut sep = cuts(n, 8, &mut r);
+            for w in sep.windows(2) {
+                u64_a[w[0]..w[1]].sort_unstable();
+            }
+            let mut want = u64_a.clone();
+            want.sort_unstable();
+            let mut got = u64_a.clone();
+            kway::hybrid(&mut got, &sep, &mut Vec::new());
+            assert_eq!(got, want, "kway u64 n={} distinct={}", n, distinct);
+
+            let mut got_pub = u64_a;
+            got_pub.voracious_sort();
+            assert_eq!(got_pub, want, "voracious_sort u64 runs n={}", n);
+
+            let mut i64_a: Vec<i64> = (0..n)
+                .map(|_| if distinct == 5 { (r.next() % 5) as i64 - 2 } else { r.next() as i64 })
+                .collect();
+            for w in sep.windows(2) {
+                i64_a[w[0]..w[1]].sort_unstable();
+            }
+            let mut want_i = i64_a.clone();
+            want_i.sort_unstable();
+            let mut got_i = i64_a.clone();
+            kway::hybrid(&mut got_i, &sep, &mut Vec::new());
+            assert_eq!(got_i, want_i, "kway i64 n={}", n);
+            i64_a.voracious_sort();
+            assert_eq!(i64_a, want_i, "voracious_sort i64 runs n={}", n);
+
+            let mut u32_a: Vec<u32> = (0..n).map(|_| (r.next() % distinct) as u32).collect();
+            let mid = n / 2;
+            u32_a[..mid].sort_unstable();
+            u32_a[mid..].sort_unstable();
+            let mut want32 = u32_a.clone();
+            want32.sort_unstable();
+            let mut got32 = u32_a.clone();
+            gap::merge_two_gap(&mut got32, mid, &mut Vec::new());
+            assert_eq!(got32, want32, "gap u32 n={}", n);
+            let mut got32_k = u32_a.clone();
+            kway::hybrid(&mut got32_k, &[0, mid, n], &mut Vec::new());
+            assert_eq!(got32_k, want32, "kway u32 n={}", n);
+            u32_a.voracious_sort();
+            assert_eq!(u32_a, want32, "voracious_sort u32 runs n={}", n);
+
+            let mut i32_a: Vec<i32> = (0..n).map(|_| r.next() as i32).collect();
+            i32_a[..mid].sort_unstable();
+            i32_a[mid..].sort_unstable();
+            let mut want_i32 = i32_a.clone();
+            want_i32.sort_unstable();
+            let mut got_i32 = i32_a.clone();
+            gap::merge_two_gap(&mut got_i32, mid, &mut Vec::new());
+            assert_eq!(got_i32, want_i32, "gap i32 n={}", n);
+            i32_a.voracious_sort();
+            assert_eq!(i32_a, want_i32, "voracious_sort i32 runs n={}", n);
+
+            // Random pipe organ through merge_asc_desc and voracious_sort.
+            let mut organ: Vec<u64> = (0..n).map(|_| r.next() % distinct).collect();
+            let m = n - n / 2; // m >= n - m as required by merge_asc_desc
+            organ[..m].sort_unstable();
+            organ[m..].sort_unstable_by(|a, b| b.cmp(a));
+            let mut want_o = organ.clone();
+            want_o.sort_unstable();
+            let mut got_o = organ.clone();
+            merge_asc_desc(&mut got_o, m);
+            assert_eq!(got_o, want_o, "merge_asc_desc u64 n={}", n);
+            organ.voracious_sort();
+            assert_eq!(organ, want_o, "voracious_sort organ u64 n={}", n);
+            let _ = &mut sep;
+        }
+    }
+
+    // Out-of-cache public sort on 8 sorted runs of u64, i64, u32, f64.
+    let n = 70_000usize;
+    let mut u64_runs: Vec<u64> = (0..n).map(|_| r.next()).collect();
+    for k in 0..8 {
+        let (s, e) = (k * n / 8, (k + 1) * n / 8);
+        u64_runs[s..e].sort_unstable();
+    }
+    let mut want_u64 = u64_runs.clone();
+    want_u64.sort_unstable();
+    u64_runs.voracious_sort();
+    assert_eq!(u64_runs, want_u64, "voracious_sort u64 8 runs 70k");
+
+    let mut f64_runs: Vec<f64> = (0..n)
+        .map(|_| {
+            let v = f64::from_bits(r.next());
+            if v.is_nan() {
+                0.0
+            } else {
+                v
+            }
+        })
+        .collect();
+    for k in 0..8 {
+        let (s, e) = (k * n / 8, (k + 1) * n / 8);
+        f64_runs[s..e].sort_unstable_by(|a, b| a.total_cmp(b));
+    }
+    let mut want_f64 = f64_runs.clone();
+    want_f64.sort_unstable_by(|a, b| a.total_cmp(b));
+    f64_runs.voracious_sort();
+    assert!(
+        f64_runs.iter().zip(&want_f64).all(|(a, b)| a.to_bits() == b.to_bits()),
+        "voracious_sort f64 8 runs 70k"
+    );
+}
