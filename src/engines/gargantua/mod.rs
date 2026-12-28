@@ -14,8 +14,9 @@
 //!
 //! Plain Rust but the streaming stores and prefetches (`stream`, `prefetch`,
 //! x86-64), unsigned keys (`digits::Key`); single
-//! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). Not compiled for
-//! users (A/B and tests only).
+//! thread (`sort`) or T threads (`sort_mt_cfg`, see `mt`). The multithread form is the
+//! sort of `voracious_mt()` (`pipelines::gargantua`); the trials (`Config::parse`) are
+//! compiled in dev builds only.
 
 pub(crate) mod arrays;
 mod batch;
