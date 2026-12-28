@@ -342,3 +342,34 @@ fn chain_on_columns() {
     }
     TRIAL_COLUMNS.store(0, Relaxed);
 }
+
+/// `sort` at every size around its three forms (the networks on columns up to half the
+/// registers' keys and from three quarters of them, the blocks between and beyond): both
+/// signs' flips, random keys, few values, keys in order and in reverse.
+#[test]
+fn simd32_sort_every_size_to_600() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) as u32
+    };
+    for n in 0..=600usize {
+        let random: Vec<u32> = (0..n).map(|_| next()).collect();
+        let shapes: [Vec<u32>; 4] = [
+            random.clone(),
+            random.iter().map(|k| k % 5).collect(),
+            (0..n as u32).collect(),
+            (0..n as u32).rev().collect(),
+        ];
+        for keys in &shapes {
+            for flip in [0u32, 1 << 31] {
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable_by_key(|k| k ^ flip);
+                super::sort(&mut got, flip);
+                assert!(got == want, "{} keys, flip {:x}", n, flip);
+            }
+        }
+    }
+}

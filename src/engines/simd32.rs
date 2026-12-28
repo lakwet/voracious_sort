@@ -26,6 +26,14 @@ const BUF: usize = 4096;
 #[cfg(any(test, feature = "ab"))]
 pub(crate) const COLUMNS_MAX: usize = if cfg!(target_arch = "aarch64") { 128 } else { 256 };
 
+/// The keys of the largest networks on columns of the AVX2 sort: 32 registers of 8.
+#[cfg(target_arch = "x86_64")]
+const WIDEST: usize = 32 * 8;
+/// The fewest keys worth them, past what 16 registers hold: three quarters of `WIDEST`;
+/// fewer go by blocks.
+#[cfg(target_arch = "x86_64")]
+const WIDEST_FROM: usize = WIDEST / 4 * 3;
+
 /// `bits` (`COLUMNS_MAX` keys at most) sorted by the networks on columns; false, nothing
 /// done, where they do not exist (no AVX2, no NEON).
 #[cfg(any(test, feature = "ab"))]
@@ -698,8 +706,12 @@ mod avx2 {
         let n = bits.len();
         // Up to 256 keys: the networks on columns, against the form by blocks (one block up
         // to 128 keys, two blocks of 128 merged through a buffer beyond): 64 keys x0.6 of
-        // the time, 128 keys x0.85, 256 keys x0.65 (Core Ultra 185H, cold).
-        if n <= 256 {
+        // the time, 128 keys x0.85, 256 keys x0.65 (Core Ultra 185H, cold). The 32 registers
+        // cost the same however full: from three quarters of their keys only (the public
+        // sort, 32 registers against the blocks: 129 keys x1.10 to x1.24, 160 keys x1.04 to
+        // x1.15, 192 keys x1.00 to x1.07, 224 keys x0.76 to x0.84, 256 keys x0.72 to x0.80;
+        // Haswell and Zen 2).
+        if n <= super::WIDEST / 2 || n > super::WIDEST_FROM && n <= super::WIDEST {
             return unsafe { columns(bits, flip) };
         }
         let f = _mm256_set1_epi32(flip as i32);
