@@ -64,6 +64,51 @@ pub(crate) fn simd_rule_applies<T: 'static>(n: usize) -> bool {
     simd_applies::<T>() && simd_flip::<T>().is_some_and(|(w, _)| w == 32 || n >= min64)
 }
 
+/// Dispatches an out-of-place balanced merge to the x86-64 AVX2 block merge
+/// when it beats the scalar 4-chain merge: 32-bit primitive keys from 8 + 8
+/// elements (the public sort on two sorted runs of 50 000 to a million keys:
+/// x0.57 to x0.88 of the time; Zen 2, Core Ultra 185H, Haswell). 64-bit keys
+/// stay on the 4 chains: their AVX2 block merge (`simd::avx2_64`) took mostly
+/// x1.05 to x1.7 of the time on 2 to 8 runs of 32 000 to a million keys on the
+/// same three processors.
+pub(super) fn try_merge_avx2<T: Copy + PartialOrd + 'static>(
+    a: &[T],
+    b: &[T],
+    dst: &mut [T],
+) -> bool {
+    if !simd::avx2_available() || a.len() < 8 || b.len() < 8 {
+        return false;
+    }
+    // SAFETY: `T` is one of the primitive key types matched by `simd_flip`,
+    // with the exact same layout as `u32` or `u64`.
+    unsafe {
+        macro_rules! go {
+            ($u:ty, $f:ident, $m:literal) => {
+                simd::$f::<$m>(
+                    std::slice::from_raw_parts(a.as_ptr() as *const $u, a.len()),
+                    std::slice::from_raw_parts(b.as_ptr() as *const $u, b.len()),
+                    std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut $u, dst.len()),
+                )
+            };
+        }
+        match simd_flip::<T>() {
+            Some((32, 0)) => {
+                go!(u32, merge_u32, 0);
+                true
+            },
+            Some((32, 1)) => {
+                go!(u32, merge_u32, 1);
+                true
+            },
+            Some((32, _)) => {
+                go!(u32, merge_u32, 2);
+                true
+            },
+            _ => false,
+        }
+    }
+}
+
 /// Balanced merge of `a` and `b` into `dst`, two-ended: branchy when the
 /// interleaving is predictable, else the SIMD block merge where it applies,
 /// else branch-free.

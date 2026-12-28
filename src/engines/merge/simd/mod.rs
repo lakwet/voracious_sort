@@ -89,6 +89,15 @@ impl Lane for u64 {
     }
 }
 
+/// Whether AVX2 is available on this CPU (x86-64 only, respecting
+/// `--cfg voracious_scalar`).
+pub(super) fn avx2_available() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return avx2::on();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Whether the vector merge of 64-bit keys is available on this CPU
 /// (x86: `pcmpgtq`, SSE4.2).
 pub(crate) fn available64() -> bool {
@@ -348,5 +357,10 @@ macro_rules! streams {
 #[cfg(target_arch = "aarch64")] mod neon64;
 
 #[cfg(target_arch = "x86_64")] mod sse64;
+
+// The 64-bit block merge on AVX2 (eight keys per step across up to two streams): written
+// and tested, not called: slower than the merges in place on the processors measured
+// (`merge::try_merge_avx2`).
+#[cfg(all(test, target_arch = "x86_64"))] mod avx2_64;
 
 #[cfg(test)] mod tests;

@@ -118,10 +118,23 @@ unsafe fn fwd<T: Copy + PartialOrd>(
 /// # Safety
 /// Valid, non-overlapping ranges.
 #[inline(never)]
-unsafe fn ext4<T: Copy + PartialOrd>(l: *const T, ln: usize, r: *const T, rn: usize, d: *mut T) {
+unsafe fn ext4<T: Copy + PartialOrd + 'static>(
+    l: *const T,
+    ln: usize,
+    r: *const T,
+    rn: usize,
+    d: *mut T,
+) {
     if ln == 0 || rn == 0 || *l.add(ln - 1) <= *r {
         std::ptr::copy_nonoverlapping(l, d, ln);
         std::ptr::copy_nonoverlapping(r, d.add(ln), rn);
+        return;
+    }
+    if super::try_merge_avx2(
+        std::slice::from_raw_parts(l, ln),
+        std::slice::from_raw_parts(r, rn),
+        std::slice::from_raw_parts_mut(d, ln + rn),
+    ) {
         return;
     }
     let h = (ln + rn) / 2;
@@ -164,7 +177,7 @@ unsafe fn ext4<T: Copy + PartialOrd>(l: *const T, ln: usize, r: *const T, rn: us
 ///
 /// # Safety
 /// `l` does not overlap `d[..ln + rn]`; `r == d + ln`.
-unsafe fn gap_left<T: Copy + PartialOrd>(
+unsafe fn gap_left<T: Copy + PartialOrd + 'static>(
     mut l: *const T,
     mut ln: usize,
     mut r: *const T,
@@ -196,7 +209,12 @@ unsafe fn gap_left<T: Copy + PartialOrd>(
 ///
 /// # Safety
 /// `r` does not overlap `l[..ln + rn]`.
-unsafe fn gap_right<T: Copy + PartialOrd>(l: *mut T, mut ln: usize, r: *const T, mut rn: usize) {
+unsafe fn gap_right<T: Copy + PartialOrd + 'static>(
+    l: *mut T,
+    mut ln: usize,
+    r: *const T,
+    mut rn: usize,
+) {
     while rn > 0 {
         if ln == 0 {
             std::ptr::copy_nonoverlapping(r, l, rn);
@@ -221,7 +239,7 @@ unsafe fn gap_right<T: Copy + PartialOrd>(l: *mut T, mut ln: usize, r: *const T,
 /// than reversing it in place and copying it, and no zeroing of the buffer.
 /// Not stable between equal keys of the descending run (callers: keys only;
 /// the records' own version is `famished::merge::merge_asc_desc`).
-pub(crate) fn merge_asc_desc<T: Copy + PartialOrd>(arr: &mut [T], m: usize) {
+pub(crate) fn merge_asc_desc<T: Copy + PartialOrd + 'static>(arr: &mut [T], m: usize) {
     use std::mem::MaybeUninit;
     let n = arr.len();
     let short = n - m;
@@ -242,7 +260,11 @@ pub(crate) fn merge_asc_desc<T: Copy + PartialOrd>(arr: &mut [T], m: usize) {
 
 /// Stable merge of the sorted runs `arr[..m]` and `arr[m..]` (each element
 /// trimmed at the ends by the caller), the shorter run moved to `buf`.
-pub(super) fn merge_two_gap<T: Copy + PartialOrd>(arr: &mut [T], m: usize, buf: &mut Vec<T>) {
+pub(super) fn merge_two_gap<T: Copy + PartialOrd + 'static>(
+    arr: &mut [T],
+    m: usize,
+    buf: &mut Vec<T>,
+) {
     let n = arr.len();
     let short = m.min(n - m);
     if buf.len() < short {
