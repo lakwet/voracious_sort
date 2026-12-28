@@ -348,6 +348,10 @@ fn chain_on_columns() {
 /// signs' flips, random keys, few values, keys in order and in reverse.
 #[test]
 fn simd32_sort_every_size_to_600() {
+    // Where the networks exist (AVX2 detected, NEON): `sort` is only called there.
+    if !super::available() {
+        return;
+    }
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = move || {
         seed ^= seed << 13;

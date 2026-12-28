@@ -1315,7 +1315,9 @@ fn gargantua_config_parse() {
     );
     assert_eq!((Config::MT.capped, Config::mt(true).capped), (0, super::gather::GATHER_MAX));
     assert_eq!((a("a2Z").capped, Config::V0.capped), (0, 0));
-    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2K", "a2F", "a2J", "a2T", "a2X"] {
+    assert_eq!((a("a2K").pieces, a("a2KK").pieces, a("a2KKKK").pieces), (1, 2, 3));
+    assert_eq!((a("a2").pieces, Config::MT.pieces), (0, 0));
+    for bad in ["", "x", "a5", "ua", "a2Y", "a2D", "a2F", "a2J", "a2T", "a2X"] {
         assert_eq!(Config::parse(bad), None, "{}", bad);
     }
 }
