@@ -690,6 +690,26 @@ fn spread_positions_beyond_4g_keys() {
     }
 }
 
+/// `range_counted`: a narrow range counted as `range` does; keys at both ends of the domain,
+/// which `range` sorts, refused with nothing written.
+#[test]
+fn range_counted_leaves_both_ends() {
+    use crate::adversarial::Rng as ARng;
+    use crate::pipelines::devour::u32::detectors as d;
+    let mut r = ARng(23);
+    let narrow: Vec<u32> = (0..100_000).map(|_| 5_000_000 + (r.next() % 1000) as u32).collect();
+    let mut got = narrow.clone();
+    assert!(d::range_counted(&mut got, &spread(&narrow)));
+    assert!(sorted_by(&got, |x| x) && same_values(&got, &narrow));
+    let end = |k: u64| (k % 30_000) as u32 ^ ((k >> 63) as u32).wrapping_neg();
+    let ends: Vec<u32> = (0..100_000).map(|_| end(r.next())).collect();
+    let mut got = ends.clone();
+    assert!(!d::range_counted(&mut got, &spread(&ends)));
+    assert!(got == ends);
+    assert!(d::range(&mut got, &spread(&ends)));
+    assert!(sorted_by(&got, |x| x) && same_values(&got, &ends));
+}
+
 /// `range_whole` (64-bit chain, after `few`): keys spanning at most n
 /// integers counted from `FRESH_BUFFER` bytes of keys (u64 and i64 around
 /// zero), refused one key below that size, refused with nothing written

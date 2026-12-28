@@ -48,9 +48,10 @@ code has to change to upgrade. The minimum Rust version becomes 1.89.
     `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), in the
     arrays' own order.
   - Threads: the calling thread and threads of the rayon pool it is called
-    in (or of the pool given); it never starts a thread. Slices under about
-    1 MiB of keys, and elements of more than 64 bytes, are sorted on the
-    calling thread.
+    in (or of the pool given); it never starts a thread. The calling
+    thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits
+    (262 144 of 32 bits on Intel processors with cores of two kinds), those
+    under 1 MiB of other keys, and elements of more than 64 bytes.
   - Memory beside the slice, for the time of the call: with
     `low_memory(true)` about 8 MiB per thread, whatever the slice (but for
     keys of few possible values, which are counted: up to 1/64 of the keys

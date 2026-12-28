@@ -281,7 +281,8 @@ pub trait RadixSort<T> {
     /// ([`Voracious::voracious_mt`], which
     /// also takes arrays of words and the caller's rayon pool), with its
     /// low memory mode (`low_memory(true)`), as this sort has always worked in
-    /// place. Arrays under about 1 MiB of keys are sorted on the calling thread.
+    /// place. Arrays under 1 MiB of keys (65 536 keys of 32 or 64 bits) are
+    /// sorted on the calling thread.
     #[cfg(feature = "voracious_multithread")]
     #[deprecated(
         since = "2.2.0",

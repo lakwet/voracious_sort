@@ -1,39 +1,107 @@
 //! The multithread sort (`voracious_mt`, feature `voracious_multithread`): how many
-//! threads sort an array (`threads_for`), then, on the crew of these threads, the chain of
-//! detectors (`chain`, those of `detectors::multithread`) in front of the engine
-//! (`engines::gargantua`), which calls the chain again for each part it sorts with
-//! several threads. An array too small for threads goes to the single-thread sort of
-//! its type (`api::mt`).
+//! threads sort an array (`threads_for`) and how (`way`), from its size:
+//!
+//! 1. up to `ALONE_KEYS`: the single-thread sort of its type (`api::mt`);
+//! 2. up to `LOOKS_BYTES`: the detectors of that sort on the calling thread, then what is
+//!    left in disorder split in place by regions; where the vectorised quicksort takes the
+//!    keys, fewer detectors, then the keys sorted by pieces and merged;
+//! 3. up to a share of the largest cache: the chain of the multithread detectors (`chain`,
+//!    those of `detectors::multithread`) on the crew of threads, then the regions;
+//! 4. over it: the same chain, then the split through slots (`engines::gargantua`), which
+//!    calls the chain again for each part it sorts with several threads.
+//!
+//! The types without the paths of the small arrays go from 1 (up to `SPLIT_ALONE_BYTES`)
+//! to 4.
 
 pub(crate) mod chain;
 
 #[cfg(feature = "voracious_multithread")]
-use crate::engines::gargantua::{sort_mt_cfg, Config, Key};
+use crate::engines::gargantua::{
+    sort_by_pieces, sort_mt_cfg, sort_mt_looked, vectorised, Config, Key,
+};
 
-/// Bytes of keys under which one thread sorts them: the threads cost more than
-/// they bring (a sweep of 1 to 22 threads on 250 000 to 100 million keys, Core
-/// Ultra 185H: the single-thread sort ahead under about 1 MiB of keys).
-/// Provisional: one machine, to be measured on others.
+/// Keys under which one thread sorts them, on the paths of the small arrays (`Way::Looks`,
+/// `Way::Regions`). Measured on three machines (Core Ultra 185H, Ryzen 9 3950X, Snapdragon
+/// X), 32-bit and 64-bit keys, on the arrays in disorder: several threads take 0.65 to 0.99
+/// of the time of one at 100 000 keys, 0.87 to 1.1 at 50 000.
 #[cfg(feature = "voracious_multithread")]
-pub(crate) const ALONE_BYTES: usize = 1 << 20;
+pub(crate) const ALONE_KEYS: usize = 1 << 16;
 
-/// Bytes of keys per thread at least, when the caller names no number of
-/// threads (the same sweep: about one thread per 512 KiB of keys does best
-/// between `ALONE_BYTES` and the arrays that every core serves). Provisional.
+/// Keys per thread at least there, when the caller names no number of threads: 4 to 8 threads
+/// do best at 100 000 keys, 8 at 200 000, 8 to 16 at 300 000 (the same machines).
 #[cfg(feature = "voracious_multithread")]
-pub(crate) const THREAD_BYTES: usize = 1 << 19;
+pub(crate) const THREAD_KEYS: usize = 1 << 14;
 
-/// The threads for `bytes` of keys in a pool of `pool` threads on `cores`
-/// physical cores: one under `ALONE_BYTES`; else `asked`, no more than the
-/// pool has; with no number asked (0), one per core (the pool's threads at
-/// most), and no more than one per `THREAD_BYTES`.
+/// The bytes of keys for one thread and per thread of the split through slots (`Way::Split`), whose
+/// threads each set up slots and buffers before the first key moves (a sweep of 1 to 22
+/// threads on 250 000 to 100 million keys, Core Ultra 185H).
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn threads_for(bytes: usize, asked: usize, pool: usize, cores: usize) -> usize {
-    if bytes < ALONE_BYTES {
+pub(crate) const SPLIT_ALONE_BYTES: usize = 1 << 20;
+#[cfg(feature = "voracious_multithread")]
+pub(crate) const SPLIT_THREAD_BYTES: usize = 1 << 19;
+
+/// Bytes of keys up to which one thread looks for an order or a few values first. The
+/// shapes these looks settle take one thread less time than several up to 2 MiB or so, and
+/// more from 4 MiB on (the three machines above).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) const LOOKS_BYTES: usize = 1 << 21;
+
+/// The arrays split in place by regions take at most this share of the largest cache: the
+/// split through slots wins over it on the three machines above, whose largest caches hold
+/// 24, 16 and 12 MiB (from about 8, 5 and 4 MiB of keys on).
+#[cfg(feature = "voracious_multithread")]
+const REGIONS_SHARE: usize = 3;
+
+/// How several threads sort an array.
+#[cfg(feature = "voracious_multithread")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// The single-thread sort's detectors on the calling thread, then the regions for what
+    /// they leave in disorder.
+    Looks,
+    /// The chain of the multithread detectors (`chain`), then the regions: the keys split
+    /// in place, a group of successive values per thread (`Config::small`).
+    Regions,
+    /// The same chain, then the split through slots, the buckets gathered (`Config::mt`).
+    Split,
+}
+
+/// The way for `bytes` of keys. `small`: the type has the paths of the small arrays (the
+/// 32-bit and 64-bit keys: the ones they are measured on, and whose single-thread sort has
+/// the detectors they rely on).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn way(bytes: usize, small: bool) -> Way {
+    if !small || bytes > crate::cache::largest_bytes() / REGIONS_SHARE {
+        Way::Split
+    } else if bytes <= LOOKS_BYTES {
+        Way::Looks
+    } else {
+        Way::Regions
+    }
+}
+
+/// The threads for `keys` keys of `size` bytes sorted by `way` in a pool of `pool` threads on
+/// `cores` physical cores: one under `ALONE_KEYS`; else `asked`, no more than the pool has;
+/// with no number asked (0), one per core (the pool's threads at most), and no more than one
+/// per `THREAD_KEYS` (`SPLIT_ALONE_BYTES`, `SPLIT_THREAD_BYTES` for the split).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn threads_for(
+    keys: usize,
+    size: usize,
+    way: Way,
+    asked: usize,
+    pool: usize,
+    cores: usize,
+) -> usize {
+    let (amount, alone, each) = match way {
+        Way::Split => (keys * size, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES),
+        Way::Looks | Way::Regions => (keys, ALONE_KEYS, THREAD_KEYS),
+    };
+    if amount < alone {
         return 1;
     }
     match asked {
-        0 => cores.min(pool).min(bytes / THREAD_BYTES),
+        0 => cores.min(pool).min(amount / each),
         _ => asked.min(pool),
     }
     .max(1)
@@ -47,19 +115,84 @@ pub(crate) fn threads_for(bytes: usize, asked: usize, pool: usize, cores: usize)
 #[cfg(feature = "voracious_multithread")]
 pub(crate) const WIDEST: usize = crate::engines::STAGING_LINE;
 
-/// The threads that sort `keys`: `threads_for` their bytes, one for keys over `WIDEST`.
+/// The threads that sort `keys` (`small`: see `way`): `threads_for` their bytes, one for
+/// keys over `WIDEST`.
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn threads_of<T>(keys: &[T], asked: usize, pool: usize, cores: usize) -> usize {
-    match size_of::<T>() > WIDEST {
+pub(crate) fn threads_of<T>(
+    keys: &[T],
+    small: bool,
+    asked: usize,
+    pool: usize,
+    cores: usize,
+) -> usize {
+    let (size, way) = (size_of::<T>(), way(size_of_val(keys), small));
+    match size > WIDEST {
         true => 1,
-        false => threads_for(size_of_val(keys), asked, pool, cores),
+        false => threads_for(keys.len(), size, way, asked, pool, cores),
     }
 }
 
 /// Sorts `keys` on `threads` threads (2 or more: the calling one and threads of the rayon
-/// pool it is called in), with a memory beside them that stays low if `low_memory`
-/// (`Config::mt`).
+/// pool it is called in), by their `way`; `low_memory`: with a memory beside them that
+/// stays low (`Config::mt`; the regions are in place in both modes).
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn sort<T: Key>(keys: &mut [T], threads: usize, low_memory: bool) {
-    sort_mt_cfg(keys, threads, Config::mt(low_memory), true)
+pub(crate) fn sort<T: Key>(keys: &mut [T], small: bool, threads: usize, low_memory: bool) {
+    match way(size_of_val(keys), small) {
+        Way::Looks => T::looks_with(keys, by_pieces::<T>(low_memory), &|piece| {
+            in_disorder(piece, threads, low_memory)
+        }),
+        Way::Regions => sort_mt_cfg(keys, threads, Config::small(low_memory), true),
+        Way::Split => sort_mt_cfg(keys, threads, Config::mt(low_memory), true),
+    }
 }
+
+/// Whether the arrays of `Way::Looks` are sorted by pieces then merged rather than split by
+/// regions: their pieces sorted by the vectorised quicksort, 0.72 to 0.88 of the time of the
+/// regions at 100 000 to 300 000 keys (Ryzen 9 3950X, random keys), and no value or range slows
+/// them down. At a million keys the regions do as well there and better on cores of two kinds
+/// (0.6 of their time, Core Ultra 185H). They take twice the memory of the array: the regions
+/// for a low memory.
+#[cfg(feature = "voracious_multithread")]
+fn by_pieces<T: Key>(low_memory: bool) -> bool { !low_memory && vectorised::<T>() }
+
+/// How many times `ALONE_KEYS` the sort by pieces keeps on one thread on a CPU with cores of two
+/// kinds: its threads wait for the slowest one. There (Core Ultra 185H, a pool of 16 threads,
+/// 130 shapes of 32-bit keys, 4 rounds) the vectorised quicksort alone takes 0.62 to 0.94 of the
+/// time of the threads at 100 000 keys and 0.89 to 0.97 at 200 000; at 300 000 the threads, as
+/// many as elsewhere, beat it and beat fewer of them (1.08 to 1.36 with a quarter).
+#[cfg(feature = "voracious_multithread")]
+const UNEVEN: usize = 4;
+
+/// The threads that sort `keys` keys by pieces, `threads` at most; `uneven`: on cores of two
+/// kinds.
+#[cfg(feature = "voracious_multithread")]
+fn piece_threads(keys: usize, threads: usize, uneven: bool) -> usize {
+    match uneven && keys < UNEVEN * ALONE_KEYS {
+        true => 1,
+        false => threads_for(keys, size_of::<u32>(), Way::Looks, 0, threads, threads),
+    }
+}
+
+/// Whether the CPU has cores of two kinds.
+#[cfg(feature = "voracious_multithread")]
+fn uneven_cores() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::engines::vendor::uneven_cores();
+    #[cfg(not(target_arch = "x86_64"))]
+    false // the sort by pieces is not taken there
+}
+
+/// Sorts a piece that the single-thread detectors leave in disorder, on fewer threads than
+/// `threads` if it is small, or on the calling thread.
+#[cfg(feature = "voracious_multithread")]
+fn in_disorder<T: Key>(piece: &mut [T], threads: usize, low_memory: bool) {
+    if by_pieces::<T>(low_memory) {
+        return sort_by_pieces(piece, piece_threads(piece.len(), threads, uneven_cores()));
+    }
+    match threads_for(piece.len(), size_of::<T>(), Way::Looks, 0, threads, threads) {
+        1 => T::leaf_sort(piece),
+        threads => sort_mt_looked(piece, threads, Config::small(low_memory)),
+    }
+}
+
+#[cfg(all(test, feature = "voracious_multithread"))] mod tests;

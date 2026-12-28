@@ -3443,6 +3443,28 @@ fn gargantua_pieces_sorted() {
     }
 }
 
+/// `pieces::values`: few values counted in order, over runs of any lengths, some empty; many
+/// values given up, a single value at the start of a run in disorder with the others too.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_pieces_values() {
+    use super::pieces::{fill, values};
+    let few: Vec<u32> = [[3u32; 700], [9; 700]].concat();
+    let one = vec![9u32; 500];
+    let counted = values(vec![&few[..], &[], &one[..]]);
+    assert_eq!(counted, Some(vec![(3, 700), (9, 1200)]));
+    let mut out = vec![0; 1900];
+    fill(&counted.unwrap(), &mut out);
+    assert!(out[..700].iter().all(|&k| k == 3) && out[700..].iter().all(|&k| k == 9));
+    assert_eq!(values::<u32>(vec![&[], &[]]), Some(vec![]));
+    // The last value is counted however few its keys: nothing is left to merge.
+    assert_eq!(values(vec![&[1u32, 1][..], &[1]]), Some(vec![(1, 3)]));
+    let many: Vec<u32> = (0..1000).collect();
+    assert_eq!(values(vec![&many[..], &one[..]]), None);
+    let late: Vec<u32> = (0..2000).map(|i: u32| i.saturating_sub(600)).collect();
+    assert_eq!(values(vec![&late[..], &late[..]]), None);
+}
+
 /// `pieces::cuts`: for every rank, what each run gives of the first keys of the merge:
 /// that many keys in all, none over a key left out, equal keys from the first runs first;
 /// runs of random keys, of few values, of one value, empty runs, one run, no run.

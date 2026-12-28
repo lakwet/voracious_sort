@@ -14,13 +14,15 @@ const ZEROS_ASIDE_MAX: usize = 4096;
 const SAMPLE_ZEROS: usize = 8;
 
 /// The float steps; true when one of them sorted the keys. On the whole
-/// slice only: a part the chain sorts again keeps the i32 order.
-pub(super) fn float_steps(a: &mut [i32]) -> bool {
+/// slice only: a part the chain sorts again keeps the i32 order. The steps that sort on
+/// this thread serve the chain's own engines: only if they follow (`own`).
+pub(super) fn float_steps(a: &mut [i32], own: bool) -> bool {
     if !is_top(a) {
         return false;
     }
     let u = as_u32(a);
-    let sorted = ordered_flip(u) || zeros_aside(u) || integers::sort(u) || split::sort(u);
+    let sorted =
+        ordered_flip(u) || (own && (zeros_aside(u) || integers::sort(u) || split::sort(u)));
     if sorted {
         sorted_in_float_order();
     }

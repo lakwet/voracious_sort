@@ -275,5 +275,47 @@ macro_rules! chain32_detectors {
             }
             false
         }
+
+        /// The detectors for an array that several threads sort next, after `few_quick`: the
+        /// long runs of equal keys and the ranges that a table counts. No other value is set
+        /// aside: the threads sort such keys in less time than one thread needs to find them.
+        #[cfg(any(test, feature = "voracious_multithread"))]
+        #[allow(dead_code)] // the types of `sort_before_crowd` only
+        pub(crate) fn detect_before_crowd(arr: &mut [Key], equal_pairs: usize) -> bool {
+            let sample = spread(arr);
+            chain! {
+                return true;
+                "plateaus" => try plateaus(arr, equal_pairs);
+                "range" => try detectors::range_counted(arr, &sample);
+            }
+            false
+        }
+
+        /// An array of few values, or of few values but for some keys, sorted by the vectorised
+        /// quicksort on this thread; false when the sample shows more.
+        #[cfg(any(test, feature = "voracious_multithread"))]
+        #[allow(dead_code)] // as `detect_before_crowd`
+        pub(crate) fn few_quick(arr: &mut [Key]) -> bool {
+            let few = few_in(&mut spread(arr));
+            if few {
+                trace!("few_quick");
+                crate::engines::vquick::sort(bits_of(arr), codec(0));
+            }
+            few
+        }
+
+        /// Whether a value comes back 4 times or more on average in `sample` (sorted here).
+        /// The quicksort sets the keys equal to a pivot aside at once, so such an array costs
+        /// it about a partition per doubling of the values: 0.15 to 0.8 ns per key against 0.6
+        /// to 1.4 for the same on several threads (Ryzen 9 3950X, 2 to 16 values, 100k to 1M
+        /// keys). A sample that lies costs the threads' share of the time, never a pass for
+        /// nothing: what is started is the sort.
+        #[cfg(any(test, feature = "voracious_multithread"))]
+        #[allow(dead_code)] // as `detect_before_crowd`
+        fn few_in(sample: &mut [Key; crate::detectors::special::SAMPLE]) -> bool {
+            sample.sort_unstable();
+            let values = 1 + sample.windows(2).filter(|pair| pair[0] != pair[1]).count();
+            4 * values <= sample.len()
+        }
     };
 }

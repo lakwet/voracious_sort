@@ -82,6 +82,15 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// The order steps, the detectors and the merges of the crate's sort,
     /// `engine` in place of its engines, which take a buffer as large as `keys`.
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self]));
+    /// As `chain_with`, on an array a few times the size of a core's caches at most, with
+    /// the steps that the type has of its own (the floats'), some of which take a buffer as
+    /// large as `keys`. `quick`: `engine` is the sort by pieces (`mt::sort_by_pieces`), before
+    /// which most detectors of repeated values lose time.
+    #[cfg(feature = "voracious_multithread")]
+    fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
+        let _ = quick; // the keys of 32 bits only
+        Self::chain_with(keys, engine)
+    }
     /// Puts the neighbours of the longest start of `keys` made of whole
     /// blocks of vectors in order (`pairs::settle`), and its length: 0 where
     /// vectors do it no faster than the insertion sort.
@@ -148,9 +157,23 @@ flipped!(i64_bits, i64_key, i64, u64);
 // 64-bit keys: two per vector, no gain over the insertion sort (Snapdragon X).
 key_impl!(
     u32 as u32: identity, identity, super::magnitude::unsigned, blocks_u32,
-        small_max_32(), devour_sort, chain32::cu32::sort_with;
+        small_max_32(), devour_sort, chain32::cu32::sort_with,
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
+            match quick {
+                true => chain32::cu32::sort_before_crowd(keys, engine),
+                false => chain32::cu32::sort_with(keys, engine),
+            }
+        };
     i32 as u32: i32_bits, i32_key, super::magnitude::signed, blocks_i32,
-        small_max_32(), devour_sort, chain32::ci32::sort_with;
+        small_max_32(), devour_sort, chain32::ci32::sort_with,
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
+            match quick {
+                true => chain32::ci32::sort_before_crowd(keys, engine),
+                false => chain32::ci32::sort_with(keys, engine),
+            }
+        };
     u64 as u64: identity, identity, super::magnitude::unsigned, |_| 0,
         MERGE_MAX, devour_sort, chain64::cu64::sort_with;
     i64 as u64: i64_bits, i64_key, super::magnitude::signed, |_| 0,

@@ -7,8 +7,7 @@ use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
 use crate::engines::gargantua::words::of_arrays;
 #[cfg(test)] use crate::engines::gargantua::Config;
-use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of};
-#[cfg(test)] use crate::pipelines::gargantua::{ALONE_BYTES, THREAD_BYTES};
+use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Way};
 
 mod sealed {
     pub trait Sealed {}
@@ -19,6 +18,10 @@ mod sealed {
 /// length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
 /// `[usize; 2]`, `[u8; 16]`...), in the arrays' own order: the first word first.
 pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
+    /// Whether the type has the paths of the small arrays (`pipelines::gargantua::way`).
+    #[doc(hidden)]
+    const SMALL: bool = false;
+
     /// Sorts on `threads` threads (2 or more): the calling one and threads of
     /// the rayon pool it is called in; `low_memory`: see [`MtSort::low_memory`].
     #[doc(hidden)]
@@ -33,8 +36,10 @@ macro_rules! mt_sortable {
     ($as_keys:path: $($t:ty),*) => {$(
         impl sealed::Sealed for $t {}
         impl MtSortable for $t {
+            const SMALL: bool = matches!(size_of::<$t>(), 4 | 8);
+
             fn crew_sort(keys: &mut [$t], threads: usize, low_memory: bool) {
-                pipeline::sort($as_keys(keys), threads, low_memory)
+                pipeline::sort($as_keys(keys), Self::SMALL, threads, low_memory)
             }
 
             fn alone_sort(keys: &mut [$t]) { <$t as Sortable>::sort_impl(keys) }
@@ -50,7 +55,7 @@ mt_sortable!(of_f64: f64);
 impl<const N: usize> sealed::Sealed for [u64; N] {}
 impl<const N: usize> MtSortable for [u64; N] {
     fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-        pipeline::sort(of_arrays(keys), threads, low_memory)
+        pipeline::sort(of_arrays(keys), Self::SMALL, threads, low_memory)
     }
 
     fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
@@ -61,7 +66,7 @@ macro_rules! mt_sortable_arrays {
         impl<const N: usize> sealed::Sealed for [$w; N] {}
         impl<const N: usize> MtSortable for [$w; N] {
             fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-                pipeline::sort(of_narrow(keys), threads, low_memory)
+                pipeline::sort(of_narrow(keys), Self::SMALL, threads, low_memory)
             }
 
             fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
@@ -140,8 +145,9 @@ impl<'a, T> MtSort<'a, T> {
     }
 
     /// Sorts the slice: `bool`, `char`, integers, `f32` / `f64`, and the arrays of a fixed
-    /// length of words ([`MtSortable`]). Arrays under about 1 MiB of keys, and elements of
-    /// more than 64 bytes, are sorted on the calling thread, whatever was asked.
+    /// length of words ([`MtSortable`]). Arrays under 1 MiB of keys (65 536 keys
+    /// for the 32-bit and 64-bit ones), and elements of more than 64 bytes, are sorted on the
+    /// calling thread, whatever was asked.
     pub fn sort(self)
     where
         T: MtSortable,
@@ -151,7 +157,8 @@ impl<'a, T> MtSort<'a, T> {
             return;
         }
         let Self { keys, threads, pool, low_memory } = self;
-        match threads_of(keys, threads, pool_threads(pool), crate::cache::core_threads()) {
+        let cores = crate::cache::core_threads();
+        match threads_of(keys, T::SMALL, threads, pool_threads(pool), cores) {
             1 => T::alone_sort(keys),
             threads => in_pool(pool, || T::crew_sort(keys, threads, low_memory)),
         }
@@ -182,7 +189,8 @@ impl<'a, T> MtSort<'a, T> {
         use crate::engines::gargantua::{sort_by_key_cfg, Config, Move};
         let Self { keys, threads, pool, low_memory } = self;
         let cores = crate::cache::core_threads();
-        let threads = threads_for(size_of_val(keys), threads, pool_threads(pool), cores);
+        let threads =
+            threads_for(keys.len(), size_of::<T>(), Way::Split, threads, pool_threads(pool), cores);
         let how = if low_memory { Move::Dealt } else { Move::Room };
         let enc = |element: &T| key(element).encode();
         let sorted = threads > 1

@@ -102,6 +102,11 @@ sa taille ; dans les slices plus grandes, le mode par défaut trie sur place
 les groupes de plus de deux fois un groupe régulier, comme le mode mémoire
 basse le fait pour tous, et ne prend pas plus que sur des clés régulières.
 
+Petites slices de `u32`, `i32` et `f32`, sur un processeur x86-64 avec
+AVX2 : par défaut, jusqu'à 2 Mio de clés, chaque thread trie un morceau de
+la slice, et les morceaux sont fusionnés par des tampons de deux
+fois la taille de la slice en tout. Le mode mémoire basse les trie sur place.
+
 Lequel choisir :
 
 - **Le défaut** quand la vitesse passe d'abord. Sur des clés régulières,
@@ -113,7 +118,7 @@ Lequel choisir :
   quand les clés sont regroupées autour de peu de valeurs dans des slices
   de moins de 1 Gio : il y est aussi le plus rapide (20 à 35 % mesurés sur
   des clés à deux champs). Sous environ 250 Mio de clés, les deux modes
-  sont le même tri.
+  sont le même tri (sauf pour les petites slices ci-dessus).
 
 Les tris à un thread sont décrits plus haut
 ([Mémoire et pile](#mémoire-et-pile)).

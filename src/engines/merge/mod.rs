@@ -394,8 +394,8 @@ fn merge_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     dst[k..].copy_from_slice(&b[j..]);
 }
 
-/// `merge_out`, for the engines on trial that merge runs of their own.
-#[cfg(any(test, feature = "ab"))]
+/// `merge_out`, for the engines that merge runs of their own.
+#[cfg(feature = "voracious_multithread")]
 pub(crate) fn merge_two_out<T: Copy + PartialOrd + 'static>(a: &[T], b: &[T], dst: &mut [T]) {
     merge_out(a, b, dst)
 }

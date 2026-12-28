@@ -5,11 +5,12 @@ use super::digits::{key_impl, small_max_32, Key, BUCKETS};
 use super::squeeze::Squeeze;
 use crate::engines::small::MERGE_MAX;
 use crate::pipelines::devour::{chain32, chain64};
+#[cfg(feature = "voracious_multithread")] use crate::pipelines::ravenous;
 use crate::pipelines::ravenous::{f32_bits, f64_bits, ravenous_sort};
 
 macro_rules! float {
-    ($name:ident, $f:ty, $u:ty, $m:ident, $sort:ident, $leaf:ident, $chain:ident,
-     $steps:path) => {
+    ($name:ident, $f:ident, $u:ty, $m:ident, $sort:ident, $leaf:ident, $chain:ident,
+     $looks:ident, $steps:path) => {
         /// The raw bits of a float.
         #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
         #[repr(transparent)]
@@ -49,11 +50,18 @@ macro_rules! float {
             ravenous_sort(unsafe { &mut *(keys as *mut [$name] as *mut [$f]) })
         }
 
-        /// `Key::chain_with`: the integers' steps on the encoded keys, decoded around
-        /// `engine` and at the end.
+        /// `Key::chain_with`: the integers' steps on the bits of the keys when none is
+        /// negative (they are in the floats' order; keys in order are then left at once),
+        /// else on the encoded keys, decoded around `engine` and at the end.
         fn $chain(keys: &mut [$name], engine: &dyn Fn(&mut [$name])) {
             // SAFETY: `$name` is a transparent `$u`; same borrows.
             let bits = unsafe { &mut *(keys as *mut [$name] as *mut [$u]) };
+            if bits.iter().fold(0, |any, b| any | b) >> (<$u>::BITS - 1) == 0 {
+                return $steps(bits, &|piece: &mut [$u]| {
+                    // SAFETY: as above.
+                    engine(unsafe { &mut *(piece as *mut [$u] as *mut [$name]) })
+                });
+            }
             bits.iter_mut().for_each(|b| *b = $m::encode(*b));
             $steps(bits, &|piece: &mut [$u]| {
                 piece.iter_mut().for_each(|b| *b = $m::decode(*b));
@@ -63,11 +71,23 @@ macro_rules! float {
             });
             bits.iter_mut().for_each(|b| *b = $m::decode(*b));
         }
+
+        /// `Key::looks_with`: the detectors of the floats' own single-thread sort.
+        #[cfg(feature = "voracious_multithread")]
+        fn $looks(keys: &mut [$name], quick: bool, engine: &dyn Fn(&mut [$name])) {
+            // SAFETY: `$name` has the size and alignment of the float and of its bits, any
+            // bits valid for the three; same borrows.
+            let floats = unsafe { &mut *(keys as *mut [$name] as *mut [$f]) };
+            ravenous::$f::sort_with(floats, quick, &|piece: &mut [$u]| {
+                // SAFETY: as above.
+                engine(unsafe { &mut *(piece as *mut [$u] as *mut [$name]) })
+            })
+        }
     };
 }
 
-float!(F32, f32, u32, f32_bits, of_f32, leaf_f32, chain_f32, chain32::cu32::sort_with);
-float!(F64, f64, u64, f64_bits, of_f64, leaf_f64, chain_f64, chain64::cu64::sort_with);
+float!(F32, f32, u32, f32_bits, of_f32, leaf_f32, chain_f32, looks_f32, chain32::cu32::sort_with);
+float!(F64, f64, u64, f64_bits, of_f64, leaf_f64, chain_f64, looks_f64, chain64::cu64::sort_with);
 
 /// The digit of the floats' magnitude: a window of the bits under the largest exponent
 /// that a sample shows, on each side of 0. The first byte of a float is its sign and most
@@ -182,6 +202,10 @@ key_impl!(
         #[inline(always)]
         fn unsqueezed(place: u64, squeeze: Squeeze, _: Self) -> Self {
             Self::from_bits(squeeze.key(place, u32::BITS))
+        },
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
+            looks_f32(keys, quick, engine)
         };
     F64 as u64: |k: F64| f64_bits::encode(k.0), |b| F64(f64_bits::decode(b)), window, |_| 0,
         MERGE_MAX, leaf_f64, chain_f64,
@@ -191,5 +215,9 @@ key_impl!(
         #[inline(always)]
         fn unsqueezed(place: u64, squeeze: Squeeze, _: Self) -> Self {
             Self::from_bits(squeeze.key(place, u64::BITS))
+        },
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
+            looks_f64(keys, quick, engine)
         }
 );

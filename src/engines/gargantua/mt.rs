@@ -177,7 +177,25 @@ pub(super) fn sort_mt_with<T: Key>(
     cfg: Config,
     par_un: bool,
 ) {
-    run(keys, k, w, t, cfg, par_un, None);
+    run(keys, k, w, t, cfg, par_un, None, Known::from(8 * T::BYTES as u32));
+}
+
+/// As `sort_mt_cfg` for keys whose order and values were already looked at, by the
+/// single-thread sort's detectors: those of this one that ask the same are left out.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn sort_mt_looked<T: Key>(keys: &mut [T], t: usize, cfg: Config) {
+    let lots = super::lots::<T>(cfg, keys.len(), t);
+    let k = super::slot_keys_mt::<T>(cfg, keys.len(), lots);
+    let known = Known { looked: true, varied: true, ..Known::from(8 * T::BYTES as u32) };
+    run(keys, k, super::wc_keys_cfg::<T>(cfg), t, cfg, true, None, known);
+}
+
+/// Sorts `keys` on `t` threads of the caller's pool: a piece each, by the sort of the groups
+/// (`quick::group`), then the pieces merged (`pieces::sort_one_round`). Nothing of the keys
+/// is guessed. Memory: twice the array.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn sort_by_pieces<T: Key>(keys: &mut [T], t: usize) {
+    crew::team(t, true, |crew| super::pieces::sort_one_round(keys, crew, &super::quick::group::<T>))
 }
 
 /// As `sort_mt_with`, the slots checked after every pass (tests): the
@@ -190,11 +208,14 @@ pub(super) fn sort_mt_audited<T: Key>(
     t: usize,
     cfg: Config,
 ) -> (usize, Vec<String>) {
-    let a = run(keys, k, w, t, cfg, true, Some(Audit::default())).expect("gargantua: audit");
+    let known = Known::from(8 * T::BYTES as u32);
+    let a = run(keys, k, w, t, cfg, true, Some(Audit::default()), known);
+    let a = a.expect("gargantua: audit");
     (a.checks, a.errors)
 }
 
-/// The sort of `sort_mt_with`, checked by `audit` if given (returned).
+/// The sort of `sort_mt_with`, checked by `audit` if given (returned); `known`: of the keys.
+#[allow(clippy::too_many_arguments)]
 fn run<T: Key>(
     keys: &mut [T],
     k: usize,
@@ -203,6 +224,7 @@ fn run<T: Key>(
     cfg: Config,
     par_un: bool,
     mut audit: Option<Audit>,
+    known: Known,
 ) -> Option<Audit> {
     assert!(k.is_power_of_two() && w.is_power_of_two() && w <= k, "gargantua: k {} w {}", k, w);
     if keys.len() > 1 {
@@ -210,7 +232,7 @@ fn run<T: Key>(
             if T::BYTES <= 2 {
                 return super::narrow::sort(keys, crew);
             }
-            run_crew(keys, k, w, crew, cfg, par_un, &mut audit, Known::from(8 * T::BYTES as u32))
+            run_crew(keys, k, w, crew, cfg, par_un, &mut audit, known)
         };
         crew::team(t, cfg.pool, sort)
     }
@@ -314,15 +336,19 @@ fn run_crew<T: Key>(
         && (cfg.grouped || !T::MAGNITUDE)
         && size_of_val(keys) <= super::light::max_bytes()
     {
-        // Trial `G`: a group of the digit's values per thread, sorted whole: by the
-        // vectorised quicksort (`Q`), or by the type's sort on trial (`W`).
+        // A group of the digit's values per thread, sorted whole by `quick::group`; on
+        // trial, by the vectorised quicksort at both widths (`Q`), or by another sort of
+        // the type (`W`).
         if cfg.grouped {
             #[cfg(any(test, feature = "ab"))]
             if cfg.quick {
                 super::light::sort_grouped(keys, top, crew, &super::quick::sort::<T>);
                 return crew::mark("grouped");
             }
-            super::light::sort_grouped(keys, top, crew, &trial_leaf::<T>(cfg));
+            match cfg.by_word {
+                0 => super::light::sort_grouped(keys, top, crew, &super::quick::group::<T>),
+                _ => super::light::sort_grouped(keys, top, crew, &trial_leaf::<T>(cfg)),
+            }
             return crew::mark("grouped");
         }
         let least = if cfg.regions == 1 { 0 } else { cfg.regions };

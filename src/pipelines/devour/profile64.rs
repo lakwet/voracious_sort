@@ -14,9 +14,10 @@ pub(crate) mod int64 {
     #[inline(always)]
     pub(crate) fn roller_from_arm() -> usize { ROLLER_FROM_ARM }
 
-    /// Steps after the order steps; true when they sorted the keys.
+    /// Steps after the order steps; true when they sorted the keys. The flag: whether the
+    /// chain's own engines follow (false: another one does, `sort_with`).
     #[inline(always)]
-    pub(crate) fn hook<T>(_: &mut [T]) -> bool { false }
+    pub(crate) fn hook<T>(_: &mut [T], _: bool) -> bool { false }
 
     /// The separate small sort declines the arrays whose engine sample shows
     /// repeated keys (`separate`'s `REPEATS`): no, integers with few values

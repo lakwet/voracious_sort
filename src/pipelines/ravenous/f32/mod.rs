@@ -55,7 +55,33 @@ thread_local! {
 pub(crate) fn sort(arr: &mut [f32]) { sort_bits(f32_bits::bits(arr)) }
 
 /// f32 raw bits sorted in the total order.
-pub(super) fn sort_bits(b: &mut [u32]) {
+pub(super) fn sort_bits(b: &mut [u32]) { sort_by(b, cf32::sort) }
+
+/// Sorts `arr` as `sort`, with `engine` (a sort in the total order) in place of the chain's
+/// own engines: what the detectors leave in disorder is sorted by it. `quick`: it is one
+/// before which fewer of them pay (`cf32::sort_before_crowd`).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn sort_with(arr: &mut [f32], quick: bool, engine: &dyn Fn(&mut [u32])) {
+    // The chain works in the i32 order: the negatives backwards.
+    let backwards = |piece: &mut [i32]| {
+        engine(as_u32(piece));
+        negatives_reversed(piece);
+    };
+    sort_by(f32_bits::bits(arr), |s| match quick {
+        true => cf32::sort_before_crowd(s, &backwards),
+        false => cf32::sort_with(s, &backwards),
+    })
+}
+
+/// The negative keys, first in `s`, reversed.
+fn negatives_reversed(s: &mut [i32]) {
+    let neg = s.partition_point(|&x| x < 0);
+    s[..neg].reverse();
+}
+
+/// `sort_bits` with `chain` (a sort in the i32 order) in the place of `cf32`'s.
+#[inline(always)]
+fn sort_by(b: &mut [u32], chain: impl Fn(&mut [i32])) {
     if all_equal(b) {
         trace!("f32_equal");
         return;
@@ -65,12 +91,11 @@ pub(super) fn sort_bits(b: &mut [u32]) {
     }
     let s = as_i32(b);
     let scope = Scope::enter(s);
-    cf32::sort(s);
+    chain(s);
     let float_order = FLOAT_ORDER.with(|f| f.get());
     drop(scope);
     if !float_order {
-        let neg = s.partition_point(|&x| x < 0);
-        s[..neg].reverse();
+        negatives_reversed(s);
     }
 }
 

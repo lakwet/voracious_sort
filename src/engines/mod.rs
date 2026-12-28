@@ -38,7 +38,7 @@ pub(crate) mod simd32;
 #[cfg(any(test, feature = "ab"))] pub(crate) mod simd64;
 pub(crate) mod small;
 #[cfg(target_arch = "x86_64")] pub(crate) mod vendor;
-#[cfg(any(test, feature = "ab"))] pub(crate) mod vquick;
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick;
 #[cfg(any(test, feature = "ab"))] pub(crate) mod vquick64;
 
 /// Bytes of a staging slot of the scatter passes (LSD, DLSD): one cache line,

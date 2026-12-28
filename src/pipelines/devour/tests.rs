@@ -1200,7 +1200,7 @@ fn asc_desc_tail_longer_than_prefix() {
 fn profile64_int64_is_neutral() {
     use super::profile64::int64;
     let mut a = [3u64, 1, 2];
-    assert!(!int64::hook(&mut a));
+    assert!(!int64::hook(&mut a, true));
     assert_eq!(a, [3, 1, 2]);
     assert_eq!(int64::roller_from_arm(), 5 << 16);
 }

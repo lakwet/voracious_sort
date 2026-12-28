@@ -221,8 +221,9 @@ d'abord.
   dont il prend alors les threads (au plus ceux qu'il a). Les éléments de
   plus de 64 octets sont triés sur le thread appelant (pour eux, triez par
   clé). Les
-  tableaux de moins d'environ 1 Mio de clés sont triés sur le thread
-  appelant.
+  tableaux de moins de 65 536 clés de 32 ou 64 bits (262 144 de 32 bits sur
+  les processeurs Intel à deux sortes de cœurs) et ceux de moins de 1 Mio d'autres
+  clés le sont aussi.
 - **Mémoire.** `low_memory(false)`, le défaut, est le tri le plus rapide :
   ses tampons grandissent avec la slice. `low_memory(true)` les plafonne :
   la mémoire à côté de la slice ne dépend plus de sa longueur. Lequel

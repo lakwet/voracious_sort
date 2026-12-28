@@ -20,8 +20,9 @@ const ZEROS_ASIDE_MAX: usize = 4096;
 const SAMPLE_ZEROS: usize = 8;
 
 /// The float steps; true when one of them sorted the keys. On the whole
-/// slice of raw bits only: a part the chain sorts again keeps the i64 order.
-pub(super) fn float_steps(a: &mut [i64]) -> bool {
+/// slice of raw bits only: a part the chain sorts again keeps the i64 order. The flip of
+/// the negatives serves the chain's own rollercoaster: only if it follows (`own`).
+pub(super) fn float_steps(a: &mut [i64], own: bool) -> bool {
     if !is_top(a) {
         return false;
     }
@@ -30,7 +31,7 @@ pub(super) fn float_steps(a: &mut [i64]) -> bool {
         || zeros_aside(u)
         || integers(u)
         || split::sort(u)
-        || flip_step(as_i64(u));
+        || (own && flip_step(as_i64(u)));
     if sorted {
         sorted_in_float_order();
     }

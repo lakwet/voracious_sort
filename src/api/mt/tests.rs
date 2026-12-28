@@ -6,6 +6,7 @@
 use std::convert::{TryFrom, TryInto};
 
 use super::*;
+use crate::pipelines::gargantua::{ALONE_KEYS, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES, THREAD_KEYS};
 use crate::testing::Rng;
 use crate::{RadixSort, Voracious};
 
@@ -14,10 +15,20 @@ fn keys<T>(bytes: usize, r: &mut Rng, make: fn(u64) -> T) -> Vec<T> {
     (0..bytes / size_of::<T>()).map(|_| make(r.next())).collect()
 }
 
-/// The sizes around the limits of `threads_for`: no key, one, a few, just under and at
-/// `ALONE_BYTES`, a few threads' worth, more.
-const BYTES: [usize; 7] =
-    [0, 16, 4000, ALONE_BYTES - 64, ALONE_BYTES, 3 * ALONE_BYTES + 48, 12 * ALONE_BYTES];
+/// The sizes around the limits of `threads_for` and of `way`: no key, one, a few, just under
+/// and at `ALONE_KEYS` for 32-bit and 64-bit keys, a few threads' worth, more (over
+/// `LOOKS_BYTES`).
+const BYTES: [usize; 9] = [
+    0,
+    16,
+    4000,
+    4 * ALONE_KEYS - 64,
+    4 * ALONE_KEYS,
+    8 * ALONE_KEYS - 64,
+    8 * ALONE_KEYS,
+    24 * ALONE_KEYS + 48,
+    96 * ALONE_KEYS,
+];
 
 /// Sorts copies of `input` by every entry (default, 1 / 2 / 5 threads, in a rayon pool of
 /// 3 threads given or called from) and compares each with `want`.
@@ -159,34 +170,54 @@ fn mt_api_arrays() {
     assert_eq!(none.len(), 1000);
 }
 
-/// `threads_for`: one thread under `ALONE_BYTES` whatever is asked; a number asked for is
-/// taken, the pool's threads at most; with none asked, one per `THREAD_BYTES` up to the
-/// cores and to the pool's threads.
+/// `threads_for`, on each way: one thread under its least keys (bytes for the split) whatever
+/// is asked; a number asked for is taken, the pool's threads at most; with none asked, one per
+/// so many keys (bytes) up to the cores and to the pool's threads.
 #[test]
 fn mt_api_threads_for() {
-    for asked in [0, 1, 16] {
-        assert_eq!(threads_for(0, asked, 22, 8), 1);
-        assert_eq!(threads_for(ALONE_BYTES - 1, asked, 22, 8), 1);
+    for (way, alone, each) in [
+        (Way::Looks, ALONE_KEYS, THREAD_KEYS),
+        (Way::Regions, ALONE_KEYS, THREAD_KEYS),
+        (Way::Split, SPLIT_ALONE_BYTES / 4, SPLIT_THREAD_BYTES / 4),
+    ] {
+        let threads = |keys, asked, pool, cores| threads_for(keys, 4, way, asked, pool, cores);
+        for asked in [0, 1, 16] {
+            assert_eq!(threads(0, asked, 22, 8), 1);
+            assert_eq!(threads(alone - 1, asked, 22, 8), 1);
+        }
+        assert_eq!(threads(alone, 0, 22, 8), alone / each);
+        assert_eq!(threads(5 * each + 7, 0, 22, 8), 5);
+        assert_eq!(threads(8 * each, 0, 22, 8), 8);
+        assert_eq!(threads(1 << 30, 0, 22, 8), 8);
+        assert_eq!(threads(1 << 30, 0, 3, 8), 3);
+        assert_eq!(threads(1 << 30, 0, 22, 1), 1);
+        assert_eq!(threads(alone, 16, 22, 8), 16);
+        assert_eq!(threads(alone, 16, 8, 8), 8);
+        assert_eq!(threads(alone, 3, 8, 16), 3);
+        assert_eq!(threads(1 << 30, 1, 22, 8), 1);
     }
-    assert_eq!(threads_for(ALONE_BYTES, 0, 22, 8), 2);
-    assert_eq!(threads_for(5 * THREAD_BYTES + 7, 0, 22, 8), 5);
-    assert_eq!(threads_for(8 * THREAD_BYTES, 0, 22, 8), 8);
-    assert_eq!(threads_for(1 << 30, 0, 22, 8), 8);
-    assert_eq!(threads_for(1 << 30, 0, 3, 8), 3);
-    assert_eq!(threads_for(1 << 30, 0, 22, 1), 1);
-    assert_eq!(threads_for(ALONE_BYTES, 16, 22, 8), 16);
-    assert_eq!(threads_for(ALONE_BYTES, 16, 8, 8), 8);
-    assert_eq!(threads_for(ALONE_BYTES, 3, 8, 16), 3);
-    assert_eq!(threads_for(1 << 30, 1, 22, 8), 1);
 }
 
-/// `Config::MT` and `Config::mt`: the multithread variants by their letters, in the
-/// caller's pool; the low memory one caps the gathered buckets.
+/// The types with the paths of the small arrays: the primitive ones of 32 and 64 bits.
+#[test]
+fn mt_api_small_types() {
+    fn small<T: MtSortable>(_: T) -> bool { T::SMALL }
+    assert!(small(1u32) && small(1i32) && small(1f32) && small('a'));
+    assert!(small(1u64) && small(1i64) && small(1f64) && small(1usize) && small(1isize));
+    assert!(!small(true) && !small(1u8) && !small(1i8) && !small(1u16) && !small(1i16));
+    assert!(!small(1u128) && !small(1i128) && !small([1u64]) && !small([1u32; 2]));
+    assert!(!small([1u8; 4]) && !small([1usize; 1]));
+}
+
+/// `Config::MT`, `Config::mt` and `Config::small`: the multithread variants by their letters,
+/// in the caller's pool; the low memory one caps the gathered buckets.
 #[test]
 fn mt_api_variant() {
     assert_eq!(Some(Config::MT), Config::parse("a24slmgbonewARU"));
     assert_eq!(Config::mt(false), Config::MT);
     assert_eq!(Some(Config::mt(true)), Config::parse("a24slmgbonewARM"));
+    assert_eq!(Some(Config::small(false)), Config::parse("a24slmgbonewARUEG"));
+    assert_eq!(Some(Config::small(true)), Config::parse("a24slmgbonewARMEG"));
 }
 
 /// `low_memory`: off by default, set and unset by the builder; on in the entry kept
@@ -194,7 +225,7 @@ fn mt_api_variant() {
 #[test]
 fn mt_api_low_memory() {
     let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let input: Vec<u64> = (0..(3 * ALONE_BYTES / 8) as u64).map(mix).collect();
+    let input: Vec<u64> = (0..(3 * ALONE_KEYS) as u64).map(mix).collect();
     let mut want = input.clone();
     want.sort_unstable();
     let mut keys = input.clone();
@@ -232,11 +263,10 @@ fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
 /// values, every number of threads, a pool given, both memory modes, `stable()` or not.
 #[test]
 fn mt_api_sort_by_key() {
+    const ALONE: usize = SPLIT_ALONE_BYTES;
     let mut r = Rng(307);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
-    for n in
-        [0, 1, 2, 1000, ALONE_BYTES / size_of::<Row>() - 1, ALONE_BYTES / size_of::<Row>(), 200_000]
-    {
+    for n in [0, 1, 2, 1000, ALONE / size_of::<Row>() - 1, ALONE / size_of::<Row>(), 200_000] {
         for values in [3, 1000, 1 << 32] {
             let input = rows(n, values, &mut r);
             let mut want = input.clone();
@@ -316,10 +346,10 @@ fn on_small_stack(work: impl FnOnce() + Send + 'static) { on_stack(1024, work) }
 fn mt_api_wide_elements() {
     use crate::pipelines::gargantua::{threads_of, WIDEST};
     assert_eq!(WIDEST, 64);
-    assert_eq!(threads_of(&[[0u64; 8]; 40_000], 4, 8, 8), 4);
-    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], 4, 8, 8), 1);
-    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], 0, 8, 8), 1);
-    assert_eq!(threads_of(&[[0u8; 64]; 10], 4, 8, 8), 1);
+    assert_eq!(threads_of(&[[0u64; 8]; 40_000], false, 4, 8, 8), 4);
+    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], false, 4, 8, 8), 1);
+    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], false, 0, 8, 8), 1);
+    assert_eq!(threads_of(&[[0u8; 64]; 10], false, 4, 8, 8), 1);
     on_small_stack(|| {
         let mut r = Rng(331);
         macro_rules! wide {

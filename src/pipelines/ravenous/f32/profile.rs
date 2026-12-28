@@ -40,9 +40,9 @@ pub(crate) fn roller_keys(l2: usize, page: usize) -> usize { l2 / 3 * 2 * (page 
 /// of the values; `inspect::near_sorted::repair_ascending_from_with`).
 pub(crate) const REPAIR_LOCAL: bool = true;
 
-/// The float steps after the order steps.
+/// The float steps after the order steps, whatever engine follows.
 #[inline(always)]
-pub(crate) fn hook(a: &mut [i32]) -> bool { super::hook::float_steps(a) }
+pub(crate) fn hook(a: &mut [i32], own: bool) -> bool { super::hook::float_steps(a, own) }
 
 /// The byte LSD for signed keys of few exponents in the small arrays.
 #[inline(always)]

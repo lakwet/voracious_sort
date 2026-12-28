@@ -1,9 +1,9 @@
-//! Small arrays in place, by regions (trials, `Config::regions` and `Config::grouped`):
-//! arrays that the largest cache holds. Each thread splits a part of the array in place;
-//! the regions of keys that are not in their bucket's place are exchanged; the buckets
-//! are sorted where they are. No slot, no chain, no buffer per bucket: what the split
-//! in place through slots sets up for each thread (a few MiB, whatever the array) costs
-//! a small array more than its sort.
+//! Small arrays in place, by regions (`Config::small`, and the trials of `Config::regions`
+//! without `Config::grouped`): arrays that the largest cache holds. Each thread splits a part
+//! of the array in place; the regions of keys that are not in their bucket's place are
+//! exchanged; the buckets are sorted where they are. No slot, no chain, no buffer per bucket:
+//! what the split in place through slots sets up for each thread (a few MiB, whatever the
+//! array) costs a small array more than its sort.
 //!
 //! No bet: the digit is the one the split through slots takes, read on every key.
 
@@ -202,8 +202,8 @@ fn exchange<T: Key>(
     bucket_ends
 }
 
-/// Sorts `keys`, covered by `top`'s digit, in place on the threads of `crew` (trial,
-/// `Config::grouped`): as many parts as groups of the digit's values, one per thread,
+/// Sorts `keys`, covered by `top`'s digit, in place on the threads of `crew`
+/// (`Config::grouped`): as many parts as groups of the digit's values, one per thread,
 /// the groups of about as many keys each (`groups_of`, from the counts of
 /// every key); each part split in place into the groups; the regions exchanged: a
 /// part holds of a group what that group's place holds of the part's own, so nearly

@@ -41,7 +41,7 @@ pub(crate) fn light(arr: &mut [Key], sort_chunk: &dyn Fn(&mut [Key])) {
     // proposal (cold, 500-1000 keys: Ryzen 23-34 cells of 62
     // faster, Haswell 7-32; the Surface level).
     let bounds = detectors::sample_bounds(arr[0], &sample);
-    if detectors::range_by(arr, &sample, Some(&bounds)) {
+    if detectors::range_by(arr, &sample, Some(&bounds), true) {
         trace!("light_range");
         return;
     }

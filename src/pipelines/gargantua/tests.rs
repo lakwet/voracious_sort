@@ -1,0 +1,257 @@
+//! Unit tests of the rule of the multithread sort: which way, and each way's sort.
+
+use super::*;
+use crate::engines::gargantua::float::{of_f32, of_f64, F32, F64};
+use crate::testing::{ForcedCache, Rng};
+
+/// `way`: the types without the paths of the small arrays always split; the others look
+/// first up to `LOOKS_BYTES`, then take the regions, up to a share of the largest cache,
+/// whatever it holds.
+#[test]
+fn mt_way_by_size() {
+    let _forced = ForcedCache::new(24 << 20);
+    for bytes in [0, 8 * ALONE_KEYS, LOOKS_BYTES, 8 << 20, 1 << 30] {
+        assert_eq!(way(bytes, false), Way::Split);
+    }
+    assert_eq!(way(4 * ALONE_KEYS, true), Way::Looks);
+    assert_eq!(way(LOOKS_BYTES, true), Way::Looks);
+    assert_eq!(way(LOOKS_BYTES + 1, true), Way::Regions);
+    assert_eq!(way(8 << 20, true), Way::Regions);
+    assert_eq!(way((8 << 20) + 1, true), Way::Split);
+    // A small cache: no array takes the regions, those over its share are split.
+    let _small = ForcedCache::new(3 << 20);
+    assert_eq!(way(1 << 20, true), Way::Looks);
+    assert_eq!(way((1 << 20) + 1, true), Way::Split);
+}
+
+/// `sort` against the standard sort: `input` on 2, 4 and 7 threads, both memory modes.
+fn check<T: Key + std::fmt::Debug>(input: &[T], what: &str) {
+    let mut want = input.to_vec();
+    want.sort_unstable();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(7).build().unwrap();
+    for (threads, low) in [(2, false), (4, true), (7, false), (7, true)] {
+        let mut got = input.to_vec();
+        pool.install(|| sort(&mut got, true, threads, low));
+        let how = (what, input.len(), threads, low, way(size_of_val(input), true));
+        assert!(got == want, "{:?}", how);
+    }
+}
+
+/// The three ways on the shapes that defeat each step: random keys, nearly in
+/// order, runs with a stretch in disorder between them (the single-thread detectors then
+/// call the engine on that piece), a few values, one value for most keys, one far key, keys
+/// that all share a digit but a few; every key type of 32 and 64 bits.
+#[test]
+fn mt_way_sorted_on_each() {
+    // The largest cache holds 12 MiB: the regions take up to 4 MiB of keys.
+    let _forced = ForcedCache::new(12 << 20);
+    let mut rng = Rng(601);
+    for bytes in [8 * ALONE_KEYS, LOOKS_BYTES, LOOKS_BYTES + 64, 4 << 20, (4 << 20) + 64] {
+        let n = bytes / 8;
+        let mut make = |f: &dyn Fn(u64, usize) -> u64, n: usize| -> Vec<u64> {
+            (0..n).map(|i| f(rng.next(), i)).collect()
+        };
+        let shapes: [(&str, &dyn Fn(u64, usize) -> u64); 9] = [
+            ("random", &|r, _| r),
+            ("nearly in order", &|r, i| if i % 97 > 0 { (i as u64) << 34 } else { r }),
+            ("disorder between runs", &|r, i| match i / ALONE_KEYS {
+                1 => r,
+                _ => ((i % ALONE_KEYS) as u64) << 40,
+            }),
+            ("few values", &|r, _| (r % 11) << 59),
+            ("one value for most", &|r, _| if r % 10 < 9 { 7 << 33 } else { r }),
+            ("one far key", &|r, i| if i == 5 { u64::MAX } else { r >> 40 << 32 }),
+            ("one digit", &|r, _| if r % 500 == 3 { r } else { (5 << 50) + r % (1 << 45) }),
+            ("in order, a few negative", &|_, i| {
+                let k = (i as u64) << 40;
+                [k, k | 1 << 63][usize::from(i % (1 << 14) == 9)]
+            }),
+            ("both signs near 0", &|r, i| (r >> 30).wrapping_mul([1, u64::MAX][i % 2])),
+        ];
+        for (what, shape) in shapes {
+            let keys = make(shape, n);
+            check(&keys, what);
+            check(&keys.iter().map(|&k| k as i64).collect::<Vec<_>>(), what);
+            let mut floats: Vec<f64> = keys.iter().map(|&k| f64::from_bits(k)).collect();
+            check(of_f64(&mut floats), what);
+            let keys: Vec<u32> = make(shape, 2 * n).iter().map(|&k| (k >> 32) as u32).collect();
+            check(&keys, what);
+            check(&keys.iter().map(|&k| k as i32).collect::<Vec<_>>(), what);
+            let mut floats: Vec<f32> = keys.iter().map(|&k| f32::from_bits(k)).collect();
+            check(of_f32(&mut floats), what);
+        }
+    }
+}
+
+/// `in_disorder` on a piece of any length, too small for threads or not, of a caller with
+/// 2 to 7 threads, by pieces (where the CPU has the vectorised quicksort) and by regions.
+#[test]
+fn mt_way_pieces() {
+    let mut rng = Rng(607);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(7).build().unwrap();
+    for n in [0, 1, 2, 1000, ALONE_KEYS - 1, ALONE_KEYS, 2 * ALONE_KEYS] {
+        let input: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        let mut want = input.clone();
+        want.sort_unstable();
+        for (threads, low) in [(2, false), (7, false), (2, true), (7, true)] {
+            let mut got = input.clone();
+            pool.install(|| in_disorder(&mut got, threads, low));
+            assert!(got == want, "{} keys, {} threads, low memory {}", n, threads, low);
+        }
+    }
+}
+
+/// `piece_threads`: a thread per `THREAD_KEYS` from `ALONE_KEYS` on, the caller's at most; on
+/// cores of two kinds, which no AMD CPU of today says it has, one up to `UNEVEN` times as many.
+#[test]
+fn mt_way_piece_threads() {
+    for uneven in [false, true] {
+        let alone = if uneven { UNEVEN * ALONE_KEYS } else { ALONE_KEYS };
+        assert_eq!(piece_threads(alone - 1, 64, uneven), 1);
+        assert_eq!(piece_threads(alone, 64, uneven), alone / THREAD_KEYS);
+        assert_eq!(piece_threads(100 * ALONE_KEYS, 8, uneven), 8);
+    }
+    #[cfg(target_arch = "x86_64")]
+    assert!(!(uneven_cores() && crate::engines::vendor::amd()));
+    #[cfg(not(target_arch = "x86_64"))]
+    assert!(!uneven_cores());
+}
+
+/// `by_pieces`: the 32-bit keys on a CPU with the vectorised quicksort, never for a low memory.
+#[test]
+fn mt_way_by_pieces() {
+    let vectorised = crate::engines::vquick::available();
+    assert_eq!(by_pieces::<u32>(false), vectorised);
+    assert_eq!(by_pieces::<i32>(false), vectorised);
+    assert_eq!(by_pieces::<F32>(false), vectorised);
+    assert!(!by_pieces::<u32>(true) && !by_pieces::<F32>(true));
+    assert!(!by_pieces::<u64>(false) && !by_pieces::<F64>(false) && !by_pieces::<u16>(false));
+}
+
+/// `Key::looks_with` before the sort by pieces: orders, long runs of equal keys, ranges that a
+/// table counts, few values and few runs settled with no call of the engine; one value for
+/// half the keys, many runs and disorder left to it, whole; sorted in each case.
+#[test]
+fn mt_way_looks_before_pieces() {
+    const N: usize = 100_000;
+    let mut rng = Rng(617);
+    let mut make = |f: &dyn Fn(u32, usize) -> u32| -> Vec<u32> {
+        (0..N).map(|i| f(rng.next() as u32, i)).collect()
+    };
+    let shapes = [
+        ("in order", 0, make(&|_, i| 7 * i as u32)),
+        ("reversed", 0, make(&|_, i| 7 * (N - i) as u32)),
+        ("equal", 0, make(&|_, _| 9)),
+        ("a range", 0, make(&|r, _| r % 100)),
+        ("runs of equal keys", 0, make(&|_, i| (i as u32 / 500).wrapping_mul(0x9E37_79B9))),
+        ("4 runs", 0, make(&|_, i| (i % (N / 4)) as u32 * 40_000 + i as u32)),
+        ("8 runs", 0, make(&|_, i| (i % (N / 8)) as u32 * 40_000 + i as u32)),
+        ("16 runs", N, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
+        ("16 far values", 0, make(&|r, _| (r % 16) << 27)),
+        ("one value for most", 0, make(&|r, _| if r % 10 < 9 { 7 << 20 } else { r })),
+        ("one value for half", N, make(&|r, _| if r % 2 < 1 { 7 << 20 } else { r })),
+        ("both ends of the domain", N, make(&|r, _| (r % 30_000) ^ (r >> 31).wrapping_neg())),
+        ("random", N, make(&|r, _| r)),
+    ];
+    for (what, left, input) in shapes {
+        let mut want = input.clone();
+        want.sort_unstable();
+        let (mut got, given) = (input, std::cell::Cell::new(0));
+        Key::looks_with(&mut got, true, &|piece| {
+            given.set(given.get() + piece.len());
+            piece.sort_unstable()
+        });
+        assert!(got == want, "{}", what);
+        assert_eq!(given.get(), left, "{}: keys left to the engine", what);
+    }
+}
+
+/// `Key::looks_with` of the floats before several threads: keys of both signs whose sides are
+/// narrow (halves of small integers), which the floats' own split by sign would sort on one
+/// thread, are left to the engine, whole.
+#[test]
+fn mt_way_float_sides_left() {
+    let mut rng = Rng(631);
+    let mut make = || (rng.next() % 60_000) as f32 * 0.5 - 15_000.0;
+    let input: Vec<f32> = (0..200_000).map(|_| make()).collect();
+    let mut want = input.clone();
+    want.sort_unstable_by(f32::total_cmp);
+    for quick in [false, true] {
+        let (mut got, given) = (input.clone(), std::cell::Cell::new(0));
+        Key::looks_with(of_f32(&mut got), quick, &|piece| {
+            given.set(given.get() + piece.len());
+            piece.sort_unstable()
+        });
+        assert!(got == want, "quick {}", quick);
+        assert_eq!(given.get(), input.len(), "quick {}: keys left to the engine", quick);
+    }
+}
+
+/// `Key::looks_with` before the sort by pieces, on inputs whose sample lies: one value at every
+/// place of the sample and random keys elsewhere, or a few values there; sorted all the same.
+#[test]
+fn mt_way_sample_lies() {
+    use crate::detectors::special::{spread_at, SAMPLE};
+    let mut rng = Rng(619);
+    for values in [1, 16] {
+        let mut input: Vec<u32> = (0..100_000).map(|_| rng.next() as u32).collect();
+        let n = input.len();
+        (0..SAMPLE).for_each(|i| input[spread_at(i, n)] = (i as u32 % values) << 27);
+        check(&input, "a sample of few values");
+        check(&input.iter().map(|&k| k as i32).collect::<Vec<_>>(), "a sample of few values");
+        let mut floats: Vec<f32> = input.iter().map(|&k| f32::from_bits(k)).collect();
+        check(of_f32(&mut floats), "a sample of few values");
+    }
+}
+
+/// `Key::chain_with` and `Key::looks_with` (before both engines) of the floats: no negative
+/// key, some, a few NaN and zeros of both signs, an order across zero: sorted, and the engine
+/// always gets keys of the array, never encoded ones; keys in order never reach it.
+#[test]
+fn mt_way_float_looks() {
+    macro_rules! floats {
+        ($t:ty, $of:ident) => {{
+            let mut rng = Rng(613);
+            let random: Vec<$t> = (0..60_000).map(|_| (rng.next() >> 12) as $t * 1e-9).collect();
+            let mut signed = random.clone();
+            signed.iter_mut().step_by(3).for_each(|k| *k = -*k);
+            let mut ordered = random.clone();
+            ordered.sort_unstable_by(|a, b| a.total_cmp(b));
+            let bits = |v: &[$t]| v.iter().map(|k| k.to_bits()).collect::<Vec<_>>();
+            let mut special = signed.clone();
+            let rare = [<$t>::NAN, -<$t>::NAN, 0.0, -0.0, <$t>::INFINITY, <$t>::NEG_INFINITY];
+            special.iter_mut().step_by(50).zip(rare.iter().cycle()).for_each(|(k, &r)| *k = r);
+            let mut across = signed.clone();
+            across.sort_unstable_by(|a, b| a.total_cmp(b));
+            let looks: [fn(&mut [_], &dyn Fn(&mut [_])); 3] = [
+                Key::chain_with,
+                |keys, engine| Key::looks_with(keys, false, engine),
+                |keys, engine| Key::looks_with(keys, true, engine),
+            ];
+            for (what, input) in [
+                ("positive", random),
+                ("signed", signed),
+                ("special", special),
+                ("ordered", ordered),
+                ("ordered across zero", across),
+            ] {
+                let mut want = input.clone();
+                want.sort_unstable_by(|a, b| a.total_cmp(b));
+                for (way, look) in looks.iter().enumerate() {
+                    let (mut got, calls) = (input.clone(), std::cell::Cell::new(0));
+                    let how = (stringify!($t), what, way);
+                    look($of(&mut got), &|piece| {
+                        calls.set(calls.get() + 1);
+                        let known = |k: &_| $of(&mut want.clone()).binary_search(k).is_ok();
+                        assert!(piece.iter().step_by(997).all(known), "{:?}: other keys", how);
+                        piece.sort_unstable()
+                    });
+                    assert!(bits(&got) == bits(&want), "{:?}", how);
+                    assert_eq!(calls.get() == 0, what.starts_with("ordered"), "{:?}", how);
+                }
+            }
+        }};
+    }
+    floats!(f32, of_f32);
+    floats!(f64, of_f64);
+}

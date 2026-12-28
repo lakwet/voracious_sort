@@ -1,31 +1,71 @@
-//! Trial (dev builds, variant letter `Q`): the gathered buckets of 32-bit and 64-bit integer
-//! or float keys sorted by the vectorised quicksort (`vquick`, `vquick64`) instead of the crate's
-//! sort or two passes in cache: it sorts in place, with no buffer as large as the bucket.
+//! The groups of the small arrays (`light::sort_grouped`) sorted by the vectorised quicksort
+//! (`vquick`) when their keys are 32-bit integers or floats and the CPU has its instructions:
+//! in place, with no buffer as large as the group.
+//!
+//! Trial (dev builds, variant letter `Q`): the 64-bit keys too (`vquick64`), and the gathered
+//! buckets of the split through slots.
 
 use super::digits::Key;
-use super::float::{F32, F64};
-use crate::engines::{vquick, vquick64};
+use super::float::F32;
+#[cfg(any(test, feature = "ab"))] use super::float::F64;
+use crate::engines::vquick;
+#[cfg(any(test, feature = "ab"))] use crate::engines::vquick64;
 use std::any::TypeId;
 
-/// Sorts `keys`: by the vectorised quicksort when they are 32-bit or 64-bit integers or
+/// Sorts a group: 32-bit integers and floats by the vectorised quicksort where the CPU runs
+/// it (0.90 to 0.97 of the crate's sort's time in the groups of 100k to 1M keys, Ryzen 9
+/// 3950X; 0.70 to 0.90, Core Ultra 185H), the other keys by `Key::leaf_sort` (64-bit keys:
+/// mostly slower by the quicksort).
+#[cfg(any(test, feature = "voracious_multithread"))]
+pub(super) fn group<T: Key>(keys: &mut [T]) {
+    if !vquick::available() || !narrow(T::plain(keys)) {
+        T::leaf_sort(keys)
+    }
+}
+
+/// Whether `group` sorts keys `T` by the vectorised quicksort on this CPU.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn vectorised<T: Key>() -> bool {
+    let narrow = [TypeId::of::<u32>(), TypeId::of::<i32>(), TypeId::of::<F32>()];
+    vquick::available() && narrow.contains(&TypeId::of::<T>())
+}
+
+/// Sorts `keys` by `vquick` if they are 32-bit integers or floats, and says so.
+fn narrow<T: Key>(keys: &mut [T]) -> bool {
+    let is = |other: TypeId| TypeId::of::<T>() == other;
+    let flip = match (is(TypeId::of::<u32>()), is(TypeId::of::<i32>())) {
+        (true, _) => Some(0),
+        (_, true) => Some(1 << 31),
+        _ if is(TypeId::of::<F32>()) => None,
+        _ => return false,
+    };
+    // SAFETY: `T` is one of the three types above: transparent 32-bit integers, of which
+    // every bit pattern is a value; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [T] as *mut [u32]) };
+    match flip {
+        Some(flip) => vquick::sort(bits, flip),
+        None => vquick::sort_floats(bits),
+    }
+    true
+}
+
+/// Trial: sorts `keys`: by the vectorised quicksort when they are 32-bit or 64-bit integers or
 /// floats (split on their magnitude or not), by `Key::leaf_sort` otherwise.
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn sort<T: Key>(keys: &mut [T]) {
     let keys = T::plain(keys);
+    if narrow(keys) {
+        return;
+    }
     let is = |other: TypeId| TypeId::of::<T::Plain>() == other;
-    // SAFETY: each cast is to the type the keys are (the first two) or to the unsigned
-    // integer of their size and alignment, of which every bit pattern is a value (the
-    // floats' keys are their transparent bits); same borrow.
+    // SAFETY: each cast is to the unsigned integer of the keys' size and alignment, of
+    // which every bit pattern is a value (the floats' keys are their transparent bits);
+    // same borrow.
     unsafe {
-        if is(TypeId::of::<u32>()) {
-            vquick::sort(&mut *(keys as *mut [T::Plain] as *mut [u32]), 0)
-        } else if is(TypeId::of::<i32>()) {
-            vquick::sort(&mut *(keys as *mut [T::Plain] as *mut [u32]), 1 << 31)
-        } else if is(TypeId::of::<u64>()) {
+        if is(TypeId::of::<u64>()) {
             vquick64::sort(&mut *(keys as *mut [T::Plain] as *mut [u64]), 0)
         } else if is(TypeId::of::<i64>()) {
             vquick64::sort(&mut *(keys as *mut [T::Plain] as *mut [u64]), 1 << 63)
-        } else if is(TypeId::of::<F32>()) {
-            vquick::sort_floats(&mut *(keys as *mut [T::Plain] as *mut [u32]))
         } else if is(TypeId::of::<F64>()) {
             vquick64::sort_floats(&mut *(keys as *mut [T::Plain] as *mut [u64]))
         } else {
@@ -36,7 +76,7 @@ pub(super) fn sort<T: Key>(keys: &mut [T]) {
 
 #[cfg(test)]
 mod tests {
-    /// `sort` on each of the four integer types (their own order), on the floats (the
+    /// `group` and `sort` on each of the four integer types (their own order), on the floats (the
     /// total order), on keys split on their magnitude and on another key type (the
     /// crate's sort): against the standard sort.
     #[test]
@@ -52,10 +92,12 @@ mod tests {
             macro_rules! each {
                 ($($t:ty),*) => {$(
                     let mut got: Vec<$t> = draws.iter().map(|&d| d as $t).collect();
-                    let mut want = got.clone();
+                    let (mut want, mut group) = (got.clone(), got.clone());
                     want.sort_unstable();
                     super::sort(&mut got);
                     assert!(got == want, "{} {} keys", stringify!($t), n);
+                    super::group(&mut group);
+                    assert!(group == want, "{} {} keys: a group", stringify!($t), n);
                 )*};
             }
             each!(u32, i32, u64, i64, u16);
@@ -82,6 +124,12 @@ mod tests {
                     let mut got = $keys.clone();
                     super::sort(super::super::magnitude::of(super::super::float::$of(&mut got)));
                     assert!(bits(&got) == bits(&want), "{} {} keys, split", stringify!($t), n);
+                    let mut got = $keys.clone();
+                    super::group(super::super::float::$of(&mut got));
+                    assert!(bits(&got) == bits(&want), "{} {} keys: a group", stringify!($t), n);
+                    let mut got = $keys.clone();
+                    super::group(super::super::magnitude::of(super::super::float::$of(&mut got)));
+                    assert!(bits(&got) == bits(&want), "{} {} split: a group", stringify!($t), n);
                 )*};
             }
             floats!(narrow, of_f32, f32; wide, of_f64, f64);

@@ -14,7 +14,14 @@ macro_rules! int_range {
         /// the exact min / max first, then the count. One wide outlier late
         /// in narrow keys costs a wasted counting pass.
         pub(crate) fn range(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
-            range_by(values, sample, None)
+            range_by(values, sample, None, true)
+        }
+
+        /// `range`, only by counting: the keys at both ends of the domain, which `range`
+        /// sorts by radix once rotated, are left to the caller's engine.
+        #[allow(dead_code)] // the 32-bit chain, with the multithread sort
+        pub(crate) fn range_counted(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
+            range_by(values, sample, None, false)
         }
 
         /// 64-bit keys spanning at most n integers (and the counters within
@@ -85,11 +92,13 @@ macro_rules! int_range {
             SampleBounds { lo, hi, rlo, rhi, var }
         }
 
-        /// `range`, the sample's bounds `given` (else read here).
+        /// `range`, the sample's bounds `given` (else read here); `sorts`: with the radix sort
+        /// of the keys at both ends of the domain (`offset_sort`).
         pub(crate) fn range_by(
             values: &mut [$t],
             sample: &[$t; SAMPLE],
             given: Option<&SampleBounds>,
+            sorts: bool,
         ) -> bool {
             let n = values.len();
             if n < FEW_MIN {
@@ -165,7 +174,10 @@ macro_rules! int_range {
                     return true;
                 }
                 // Values at both ends of the domain, wider than a window.
-                if <$uint>::BITS >= 32 && n < $roller_min() && offset_sort(values, lo, hi, rlo, rhi)
+                if sorts
+                    && <$uint>::BITS >= 32
+                    && n < $roller_min()
+                    && offset_sort(values, lo, hi, rlo, rhi)
                 {
                     return true;
                 }

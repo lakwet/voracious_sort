@@ -39,10 +39,10 @@ mod mt;
 mod narrow;
 mod pairs;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod permute;
-#[cfg(all(feature = "voracious_multithread", any(test, feature = "ab")))] mod pieces;
+#[cfg(feature = "voracious_multithread")] mod pieces;
 mod place;
 mod prefetch;
-#[cfg(any(test, feature = "ab"))] mod quick;
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod quick;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod records;
 #[cfg(feature = "voracious_multithread")] mod regions;
 #[cfg(feature = "voracious_multithread")] mod roller;
@@ -77,7 +77,9 @@ pub(crate) use digits::Key;
 use digits::{Hist, BUCKETS};
 #[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) use mt::sort_leaf;
+#[cfg(feature = "voracious_multithread")] pub(crate) use mt::{sort_by_pieces, sort_mt_looked};
 pub(crate) use mt::{sort_mt_cfg, Known};
+#[cfg(feature = "voracious_multithread")] pub(crate) use quick::vectorised;
 #[cfg(any(feature = "ab", feature = "voracious_multithread"))]
 pub(crate) use records::{sort_by_key_cfg, Move};
 #[cfg(any(test, feature = "ab"))] use scatter::{whole, Scatter};
@@ -317,7 +319,7 @@ pub(crate) struct Config {
     /// (`light::sort_in_place`): 0 not; 1 on the whole digit; else into buckets of this
     /// many bytes at least.
     pub(crate) regions: usize,
-    /// Trial, with `regions`: as many groups of the digit's values as threads, a group
+    /// With `regions`: as many groups of the digit's values as threads, a group
     /// sorted whole by a thread (`light::sort_grouped`).
     pub(crate) grouped: bool,
     /// Trial, with `grouped`: the groups (and the parts sorted alone) by the type's sort
@@ -415,6 +417,13 @@ impl Config {
             true => Self { capped: gather::GATHER_MAX, uneven: false, ..Self::MT },
             false => Self::MT,
         }
+    }
+
+    /// The variant of the small arrays (`a24slmgbonewARUEG`): split in place by regions, a
+    /// group of the digit's values per thread.
+    #[cfg(feature = "voracious_multithread")]
+    pub(crate) const fn small(low_memory: bool) -> Self {
+        Self { regions: 1, grouped: true, ..Self::mt(low_memory) }
     }
 
     /// A variant by name: `u` (`Upfront`) or `a` (`Authors`), then any of

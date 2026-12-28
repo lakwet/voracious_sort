@@ -214,8 +214,9 @@ length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
   physical core, fewer for arrays of a few MiB; it never starts a thread.
   `threads(n)` names their number, `with_pool(&pool)` another pool, whose
   threads it then takes (no more than it has). Elements of more than 64
-  bytes are sorted on the calling thread (sort those by a key). Arrays under
-  about 1 MiB of keys are sorted on the calling thread.
+  bytes are sorted on the calling thread (sort those by a key). So are
+  arrays of fewer than 65 536 keys of 32 or 64 bits (262 144 of 32 bits on
+  Intel processors with cores of two kinds) and those under 1 MiB of other keys.
 - **Memory.** `low_memory(false)`, the default, is the fastest sort: its
   buffers grow with the slice. `low_memory(true)` caps them: the memory
   beside the slice no longer depends on its length. Which to choose, with

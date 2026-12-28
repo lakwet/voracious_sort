@@ -25,9 +25,9 @@ pub(crate) fn roller_from_arm() -> usize {
     }
 }
 
-/// The float steps after the order steps.
+/// The float steps after the order steps; `own`: the chain's own engines follow.
 #[inline(always)]
-pub(crate) fn hook(a: &mut [i64]) -> bool { super::hook::float_steps(a) }
+pub(crate) fn hook(a: &mut [i64], own: bool) -> bool { super::hook::float_steps(a, own) }
 
 /// The separate small sort declines the arrays whose engine sample shows
 /// repeated keys (`separate`'s `REPEATS`): a few values of f64 keys spread

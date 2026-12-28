@@ -97,6 +97,11 @@ memory beside it can near its size; in larger slices the default mode sorts
 the groups over twice an even one where they are, as the low memory mode
 does for all of them, and takes no more than on evenly spread keys.
 
+Small slices of `u32`, `i32` and `f32`, on an x86-64 processor with AVX2:
+by default, up to 2 MiB of keys, each thread sorts a piece of the slice and
+the pieces are merged through buffers of twice the size of the
+slice in all. The low memory mode sorts them where they are.
+
 Which to choose:
 
 - **Default** when speed comes first. On evenly spread keys it is the
@@ -106,7 +111,7 @@ Which to choose:
   server, many sorts at once, slices of several GiB), or when the keys are
   gathered around few values in slices under 1 GiB: there it is also the
   faster (20 to 35 % measured on keys of two fields). Under about 250 MiB
-  of keys, both modes are the same sort.
+  of keys, both modes are the same sort (but for the small slices above).
 
 The single-thread sorts are described above
 ([Memory and stack](#memory-and-stack)).

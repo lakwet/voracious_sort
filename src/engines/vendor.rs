@@ -27,6 +27,26 @@ fn vendor() -> &'static [u8; 12] {
 #[allow(dead_code)]
 pub(crate) fn intel() -> bool { vendor() == b"GenuineIntel" }
 
+/// Whether the CPU has cores of two kinds, fast ones and small ones, and says so (the hybrid
+/// flag of the Intel ones since Alder Lake): threads that share equal work then wait for the
+/// slowest core.
+#[cfg_attr(not(feature = "voracious_multithread"), allow(dead_code))]
+pub(crate) fn uneven_cores() -> bool {
+    static UNEVEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *UNEVEN.get_or_init(|| {
+        if cfg!(miri) {
+            return false;
+        }
+        // SAFETY: cpuid leaves 0 and, when the first says it exists, 7.
+        #[allow(unused_unsafe)]
+        let flags = unsafe {
+            let most = std::arch::x86_64::__cpuid(0).eax;
+            (most >= 7).then(|| std::arch::x86_64::__cpuid_count(7, 0).edx)
+        };
+        flags.is_some_and(|edx| edx >> 15 & 1 == 1)
+    })
+}
+
 /// Whether the CPU is an AMD one.
 #[allow(dead_code)]
 pub(crate) fn amd() -> bool { vendor() == b"AuthenticAMD" }

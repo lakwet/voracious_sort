@@ -5,6 +5,7 @@ use super::{
     ordered_across_zero, raw_i64_chain, sort, sort_flipped, FloatOrder, Scope,
 };
 use crate::detectors::special::{spread, SAMPLE};
+use crate::pipelines::devour::chain64::cf64;
 use crate::pipelines::ravenous::f64_bits;
 use crate::testing::*;
 
@@ -127,7 +128,7 @@ fn raw_chain_and_sort_total_order() {
             want.sort_by(|x, y| x.total_cmp(y));
             let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
             let mut got = a.clone();
-            raw_i64_chain(f64_bits::bits(&mut got));
+            raw_i64_chain(f64_bits::bits(&mut got), cf64::sort);
             assert_eq!(bits(&got), bits(&want), "raw n={} shape={}", n, shape);
             for start in [a.clone(), want.clone(), want.iter().rev().copied().collect()] {
                 let mut got = start;
@@ -163,7 +164,7 @@ fn raw_chain_rollercoaster_total_order() {
         let mut want = a.clone();
         want.sort_by(|x, y| x.total_cmp(y));
         let mut got = a.clone();
-        raw_i64_chain(f64_bits::bits(&mut got));
+        raw_i64_chain(f64_bits::bits(&mut got), cf64::sort);
         let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
         assert!(bits(&got) == bits(&want), "n={} shape={}", n, shape);
     }
@@ -366,7 +367,7 @@ fn scope_marks_the_top_slice_only() {
             assert!(!is_top(&a));
         }
         assert!(is_top(&a));
-        assert!(!float_steps(&mut a[..50]));
+        assert!(!float_steps(&mut a[..50], true));
     }
     assert!(!is_top(&a));
 }
@@ -453,7 +454,7 @@ fn integers_through_float_steps() {
     let run = |v: &[f64]| -> (bool, Vec<u64>) {
         let mut s: Vec<i64> = v.iter().map(|x| x.to_bits() as i64).collect();
         let _scope = Scope::enter(Some(&s[..]));
-        let ok = float_steps(&mut s);
+        let ok = float_steps(&mut s, true);
         (ok, s.iter().map(|&x| x as u64).collect())
     };
     let check = |v: &[f64], take: bool, what: &str| {

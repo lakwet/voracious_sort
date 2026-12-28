@@ -9,12 +9,15 @@
 //! SIZES (keys, comma-separated); THREADS;
 //! LIBS=name+name=library,...: sorts of shared libraries too, a C function
 //! `<name>_<T>(keys, n, threads)` each (left out for the types it has not);
-//! VARIANTS (gargantua's letters); REPS (5); GENS=a,b (only these, names as
-//! printed); ONE=0 (no single-thread column); CHECK=full (each result
-//! against `sort_unstable`; default: the order of successive keys).
-//! Each sort on a fresh copy made outside the timer, the columns in a new
-//! random order every round. Output: one line per cell, `column=ns` per key
-//! (median).
+//! VARIANTS (gargantua's letters; empty: none); RULE=threads: the sort as called
+//! (`voracious_mt().sort()`) outside of any pool, the global one having so many threads,
+//! whatever THREADS (`auto`), and as it was before the rule on the size (`before`: one thread
+//! under 1 MiB of keys, then the split through slots, a thread per 512 KiB); ASK=2,4,...: the
+//! same with so many threads asked for (`ask2`, `ask4`...); REPS (5); GENS=a,b (only these,
+//! names as printed); ONE=0 (no single-thread column); CHECK=full (each result against
+//! `sort_unstable`; default: the order of successive keys). Each sort on a fresh copy made
+//! outside the timer, the columns in a new random order every round. Output: one line per cell,
+//! `column=ns` per key (median).
 
 // `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
 #![allow(deprecated)]
@@ -26,7 +29,7 @@ mod generators;
 use rayon::slice::ParallelSliceMut;
 use rdst::RadixSort as _;
 use std::time::Instant;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::{RadixSort, Voracious};
 
 /// The keys' order (the floats': `total_cmp`).
 trait Ordered: Copy + PartialEq + PartialOrd + 'static {
@@ -313,8 +316,13 @@ fn waiting<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
 
 fn run<T: Rivals>(name: &str, gens: Gens<T>,
     garg: fn(&str, &mut [T], usize, bool) -> bool, mt: Option<fn(&mut [T], usize)>,
-    one: fn(&mut [T])) {
+    auto: Option<fn(&mut [T], usize)>, one: fn(&mut [T])) {
     let (reps, only) = (numbers("REPS", "5")[0], env("GENS", ""));
+    // The threads of the global pool, for the sort as called (`RULE`).
+    let rule = numbers("RULE", "0")[0];
+    if rule > 0 {
+        rayon::ThreadPoolBuilder::new().num_threads(rule).build_global().unwrap();
+    }
     // A name of no generator would be left out without a word.
     for wanted in only.split(',').filter(|g| !g.is_empty()) {
         if !gens.iter().any(|(_, t)| name_of(t) == wanted) {
@@ -335,7 +343,8 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                 // of gargantua with `R` (called in it), rayon, rdst.
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
                 let pool = std::sync::Arc::new(pool);
-                for v in env("VARIANTS", "a24slmgbonew").split(',').map(String::from) {
+                let variants = env("VARIANTS", "a24slmgbonew");
+                for v in variants.split(',').filter(|v| !v.is_empty()).map(String::from) {
                     // `OFF`: the same variant with steps in front of the engine left out.
                     for off in numbers("OFF", "0") {
                         let (v, pool) = (v.clone(), pool.clone());
@@ -353,6 +362,21 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                         };
                         cols.push((name, Box::new(sort)));
                     }
+                }
+                if let Some(auto) = auto.filter(|_| rule > 0) {
+                    cols.push(("auto".into(), Box::new(move |a| auto(a, 0))));
+                    // `ASK`: the same sort with these numbers of threads asked for.
+                    for asked in numbers("ASK", "0").into_iter().filter(|&asked| asked > 0) {
+                        cols.push((format!("ask{asked}"), Box::new(move |a| auto(a, asked))));
+                    }
+                    let before = move |a: &mut [T]| match std::mem::size_of_val(a) {
+                        bytes if bytes < 1 << 20 => one(a),
+                        bytes => {
+                            let threads = rule.min(bytes >> 19);
+                            assert!(garg("a24slmgbonewARU", a, threads, true))
+                        },
+                    };
+                    cols.push(("before".into(), Box::new(before)));
                 }
                 if let Some(mt) = mt {
                     cols.push(("mt".into(), Box::new(move |a| mt(a, t))));
@@ -423,7 +447,7 @@ fn main() {
             let mut gens = $first;
             $(gens.extend($more);)*
             run($name, with_own(gens, $key, $int), v::$garg, Some(|a, t| a.voracious_mt_sort(t)),
-                |a| a.voracious_sort());
+                Some(|a, t| a.voracious_mt().threads(t).sort()), |a| a.voracious_sort());
         }};
     }
     let wide_gens = || {
@@ -434,15 +458,16 @@ fn main() {
     };
     macro_rules! arrays {
         ($name:expr, $garg:ident, $of:expr) => {
-            run($name, made_of(wide_gens(), $of), v::$garg, None, |a| a.sort_unstable())
+            run($name, made_of(wide_gens(), $of), v::$garg, None, None, |a| a.sort_unstable())
         };
     }
     match env("T", "u32").as_str() {
         "u128" => run("u128", wide_gens(), v::ab_gargantua_mt_u128,
-            Some(|a, t| a.voracious_mt_sort(t)),
+            Some(|a, t| a.voracious_mt_sort(t)), Some(|a, t| a.voracious_mt().threads(t).sort()),
             |a| a.voracious_sort()),
         "i128" => run("i128", made_of(wide_gens(), |x| x as i128),
-            v::ab_gargantua_mt_i128, Some(|a, t| a.voracious_mt_sort(t)), |a| a.voracious_sort()),
+            v::ab_gargantua_mt_i128, Some(|a, t| a.voracious_mt_sort(t)),
+            Some(|a, t| a.voracious_mt().threads(t).sort()), |a| a.voracious_sort()),
         "pair" => arrays!("pair", ab_gargantua_mt_pair, |x| [(x >> 64) as u64, x as u64]),
         // The 64 high bits of the 128-bit keys in 2 or 4 words; all of them in 4 or 16.
         "u32x2" => arrays!("u32x2", ab_gargantua_mt_u32x2,

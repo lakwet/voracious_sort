@@ -244,13 +244,17 @@ pub fn page_bytes() -> usize { sizes().page }
 /// The threads that a sort on every core runs on: one per physical core, no more
 /// than the process may use (its affinity, its container's share). A second
 /// thread on a core never helped gargantua (Ryzen 3950X, 1M to 100M keys: 32
-/// threads always behind 16 or fewer).
+/// threads always behind 16 or fewer). Read once: what the process may use comes from system
+/// calls and, on Linux, from files (about 50 microseconds, Ryzen 9 3950X: several
+/// times the sort of 100k keys already in order).
 // Gargantua alone calls it, built for the tests and the A/B only so far.
 #[cfg_attr(not(any(test, feature = "ab")), allow(dead_code))]
 pub(crate) fn core_threads() -> usize {
-    static CORES: OnceLock<Option<usize>> = OnceLock::new();
-    let usable = std::thread::available_parallelism().map_or(1, |t| t.get());
-    CORES.get_or_init(os::cores).filter(|&c| c > 0).map_or(usable, |c| c.min(usable))
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES.get_or_init(|| {
+        let usable = std::thread::available_parallelism().map_or(1, |t| t.get());
+        os::cores().filter(|&c| c > 0).map_or(usable, |c| c.min(usable))
+    })
 }
 
 /// The physical cores that share an L2 of `l2_bytes` (1 when each core has its own, or

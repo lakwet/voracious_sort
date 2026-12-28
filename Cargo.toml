@@ -40,7 +40,6 @@ include = [
     # Engines on trial, declared under `cfg(any(test, feature = "ab"))`.
     "!src/engines/pantagruel.rs",
     "!src/engines/simd64.rs",
-    "!src/engines/vquick.rs",
     "!src/engines/vquick64.rs",
     "/README.md",
     "/LICENSE",

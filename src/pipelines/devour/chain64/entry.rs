@@ -14,14 +14,15 @@ pub(crate) fn sort(arr: &mut [Key]) {
 }
 
 /// The chain of the large arrays with `engine` in place of its own engines (which
-/// take a buffer as large as the array): the order steps, the detectors, the runs
-/// merged.
+/// take a buffer as large as the array): the order steps, the type's own ones, the
+/// detectors, the runs merged.
 #[allow(dead_code)] // the 32-bit and 64-bit types that need it only
 pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
     if all_equal_xor(bits_of(arr)) {
         return;
     }
-    if let Err(known) = presorted64(arr) {
+    let Err(known) = presorted64(arr) else { return };
+    if !profile::hook(arr, false) {
         path(arr, known, &detect, engine);
     }
 }
@@ -56,7 +57,7 @@ fn sort_large(arr: &mut [Key]) {
     };
     // The type's own steps after the order steps (f64: signed zeros,
     // integer values, the split by sign).
-    if profile::hook(arr) {
+    if profile::hook(arr, true) {
         return;
     }
     chain! {

@@ -275,7 +275,7 @@ fn float_steps_contract() {
     let fired = check_step("float_steps", true, |b| {
         let s = as_i32(b);
         let scope = Scope::enter(s);
-        let done = hook::float_steps(s);
+        let done = hook::float_steps(s, true);
         drop(scope);
         done
     });
@@ -283,7 +283,7 @@ fn float_steps_contract() {
     let before = part.clone();
     let s = as_i32(&mut part);
     let scope = Scope::enter(s);
-    assert!(!hook::float_steps(&mut s[1..]), "float_steps: ran on a part of the slice");
+    assert!(!hook::float_steps(&mut s[1..], true), "float_steps: ran on a part of the slice");
     drop(scope);
     assert!(part == before, "float_steps: changed a part of the slice");
     assert!(fired_on(&fired, 1000, "integers and zeros"), "float_steps: zeros and integers");

@@ -59,9 +59,36 @@ pub(super) fn sort_bits(bits: &mut [u64]) {
     }
 }
 
+/// Sorts `arr` as `sort`, with `engine` (a sort in the total order) in place of the chain's
+/// own engines: what the detectors leave in disorder is sorted by it (the flag: f32's, of no
+/// effect here).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn sort_with(arr: &mut [f64], _: bool, engine: &dyn Fn(&mut [u64])) {
+    let bits = f64_bits::bits(arr);
+    if bits.len() <= NETWORK_MAX {
+        return sort_bits(bits);
+    }
+    // The chain works in the i64 order: the negatives backwards.
+    let backwards = |piece: &mut [i64]| {
+        engine(as_u64(piece));
+        negatives_reversed(piece);
+    };
+    large_by(bits, |s| cf64::sort_with(s, &backwards))
+}
+
+/// The negative keys, first in `s`, reversed.
+fn negatives_reversed(s: &mut [i64]) {
+    let neg = s.partition_point(|&x| x < 0);
+    s[..neg].reverse();
+}
+
 /// Arrays beyond the network, NaNs included.
 #[inline(never)]
-fn sort_large(bits: &mut [u64]) {
+fn sort_large(bits: &mut [u64]) { large_by(bits, cf64::sort) }
+
+/// `sort_large` with `chain` (a sort in the i64 order) in the place of `cf64`'s.
+#[inline(always)]
+fn large_by(bits: &mut [u64], chain: impl Fn(&mut [i64])) {
     let n = bits.len();
     // An array ordered in the floats' order with non-negative ends holds
     // non-negative keys only: its raw bits are ordered as i64 and the i64
@@ -88,7 +115,7 @@ fn sort_large(bits: &mut [u64]) {
         }
     }
     trace!("raw_i64");
-    raw_i64_chain(bits);
+    raw_i64_chain(bits, chain);
 }
 
 /// A prefix `bits[..p]` ascending in the floats' order, of half the array
@@ -189,15 +216,15 @@ fn float_order(bits: &[u64]) -> FloatOrder {
 /// order (-0.0, i64::MIN, ends the negatives; the NaNs of each sign at the
 /// matching end), unless the float steps of the chain's hook (`hook`, the
 /// flip among them: `flip_step`) sorted them in the float order already.
-fn raw_i64_chain(bits: &mut [u64]) {
+#[inline(always)]
+fn raw_i64_chain(bits: &mut [u64], chain: impl Fn(&mut [i64])) {
     let s = as_i64(bits);
     let scope = Scope::enter(Some(s));
-    cf64::sort(s);
+    chain(s);
     let float_order = FLOAT_ORDER.with(|f| f.get());
     drop(scope);
     if !float_order {
-        let neg = s.partition_point(|&x| x < 0);
-        s[..neg].reverse();
+        negatives_reversed(s);
     }
 }
 

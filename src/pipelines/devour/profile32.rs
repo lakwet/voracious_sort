@@ -30,9 +30,10 @@ pub(crate) mod int32 {
     /// The nearly sorted repair inserting local noise in place.
     pub(crate) const REPAIR_LOCAL: bool = false;
 
-    /// Steps after the order steps; true when they sorted the keys.
+    /// Steps after the order steps; true when they sorted the keys. The flag: whether the
+    /// chain's own engines follow (false: another one does, `sort_with`).
     #[inline(always)]
-    pub(crate) fn hook<T>(_: &mut [T]) -> bool { false }
+    pub(crate) fn hook<T>(_: &mut [T], _: bool) -> bool { false }
 
     /// The engine of the small arrays (`short32`'s DLSD, the light chain's
     /// end) when the type has its own; true when it sorted the keys.
