@@ -45,6 +45,16 @@ fn cores_read() {
     }
 }
 
+/// The threads on the fast cores: one at least, no more than on every core; as many off macOS.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn fast_cores_read() {
+    assert!((1..=core_threads()).contains(&fast_core_threads()));
+    if !cfg!(target_os = "macos") {
+        assert_eq!(fast_core_threads(), core_threads());
+    }
+}
+
 /// The cores that share an L2: one at least, no more than the cores, on the systems that
 /// report them; one while the cache size is forced.
 #[test]

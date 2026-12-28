@@ -172,7 +172,8 @@ fn mt_api_arrays() {
 
 /// `threads_for`, on each way: one thread under its least keys (bytes for the split) whatever
 /// is asked; a number asked for is taken, the pool's threads at most; with none asked, one per
-/// so many keys (bytes) up to the cores and to the pool's threads.
+/// so many keys (bytes) up to the cores and to the pool's threads. The largest array, 1 GiB of
+/// keys, is one that a 32-bit target may hold.
 #[test]
 fn mt_api_threads_for() {
     for (way, alone, each) in [
@@ -188,13 +189,13 @@ fn mt_api_threads_for() {
         assert_eq!(threads(alone, 0, 22, 8), alone / each);
         assert_eq!(threads(5 * each + 7, 0, 22, 8), 5);
         assert_eq!(threads(8 * each, 0, 22, 8), 8);
-        assert_eq!(threads(1 << 30, 0, 22, 8), 8);
-        assert_eq!(threads(1 << 30, 0, 3, 8), 3);
-        assert_eq!(threads(1 << 30, 0, 22, 1), 1);
+        assert_eq!(threads(1 << 28, 0, 22, 8), 8);
+        assert_eq!(threads(1 << 28, 0, 3, 8), 3);
+        assert_eq!(threads(1 << 28, 0, 22, 1), 1);
         assert_eq!(threads(alone, 16, 22, 8), 16);
         assert_eq!(threads(alone, 16, 8, 8), 8);
         assert_eq!(threads(alone, 3, 8, 16), 3);
-        assert_eq!(threads(1 << 30, 1, 22, 8), 1);
+        assert_eq!(threads(1 << 28, 1, 22, 8), 1);
     }
 }
 
@@ -344,12 +345,13 @@ fn on_small_stack(work: impl FnOnce() + Send + 'static) { on_stack(1024, work) }
 /// keys overflowed the stack. Just under and over the limit too.
 #[test]
 fn mt_api_wide_elements() {
-    use crate::pipelines::gargantua::{threads_of, WIDEST};
+    use crate::pipelines::gargantua::{threads_of, Cores, WIDEST};
+    let cores = Cores { all: 8, fast: 8 };
     assert_eq!(WIDEST, 64);
-    assert_eq!(threads_of(&[[0u64; 8]; 40_000], false, 4, 8, 8), 4);
-    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], false, 4, 8, 8), 1);
-    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], false, 0, 8, 8), 1);
-    assert_eq!(threads_of(&[[0u8; 64]; 10], false, 4, 8, 8), 1);
+    assert_eq!(threads_of(&[[0u64; 8]; 40_000], false, 4, 8, cores), 4);
+    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], false, 4, 8, cores), 1);
+    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], false, 0, 8, cores), 1);
+    assert_eq!(threads_of(&[[0u8; 64]; 10], false, 4, 8, cores), 1);
     on_small_stack(|| {
         let mut r = Rng(331);
         macro_rules! wide {

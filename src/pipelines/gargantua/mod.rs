@@ -32,6 +32,13 @@ pub(crate) const ALONE_KEYS: usize = 1 << 16;
 #[cfg(feature = "voracious_multithread")]
 pub(crate) const THREAD_KEYS: usize = 1 << 14;
 
+/// Keys per core at least for the small cores to join the fast ones (`cores_for`). Measured on
+/// an Apple M2 (4 fast cores, 4 small ones; six key types, 13 to 15 shapes each, 6 rounds): the
+/// fast ones alone take 0.88 to 1.01 of the time of all 8 up to 300 000 keys (37 500 per
+/// core), 0.99 to 1.06 at 500 000 (62 500), and up to 1.11 for 32-bit keys at a million.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) const SMALL_CORE_KEYS: usize = 3 << 14;
+
 /// The bytes of keys for one thread and per thread of the split through slots (`Way::Split`), whose
 /// threads each set up slots and buffers before the first key moves (a sweep of 1 to 22
 /// threads on 250 000 to 100 million keys, Core Ultra 185H).
@@ -80,6 +87,32 @@ pub(crate) fn way(bytes: usize, small: bool) -> Way {
     }
 }
 
+/// The threads that every core, and the fast cores alone, run.
+#[cfg(feature = "voracious_multithread")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cores {
+    pub(crate) all: usize,
+    pub(crate) fast: usize,
+}
+
+#[cfg(feature = "voracious_multithread")]
+impl Cores {
+    /// This machine's.
+    pub(crate) fn here() -> Self {
+        Self { all: crate::cache::core_threads(), fast: crate::cache::fast_core_threads() }
+    }
+}
+
+/// The cores that sort `keys` keys by `way`: the fast ones alone for a small array, whose
+/// threads would wait for the small cores.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn cores_for(keys: usize, way: Way, cores: Cores) -> usize {
+    match way != Way::Split && keys < cores.all * SMALL_CORE_KEYS {
+        true => cores.fast,
+        false => cores.all,
+    }
+}
+
 /// The threads for `keys` keys of `size` bytes sorted by `way` in a pool of `pool` threads on
 /// `cores` physical cores: one under `ALONE_KEYS`; else `asked`, no more than the pool has;
 /// with no number asked (0), one per core (the pool's threads at most), and no more than one
@@ -123,12 +156,12 @@ pub(crate) fn threads_of<T>(
     small: bool,
     asked: usize,
     pool: usize,
-    cores: usize,
+    cores: Cores,
 ) -> usize {
     let (size, way) = (size_of::<T>(), way(size_of_val(keys), small));
     match size > WIDEST {
         true => 1,
-        false => threads_for(keys.len(), size, way, asked, pool, cores),
+        false => threads_for(keys.len(), size, way, asked, pool, cores_for(keys.len(), way, cores)),
     }
 }
 

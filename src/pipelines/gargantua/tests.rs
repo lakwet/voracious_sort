@@ -101,6 +101,26 @@ fn mt_way_pieces() {
     }
 }
 
+/// The small cores join from `SMALL_CORE_KEYS` keys per core on, and always for the split
+/// through slots; a number of threads asked for is taken as it is; cores alike: all of them.
+#[test]
+fn mt_way_fast_cores() {
+    let (cores, limit) = (Cores { all: 8, fast: 4 }, 8 * SMALL_CORE_KEYS);
+    for way in [Way::Looks, Way::Regions] {
+        assert_eq!(cores_for(limit - 1, way, cores), 4);
+        assert_eq!(cores_for(limit, way, cores), 8);
+        assert_eq!(cores_for(limit - 1, way, Cores { all: 8, fast: 8 }), 8);
+    }
+    assert_eq!(cores_for(1, Way::Split, cores), 8);
+    let keys = vec![0u32; limit];
+    assert_eq!(threads_of(&keys[1..], true, 0, 8, cores), 4);
+    assert_eq!(threads_of(&keys[1..], true, 6, 8, cores), 6);
+    assert_eq!(threads_of(&keys[1..], true, 0, 2, cores), 2);
+    assert_eq!(threads_of(&keys, true, 0, 8, cores), 8);
+    let here = Cores::here();
+    assert!((1..=here.all).contains(&here.fast));
+}
+
 /// `piece_threads`: a thread per `THREAD_KEYS` from `ALONE_KEYS` on, the caller's at most; on
 /// cores of two kinds, which no AMD CPU of today says it has, one up to `UNEVEN` times as many.
 #[test]

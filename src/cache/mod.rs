@@ -257,6 +257,21 @@ pub(crate) fn core_threads() -> usize {
     })
 }
 
+/// The threads that a sort on the fast cores only runs on: on macOS, where the system places
+/// busy threads on the fast cores first, one per core of the fastest kind; `core_threads`
+/// elsewhere, and where the cores are alike.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn fast_core_threads() -> usize {
+    #[cfg(all(target_os = "macos", not(miri)))]
+    {
+        static FAST: OnceLock<Option<usize>> = OnceLock::new();
+        let fast = FAST.get_or_init(os::fast_cores).filter(|&c| c > 0);
+        fast.map_or(core_threads(), |c| c.min(core_threads()))
+    }
+    #[cfg(not(all(target_os = "macos", not(miri))))]
+    core_threads()
+}
+
 /// The physical cores that share an L2 of `l2_bytes` (1 when each core has its own, or
 /// when it is not known): 4 on a Snapdragon X or an Apple M2, whose L2 is a cluster's.
 /// The sorts on one thread take the whole of it (an idle machine); threads working side

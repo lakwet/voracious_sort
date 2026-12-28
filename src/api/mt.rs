@@ -7,7 +7,7 @@ use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
 use crate::engines::gargantua::words::of_arrays;
 #[cfg(test)] use crate::engines::gargantua::Config;
-use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Way};
+use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Cores, Way};
 
 mod sealed {
     pub trait Sealed {}
@@ -157,8 +157,7 @@ impl<'a, T> MtSort<'a, T> {
             return;
         }
         let Self { keys, threads, pool, low_memory } = self;
-        let cores = crate::cache::core_threads();
-        match threads_of(keys, T::SMALL, threads, pool_threads(pool), cores) {
+        match threads_of(keys, T::SMALL, threads, pool_threads(pool), Cores::here()) {
             1 => T::alone_sort(keys),
             threads => in_pool(pool, || T::crew_sort(keys, threads, low_memory)),
         }

@@ -396,6 +396,9 @@ mod imp {
     /// The physical cores.
     pub(crate) fn cores() -> Option<usize> { sysctl(b"hw.physicalcpu\0") }
 
+    /// The physical cores of the fastest kind (`perflevel0`; none reported on Intel Macs).
+    pub(crate) fn fast_cores() -> Option<usize> { sysctl(b"hw.perflevel0.physicalcpu\0") }
+
     /// The performance cores that share an L2 (Apple Silicon: a cluster's).
     pub(crate) fn l2_cores() -> Option<usize> { sysctl(b"hw.perflevel0.cpusperl2\0") }
 
@@ -422,6 +425,7 @@ mod imp {
     pub(crate) fn l2_cores() -> Option<usize> { None }
 }
 
+#[cfg(all(target_os = "macos", not(miri)))] pub(super) use imp::fast_cores;
 #[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
 pub(super) use imp::{cores, l2_cores, levels, line, query};
 #[cfg(all(test, target_os = "linux", not(miri)))]
