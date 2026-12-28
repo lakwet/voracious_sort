@@ -506,7 +506,7 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "dlsd" | "dlsdr" | "dlsds" | "sm" | "smprof" | "dlsd32p" | "dlsdk" | "roller" | "lsd8"
         | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2"
         | "pack" | "rdst" => T::engine(name, w),
-        "panta" | "v2col" | "v2col2" => T::engine(name, w),
+        "panta" | "v2col" | "v2col2" | "garg" | "gargl" => T::engine(name, w),
         d if d.starts_with("dv") || d.starts_with("nw_") || d.starts_with("lsdw") => {
             T::engine(name, w)
         },

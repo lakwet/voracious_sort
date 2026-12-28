@@ -315,6 +315,13 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         },
         // pantagruel alone.
         "panta" => crate::engines::pantagruel::sort(keys, 0),
+        // The multithread engine's passes on one thread (buckets as chains of slots, no
+        // count before a pass): its default form, and the splitter of the multithread sort.
+        "garg" => crate::engines::gargantua::sort(keys),
+        "gargl" => {
+            use crate::engines::gargantua::{sort_cfg, Config};
+            sort_cfg(keys, Config::parse("a24slmgbonew").expect("ab: a form of the engine"));
+        },
         // The AVX-512 networks on columns alone (`WIDE_MAX` keys at most).
         "nw_col512" => {
             use crate::engines::simd32;
