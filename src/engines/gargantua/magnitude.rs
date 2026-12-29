@@ -98,10 +98,12 @@ pub(super) fn plain<T>(keys: &mut [Magnitude<T>]) -> &mut [T] {
 /// splits one end only, gain 1.2 on one thread (Core Ultra 185H, Snapdragon X)
 /// but lose as much on 16 (the Core Ultra).
 pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: usize) -> bool {
+    // In 128 bits: on a 32-bit target, a few million keys times a sample's overflow `usize`.
+    let over = |c: usize| c as u128 * n as u128 > most as u128 * sample.len() as u128;
     let left = |digit: &dyn Fn(T) -> usize| {
         let mut counts = [0usize; BUCKETS];
         sample.iter().for_each(|&k| counts[digit(k)] += 1);
-        counts.iter().filter(|&&c| c * n > most * sample.len()).sum::<usize>()
+        counts.iter().filter(|&&c| over(c)).sum::<usize>()
     };
     let by_value = left(&|k| k.digit(shift));
     if 8 * by_value <= sample.len() {

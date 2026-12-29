@@ -33,7 +33,10 @@ impl Vacant {
     /// array's. The batch leaves most of the list to the others: all the
     /// stocks at their fullest hold a quarter of it, or two slots each.
     pub(super) fn new(ids: impl Iterator<Item = u32>, array: usize, threads: usize) -> Self {
-        let (own, aux): (Vec<_>, Vec<_>) = ids.partition(|&s| (s as usize) < array);
+        let (own, mut aux): (Vec<_>, Vec<_>) = ids.partition(|&s| (s as usize) < array);
+        // Taken from the end: the lowest first, which the passes took first too, so that the
+        // slots there for the worst case only stay untouched.
+        aux.sort_unstable_by(|a, b| b.cmp(a));
         let listed = [own.len(), aux.len()];
         let batch = ((listed[0] + listed[1]) / (8 * threads.max(1))).clamp(1, MOST);
         let slots = Mutex::new([own, aux]);

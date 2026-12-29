@@ -217,7 +217,7 @@ pub(crate) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bo
 /// The threads that count `keys` in `window`, 0 when it is not worth it.
 fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
     // A narrow key costs a counter as a 32-bit one does.
-    let threads = crew.light(keys.len() * size_of::<T>().max(size_of::<u32>()));
+    let threads = crew.light(keys.len().saturating_mul(size_of::<T>().max(size_of::<u32>())));
     let least = dense::least(crew.threads(), size_of::<T>());
     dense::tables(window.last, keys.len(), threads, least, crew.beside())
 }

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
-use super::share::{share, split_at};
+use super::share::{share, share_with, split_at};
 
 /// The buckets of `keys` on the digit at `shift` (the keys sorted on it):
 /// their ends, found by binary search (the digit does not decrease).
@@ -29,20 +29,23 @@ pub(super) fn sort_buckets<T: Key>(keys: &mut [T], shift: u32, crew: &Crew) {
 }
 
 /// Sorts the ranges `at` of `keys` (disjoint, in order), each by one thread of
-/// `crew`, largest first: with `over_caches` those of more than `whole_bytes`,
-/// for which the crate's sort may take a buffer as large as they are.
-pub(super) fn sort_ranges<T: Key>(
+/// `crew`, largest first: with `over_caches`, given what comes with the range, those of more
+/// than `whole_bytes`, for which the crate's sort may take a buffer as large as they are.
+pub(super) fn sort_ranges<T: Key, W: Copy + Send>(
     keys: &mut [T],
-    at: &[Range<usize>],
+    at: &[(Range<usize>, W)],
     crew: &Crew,
-    over_caches: impl Fn(&mut [T]) + Sync,
+    over_caches: impl Fn(&mut [T], W) + Sync,
 ) {
-    let mut parts = super::share::ranges(keys, at);
-    parts.sort_by_key(|p| p.len());
+    let ranges: Vec<_> = at.iter().map(|(range, _)| range.clone()).collect();
+    let mut parts: Vec<_> =
+        super::share::ranges(keys, &ranges).into_iter().zip(at.iter().map(|&(_, w)| w)).collect();
+    parts.sort_by_key(|(part, _)| std::cmp::Reverse(part.len()));
+    let (parts, with) = parts.into_iter().unzip();
     let whole = super::gather::whole_bytes();
-    share(parts, crew, |part| match size_of_val(part) <= whole {
+    share_with(crew.threads(), parts, with, crew, |part, &w| match size_of_val(part) <= whole {
         true => super::routes::on(super::routes::Route::Leaf, part.len(), || T::leaf_sort(part)),
-        false => over_caches(part),
+        false => over_caches(part, w),
     });
 }
 

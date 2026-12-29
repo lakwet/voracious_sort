@@ -157,7 +157,8 @@ impl<'a, T> MtSort<'a, T> {
             return;
         }
         let Self { keys, threads, pool, low_memory } = self;
-        match threads_of(keys, T::SMALL, threads, pool_threads(pool), Cores::here()) {
+        let (pooled, cores) = (pool_threads(pool), Cores::here());
+        match threads_of(keys, T::SMALL, low_memory, threads, pooled, cores) {
             1 => T::alone_sort(keys),
             threads => in_pool(pool, || T::crew_sort(keys, threads, low_memory)),
         }

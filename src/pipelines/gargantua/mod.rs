@@ -73,10 +73,16 @@ const REGIONS_SHARE: usize = 3;
 const REGIONS_SHARE_OF_L2: usize = 6;
 
 /// Bytes of the largest array split by regions; `clusters`: integers, and the largest cache, of
-/// `largest` bytes, is an L2 shared by some of the cores only.
+/// `largest` bytes, is an L2 shared by some of the cores only. The limit then stays over the
+/// arrays that one thread looks at first (`LOOKS_BYTES`), if a third of the cache does: under
+/// them the split through slots leaves a small array to one thread.
 #[cfg(feature = "voracious_multithread")]
 fn regions_max(largest: usize, clusters: bool) -> usize {
-    largest / if clusters { REGIONS_SHARE_OF_L2 } else { REGIONS_SHARE }
+    let third = largest / REGIONS_SHARE;
+    match clusters {
+        true => (largest / REGIONS_SHARE_OF_L2).max(LOOKS_BYTES).min(third),
+        false => third,
+    }
 }
 
 /// How several threads sort an array.
@@ -115,9 +121,10 @@ impl Small {
     }
 }
 
-/// The way for `bytes` of keys of a type that has the paths `small`.
+/// The way for `bytes` of keys of a type that has the paths `small`; `low_memory`: the regions,
+/// in place, up to a third of the largest cache for the integers of any CPU.
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn way(bytes: usize, small: Small) -> Way {
+pub(crate) fn way(bytes: usize, small: Small, low_memory: bool) -> Way {
     let paths = small != Small::No;
     match tuned::get(Tuned::Way, 0) {
         1 if paths => return Way::Looks,
@@ -127,7 +134,8 @@ pub(crate) fn way(bytes: usize, small: Small) -> Way {
     }
     let largest = crate::cache::largest_bytes();
     let clusters = crate::cache::l2_cores() > 1 && largest == crate::cache::l2_bytes();
-    if !paths || bytes > regions_max(largest, clusters && small == Small::Integers) {
+    let sooner = clusters && small == Small::Integers && !low_memory;
+    if !paths || bytes > regions_max(largest, sooner) {
         Way::Split
     } else if bytes <= LOOKS_BYTES {
         Way::Looks
@@ -203,11 +211,12 @@ pub(crate) const WIDEST: usize = crate::engines::STAGING_LINE;
 pub(crate) fn threads_of<T>(
     keys: &[T],
     small: Small,
+    low_memory: bool,
     asked: usize,
     pool: usize,
     cores: Cores,
 ) -> usize {
-    let (size, way) = (size_of::<T>(), way(size_of_val(keys), small));
+    let (size, way) = (size_of::<T>(), way(size_of_val(keys), small, low_memory));
     match size > WIDEST {
         true => 1,
         false => threads_for(keys.len(), size, way, asked, pool, cores_for(keys.len(), way, cores)),
@@ -219,7 +228,7 @@ pub(crate) fn threads_of<T>(
 /// stays low (`Config::mt`; the regions are in place in both modes).
 #[cfg(feature = "voracious_multithread")]
 pub(crate) fn sort<T: Key>(keys: &mut [T], small: Small, threads: usize, low_memory: bool) {
-    match way(size_of_val(keys), small) {
+    match way(size_of_val(keys), small, low_memory) {
         Way::Looks => T::looks_with(keys, by_pieces::<T>(low_memory), &|piece| {
             in_disorder(piece, threads, low_memory)
         }),

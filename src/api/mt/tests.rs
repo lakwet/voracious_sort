@@ -351,10 +351,10 @@ fn mt_api_wide_elements() {
     use crate::pipelines::gargantua::{threads_of, Cores, WIDEST};
     let cores = Cores { all: 8, fast: 8 };
     assert_eq!(WIDEST, 64);
-    assert_eq!(threads_of(&[[0u64; 8]; 40_000], Small::No, 4, 8, cores), 4);
-    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], Small::No, 4, 8, cores), 1);
-    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], Small::No, 0, 8, cores), 1);
-    assert_eq!(threads_of(&[[0u8; 64]; 10], Small::No, 4, 8, cores), 1);
+    assert_eq!(threads_of(&[[0u64; 8]; 40_000], Small::No, false, 4, 8, cores), 4);
+    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], Small::No, false, 4, 8, cores), 1);
+    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], Small::No, false, 0, 8, cores), 1);
+    assert_eq!(threads_of(&[[0u8; 64]; 10], Small::No, false, 4, 8, cores), 1);
     on_small_stack(|| {
         let mut r = Rng(331);
         macro_rules! wide {

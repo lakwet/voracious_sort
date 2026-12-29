@@ -16,11 +16,10 @@
 //! ever tries another one, and waits for a lock or a vacant slot holding
 //! neither (`claim`), so there is no deadlock.
 //!
-//! Vacant slots: the slices not gathered plus the homes claimed are at most
-//! the array's slots, two for the head and the tail and one per slice shared by several
-//! ranges (its home may be claimed while it is still read), so with more
-//! auxiliary slots than ranges one slot is always vacant, listed or in the
-//! stock of a thread that is at work (`vacant.rs`).
+//! Vacant slots: one slot more than the slices not gathered and the homes claimed ever take,
+//! so that one is always vacant, listed or in the stock of a thread that is at work
+//! (`vacant.rs`): `mt::aux_gather` counts them, `detectors::multithread::runs::merge` for
+//! the parts of its runs.
 
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
@@ -304,7 +303,10 @@ impl Source {
                 out.parts.push(Part { home, len, from, sort: true, bucket, bit, again: false });
             }
         }
-        out.parts.sort_by_key(|p| p.len);
+        // Taken from the end: first the parts only written home, one after the other in the
+        // array, so that what is home stays in few stretches (`mt::aux_gather` counts on it);
+        // then those to sort, largest first.
+        out.parts.sort_by_key(|p| if p.sort { (false, p.len) } else { (true, p.home) });
         out
     }
 
@@ -357,6 +359,14 @@ impl Source {
         // Taken from the end.
         parts.reverse();
         Self { slots, spans, parts }
+    }
+
+    /// The parts in the order they are taken: the home and the keys of each one's slices, and
+    /// whether it is sorted, so read whole before it is written.
+    #[cfg(test)]
+    pub(super) fn taken(&self) -> Vec<(usize, Vec<usize>, bool)> {
+        let keys = |p: &Part| p.from.iter().map(|(_, keys)| keys.len()).collect();
+        self.parts.iter().rev().map(|p| (p.home, keys(p), p.sort)).collect()
     }
 
     /// The slices `from`, whose home starts at `home`, in parts of `share`

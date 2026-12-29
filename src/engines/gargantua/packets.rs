@@ -76,27 +76,40 @@ pub(super) fn crowded_bytes<T: Key>(keys: &[T], shift: u32) -> usize {
     // The pairs of the sample's keys in one packet, over those there would be on even keys.
     let pairs: usize = counts.iter().map(|&c| c * c.saturating_sub(1)).sum();
     let even = (sample.len() * sample.len().saturating_sub(1) / BUCKETS).max(1);
-    (bytes as u128 * pairs as u128 / even as u128).clamp(bytes as u128, bytes as u128 * CROWDED)
-        as usize
+    let crowded = bytes as u128 * pairs as u128 / even as u128;
+    let crowded = crowded.clamp(bytes as u128, bytes as u128 * CROWDED);
+    crowded.min(usize::MAX as u128) as usize
 }
 
 /// The largest factor of `crowded_bytes`.
 const CROWDED: u128 = 4;
 
-/// The buckets of the first split of keys that weigh `bytes` (`crowded_bytes`): those of the
-/// variant (`Config::packets`), or as many as the caches ask for; `BUCKETS` when there is
-/// no wider digit (`wider`), and for a caller who asks for a low memory (`Config::capped`:
-/// each thread keeps a slot in advance per packet).
-pub(super) fn buckets<T: Key>(cfg: Config, bytes: usize, wider: bool) -> usize {
-    if !wider {
-        return BUCKETS;
-    }
+/// The buckets of the first split of `keys` on the digit at `shift`: those of the variant
+/// (`Config::packets`), or as many as the caches ask for; `BUCKETS` when there is no wider digit
+/// (`wider`), and for a caller who asks for a low memory (`Config::capped`: each thread keeps
+/// a slot in advance per packet).
+pub(super) fn buckets<T: Key>(cfg: Config, keys: &[T], shift: u32, wider: bool) -> usize {
+    given(cfg, wider)
+        .unwrap_or_else(|| asked::<T>(cfg, size_of_val(keys), || crowded_bytes(keys, shift)))
+}
+
+/// The buckets that do not depend on the keys, if they do not (`buckets`).
+pub(super) fn given(cfg: Config, wider: bool) -> Option<usize> {
     match cfg.packets {
-        0 if cfg.capped > 0 => BUCKETS,
-        0 => {
-            let buffer = wc_keys_cfg::<T>(cfg) * size_of::<T>();
-            Caches::here().packets(bytes, size_of::<T>(), buffer)
-        },
-        given => (1 << given).clamp(BUCKETS, WIDEST),
+        _ if !wider => Some(BUCKETS),
+        0 if cfg.capped > 0 => Some(BUCKETS),
+        0 => None,
+        packets => Some((1 << packets).clamp(BUCKETS, WIDEST)),
+    }
+}
+
+/// The buckets that the caches ask for keys of `bytes` bytes, which weigh `crowded` in their
+/// packets: asked for only if it can change the answer (it reads a sample of the keys).
+pub(super) fn asked<T: Key>(cfg: Config, bytes: usize, crowded: impl Fn() -> usize) -> usize {
+    let caches = Caches::here();
+    let of = |bytes| caches.packets(bytes, size_of::<T>(), wc_keys_cfg::<T>(cfg) * size_of::<T>());
+    match of(bytes.saturating_mul(CROWDED as usize)) {
+        BUCKETS => BUCKETS,
+        _ => of(crowded()),
     }
 }
