@@ -37,14 +37,88 @@ assert_eq!(events[0].id, 2);
 `Voracious` is implemented for slices: it works on `&mut [T]`, `Vec<T>` and
 arrays.
 
-## Which function for what
+## Which sort to copy
 
-| I want to sort | I call |
+| I want to sort | I copy | Optimised? |
+|---|---|---|
+| [numbers](02-single-thread.md#numbers) | `v.voracious().sort()` | yes |
+| [structs, by a key](02-single-thread.md#structs) | `v.voracious().sort_by_key(key)` | in part |
+| [structs, equal keys kept in order](02-single-thread.md#stable) | `v.voracious().stable().sort_by_key(key)` | in part |
+| [with no extra memory](02-single-thread.md#in-place) | `v.voracious().in_place().sort()` | not yet |
+| [numbers, on several threads](03-multithread.md#numbers) | `v.voracious_mt().sort()` | yes (32 and 64 bits) |
+| [arrays, `[u64; 2]`...](03-multithread.md#arrays) | `v.voracious_mt().sort()` | in part |
+| [structs, on several threads](03-multithread.md#structs) | `v.voracious_mt().sort_by_key(key)` | not yet |
+| [the order only (indices)](04-argsort.md) | `voracious_argsort(bytes)` | experimental |
+
+**Optimised** says how much a sort was worked on: **yes**, measured against the best other
+sorts; **in part**, a radix sort of ours, not worked on as much yet; **not yet**, the result is
+right, the speed is still to come.
+
+## From version 1
+
+Rust 1.89 at least.
+
+**Numbers.** Change the import and the calls:
+
+| Before | Now |
 |---|---|
-| numbers, `char` or `bool` | [`voracious().sort()`](02-sorts.md#numbers) |
-| structs by a key, equal keys in their order | [`voracious().stable().sort_by_key(key)`](02-sorts.md#structs-equal-keys-kept-in-order) |
-| structs by a key, equal keys in any order | [`voracious().sort_by_key(key)`](02-sorts.md#structs-equal-keys-in-any-order) |
-| with no buffer | [`voracious().in_place()`](02-sorts.md#no-extra-memory) (in development) |
-| on several threads | [`voracious_mt()`](02-sorts.md#numbers-on-several-threads), with `.sort()` or `.sort_by_key(key)` |
-| the order of keys (indices), keys untouched | [`voracious_argsort`](02-sorts.md#the-order-without-moving-the-keys) |
-| by a key type of my own | [`SortKey`](03-keys.md#sortkey) |
+| `use voracious_radix_sort::RadixSort;` | `use voracious_radix_sort::Voracious;` |
+| `v.voracious_sort()` | `v.voracious().sort()` |
+| `v.voracious_stable_sort()` | `v.voracious().sort()` |
+| `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
+
+`low_memory(true)` keeps the memory of the old multithread sort, which took no buffer that grows
+with the slice; without it the new one is faster on very large slices. `threads(n)` takes at
+most the threads of the [rayon pool](03-multithread.md#in-my-rayon-pool) it is called in.
+
+**Structs.** Remove `Radixable`, and `PartialOrd` / `PartialEq` if only the sort used them. Give
+the key where you sort:
+
+```rust,ignore
+// Version 1
+impl Radixable<f32> for Item {
+    type Key = f32;
+    fn key(&self) -> f32 { self.value }
+}
+items.voracious_sort();
+```
+
+```rust
+// Version 3
+use voracious_radix_sort::Voracious;
+
+#[derive(Clone, Copy)]
+struct Item { value: f32, id: usize }
+
+let mut items = vec![Item { value: 5.7, id: 29 }, Item { value: 2.7, id: 23 }];
+items.voracious().sort_by_key(|item| item.value);
+assert_eq!(items[0].id, 23);
+```
+
+If you called `voracious_stable_sort()` on structs, add `stable()`:
+`items.voracious().stable().sort_by_key(|item| item.value)`.
+
+**Floats.** `-0.0` now always comes before `0.0`.
+
+**Removed.** The sorts called one by one (`american_flag_sort`, `lsd_radixsort`, `ska_sort`,
+`peeka_sort`...): `voracious()` chooses for you.
+
+## From version 2
+
+Rust 1.89 at least. Change the import and the calls; the results are the same:
+
+| Before | Now |
+|---|---|
+| `use voracious_radix_sort::RadixSort;` | `use voracious_radix_sort::Voracious;` |
+| `v.voracious_sort()` | `v.voracious().sort()` |
+| `v.voracious_stable_sort()` | `v.voracious().sort()` |
+| `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
+| `v.voracious_sort_by_key(key)` | `v.voracious().stable().sort_by_key(key)` |
+| `v.voracious_sort_unstable_by_key(key)` | `v.voracious().sort_by_key(key)` |
+
+`low_memory(true)` keeps the memory of the old multithread sort, which took no buffer that grows
+with the slice; without it the new one is faster on very large slices. `threads(n)` takes at
+most the threads of the [rayon pool](03-multithread.md#in-my-rayon-pool) it is called in.
+
+`devour_sort`, `ravenous_sort`, `famished_sort_by_key`, `SortKey` and `voracious_argsort` do not
+change.

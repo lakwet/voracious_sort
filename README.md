@@ -114,7 +114,7 @@ Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
 They replace the methods of 1.x and 2.x (trait `RadixSort`:
 `voracious_sort` and its variants), **removed in 3.0**. What replaces each
 one is in
-[the documentation](https://voracioussort.fr/docs.html?lang=en&page=02-sorts).
+[the documentation](https://voracioussort.fr/docs.html?lang=en&page=01-start).
 
 Free functions do the same as the single-thread calls, one family of types
 each: `devour_sort` (`bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`,
@@ -127,7 +127,7 @@ then the negative values, -0.0, +0.0, the positive values, positive NaNs.
 
 A key of your own (a date, a composite key...) only needs to be encoded into
 an unsigned integer of the same order: implement `SortKey` (see
-[Keys and types](https://voracioussort.fr/docs.html?lang=en&page=03-keys#sortkey) in the
+[My own key type](https://voracioussort.fr/docs.html?lang=en&page=02-single-thread#my-own-key-type) in the
 documentation).
 
 > **⚠ Sorts by key: no radix sort for very wide keys.** The sorts by key
@@ -175,7 +175,7 @@ default a share of the slice (about 5 % on 8 threads and 9 % on 16 from 4 GB
 of evenly spread keys, more of a smaller slice). It uses more stack: plan for 512 KiB per
 thread, the pool's included. Elements of more than 64 bytes are sorted on
 the calling thread. The calculation and measured examples are in
-[Guarantees](https://voracioussort.fr/docs.html?lang=en&page=04-guarantees#memory-of-the-multithread-sort).
+[Guarantees](https://voracioussort.fr/docs.html?lang=en&page=06-guarantees#memory-of-the-multithread-sort).
 
 ## How it works
 

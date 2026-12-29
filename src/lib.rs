@@ -152,15 +152,17 @@ mod docs {
     }
     pages!(
         EnStart: "en/01-start.md",
-        EnSorts: "en/02-sorts.md",
-        EnKeys: "en/03-keys.md",
-        EnGuarantees: "en/04-guarantees.md",
+        EnSingle: "en/02-single-thread.md",
+        EnMulti: "en/03-multithread.md",
+        EnArgsort: "en/04-argsort.md",
         EnFeatures: "en/05-features.md",
+        EnGuarantees: "en/06-guarantees.md",
         FrStart: "fr/01-start.md",
-        FrSorts: "fr/02-sorts.md",
-        FrKeys: "fr/03-keys.md",
-        FrGuarantees: "fr/04-guarantees.md",
+        FrSingle: "fr/02-single-thread.md",
+        FrMulti: "fr/03-multithread.md",
+        FrArgsort: "fr/04-argsort.md",
         FrFeatures: "fr/05-features.md",
+        FrGuarantees: "fr/06-guarantees.md",
     );
 }
 

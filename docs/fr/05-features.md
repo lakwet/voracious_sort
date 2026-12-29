@@ -9,7 +9,7 @@ sans elles.
 voracious_radix_sort = { version = "3.0", features = ["voracious_multithread"] }
 ```
 
-Ajoute [`voracious_mt`](02-sorts.md#des-nombres-sur-plusieurs-threads). Dépend de rayon.
+Ajoute [`voracious_mt()`](03-multithread.md). Dépend de rayon.
 
 ## `argsort`
 
@@ -17,5 +17,5 @@ Ajoute [`voracious_mt`](02-sorts.md#des-nombres-sur-plusieurs-threads). Dépend 
 voracious_radix_sort = { version = "3.0", features = ["argsort"] }
 ```
 
-Ajoute [`voracious_argsort`](02-sorts.md#lordre-sans-déplacer-les-clés),
+Ajoute [`voracious_argsort`](04-argsort.md),
 expérimental : pas encore dans l'API stable.
