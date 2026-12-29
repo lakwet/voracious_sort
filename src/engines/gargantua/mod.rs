@@ -150,9 +150,25 @@ fn slot_keys_mt<T>(cfg: Config, n: usize, t: usize) -> usize {
     slot_keys_in::<T>(cfg, n, t, BUCKETS)
 }
 
-/// `slot_keys_mt` for a split in `buckets`.
+/// `slot_keys_mt` for a split in `buckets`: over `BUCKETS` of them, slots of `WIDE_SLOT_BYTES`
+/// at most, but on pages of a whole slot.
 fn slot_keys_in<T>(cfg: Config, n: usize, t: usize, buckets: usize) -> usize {
-    let k = slot_keys_cfg::<T>(cfg);
+    slot_keys_on::<T>(cfg, n, t, buckets, crate::cache::page_bytes())
+}
+
+/// Bytes of a slot of a split in more than `BUCKETS`: each lot keeps a slot in advance per
+/// bucket, which with slots of 16 KiB took up to 14 % of the array (two billion 32-bit keys, 16
+/// threads, 4096 buckets), twice what 256 buckets did. The time is the same with slots of
+/// 8 KiB on pages of 4 KiB (four key types, 100 million to a billion keys, tie within 3 %: 3
+/// cells of 102 faster and none slower on a Ryzen 3950X, 0 and 8 of 68 on a Snapdragon X);
+/// on the pages of 16 KiB of an Apple M2 they cost up to 7 %.
+const WIDE_SLOT_BYTES: usize = SLOT_BYTES / 2;
+
+/// `slot_keys_in` on pages of `page` bytes.
+fn slot_keys_on<T>(cfg: Config, n: usize, t: usize, buckets: usize, page: usize) -> usize {
+    let wide = buckets > BUCKETS && page < SLOT_BYTES;
+    let most = if wide { keys_in::<T>(WIDE_SLOT_BYTES) } else { slot_keys::<T>() };
+    let k = slot_keys_cfg::<T>(cfg).min(most);
     if cfg.fitted == 0 {
         return k;
     }

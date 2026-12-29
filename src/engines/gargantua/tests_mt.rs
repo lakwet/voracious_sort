@@ -3841,6 +3841,21 @@ fn gargantua_crowded_packets() {
     assert_eq!(crowded_bytes(magnitude::of(&mut none), 1), 0);
 }
 
+/// The slots of a split in more than 256 buckets: of 8 KiB on pages of 4 KiB, whole ones on the
+/// pages of 16 KiB; never under a page of 4 KiB, or over the variant's.
+#[test]
+fn gargantua_wide_slots() {
+    use super::slot_keys_on;
+    let (n, small, large) = (1usize << 31, 4 << 10, 16 << 10);
+    let of = |buckets, page| slot_keys_on::<u32>(Config::MT, n, 16, buckets, page);
+    assert_eq!([of(256, small), of(512, small), of(4096, small)], [4096, 2048, 2048]);
+    assert_eq!([of(256, large), of(4096, large)], [4096, 4096]);
+    assert_eq!(slot_keys_on::<u64>(Config::MT, n, 16, 4096, small), 1024);
+    assert_eq!(slot_keys_on::<u32>(Config::MT, 1 << 20, 16, 4096, small), 1024);
+    let short = Config::parse("a24slmgbonewARUk").unwrap();
+    assert_eq!(slot_keys_on::<u32>(short, n, 16, 4096, small), 1024);
+}
+
 /// `apart::values` for a digit of 4096 values: the most frequent key of each one.
 #[test]
 fn gargantua_wide_values() {
