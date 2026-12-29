@@ -22,10 +22,10 @@ on:
   pull_request:
     branches: [ master, dev ]
 
-# A new push to a pull request stops the run of the one before it: GitHub runs about 20 jobs
-# at a time, the others wait for their turn. Every push to master and dev is tested.
+# The latest push only: on a branch as on a pull request, it stops the run of the one before,
+# whose commits it holds. GitHub runs about 20 jobs at a time, the others wait for their turn.
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:

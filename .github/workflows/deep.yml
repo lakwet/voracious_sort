@@ -27,11 +27,10 @@ env:
   # time on the 16 GB runners.
   CARGO_BUILD_JOBS: 2
 
-# One run per branch at a time; a newer push waits for the running one
-# (the waiting run is replaced by the newest push).
+# The latest push of a branch only: it stops the run of the one before, whose commits it holds.
 concurrency:
   group: deep-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   # The architectures of this run: x86-64 on dev, x86-64 and ARM64 on master
