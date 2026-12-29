@@ -146,9 +146,9 @@ pub trait Voracious<T>: slices::Sealed {
     /// keys.voracious_mt().low_memory(true).sort();
     /// assert!(keys.is_sorted());
     ///
-    /// // Any element, by a key: equal keys keep their order.
+    /// // Any element, by a key; with `stable()`, equal keys keep their order.
     /// let mut rows: Vec<(u32, u64)> = keys.iter().map(|&k| ((k % 100) as u32, k)).collect();
-    /// rows.voracious_mt().sort_by_key(|row| row.0);
+    /// rows.voracious_mt().stable().sort_by_key(|row| row.0);
     /// assert!(rows.windows(2).all(|w| w[0].0 < w[1].0 || (w[0].0 == w[1].0 && w[0].1 <= w[1].1)));
     /// ```
     #[cfg(feature = "voracious_multithread")]

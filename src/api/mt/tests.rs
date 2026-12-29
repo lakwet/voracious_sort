@@ -257,7 +257,8 @@ fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
 
 /// `voracious_mt().sort_by_key`: the order of the standard stable sort (equal keys in their
 /// order), on arrays left to one thread and on arrays sorted by several, few and many
-/// values, every number of threads, a pool given, both memory modes, `stable()` or not.
+/// values, every number of threads, a pool given, both memory modes; without `stable()`, the keys in order
+/// and the same rows.
 #[test]
 fn mt_api_sort_by_key() {
     const ALONE: usize = SPLIT_ALONE_BYTES;
@@ -270,14 +271,23 @@ fn mt_api_sort_by_key() {
             want.sort_by_key(|row| row.key);
             for (threads, low) in [(0, false), (1, false), (2, true), (5, false), (5, true)] {
                 let mut got = input.clone();
-                got.voracious_mt().threads(threads).low_memory(low).sort_by_key(|row| row.key);
+                got.voracious_mt()
+                    .threads(threads)
+                    .low_memory(low)
+                    .stable()
+                    .sort_by_key(|row| row.key);
                 assert!(got == want, "{} rows {} values t{} low {}", n, values, threads, low);
             }
             let mut got = input.clone();
             got.voracious_mt().stable().with_pool(&pool).sort_by_key(|row| row.key);
             assert!(got == want, "{} rows {} values: pool given", n, values);
             let mut got = input.clone();
-            pool.install(|| got.voracious_mt().threads(8).sort_by_key(|row| row.key));
+            got.voracious_mt().threads(4).sort_by_key(|row| row.key);
+            assert!(got.is_sorted_by_key(|row| row.key), "{} rows {} values: in order", n, values);
+            got.sort_by_key(|row| (row.key, row.at));
+            assert!(got == want, "{} rows {} values: the same rows", n, values);
+            let mut got = input.clone();
+            pool.install(|| got.voracious_mt().threads(8).stable().sort_by_key(|row| row.key));
             assert!(got == want, "{} rows {} values: called in a pool", n, values);
         }
     }
@@ -294,22 +304,22 @@ fn mt_api_sort_by_key_wide_and_signed() {
     let float = |row: &Row| (row.key % 500) as f32 - 250.5;
     for low in [false, true] {
         let (mut got, mut want) = (input.clone(), input.clone());
-        got.voracious_mt().threads(4).low_memory(low).sort_by_key(wide);
+        got.voracious_mt().threads(4).low_memory(low).stable().sort_by_key(wide);
         want.sort_by_key(wide);
         assert!(got == want, "u128 keys, low {}", low);
         let (mut got, mut want) = (input.clone(), input.clone());
-        got.voracious_mt().threads(4).low_memory(low).sort_by_key(signed);
+        got.voracious_mt().threads(4).low_memory(low).stable().sort_by_key(signed);
         want.sort_by_key(signed);
         assert!(got == want, "i32 keys, low {}", low);
         let (mut got, mut want) = (input.clone(), input.clone());
-        got.voracious_mt().threads(4).low_memory(low).sort_by_key(float);
+        got.voracious_mt().threads(4).low_memory(low).stable().sort_by_key(float);
         want.sort_by(|a, b| float(a).total_cmp(&float(b)));
         assert!(got == want, "f32 keys, low {}", low);
     }
 }
 
 /// `with_pool`: the sort runs on the threads of the pool given, never more of them than it
-/// has, whatever `threads` asks; `stable()` changes nothing of a sort already stable.
+/// has, whatever `threads` asks.
 #[test]
 fn mt_api_with_pool_threads() {
     use std::collections::HashSet;
@@ -319,7 +329,7 @@ fn mt_api_with_pool_threads() {
     let mut input = rows(300_000, 1 << 20, &mut r);
     let seen = Mutex::new(HashSet::new());
     let caller = std::thread::current().id();
-    input.voracious_mt().threads(8).with_pool(&pool).sort_by_key(|row| {
+    input.voracious_mt().threads(8).with_pool(&pool).stable().sort_by_key(|row| {
         seen.lock().unwrap().insert(std::thread::current().id());
         row.key
     });
@@ -517,7 +527,7 @@ fn mt_api_small_slices_on_the_calling_thread() {
     let mut r = Rng(347);
     let mut input = rows(1000, 1 << 20, &mut r);
     let seen = Mutex::new(HashSet::new());
-    input.voracious_mt().threads(8).with_pool(&pool).sort_by_key(|row| {
+    input.voracious_mt().threads(8).with_pool(&pool).stable().sort_by_key(|row| {
         seen.lock().unwrap().insert(std::thread::current().id());
         row.key
     });

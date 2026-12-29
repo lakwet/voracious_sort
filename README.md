@@ -105,7 +105,7 @@ works on slices, `Vec` and arrays, and has two methods:
 | `voracious().sort_by_key(key)` | the same, equal keys in any order |
 | `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
 | `voracious_mt().sort()` | the types of `voracious().sort()` and the arrays of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), on several threads (feature `voracious_multithread`, *in development*) |
-| `voracious_mt().sort_by_key(key)` | any element by a key, stably, on several threads (*in development*: right, not yet as fast as it will be) |
+| `voracious_mt().sort_by_key(key)` | any element by a key on several threads, equal keys in any order; with `stable()`, in theirs (*in development*: right, not yet as fast as it will be) |
 
 Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
 `with_pool(&pool)` (a rayon pool of yours; the sort never starts a thread),
@@ -147,8 +147,8 @@ the input. Each sort of the library, explicitly:
 |---|---|---|
 | `voracious().sort()`, `devour_sort`, `ravenous_sort` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
 | `voracious_mt().sort()` | yes | the same reason: identical equal elements |
-| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
-| `voracious().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
+| `voracious().sort_by_key(key)` and `voracious_mt().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
 | `voracious_argsort` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
 
 ### Memory

@@ -2,7 +2,7 @@
 
 `voracious_mt()` trie sur plusieurs threads. Activez d'abord la feature
 [`voracious_multithread`](05-features.md#voracious_multithread). Ses options (`threads`,
-`with_pool`, `low_memory`) vont ensemble, dans n'importe quel ordre.
+`with_pool`, `low_memory`, `stable`) vont ensemble, dans n'importe quel ordre.
 
 **Optimisé** dit à quel point un tri a été travaillé : **oui**, mesuré face aux meilleurs
 autres tris ; **en partie**, un tri radix à nous, pas encore autant travaillé ; **pas encore**,
@@ -39,7 +39,10 @@ assert!(lignes.is_sorted_by_key(|ligne| ligne.0));
 
 **Ce que ça fait.** Trie par une clé sur plusieurs threads.
 
-**Stable : oui, toujours.** Les clés égales gardent leur ordre, sans rien ajouter. `threads`, `with_pool` et `low_memory` marchent ici aussi.
+**Stable : seulement avec `stable()`.** Sans lui, les clés égales peuvent sortir dans n'importe
+quel ordre. Pour garder le leur : `lignes.voracious_mt().stable().sort_by_key(|ligne| ligne.0)`.
+
+`threads`, `with_pool` et `low_memory` marchent ici aussi.
 À côté de la slice : 8 ou 16 octets par élément et la place d'une copie de la
 slice ; avec `low_memory(true)`, 8 octets de plus par élément à la place de
 cette copie.

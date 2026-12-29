@@ -124,9 +124,10 @@ impl<'a, T> MtSort<'a, T> {
         self
     }
 
-    /// Elements with equal keys keep their order. Both sorts already do: the elements
-    /// [`MtSort::sort`] takes are indistinguishable when equal, and
-    /// [`MtSort::sort_by_key`] is stable.
+    /// Elements with equal keys keep their order ([`MtSort::sort_by_key`]). The elements
+    /// [`MtSort::sort`] takes are identical when equal. Without it the order of equal keys may
+    /// change from one version to the next, whatever this one does.
+    // The sort by key is stable for now in both cases: a faster one, not stable, is to come.
     pub fn stable(self) -> Self { self }
 
     /// Whether to keep the memory used beside the slice low (`false` by default: the
@@ -159,8 +160,9 @@ impl<'a, T> MtSort<'a, T> {
     }
 
     /// Sorts the elements by `key` (`bool`, `char`, integers, `f32`, `f64`, or any type
-    /// implementing [`SortKey`](crate::SortKey)), stably: elements with equal keys keep
-    /// their order. In development: always right, not yet as fast as it will be.
+    /// implementing [`SortKey`](crate::SortKey)). Elements with equal keys may come out in any
+    /// order; with [`MtSort::stable`] they keep theirs. In development: always right, not yet
+    /// as fast as it will be.
     ///
     /// Memory beside the slice: 8 or 16 bytes per element, and by default a room as
     /// large as the slice to move the elements through; with [`MtSort::low_memory`]`(true)`

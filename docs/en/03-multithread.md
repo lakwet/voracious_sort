@@ -2,7 +2,7 @@
 
 `voracious_mt()` sorts on several threads. Turn the feature
 [`voracious_multithread`](05-features.md#voracious_multithread) on first. Its options
-(`threads`, `with_pool`, `low_memory`) go together, in any order.
+(`threads`, `with_pool`, `low_memory`, `stable`) go together, in any order.
 
 **Optimised** says how much a sort was worked on: **yes**, measured against the best other
 sorts; **in part**, a radix sort of ours, not worked on as much yet; **not yet**, the result is
@@ -38,7 +38,10 @@ assert!(rows.is_sorted_by_key(|row| row.0));
 
 **What it does.** Sorts by a key on several threads.
 
-**Stable: yes, always.** Equal keys keep their order, with nothing to add. `threads`, `with_pool` and `low_memory` work here too. Beside the slice:
+**Stable: only with `stable()`.** Without it, equal keys may come out in any order. To keep
+theirs: `rows.voracious_mt().stable().sort_by_key(|row| row.0)`.
+
+`threads`, `with_pool` and `low_memory` work here too. Beside the slice:
 8 or 16 bytes per element and room for a copy of the slice; with
 `low_memory(true)`, 8 more bytes per element instead of that copy.
 
