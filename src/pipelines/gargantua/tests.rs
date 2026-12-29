@@ -24,20 +24,26 @@ fn mt_way_by_size() {
     assert_eq!(way((1 << 20) + 1, Small::Integers, false), Way::Split);
 }
 
-/// The regions' limit: a third of the largest cache, a sixth of an L2 that a cluster of cores
-/// has for itself.
+/// The regions' limit: a third of the L3 of the machine, one of them at most; else a third of the
+/// L2, a sixth of one that a cluster of cores has for itself.
 #[test]
 fn mt_way_regions_max() {
-    assert_eq!([regions_max(24 << 20, false), regions_max(12 << 20, true)], [8 << 20, 2 << 20]);
-    assert_eq!(regions_max(24 << 20, true), 4 << 20);
+    let of_l2 = |largest, clusters| regions_max(largest, 0, clusters);
+    assert_eq!([of_l2(24 << 20, false), of_l2(12 << 20, true)], [8 << 20, 2 << 20]);
+    assert_eq!(of_l2(24 << 20, true), 4 << 20);
     // Never under the arrays looked at first, but where a third of the cache is.
-    assert_eq!([regions_max(9 << 20, true), regions_max(3 << 20, true)], [2 << 20, 1 << 20]);
+    assert_eq!([of_l2(9 << 20, true), of_l2(3 << 20, true)], [2 << 20, 1 << 20]);
+    // One L3, two, four, and too many to count.
+    let of_l3 = |l3s| regions_max(24 << 20, l3s, false);
+    let mib = |m: usize| m << 20;
+    assert_eq!([1, 2, 4, usize::MAX].map(of_l3), [mib(8), mib(16), mib(24), mib(24)]);
     let largest = crate::cache::largest_bytes();
-    let clusters = crate::cache::l2_cores() > 1 && largest == crate::cache::l2_bytes();
+    let l3s = crate::cache::l3_count();
+    let clusters = crate::cache::l2_cores() > 1 && l3s == 0;
     let (integers, low_memory) = ((Small::Integers, false), (Small::Integers, true));
     let cases = [(integers, clusters), (low_memory, false), ((Small::Floats, false), false)];
     for &((small, low), sooner) in &cases {
-        let max = regions_max(largest, sooner);
+        let max = regions_max(largest, l3s, sooner);
         assert_eq!(way(max + 1, small, low), Way::Split);
         assert_ne!(way(max, small, low), Way::Split);
     }
@@ -105,21 +111,47 @@ fn mt_way_sorted_on_each() {
 }
 
 /// `in_disorder` on a piece of any length, too small for threads or not, of a caller with
-/// 2 to 7 threads, by pieces (where the CPU has the vectorised quicksort) and by regions.
+/// 2 to 7 threads: random keys, by regions; keys mostly repeated, by pieces (where the CPU
+/// has the vectorised quicksort).
 #[test]
 fn mt_way_pieces() {
     let mut rng = Rng(607);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(7).build().unwrap();
     for n in [0, 1, 2, 1000, ALONE_KEYS - 1, ALONE_KEYS, 2 * ALONE_KEYS] {
-        let input: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
-        let mut want = input.clone();
-        want.sort_unstable();
-        for (threads, low) in [(2, false), (7, false), (2, true), (7, true)] {
-            let mut got = input.clone();
-            pool.install(|| in_disorder(&mut got, threads, low));
-            assert!(got == want, "{} keys, {} threads, low memory {}", n, threads, low);
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+        let copies: Vec<u32> = random.iter().map(|&k| if k % 20 > 0 { 7 } else { k }).collect();
+        for input in [random, copies] {
+            let mut want = input.clone();
+            want.sort_unstable();
+            for (threads, low) in [(2, false), (7, false), (2, true), (7, true)] {
+                let mut got = input.clone();
+                pool.install(|| in_disorder(&mut got, threads, low));
+                assert!(got == want, "{} keys, {} threads, low memory {}", n, threads, low);
+            }
         }
     }
+}
+
+/// `repeated`: one value for most keys, a few values; not random keys, one value for half of
+/// them, a value per few keys, no key.
+#[test]
+fn mt_way_repeated() {
+    let mut rng = Rng(613);
+    let mut of = |f: fn(u64) -> u64| (0..100_000).map(|_| f(rng.next())).collect::<Vec<u64>>();
+    assert!(repeated(&of(|r| if r % 40 > 0 { 5 } else { r })));
+    assert!(repeated(&of(|r| if r % 10 > 0 { 5 } else { r })));
+    assert!(repeated(&of(|r| r % 16)) && repeated(&[3u32; 1000]));
+    assert!(!repeated(&of(|r| r)) && !repeated(&of(|r| if r % 2 > 0 { 5 } else { r })));
+    assert!(!repeated(&of(|r| r % 20_000)));
+    assert!(repeated::<u32>(&[]), "no sample: nothing to lose");
+}
+
+/// `thread_keys`: `THREAD_KEYS`, fewer for keys whose even group would need fresh pages
+/// (`FRESH_BUFFER`).
+#[test]
+fn mt_way_thread_keys() {
+    assert_eq!([1, 4, 8, 16].map(thread_keys), [THREAD_KEYS, THREAD_KEYS, 12_288, 6_144]);
+    assert!(8 * thread_keys(8) < crate::cache::FRESH_BUFFER && thread_keys(1 << 20) == 1);
 }
 
 /// The small cores join from `SMALL_CORE_KEYS` keys per core on, and always for the split
@@ -156,6 +188,15 @@ fn mt_way_piece_threads() {
     assert!(!(uneven_cores() && crate::engines::vendor::amd()));
     #[cfg(not(target_arch = "x86_64"))]
     assert!(!uneven_cores());
+}
+
+/// `alone`: the floats, under `UNEVEN` times `ALONE_KEYS`, on cores of two kinds.
+#[test]
+fn mt_way_alone() {
+    use crate::engines::gargantua::float::F32;
+    let limit = UNEVEN * ALONE_KEYS;
+    assert!(alone::<F32>(limit - 1, true));
+    assert!(!alone::<F32>(limit, true) && !alone::<F32>(1000, false) && !alone::<u32>(1000, true));
 }
 
 /// `by_pieces`: the 32-bit keys on a CPU with the vectorised quicksort, never for a low memory.

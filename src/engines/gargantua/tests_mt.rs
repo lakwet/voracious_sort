@@ -1368,7 +1368,7 @@ fn gargantua_gather_split_home() {
                     chains.iter().map(|(c, n)| (c.as_slice(), n.as_slice())).collect();
                 let top = super::top::Digit { shift: 24, first: 0 };
                 let sp = slots.space();
-                let source = Source::chained_again(&sp, &rows, &places, top, most, None, again);
+                let source = Source::chained_again(&sp, &rows, &places, top, most, None, &again);
                 let below =
                     Below { bit: 24, split: round % 2 > 0, huge: false, known: round % 4 > 1 };
                 let work = |k: &mut [u32]| {
@@ -3330,9 +3330,15 @@ fn gargantua_light_sorted() {
             let narrow = make(&mut |r, _| (77 << 40) + 12_345 + r % 100_000);
             let one = make(&mut |r, i| if i % 500 == 3 { r } else { (5 << 50) + r % 1000 });
             let order = make(&mut |_, i| 3 * i as u64);
-            for (what, keys) in
-                [("random", &random), ("narrow", &narrow), ("one bucket", &one), ("order", &order)]
-            {
+            // Two clusters at the ends of the span: two groups hold every key.
+            let ends = make(&mut |r, i| if i % 2 == 0 { r % 9999 } else { u64::MAX - r % 9999 });
+            for (what, keys) in [
+                ("random", &random),
+                ("narrow", &narrow),
+                ("one bucket", &one),
+                ("order", &order),
+                ("two ends", &ends),
+            ] {
                 check(keys, t, known, what);
                 let signed: Vec<i64> = keys.iter().map(|&k| k as i64).collect();
                 check(&signed, t, known, what);
@@ -4099,21 +4105,21 @@ fn gargantua_wide_values() {
     assert!(got.iter().enumerate().all(|(d, v)| d == 0xABC || v.digit_of::<4096>(20) != d));
 }
 
-/// `mt::by_all`: past a thread's share or half of the work, and two lots' worth of keys when the
+/// `mt::by_all`: past a thread's share of the work left, and two lots' worth of keys when the
 /// lots are fitted (`w`); never on one thread.
 #[test]
 fn gargantua_by_all_limits() {
     use super::mt::by_all;
     let plain = Config::parse("a24slmgbeA").unwrap();
     let fitted = Config::parse("a24slmgbewA").unwrap();
-    let of = |m, work, t| by_all::<u32>(plain, m, 1000, work, t);
+    let of = |m, work, t| by_all::<u32>(plain, m, work, t);
     assert!(!of(250, 1000, 4) && of(251, 1000, 4));
     assert!(!of(1000, 1000, 1) && !of(100, 100, 1));
-    // Small, but most of what is left to do.
-    assert!(!of(100, 200, 4) && of(101, 200, 4) && of(1, 1, 4));
+    // Small, but over a share of what is left to do.
+    assert!(!of(50, 200, 4) && of(51, 200, 4) && of(1, 1, 4));
     let lot = 256 * 4096 / 4; // keys of one lot
-    assert!(by_all::<u32>(fitted, 2 * lot, 2 * lot, 2 * lot, 4));
-    assert!(!by_all::<u32>(fitted, 2 * lot - 1, 2 * lot, 2 * lot, 4), "one lot only");
+    assert!(by_all::<u32>(fitted, 2 * lot, 2 * lot, 4));
+    assert!(!by_all::<u32>(fitted, 2 * lot - 1, 2 * lot, 4), "one lot only");
 }
 
 /// `leaves::sort_ranges`: the ranges sorted, the keys between them untouched.

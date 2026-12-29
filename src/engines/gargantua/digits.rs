@@ -34,6 +34,8 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     const BYTES: usize;
     /// Whether `digit` is that of the key's magnitude, whatever the shift.
     const MAGNITUDE: bool = false;
+    /// Whether it is a float: its engine costs more a key than an integer's of its size.
+    const FLOATS: bool = false;
     /// The key itself, and the key split on its magnitude.
     type Plain: Key<Plain = Self::Plain>;
     type Split: Key<Plain = Self::Plain>;
@@ -104,8 +106,8 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self]));
     /// As `chain_with`, on an array a few times the size of a core's caches at most, with
     /// the steps that the type has of its own (the floats'), some of which take a buffer as
-    /// large as `keys`. `quick`: `engine` is the sort by pieces (`mt::sort_by_pieces`), before
-    /// which most detectors of repeated values lose time.
+    /// large as `keys`. `quick`: `engine` ends with the vectorised quicksort, before which most
+    /// detectors of repeated values lose time.
     #[cfg(feature = "voracious_multithread")]
     fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
         let _ = quick; // the keys of 32 bits only

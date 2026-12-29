@@ -210,6 +210,7 @@ pub(super) mod window {
 key_impl!(
     F32 as u32: |k: F32| f32_bits::encode(k.0), |b| F32(f32_bits::decode(b)), window, |_| 0,
         small_max_32(), leaf_f32, chain_f32,
+        const FLOATS: bool = true;,
         fn squeeze(sample: &[Self]) -> Squeeze { Squeeze::of(sample, u32::BITS) },
         #[inline(always)]
         fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u32::BITS) },
@@ -223,6 +224,7 @@ key_impl!(
         };
     F64 as u64: |k: F64| f64_bits::encode(k.0), |b| F64(f64_bits::decode(b)), window, |_| 0,
         MERGE_MAX, leaf_f64, chain_f64,
+        const FLOATS: bool = true;,
         fn squeeze(sample: &[Self]) -> Squeeze { Squeeze::of(sample, u64::BITS) },
         #[inline(always)]
         fn squeezed(self, squeeze: Squeeze) -> u64 { squeeze.place(self.high(0), u64::BITS) },

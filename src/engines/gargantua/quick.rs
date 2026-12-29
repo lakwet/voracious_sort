@@ -1,24 +1,27 @@
 //! The groups of the small arrays (`light::sort_grouped`) sorted by the vectorised quicksort
-//! (`vquick`) when their keys are 32-bit integers or floats and the CPU has its instructions:
-//! in place, with no buffer as large as the group.
+//! (`vquick`, `vquick64`) when their keys are integers or floats of 32 or 64 bits and the CPU
+//! has its instructions: in place, with no buffer as large as the group.
 //!
-//! Trial (dev builds, variant letter `Q`): the 64-bit keys too (`vquick64`), and the gathered
-//! buckets of the split through slots.
+//! Trial (dev builds, variant letter `Q`): the gathered buckets of the split through slots.
 
 use super::digits::Key;
 use super::float::F32;
-#[cfg(any(test, feature = "ab"))] use super::float::F64;
-use crate::engines::vquick;
-#[cfg(any(test, feature = "ab"))] use crate::engines::vquick64;
+use super::float::F64;
+#[cfg(any(test, feature = "voracious_multithread"))] use crate::cache::FRESH_BUFFER;
+use crate::engines::{vquick, vquick64};
 use std::any::TypeId;
 
-/// Sorts a group: 32-bit integers and floats by the vectorised quicksort where the CPU runs
-/// it (0.90 to 0.97 of the crate's sort's time in the groups of 100k to 1M keys, Ryzen 9
-/// 3950X; 0.70 to 0.90, Core Ultra 185H), the other keys by `Key::leaf_sort` (64-bit keys:
-/// mostly slower by the quicksort).
+/// Sorts a group: by the vectorised quicksort where the CPU runs it, the others by
+/// `Key::leaf_sort`. 32-bit integers and floats: 0.90 to 0.97 of the crate's sort's time in the
+/// groups of 100k to 1M keys (Ryzen 9 3950X), 0.70 to 0.90 (Core Ultra 185H). 64-bit ones: from
+/// the groups for which the crate's sort takes a buffer of fresh pages (`FRESH_BUFFER`), 0.6 to
+/// 0.85 of its time in the arrays of 300 000 to 2 million keys (Ryzen 9 3950X, 16 threads, fresh
+/// pages); slower under it.
 #[cfg(any(test, feature = "voracious_multithread"))]
 pub(super) fn group<T: Key>(keys: &mut [T]) {
-    if !vquick::available() || !narrow(T::plain(keys)) {
+    let vectors = vquick::available() && narrow(T::plain(keys))
+        || size_of_val(keys) >= FRESH_BUFFER && vquick64::available() && wide(T::plain(keys));
+    if !vectors {
         T::leaf_sort(keys)
     }
 }
@@ -49,28 +52,32 @@ fn narrow<T: Key>(keys: &mut [T]) -> bool {
     true
 }
 
+/// Sorts `keys` by `vquick64` if they are 64-bit integers or floats, and says so.
+fn wide<T: Key>(keys: &mut [T]) -> bool {
+    let is = |other: TypeId| TypeId::of::<T>() == other;
+    let flip = match (is(TypeId::of::<u64>()), is(TypeId::of::<i64>())) {
+        (true, _) => Some(0),
+        (_, true) => Some(1 << 63),
+        _ if is(TypeId::of::<F64>()) => None,
+        _ => return false,
+    };
+    // SAFETY: `T` is one of the three types above: transparent 64-bit integers, of which
+    // every bit pattern is a value; same borrow.
+    let bits = unsafe { &mut *(keys as *mut [T] as *mut [u64]) };
+    match flip {
+        Some(flip) => vquick64::sort(bits, flip),
+        None => vquick64::sort_floats(bits),
+    }
+    true
+}
+
 /// Trial: sorts `keys`: by the vectorised quicksort when they are 32-bit or 64-bit integers or
 /// floats (split on their magnitude or not), by `Key::leaf_sort` otherwise.
 #[cfg(any(test, feature = "ab"))]
 pub(super) fn sort<T: Key>(keys: &mut [T]) {
     let keys = T::plain(keys);
-    if narrow(keys) {
-        return;
-    }
-    let is = |other: TypeId| TypeId::of::<T::Plain>() == other;
-    // SAFETY: each cast is to the unsigned integer of the keys' size and alignment, of
-    // which every bit pattern is a value (the floats' keys are their transparent bits);
-    // same borrow.
-    unsafe {
-        if is(TypeId::of::<u64>()) {
-            vquick64::sort(&mut *(keys as *mut [T::Plain] as *mut [u64]), 0)
-        } else if is(TypeId::of::<i64>()) {
-            vquick64::sort(&mut *(keys as *mut [T::Plain] as *mut [u64]), 1 << 63)
-        } else if is(TypeId::of::<F64>()) {
-            vquick64::sort_floats(&mut *(keys as *mut [T::Plain] as *mut [u64]))
-        } else {
-            T::Plain::leaf_sort(keys)
-        }
+    if !narrow(keys) && !wide(keys) {
+        T::Plain::leaf_sort(keys)
     }
 }
 
@@ -86,7 +93,7 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             seed >> 11
         };
-        for n in [0, 1, 300, 5000] {
+        for n in [0, 1, 300, 5000, super::FRESH_BUFFER / 8 + 1] {
             let draws: Vec<u64> =
                 (0..n).map(|_| next().wrapping_mul(0x9E37_79B9_7F4A_7C15)).collect();
             macro_rules! each {

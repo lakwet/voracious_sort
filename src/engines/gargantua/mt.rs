@@ -394,13 +394,18 @@ fn run_crew<T: Key>(
         }
         return crew::mark("pieces");
     }
-    if chained && cfg.again {
+    if const { T::BYTES > 1 } && chained && cfg.again {
         let first = First { k, w, lots, cfg, par_un, bit, top, spanned };
         // A wider digit: drawn from the span if it was read, or from the magnitude's form.
         let wider = match T::MAGNITUDE {
             true => T::wide_form(top.shift, BUCKETS).is_some(),
             false => spanned.is_some(),
         };
+        // Keys of two bytes never come here (`narrow::sort`): one width compiled for them.
+        if const { T::BYTES < 3 } {
+            let left = split_home::<T, BUCKETS>(keys, first, crew, audit);
+            return sort_left(keys, left, k, w, crew, cfg, par_un, audit);
+        }
         let left = match super::packets::buckets(cfg, keys, top.shift, wider) {
             512 => split_home::<T, 512>(keys, first, crew, audit),
             1024 => split_home::<T, 1024>(keys, first, crew, audit),
@@ -409,6 +414,12 @@ fn run_crew<T: Key>(
             _ => split_home::<T, BUCKETS>(keys, first, crew, audit),
         };
         return sort_left(keys, left, k, w, crew, cfg, par_un, audit);
+    }
+    // No published variant (`Config::mt`, `Config::small`) comes here: what follows is compiled
+    // for keys of one digit only.
+    #[cfg(not(any(test, feature = "ab")))]
+    if const { T::BYTES > 1 } {
+        return T::leaf_sort(keys);
     }
     let last = top.shift;
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
@@ -546,7 +557,7 @@ fn gather_split<T: Key, const B: usize>(
     most: usize,
 ) -> Left<T> {
     let First { k, w, cfg, par_un, top, .. } = first;
-    let (n, t) = (sh.sp.len(), crew.threads());
+    let t = crew.threads();
     let locked = read_set(sh, cur);
     let rows: Vec<_> =
         locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
@@ -555,16 +566,16 @@ fn gather_split<T: Key, const B: usize>(
     // would sort (`sort_parts`), but those of keys split on their magnitude.
     let work: usize = buckets.iter().map(|b| b.moved).filter(|&m| m > most).sum();
     let again =
-        |m: usize| cfg.resplit && !T::MAGNITUDE && m > most && !by_all::<T>(cfg, m, n, work, t);
+        |m: usize| cfg.resplit && !T::MAGNITUDE && m > most && !by_all::<T>(cfg, m, work, t);
     let source =
-        || super::gather::Source::chained_again(&sh.sp, &rows, &buckets, top, most, bits, again);
+        || super::gather::Source::chained_again(&sh.sp, &rows, &buckets, top, most, bits, &again);
     crew::mark("buckets");
     let alone = |part: &mut [T], bit: u32| {
         let lots = super::lots::<T>(cfg, part.len(), 1);
         let k = k.min(super::slot_keys_mt::<T>(cfg, part.len(), lots)).max(w);
         sort_alone(T::plain(part), k, w, cfg, par_un, Known::from(bit));
     };
-    super::gather_home_again(cfg, sh.sp, top.shift, &buckets, crew, source, &alone);
+    super::gather_home_again(cfg, sh.sp, top.shift, &buckets, crew, &source, &alone);
     crew::mark("gather");
     // The large buckets, each with the bit from which its keys are equal: the digit's shift, but
     // for evened buckets and for keys split on their magnitude.
@@ -611,11 +622,11 @@ fn sort_parts<T: Key>(
     par_un: bool,
     audit: &mut Option<Audit>,
 ) {
-    let (n, t) = (keys.len(), crew.threads());
+    let t = crew.threads();
     let work: usize = parts.iter().map(|(part, _)| part.len()).sum();
     let slot = |n, t| k.min(super::slot_keys_mt::<T>(cfg, n, super::lots::<T>(cfg, n, t))).max(w);
     let (large, medium): (Vec<_>, Vec<_>) =
-        parts.into_iter().partition(|(part, _)| by_all::<T>(cfg, part.len(), n, work, t));
+        parts.into_iter().partition(|(part, _)| by_all::<T>(cfg, part.len(), work, t));
     super::leaves::sort_ranges(keys, &medium, crew, |part, known| {
         let k = slot(part.len(), 1);
         let len = part.len();
@@ -649,12 +660,13 @@ fn sort_alone<T: Key>(keys: &mut [T], k: usize, w: usize, cfg: Config, par_un: b
     });
 }
 
-/// Whether all of the `t` threads sort a part of `m` of the `n` keys together,
-/// not one of them: it is more than a thread's even share, or half of the `work`
-/// left (one alone would keep the others waiting), and large enough for two
-/// lots.
-pub(super) fn by_all<T>(cfg: Config, m: usize, n: usize, work: usize, t: usize) -> bool {
-    (m > n / t || t > 1 && m > work / 2) && super::lots::<T>(cfg, m, t) > 1
+/// Whether all of the `t` threads sort a part of `m` keys together, not one of them: it is more
+/// than a thread's even share of the `work` left (one alone would keep the others waiting), and
+/// large enough for two lots. Against an even share of the whole array, or half of the work
+/// (Core Ultra 185H, 16 threads, 100 and 268 million keys, 7 shapes): down to 0.8 of the time
+/// where a few parts hold most of what is left, the same elsewhere.
+pub(super) fn by_all<T>(cfg: Config, m: usize, work: usize, t: usize) -> bool {
+    t > 1 && m > work / t && super::lots::<T>(cfg, m, t) > 1
 }
 
 /// The buckets of the split pass that wrote `rows`, in the output's order (from

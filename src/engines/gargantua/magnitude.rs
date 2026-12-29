@@ -133,6 +133,7 @@ pub(super) fn form<T: Key>(
 impl<T: Key<Plain = T>> Key for Magnitude<T> {
     const BYTES: usize = T::BYTES;
     const MAGNITUDE: bool = true;
+    const FLOATS: bool = T::FLOATS;
     type Plain = T;
     type Split = Self;
     fn plain(keys: &mut [Self]) -> &mut [T] { plain(keys) }

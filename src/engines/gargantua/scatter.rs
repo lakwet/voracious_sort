@@ -279,6 +279,7 @@ impl<T: Key, const B: usize> Scatter<T, B> {
     /// The per-key loop of this scatter's mode for the digit at `shift`.
     fn per_key<G: Target<T>>(&self, shift: u32, slots: &Slots<'_, T>) -> Loop<T, G, B> {
         if self.lean.is_some() {
+            #[cfg(any(test, feature = "ab"))]
             let count = self.ahead.is_some() && !self.counts_apart();
             let wide = slots.wide_lines() && (size_of::<T>() << self.wc.w_log).is_multiple_of(64);
             if self.even.is_some() {
@@ -296,33 +297,49 @@ impl<T: Key, const B: usize> Scatter<T, B> {
                     scatter2l::<T, G, B, ANY, false, false, true, false>
                 };
             }
-            if B != BUCKETS {
-                // The first split alone, on a digit that is no byte of the key.
-                return match (wide, self.values.is_some()) {
-                    (false, false) => scatter2l::<T, G, B, ANY, false, false, false, false>,
-                    (false, true) => scatter2l::<T, G, B, ANY, false, false, true, false>,
-                    (true, false) => scatter2l::<T, G, B, ANY, false, true, false, false>,
-                    (true, true) => scatter2l::<T, G, B, ANY, false, true, true, false>,
-                };
-            }
+            // `const` tests: a loop that a type or a number of buckets cannot take is not
+            // compiled for it.
             macro_rules! by_shift {
-                ($($s:literal)*) => {
-                    match (shift, count, wide) {
-                        $(
-                            ($s, false, false) => scatter2l::<T, G, B, $s, false, false, false, false>,
-                            ($s, true, false) => scatter2l::<T, G, B, $s, true, false, false, false>,
-                            ($s, false, true) => scatter2l::<T, G, B, $s, false, true, false, false>,
-                            ($s, true, true) => scatter2l::<T, G, B, $s, true, true, false, false>,
-                        )*
-                        (_, false, false) => scatter2l::<T, G, B, ANY, false, false, false, false>,
-                        (_, true, false) => scatter2l::<T, G, B, ANY, true, false, false, false>,
-                        (_, false, true) => scatter2l::<T, G, B, ANY, false, true, false, false>,
-                        (_, true, true) => scatter2l::<T, G, B, ANY, true, true, false, false>,
+                ($($s:literal)*) => {$(
+                    if const { B == BUCKETS && $s < 8 * size_of::<T>() } && shift == $s {
+                        #[cfg(any(test, feature = "ab"))]
+                        if count {
+                            return match wide {
+                                false => scatter2l::<T, G, B, $s, true, false, false, false>,
+                                true => scatter2l::<T, G, B, $s, true, true, false, false>,
+                            };
+                        }
+                        return match wide {
+                            false => scatter2l::<T, G, B, $s, false, false, false, false>,
+                            true => scatter2l::<T, G, B, $s, false, true, false, false>,
+                        };
                     }
+                )*};
+            }
+            by_shift!(0 8 16 24 32 40 48 56);
+            // The first split on a digit that is no byte of the key, wide keys.
+            #[cfg(any(test, feature = "ab"))]
+            if count {
+                return match wide {
+                    false => scatter2l::<T, G, B, ANY, true, false, false, false>,
+                    true => scatter2l::<T, G, B, ANY, true, true, false, false>,
                 };
             }
-            return by_shift!(0 8 16 24 32 40 48 56);
+            return match wide {
+                false => scatter2l::<T, G, B, ANY, false, false, false, false>,
+                true => scatter2l::<T, G, B, ANY, false, true, false, false>,
+            };
         }
+        // The published variants all have the lean mode.
+        #[cfg(not(any(test, feature = "ab")))]
+        return scatter2::<T, G, B, false, false>;
+        #[cfg(any(test, feature = "ab"))]
+        self.per_key_on_trial(shift)
+    }
+
+    /// `per_key` without the lean mode (tests and trials).
+    #[cfg(any(test, feature = "ab"))]
+    fn per_key_on_trial<G: Target<T>>(&self, shift: u32) -> Loop<T, G, B> {
         if self.const_shift && self.pair && !self.staggered {
             return match (shift, self.unchecked) {
                 (0, false) => scatter2c::<T, G, B, 0, false>,
@@ -465,6 +482,7 @@ fn put<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHECKED: 
 }
 
 /// One key per step: each key of `input` to its bucket at digit `shift`.
+#[cfg(any(test, feature = "ab"))]
 #[inline(never)]
 fn scatter1<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHECKED: bool>(
     input: &[T],
@@ -773,6 +791,7 @@ fn flush_first<T: Key, G: Target<T>, const B: usize>(
 
 /// As `scatter2` without stagger, the digit's shift a constant (`SHIFT`, the
 /// `shift` argument ignored): one loop per digit, an immediate shift.
+#[cfg(any(test, feature = "ab"))]
 #[inline(never)]
 fn scatter2c<T: Key, G: Target<T>, const B: usize, const SHIFT: u32, const UNCHECKED: bool>(
     input: &[T],

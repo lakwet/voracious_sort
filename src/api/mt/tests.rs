@@ -199,6 +199,9 @@ fn mt_api_threads_for() {
         assert_eq!(threads(alone, 3, 8, 16), 3);
         assert_eq!(threads(1 << 28, 1, 22, 8), 1);
     }
+    // Keys of 64 bits: the groups stay under the buffers that come fresh from the system.
+    let threads = |keys| threads_for(keys, 8, Way::Looks, 0, 22, 16);
+    assert_eq!([threads(ALONE_KEYS), threads(8 * 12_288), threads(1 << 20)], [5, 8, 16]);
 }
 
 /// The types with the paths of the small arrays: the primitive ones of 32 and 64 bits.

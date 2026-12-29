@@ -292,14 +292,34 @@ pub(crate) fn l2_cores() -> usize {
 /// core's share of the L3).
 #[cfg_attr(not(any(test, feature = "ab", feature = "voracious_multithread")), allow(dead_code))]
 pub(crate) fn core_share() -> usize {
-    static SHARED: OnceLock<Option<usize>> = OnceLock::new();
     let (l2, largest) = (l2_bytes() / l2_cores(), largest_bytes());
-    let l3_cores = || SHARED.get_or_init(|| os::sharing(3)).filter(|&c| c > 0);
     // An L3 whose cores are not told is taken for one that all of them share.
     match largest > l2_bytes() {
         true => l2.max(largest / l3_cores().unwrap_or_else(core_threads)),
         false => l2,
     }
+}
+
+/// The L3 caches of the machine: its cores over those that share one of them, 1 at least; 0
+/// where the largest cache is an L2. An L3 whose cores are not told is taken for the only one.
+#[cfg(any(test, feature = "voracious_multithread"))]
+pub(crate) fn l3_count() -> usize {
+    match largest_bytes() > l2_bytes() {
+        true => caches_of(core_threads(), l3_cores()),
+        false => 0,
+    }
+}
+
+/// The caches of `cores` cores of which `sharing` share one: 1 at least, 1 if it is not told.
+#[cfg(any(test, feature = "voracious_multithread"))]
+pub(super) fn caches_of(cores: usize, sharing: Option<usize>) -> usize {
+    (cores / sharing.unwrap_or(usize::MAX)).max(1)
+}
+
+/// The physical cores that share an L3, if the system tells them.
+fn l3_cores() -> Option<usize> {
+    static SHARED: OnceLock<Option<usize>> = OnceLock::new();
+    SHARED.get_or_init(|| os::sharing(3)).filter(|&c| c > 0)
 }
 
 /// Cache line size in bytes (Apple Silicon: 128; x86 and the Snapdragon X:
