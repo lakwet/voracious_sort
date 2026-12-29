@@ -3,7 +3,7 @@ name: CI
 # Every pull request and every push to master or dev: the formatting is checked and
 # the correctness tests run (public API in tests/, unit tests, doc examples),
 # plus a build with the minimum Rust version. Pull requests test on Linux
-# x86-64 (about 50 min) and, for the unit tests, Linux i686 (32 bits); pushes to
+# x86-64 (about 50 min) and Linux i686 (32 bits) but its end-to-end tests; pushes to
 # master or dev also on Windows x86-64 and macOS ARM (Windows takes 40 min and
 # more, macOS runners are often unavailable), and whole on i686 (about 75 min). Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
@@ -102,8 +102,7 @@ jobs:
   # reviews, none by a test run). Also the paths of x86 without x86-64 SIMD.
   i686:
     name: Tests (Linux i686, 32-bit, overflow checks)
-    # On pull requests, the library's unit tests only (about 22 min); the end-to-end tests,
-    # which take 45 min more, on dev and master.
+    # The end-to-end tests, which take 45 min of its 75, on dev and master only.
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -C overflow-checks=on
@@ -119,13 +118,11 @@ jobs:
         if: github.event_name == 'push'
         run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test correctness -- --test-threads=2
       - name: Random tests and documentation examples
-        if: github.event_name == 'push'
         run: |
           cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy
           cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --doc
       # The random arrays against the standard sort (ignored by `cargo test`).
       - name: Fuzzy, 2 min
-        if: github.event_name == 'push'
         env:
           FUZZ_SECONDS: 120
         run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test fuzzy -- --ignored
