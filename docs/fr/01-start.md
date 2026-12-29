@@ -38,7 +38,7 @@ assert_eq!(events[0].id, 2);
 `Voracious` est implémenté pour les slices : il marche sur `&mut [T]`,
 `Vec<T>` et les tableaux.
 
-## Quel tri copier
+## Quel tri utiliser
 
 | Je veux trier | Je copie | Optimisé ? |
 |---|---|---|

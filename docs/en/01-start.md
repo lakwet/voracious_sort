@@ -37,7 +37,7 @@ assert_eq!(events[0].id, 2);
 `Voracious` is implemented for slices: it works on `&mut [T]`, `Vec<T>` and
 arrays.
 
-## Which sort to copy
+## Which sort to use
 
 | I want to sort | I copy | Optimised? |
 |---|---|---|

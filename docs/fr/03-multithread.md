@@ -37,8 +37,9 @@ lignes.voracious_mt().sort_by_key(|ligne| ligne.0);
 assert!(lignes.is_sorted_by_key(|ligne| ligne.0));
 ```
 
-**Ce que ça fait.** Trie par une clé sur plusieurs threads ; les clés égales
-gardent leur ordre. `threads`, `with_pool` et `low_memory` marchent ici aussi.
+**Ce que ça fait.** Trie par une clé sur plusieurs threads.
+
+**Stable : oui, toujours.** Les clés égales gardent leur ordre, sans rien ajouter. `threads`, `with_pool` et `low_memory` marchent ici aussi.
 À côté de la slice : 8 ou 16 octets par élément et la place d'une copie de la
 slice ; avec `low_memory(true)`, 8 octets de plus par élément à la place de
 cette copie.

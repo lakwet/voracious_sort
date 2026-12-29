@@ -36,8 +36,9 @@ rows.voracious_mt().sort_by_key(|row| row.0);
 assert!(rows.is_sorted_by_key(|row| row.0));
 ```
 
-**What it does.** Sorts by a key on several threads; equal keys keep their
-order. `threads`, `with_pool` and `low_memory` work here too. Beside the slice:
+**What it does.** Sorts by a key on several threads.
+
+**Stable: yes, always.** Equal keys keep their order, with nothing to add. `threads`, `with_pool` and `low_memory` work here too. Beside the slice:
 8 or 16 bytes per element and room for a copy of the slice; with
 `low_memory(true)`, 8 more bytes per element instead of that copy.
 

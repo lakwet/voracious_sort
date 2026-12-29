@@ -82,6 +82,9 @@ assert_eq!(clients, [3, 2, 1]);
 **Ce que ça fait.** Avec `stable()`, deux commandes du même montant restent dans
 leur ordre d'arrivée. Ça ne compte que pour `sort_by_key` : des nombres égaux sont identiques.
 
+> **⚠ `stable()` et [`in_place()`](#in-place) ne marchent pas ensemble :** le tri in place n'est
+> jamais stable, même après `stable()`.
+
 **Optimisé : en partie.**
 
 ## In place
@@ -96,8 +99,10 @@ assert_eq!(v, [4, 7, 9]);
 
 **Ce que ça fait.** Trie là où sont les données, sans tampon ; les autres tris
 peuvent en prendre un aussi grand que la slice. `in_place().sort_by_key(cle)`
-marche aussi, clés égales dans n'importe quel ordre : `stable()` n'a pas
-d'effet avec `in_place()`.
+marche aussi, clés égales dans n'importe quel ordre.
+
+> **⚠ `in_place()` et [`stable()`](#stable) ne marchent pas ensemble :** le tri in place n'est
+> jamais stable, même après `stable()`.
 
 **Optimisé : pas encore.** C'est pour l'instant le tri instable de la
 bibliothèque standard, plus lent que `voracious().sort()` sur la plupart des
