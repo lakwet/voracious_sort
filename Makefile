@@ -37,6 +37,9 @@ kani: ## Kani model-checker proofs (src/kani.rs; Linux / macOS, `cargo install -
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
+test-docs: ## the examples of docs/ (en, fr) compiled and run
+	@RUSTFLAGS="--cfg voracious_docs" RUSTDOCFLAGS="--cfg voracious_docs" cargo test --doc --features "voracious_multithread argsort"
+
 test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
 	@cargo test --release $(FEATURES) --lib --tests --no-run
 	@RUST_MIN_STACK=1048576 cargo test --release $(FEATURES) --lib --tests

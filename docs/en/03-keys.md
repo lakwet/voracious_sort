@@ -14,7 +14,7 @@
 
 ## `SortKey`
 
-```rust
+```text
 pub trait SortKey: Copy {
     fn encode(self) -> u128;
 }
@@ -58,8 +58,18 @@ Either one key combining them (`SortKey` above), or successive stable sorts
 from the last field to the first:
 
 ```rust
+use voracious_radix_sort::Voracious;
+
+#[derive(Clone, Copy)]
+struct Order { customer: u32, id: u64 }
+let mut orders = vec![
+    Order { customer: 2, id: 1 },
+    Order { customer: 1, id: 8 },
+    Order { customer: 1, id: 3 },
+];
 orders.voracious().stable().sort_by_key(|o| o.id);       // last criterion first
 orders.voracious().stable().sort_by_key(|o| o.customer); // then the main one (stable)
+assert_eq!((orders[0].id, orders[1].id, orders[2].id), (3, 8, 1));
 ```
 
 ## Very wide keys

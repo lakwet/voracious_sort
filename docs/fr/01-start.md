@@ -1,6 +1,6 @@
 # Démarrer
 
-*voracious_radix_sort 2.1.13.* Un tri à la pointe de l'état de l'art pour Rust : entiers, flottants,
+*voracious_radix_sort 3.0, en développement.* Un tri à la pointe de l'état de l'art pour Rust : entiers, flottants,
 `char`, `bool`, et structures par clé. La référence de chaque élément est
 aussi sur [docs.rs](https://docs.rs/voracious_radix_sort/). Sa vitesse, case
 par case face aux autres tris : le [bench viewer](https://voracioussort.fr/viewer.html) ; comment il
@@ -10,7 +10,7 @@ est construit, mesuré et testé : les [publications](https://voracioussort.fr/p
 
 ```toml
 [dependencies]
-voracious_radix_sort = "2.1"
+voracious_radix_sort = "3.0"
 ```
 
 Aucune dépendance par défaut. Les features `voracious_multithread` et
@@ -42,10 +42,10 @@ assert_eq!(events[0].id, 2);
 
 | Je veux trier | J'appelle |
 |---|---|
-| des nombres, des `char` ou des `bool` | [`voracious().sort()`](02-sorts.md#voracious) |
-| des structures par une clé, clés égales dans leur ordre | [`voracious().stable().sort_by_key(key)`](02-sorts.md#voracious) |
-| des structures par une clé, clés égales dans n'importe quel ordre | [`voracious().sort_by_key(key)`](02-sorts.md#voracious) |
-| sans tampon | [`voracious().in_place()`](02-sorts.md#voracious) (en développement) |
-| sur plusieurs threads | [`voracious_mt()`](02-sorts.md#voracious_mt), avec `.sort()` ou `.sort_by_key(key)` |
-| l'ordre des clés (les indices), sans toucher aux clés | [`voracious_argsort`](02-sorts.md#voracious_argsort) |
+| des nombres, des `char` ou des `bool` | [`voracious().sort()`](02-sorts.md#des-nombres) |
+| des structures par une clé, clés égales dans leur ordre | [`voracious().stable().sort_by_key(key)`](02-sorts.md#des-structures-clés-égales-dans-leur-ordre) |
+| des structures par une clé, clés égales dans n'importe quel ordre | [`voracious().sort_by_key(key)`](02-sorts.md#des-structures-clés-égales-dans-nimporte-quel-ordre) |
+| sans tampon | [`voracious().in_place()`](02-sorts.md#sans-mémoire-en-plus) (en développement) |
+| sur plusieurs threads | [`voracious_mt()`](02-sorts.md#des-nombres-sur-plusieurs-threads), avec `.sort()` ou `.sort_by_key(key)` |
+| l'ordre des clés (les indices), sans toucher aux clés | [`voracious_argsort`](02-sorts.md#lordre-sans-déplacer-les-clés) |
 | par un type de clé à moi | [`SortKey`](03-keys.md#sortkey) |

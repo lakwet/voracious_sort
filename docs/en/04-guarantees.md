@@ -35,7 +35,7 @@ stacks (1 MiB for the main thread on Windows, 2 MiB for the threads of Rust,
 rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread created with a
 smaller stack may not.
 
-The multithread sort ([`voracious_mt`](02-sorts.md#voracious_mt)) uses more
+The multithread sort ([`voracious_mt`](02-sorts.md#numbers-on-several-threads)) uses more
 stack, on the calling thread and on the pool's: plan for 512 KiB per thread
 (tested on keys of 8 to 64 bytes built to make it go as deep as it can;
 128 KiB is not enough).
@@ -55,7 +55,7 @@ Example: 4 GB of `u32` (a billion keys) on 16 threads of a Ryzen 9 3950X. Low
 memory: 90 MB more. Default: 370 MB more, and a sort 1.7 times as fast. Up to
 400 MB or so, both modes take the same memory. In detail:
 
-[`voracious_mt`](02-sorts.md#voracious_mt) first splits the keys into groups
+[`voracious_mt`](02-sorts.md#numbers-on-several-threads) first splits the keys into groups
 of neighbouring values, 256 to 4096 of them: as many as it takes for a group
 to fit in the caches of a core (about 2 MB on the processors measured). It
 allocates, beside the slice and for the time of the call, two things per

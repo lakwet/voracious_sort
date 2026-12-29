@@ -1,6 +1,6 @@
 # Getting started
 
-*voracious_radix_sort 2.1.13.* A state-of-the-art sort for Rust: integers, floats, `char`,
+*voracious_radix_sort 3.0, in development.* A state-of-the-art sort for Rust: integers, floats, `char`,
 `bool`, and structs by key. The reference of every item is also on
 [docs.rs](https://docs.rs/voracious_radix_sort/). How fast it is, cell by
 cell against the other sorts: the [bench viewer](https://voracioussort.fr/viewer.html); how it is
@@ -10,7 +10,7 @@ built, measured and tested: the [publications](https://voracioussort.fr/publicat
 
 ```toml
 [dependencies]
-voracious_radix_sort = "2.1"
+voracious_radix_sort = "3.0"
 ```
 
 No dependency by default. The features `voracious_multithread` and `argsort`
@@ -41,10 +41,10 @@ arrays.
 
 | I want to sort | I call |
 |---|---|
-| numbers, `char` or `bool` | [`voracious().sort()`](02-sorts.md#voracious) |
-| structs by a key, equal keys in their order | [`voracious().stable().sort_by_key(key)`](02-sorts.md#voracious) |
-| structs by a key, equal keys in any order | [`voracious().sort_by_key(key)`](02-sorts.md#voracious) |
-| with no buffer | [`voracious().in_place()`](02-sorts.md#voracious) (in development) |
-| on several threads | [`voracious_mt()`](02-sorts.md#voracious_mt), with `.sort()` or `.sort_by_key(key)` |
-| the order of keys (indices), keys untouched | [`voracious_argsort`](02-sorts.md#voracious_argsort) |
+| numbers, `char` or `bool` | [`voracious().sort()`](02-sorts.md#numbers) |
+| structs by a key, equal keys in their order | [`voracious().stable().sort_by_key(key)`](02-sorts.md#structs-equal-keys-kept-in-order) |
+| structs by a key, equal keys in any order | [`voracious().sort_by_key(key)`](02-sorts.md#structs-equal-keys-in-any-order) |
+| with no buffer | [`voracious().in_place()`](02-sorts.md#no-extra-memory) (in development) |
+| on several threads | [`voracious_mt()`](02-sorts.md#numbers-on-several-threads), with `.sort()` or `.sort_by_key(key)` |
+| the order of keys (indices), keys untouched | [`voracious_argsort`](02-sorts.md#the-order-without-moving-the-keys) |
 | by a key type of my own | [`SortKey`](03-keys.md#sortkey) |

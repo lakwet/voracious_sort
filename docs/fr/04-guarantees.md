@@ -37,7 +37,7 @@ défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads
 de Rust, rayon ou tokio, 8 Mio sous Linux et macOS) suffisent ; un thread
 créé avec une pile plus petite peut ne pas suffire.
 
-Le tri multithread ([`voracious_mt`](02-sorts.md#voracious_mt)) utilise plus
+Le tri multithread ([`voracious_mt`](02-sorts.md#des-nombres-sur-plusieurs-threads)) utilise plus
 de pile, sur le thread appelant et sur ceux du pool : prévoyez 512 Kio par
 thread (testé sur des clés de 8 à 64 octets construites pour le faire
 descendre le plus profond possible ; 128 Kio ne suffisent pas).
@@ -60,7 +60,7 @@ Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads d'un Ryzen 9
 fois plus rapide. Jusqu'à 400 Mo environ, les deux modes prennent la même
 mémoire. Le détail :
 
-[`voracious_mt`](02-sorts.md#voracious_mt) découpe d'abord les clés en groupes
+[`voracious_mt`](02-sorts.md#des-nombres-sur-plusieurs-threads) découpe d'abord les clés en groupes
 de valeurs voisines, de 256 à 4096 : autant qu'il en faut pour qu'un groupe
 tienne dans les caches d'un cœur (environ 2 Mo sur les processeurs mesurés).
 Il alloue, à côté de la slice et le temps de l'appel, deux choses par thread :

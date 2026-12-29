@@ -48,6 +48,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - name: Correctness tests
         run: cargo +stable test --release --features "voracious_multithread"
+      - name: Examples of the documentation
+        run: cargo +stable test --doc --features "voracious_multithread argsort"
+        env:
+          RUSTFLAGS: --cfg voracious_docs
+          RUSTDOCFLAGS: --cfg voracious_docs
       - name: Build without the multithread sort
         run: cargo +stable build --release
 

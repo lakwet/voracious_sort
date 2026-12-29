@@ -140,6 +140,30 @@ pub(crate) mod pipelines;
 // Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
 #[cfg(kani)] mod kani;
 
+// The examples of the user documentation, compiled and run by `make test-docs` (docs/ is not in
+// the published package, so only under this cfg).
+#[cfg(all(doctest, voracious_docs))]
+mod docs {
+    macro_rules! pages {
+        ($($name:ident: $path:literal,)*) => {$(
+            #[doc = include_str!(concat!("../docs/", $path))]
+            struct $name;
+        )*};
+    }
+    pages!(
+        EnStart: "en/01-start.md",
+        EnSorts: "en/02-sorts.md",
+        EnKeys: "en/03-keys.md",
+        EnGuarantees: "en/04-guarantees.md",
+        EnFeatures: "en/05-features.md",
+        FrStart: "fr/01-start.md",
+        FrSorts: "fr/02-sorts.md",
+        FrKeys: "fr/03-keys.md",
+        FrGuarantees: "fr/04-guarantees.md",
+        FrFeatures: "fr/05-features.md",
+    );
+}
+
 #[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
 pub use crate::api::{InPlaceSort, Sort, Sortable, Voracious};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
