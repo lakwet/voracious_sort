@@ -43,11 +43,12 @@ assert_eq!(events[0].id, 2);
 | Je veux trier | Je copie | Optimisé ? |
 |---|---|---|
 | [des nombres](02-single-thread.md#nombres) | `v.voracious().sort()` | oui |
+| [des tableaux, `[u64; 2]`...](02-single-thread.md#tableaux) | `v.voracious().sort()` | en partie |
 | [des structures, par une clé](02-single-thread.md#structures) | `v.voracious().sort_by_key(cle)` | en partie |
 | [des structures, clés égales dans leur ordre](02-single-thread.md#stable) | `v.voracious().stable().sort_by_key(cle)` | en partie |
 | [sans mémoire en plus](02-single-thread.md#in-place) | `v.voracious().in_place().sort()` | pas encore |
 | [des nombres, sur plusieurs threads](03-multithread.md#nombres) | `v.voracious_mt().sort()` | oui (32 et 64 bits) |
-| [des tableaux, `[u64; 2]`...](03-multithread.md#tableaux) | `v.voracious_mt().sort()` | en partie |
+| [des tableaux, sur plusieurs threads](03-multithread.md#tableaux) | `v.voracious_mt().sort()` | en partie |
 | [des structures, sur plusieurs threads](03-multithread.md#structures) | `v.voracious_mt().sort_by_key(cle)` | pas encore |
 | [l'ordre seulement (les indices)](04-argsort.md) | `voracious_argsort(octets)` | expérimental |
 

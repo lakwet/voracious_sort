@@ -42,11 +42,12 @@ arrays.
 | I want to sort | I copy | Optimised? |
 |---|---|---|
 | [numbers](02-single-thread.md#numbers) | `v.voracious().sort()` | yes |
+| [arrays, `[u64; 2]`...](02-single-thread.md#arrays) | `v.voracious().sort()` | in part |
 | [structs, by a key](02-single-thread.md#structs) | `v.voracious().sort_by_key(key)` | in part |
 | [structs, equal keys kept in order](02-single-thread.md#stable) | `v.voracious().stable().sort_by_key(key)` | in part |
 | [with no extra memory](02-single-thread.md#in-place) | `v.voracious().in_place().sort()` | not yet |
 | [numbers, on several threads](03-multithread.md#numbers) | `v.voracious_mt().sort()` | yes (32 and 64 bits) |
-| [arrays, `[u64; 2]`...](03-multithread.md#arrays) | `v.voracious_mt().sort()` | in part |
+| [arrays, on several threads](03-multithread.md#arrays) | `v.voracious_mt().sort()` | in part |
 | [structs, on several threads](03-multithread.md#structs) | `v.voracious_mt().sort_by_key(key)` | not yet |
 | [the order only (indices)](04-argsort.md) | `voracious_argsort(bytes)` | experimental |
 

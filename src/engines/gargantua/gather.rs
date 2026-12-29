@@ -253,7 +253,7 @@ impl Source {
         buckets: &[Bucket<T>],
         digit: Digit,
         most: usize,
-        bits: Option<&[u32; BUCKETS]>,
+        bits: Option<&[u32]>,
     ) -> Self {
         Self::chained_again(sp, rows, buckets, digit, most, bits, &|_| false)
     }
@@ -267,7 +267,7 @@ impl Source {
         buckets: &[Bucket<T>],
         digit: Digit,
         most: usize,
-        bits: Option<&[u32; BUCKETS]>,
+        bits: Option<&[u32]>,
         again: &dyn Fn(usize) -> bool,
     ) -> Self {
         let share = sp.len().div_ceil(buckets.len());

@@ -156,11 +156,20 @@ pub(super) mod window {
         _: usize,
         _: usize,
     ) -> Option<u32> {
+        form_of(sample, shift, 8 * T::BYTES as u32, |k| k.high(0))
+    }
+
+    /// `form` on the float of `bits` bits that `float` reads at the top of a key.
+    pub(in super::super) fn form_of<T: Key>(
+        sample: &[T],
+        shift: u32,
+        bits: u32,
+        float: impl Fn(T) -> u64,
+    ) -> Option<u32> {
         let squares = |counts: &[usize; BUCKETS]| counts.iter().map(|c| c * c).sum::<usize>();
-        let bits = 8 * T::BYTES as u32;
         let mantissa = if bits == 32 { f32::MANTISSA_DIGITS } else { f64::MANTISSA_DIGITS } - 1;
         // The sample in the keys' order: the keys of one value of a window follow each other.
-        let mut keys: Vec<u64> = sample.iter().map(|k| k.high(0)).collect();
+        let mut keys: Vec<u64> = sample.iter().map(|&k| float(k)).collect();
         keys.sort_unstable();
         let negative = keys.iter().filter(|&&k| sides(k, bits).0).count();
         let signs = if negative == 0 {

@@ -13,8 +13,9 @@ mod sealed {
 
 /// The element types the multithread sort takes: `bool`, `char`, every integer
 /// type, `f32` / `f64` (in [`f64::total_cmp`] order), and the arrays of a fixed
-/// length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
-/// `[usize; 2]`, `[u8; 16]`...), in the arrays' own order: the first word first.
+/// length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+/// (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`, `[u8; 16]`...), in dictionary order: the first
+/// element first, each in its type's order.
 ///
 /// The Cargo feature `multithread` has the integers of 32 and 64 bits, `char`, `f32`, `f64` and
 /// the arrays; `multithread_small` adds `bool` and the integers of 8 and 16 bits,

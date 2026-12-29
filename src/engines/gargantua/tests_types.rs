@@ -1,13 +1,14 @@
 //! Tests of the key types: their bits, their order, the digits of their magnitude,
 //! each type end to end.
 
-use super::arrays::{of_narrow, Narrow, Word};
+use super::arrays::{of_narrow, Narrow};
 use super::digits::{Key, BUCKETS};
 use super::float::{of_f32, of_f64, window, F32, F64};
 use super::sized::{of_isize, of_usize};
 use super::tests::{shapes, Rng};
 use super::words::{of_arrays, Words};
 use super::{magnitude, sort_mt_cfg, Config};
+use crate::engines::elements::{F32Word, F64Word, InWords, Word};
 use crate::pipelines::ravenous::{f32_bits, f64_bits};
 
 /// Random bits, small numbers on both sides of 0 in every type, the types' ends; for
@@ -1226,7 +1227,44 @@ macro_rules! narrow_cases {
         $check::<u32, 4>();
         $check::<u32, 8>();
         $check::<u32, 9>();
+        $check::<i32, 1>();
+        $check::<i32, 2>();
+        $check::<i32, 3>();
+        $check::<i32, 9>();
+        $check::<i64, 1>();
+        $check::<i64, 2>();
+        $check::<i64, 5>();
+        $check::<F32Word, 1>();
+        $check::<F32Word, 2>();
+        $check::<F32Word, 3>();
+        $check::<F64Word, 1>();
+        $check::<F64Word, 2>();
+        $check::<F64Word, 4>();
     };
+}
+
+/// The digit of `B` values of the first float's magnitude in the form `form`: in the order of
+/// `keys`, sorted, and equal from the bit said.
+fn float_digit<W: Word, const N: usize, const B: usize>(keys: &[Narrow<W, N>], form: u32) {
+    for pair in keys.windows(2) {
+        let (a, b) = (pair[0].magnitude_of::<B>(form), pair[1].magnitude_of::<B>(form));
+        assert!(a <= b && b < B, "{:x?} form {:x}: {} {}", pair, form, a, b);
+        let equal = Narrow::<W, N>::equal_from(a, form, B);
+        assert!(a < b || pair[0].apart(pair[1]) <= equal, "{:x?} form {:x}", pair, form);
+    }
+}
+
+/// `Key::form` of arrays of floats: taken when the first ones are even between two bounds, which
+/// share a few exponents; not when they are all equal, nor for integers with a sign.
+#[test]
+fn gargantua_arrays_form() {
+    let mut rng = Rng(568);
+    let mut of = |first: fn(u64) -> f64| -> Vec<[f64; 2]> {
+        (0..4096).map(|_| [first(rng.next()), rng.next() as f64]).collect()
+    };
+    let (mut even, mut equal) = (of(|r| r as f64 / 1e19 - 0.7), of(|_| 1.5));
+    let form = |keys: &mut [[f64; 2]]| Narrow::form(of_narrow(keys), 120, 100, 1 << 20, 8);
+    assert!(form(&mut even).is_some() && form(&mut equal).is_none());
 }
 
 /// `Key` for the arrays of narrow words, against a bit after bit reading: the order, the
@@ -1285,6 +1323,28 @@ fn gargantua_arrays_bits() {
         }
         keys.sort_unstable();
         assert!(keys.iter().map(|k| k.0).collect::<Vec<_>>().is_sorted());
+        if W::FLOAT {
+            // Windows of 4 to 64 values per exponent, over a few largest keys, of each
+            // sampled sign; those of more values.
+            let mantissa = if W::BITS == 32 { 23 } else { 52 };
+            for (shift, signs) in
+                [2, 4, 6].iter().flat_map(|m| (0..3).map(move |s| (mantissa - m, s)))
+            {
+                for far in keys.iter().step_by(37) {
+                    let far = super::squeeze::sides(far.0[0].wide(), W::BITS).1;
+                    let form = shift | signs << 6 | ((far >> shift) as u32) << 8;
+                    float_digit::<W, N, BUCKETS>(&keys, form);
+                    let wide = Narrow::<W, N>::wide_form(form, 1024).unwrap();
+                    float_digit::<W, N, 1024>(&keys, wide);
+                }
+            }
+            return;
+        }
+        if !W::UNSIGNED {
+            // Never split on their magnitude.
+            assert_eq!(Narrow::form(&keys, 0, 1, keys.len(), 4), None);
+            return;
+        }
         for pair in keys.windows(2) {
             let (a, b) = (pair[0].magnitude(1), pair[1].magnitude(1));
             assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
@@ -1295,13 +1355,43 @@ fn gargantua_arrays_bits() {
     narrow_cases!(check);
 }
 
+/// The words of signed integers and of floats: in their type's order (the floats':
+/// `total_cmp`), every bit of them there and back.
+#[test]
+fn gargantua_arrays_words() {
+    fn check<W: Word>(words: &[W], order: impl Fn(usize, usize) -> std::cmp::Ordering) {
+        for (i, a) in words.iter().enumerate() {
+            assert_eq!(W::low(a.wide()), *a);
+            for (j, b) in words.iter().enumerate() {
+                assert_eq!((a.wide().cmp(&b.wide()), a.cmp(b)), (order(i, j), order(i, j)));
+            }
+        }
+    }
+    let nan = f64::NAN;
+    let mut keys = vec![0.0, -0.0, 1.5, -1.5, f64::INFINITY, f64::NEG_INFINITY, nan, -nan];
+    keys.extend(bits(60, 11).into_iter().map(f64::from_bits));
+    let mut small: Vec<f32> = keys.iter().map(|&k| k as f32).collect();
+    small.extend(bits(60, 12).into_iter().map(|b| f32::from_bits(b as u32)));
+    fn words<E: InWords>(keys: &[E]) -> Vec<E::As> {
+        let mut keys: Vec<[E; 1]> = keys.iter().map(|&k| [k]).collect();
+        of_narrow(&mut keys).iter().map(|k| k.0[0]).collect()
+    }
+    check(&words(&keys), |i, j| keys[i].total_cmp(&keys[j]));
+    check(&words(&small), |i, j| small[i].total_cmp(&small[j]));
+    let mut ints = vec![0, -1, 1, i64::MIN, i64::MAX, 1 << 40];
+    ints.extend(bits(60, 13).into_iter().map(|b| b as i64));
+    check(&words(&ints), |i, j| ints[i].cmp(&ints[j]));
+    let ints: Vec<i32> = ints.iter().map(|&k| (k >> 7) as i32).collect();
+    check(&words(&ints), |i, j| ints[i].cmp(&ints[j]));
+}
+
 /// Arrays of narrow words end to end, on 1 and 4 threads, against the standard sort: the
 /// integers' shapes in the last words, in the first ones, in all of them; the sizes next
 /// to the small limits, small caches and the machine's.
 #[test]
 fn gargantua_arrays_sorted() {
-    fn check<W: Word, const N: usize>() {
-        fn sorted<W: Word, const N: usize>(name: &str, keys: &[[W; N]]) {
+    fn check<W: Word + InWords<As = W>, const N: usize>() {
+        fn sorted<W: Word + InWords<As = W>, const N: usize>(name: &str, keys: &[[W; N]]) {
             let mut want = keys.to_vec();
             want.sort_unstable();
             for (t, cfg) in [(1, "a"), (4, "a"), (1, "a24slmgbonewA"), (4, "a24slmgbonewA")] {
@@ -1342,11 +1432,22 @@ fn gargantua_arrays_sorted() {
             }
         }
     }
-    narrow_cases!(check);
+    // The whole engine is compiled for each (several hundred MB of the compiler's memory): keys
+    // of 64 bits at most and over, of 256 at most and over, each kind of word.
+    check::<u8, 1>();
+    check::<u8, 3>();
+    check::<u8, 8>();
+    check::<u8, 16>();
+    check::<u8, 33>();
+    check::<u16, 5>();
+    check::<u32, 2>();
+    check::<u32, 4>();
+    check::<i32, 3>();
+    check::<i64, 2>();
     let _l2 = crate::testing::ForcedCache::new(64 << 10);
     check::<u8, 3>();
-    check::<u16, 4>();
-    check::<u32, 3>();
+    check::<u32, 4>();
+    check::<i64, 2>();
 }
 
 /// `squeeze::sides` and `sides_masked` on keys in the floats' order (sign bit set:

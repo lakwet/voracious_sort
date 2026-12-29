@@ -201,6 +201,107 @@ fn gargantua_even() {
     assert!(even(&bell, top, bit, most, false, true).is_some(), "large: evened all the same");
 }
 
+/// `evened::even_wide`: on pairs of words whose first ones are in a bell, or some come back often
+/// (one of them 0, one the largest), buckets in the keys' order, under their number, that hold
+/// about their share but for a frequent value's; every key of a bucket equal from the bit
+/// said, those of a frequent value from the second word on; none on even keys, on few keys, on
+/// keys of 64 bits, nor when each bucket of the digit already holds one value.
+#[test]
+fn gargantua_even_wide() {
+    use super::evened::even_wide;
+    use super::top::{Digit, Span};
+    let mut rng = Rng(590);
+    let n = 400_000;
+    let mut make = |first: &mut dyn FnMut(u64, u64) -> u64| -> Vec<[u64; 2]> {
+        (0..n).map(|_| [first(rng.next(), rng.next()), rng.next()]).collect()
+    };
+    let bell = make(&mut |a, b| (0..8).map(|i| a.rotate_left(8 * i) >> 6).sum::<u64>() ^ (b & 1));
+    // Half of the keys anywhere, so that no value is alone in its bucket of the digit; the
+    // others of a few values, that of rank r once in r (r + 1): the two ends of the words, then
+    // anywhere.
+    let often = make(&mut |a, b| match u64::MAX / (a | 1) {
+        _ if b % 2 == 0 => b,
+        1 => 0,
+        2 => u64::MAX,
+        rank => rank.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+    });
+    let even = make(&mut |a, _| a);
+    let few = make(&mut |a, _| a % 100);
+    for buckets in [256usize, 1024] {
+        let most = 4 * n / buckets;
+        let made = |keys: &[[u64; 2]]| {
+            let mut keys = keys.to_vec();
+            let keys = super::words::of_arrays(&mut keys);
+            let (lo, hi) = Key::extremes(keys).unwrap();
+            let span = Span::of(lo, hi);
+            let top = Digit::of_span_in(span, buckets).unwrap();
+            even_wide(keys, top, span, 128, most, buckets)
+        };
+        assert!(made(&even).is_none() && made(&few).is_none() && made(&bell[..50_000]).is_none());
+        for (keys, own) in [(&bell, 0), (&often, 10)] {
+            let got = made(keys).expect("evened");
+            let mut sorted = keys.clone();
+            // Keys the sample did not show, within the span: the buckets hold for those only.
+            sorted.extend([[0, 1], [1, 0]]);
+            if keys.iter().any(|k| k[0] == u64::MAX) {
+                sorted.extend([[u64::MAX - 1, 7], [u64::MAX, 7]]);
+            }
+            sorted.sort_unstable();
+            let sorted = super::words::of_arrays(&mut sorted);
+            let bucket = |k: super::words::Words<2>| got.even.bucket(got.even.bits(k));
+            assert!(sorted.is_sorted_by_key(|&k| bucket(k)), "buckets out of the keys' order");
+            assert!(got.bits.len() == buckets && sorted.iter().all(|&k| bucket(k) < buckets));
+            let (mut large, mut single) = (0, 0);
+            for group in sorted.chunk_by(|&a, &b| bucket(a) == bucket(b)) {
+                let (bit, apart) =
+                    (got.bits[bucket(group[0])], group[0].apart(group[group.len() - 1]));
+                assert!(apart <= bit, "keys apart from bit {} in a bucket of bit {}", apart, bit);
+                single += usize::from(bit == 64);
+                large += if group.len() > most && bit > 64 { group.len() } else { 0 };
+            }
+            assert!(16 * large < n && single >= own, "{} large, {} of a value", large, single);
+        }
+    }
+    let narrow: Vec<u64> = bell.iter().map(|k| k[0]).collect();
+    let span = Span::of(*narrow.iter().min().unwrap(), *narrow.iter().max().unwrap());
+    let top = Digit::of_span(span).unwrap();
+    assert!(even_wide(&narrow, top, span, 64, 4 * n / BUCKETS, BUCKETS).is_none());
+}
+
+/// Wide keys whose first split is evened, end to end: pairs and triples of words in a bell or
+/// with frequent first words, 128-bit integers, on 1, 4 and 9 threads.
+#[test]
+fn gargantua_even_wide_sorted() {
+    let mut rng = Rng(591);
+    for n in [70_000usize, 700_000] {
+        let word = |a: u64, b: u64, shape: usize| match (shape, u64::MAX / (a | 1)) {
+            (0, _) => (0..8).map(|i| a.rotate_left(8 * i) >> 6).sum::<u64>(),
+            (_, rank) if b % 2 > 0 => rank.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            _ => b,
+        };
+        for shape in 0..2 {
+            let pairs: Vec<[u64; 2]> =
+                (0..n).map(|_| [word(rng.next(), rng.next(), shape), rng.next() >> 20]).collect();
+            let triples: Vec<[u64; 3]> = pairs.iter().map(|&[a, b]| [a, b % 7, b]).collect();
+            let whole: Vec<u128> =
+                pairs.iter().map(|&[a, b]| u128::from(a) << 64 | u128::from(b)).collect();
+            for t in [1, 4, 9] {
+                for low in [false, true] {
+                    fn check<T: Key + Ord>(keys: &mut [T], t: usize, low: bool) {
+                        let mut want = keys.to_vec();
+                        want.sort_unstable();
+                        sort_mt_cfg(keys, t, Config::mt(low), true);
+                        assert!(keys == want, "{} keys, {} threads, low {}", want.len(), t, low);
+                    }
+                    check(super::words::of_arrays(&mut pairs.clone()), t, low);
+                    check(super::words::of_arrays(&mut triples.clone()), t, low);
+                    check(&mut whole.clone(), t, low);
+                }
+            }
+        }
+    }
+}
+
 /// `top::even` with cut cells: keys in two narrow clusters far apart, in 16 of them, and made
 /// of two fields get buckets in the keys' order that hold about their share (none without
 /// the cuts); the bit from which each bucket's keys are equal holds for any key, those of a

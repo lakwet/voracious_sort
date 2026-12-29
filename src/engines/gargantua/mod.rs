@@ -70,7 +70,7 @@ pub(crate) mod words;
 
 // The detectors of the multithread sort (`detectors::multithread`), under the names
 // this folder's files know them by.
-use crate::detectors::multithread::{apart, dense, runs, top};
+use crate::detectors::multithread::{apart, dense, evened, runs, top};
 #[cfg(test)] use crate::detectors::multithread::{few, near, plateaus};
 #[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
 use digits::Hist;

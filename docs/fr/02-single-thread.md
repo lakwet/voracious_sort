@@ -40,6 +40,24 @@ de [`f64::total_cmp`](06-guarantees.md#ordre-des-flottants).
 
 **Optimisé : oui.**
 
+## Tableaux
+
+```rust
+use voracious_radix_sort::Voracious;
+
+let mut paires = vec![[2u64, 1], [1, 9], [1, 3]];
+paires.voracious().sort();
+assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
+```
+
+**Ce que ça fait.** Trie des tableaux de longueur fixe de `u8`, `u16`, `u32`, `u64`, `usize`,
+`i32`, `i64`, `isize`, `f32` ou `f64` : par le premier élément, puis par le deuxième quand les
+premiers sont égaux, et ainsi de suite. Pratique pour deux colonnes, des empreintes, ou une valeur
+avec son indice.
+
+**Optimisé : en partie.** Jusqu'à 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...) par un tri radix
+à nous ; les plus longs par le tri de la bibliothèque standard.
+
 ## Structures
 
 ```rust

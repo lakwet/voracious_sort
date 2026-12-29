@@ -40,6 +40,23 @@ It is the order of [`f64::total_cmp`](06-guarantees.md#order-of-floats).
 
 **Optimised: yes.**
 
+## Arrays
+
+```rust
+use voracious_radix_sort::Voracious;
+
+let mut pairs = vec![[2u64, 1], [1, 9], [1, 3]];
+pairs.voracious().sort();
+assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
+```
+
+**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`,
+`i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal,
+and so on. Good for pairs of columns, hashes, or a value with its index.
+
+**Optimised: in part.** Up to 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...) by a radix sort of
+ours; the longer ones by the standard library's sort.
+
 ## Structs
 
 ```rust

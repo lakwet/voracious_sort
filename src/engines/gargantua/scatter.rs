@@ -226,8 +226,8 @@ impl<T: Key, const B: usize> Scatter<T, B> {
 
     /// The passes split the keys into the buckets of `even` (the lean mode only), whatever
     /// the shift they are given.
-    pub(crate) fn even_by(&mut self, even: Even) {
-        self.even = self.lean.is_some().then(|| Box::new(even));
+    pub(crate) fn even_by(&mut self, even: Box<Even>) {
+        self.even = self.lean.is_some().then_some(even);
     }
 
     /// Whether the digit to count is counted in a loop of its own.
@@ -528,12 +528,11 @@ fn scatter2<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHEC
     }
 }
 
-/// Cells of an evened digit: a page of bytes, in the L1 next to the buckets' buffers.
-pub(crate) const CELLS: usize = 4096;
+/// Cells of an evened digit: two per bucket of the widest split, in an L1 (32 KiB).
+pub(crate) const CELLS: usize = 8192;
 
-/// Cells of an evened digit that may be cut, one more: the number of a cell's cut is a byte,
-/// 0 for the cells left whole.
-pub(crate) const CUTS: usize = 256;
+/// Cells of an evened digit that may be cut, one more: number 0 is for the cells left whole.
+pub(crate) const CUTS: usize = 1024;
 
 /// A cell cut in `last` + 1 buckets that follow each other: the keys from `lo` on by
 /// 2^`shift` values each, those under `lo` in the first one, those over them in the last.
@@ -545,16 +544,17 @@ pub(crate) struct Cut {
     pub(crate) last: u8,
 }
 
-/// An evened digit (`top::even`): `CELLS` cells of 2^`shift` values from `lo` on, each cell
-/// in a bucket, or cut in a few (`cut`: its number in `cuts`); the buckets follow the
-/// cells' order. The keys under `lo` are of the first cell, those over the last cell of
-/// that one.
+/// An evened digit (`top::even`): `CELLS` cells of 2^`shift` values from `lo` on, of the 64 bits
+/// of the keys from `base` up (0 for keys of 64 bits at most), each cell in a bucket, or cut in a
+/// few (its number in `cuts`); the buckets follow the cells' order. The keys under `lo` are of the
+/// first cell, those over the last cell of that one.
 #[derive(Clone)]
 pub(crate) struct Even {
     pub(crate) lo: u64,
     pub(crate) shift: u32,
-    pub(crate) cells: [u8; CELLS],
-    pub(crate) cut: [u8; CELLS],
+    pub(crate) base: u32,
+    /// Of each cell, its bucket (its first one if it is cut) and its number in `cuts`.
+    pub(crate) cells: [(u16, u16); CELLS],
     pub(crate) cuts: [Cut; CUTS],
 }
 
@@ -563,12 +563,18 @@ impl Even {
     pub(crate) const WHOLE: Self = Self {
         lo: 0,
         shift: 0,
-        cells: [0; CELLS],
-        cut: [0; CELLS],
+        base: 0,
+        cells: [(0, 0); CELLS],
         cuts: [Cut { lo: 0, shift: 0, last: 0 }; CUTS],
     };
 
-    /// The cell of the key whose bits are `bits`.
+    /// The bits of `k` that its bucket is read from.
+    #[inline(always)]
+    pub(crate) fn bits<T: Key>(&self, k: T) -> u64 {
+        k.high(if T::BYTES > size_of::<u64>() { self.base } else { 0 })
+    }
+
+    /// The cell of the key whose `bits` are these.
     #[inline(always)]
     pub(crate) fn cell(&self, bits: u64) -> usize {
         (bits.saturating_sub(self.lo) >> self.shift).min(CELLS as u64 - 1) as usize
@@ -578,10 +584,10 @@ impl Even {
     /// left whole: no branch on it).
     #[inline(always)]
     pub(crate) fn bucket(&self, bits: u64) -> usize {
-        let cell = self.cell(bits);
-        let cut = &self.cuts[self.cut[cell] as usize];
+        let (bucket, cut) = self.cells[self.cell(bits)];
+        let cut = &self.cuts[cut as usize % CUTS];
         let place = (bits.saturating_sub(cut.lo) >> cut.shift).min(u64::from(cut.last));
-        self.cells[cell] as usize + place as usize
+        bucket as usize + place as usize
     }
 }
 
@@ -625,7 +631,8 @@ fn scatter2l<
     // The table's address read once, as that of the values.
     let even: &Even = even.as_deref().unwrap_or(&WHOLE);
     let digit = |k: T| match EVEN {
-        true => even.bucket(k.high(0)),
+        // Under `B` (`top::even`); the writes without bounds checks do not rely on it.
+        true => even.bucket(even.bits(k)) & (B - 1),
         false => k.digit_of::<B>(shift),
     };
     let l = lean.as_mut().expect("gargantua: lean mode");

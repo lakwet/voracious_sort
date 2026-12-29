@@ -21,6 +21,7 @@ pub(crate) mod char;
 pub(crate) mod counter;
 pub(crate) mod counting;
 pub(crate) mod dlsd;
+pub(crate) mod elements;
 // The multithread engine (`voracious_mt`); alone in the A/B builds and the tests.
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod gargantua;
 pub(crate) mod lsd;

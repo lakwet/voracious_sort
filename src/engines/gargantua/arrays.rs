@@ -1,33 +1,15 @@
 //! The keys that are arrays of unsigned integers narrower than 64 bits (`[u32; N]`,
-//! `[u16; N]`, `[u8; N]`), in lexicographic order: the first word the most significant, as
-//! the arrays of 64-bit words (`words`), their bits read 64 at a time across the words.
+//! `[u16; N]`, `[u8; N]`), of signed integers or of floats of 32 and 64 bits, in lexicographic
+//! order: the first word the most significant, as the arrays of `u64` (`words`), their bits
+//! read 64 at a time across the words. A signed integer or a float is read as the unsigned
+//! integer that has its place in its type's order (the floats': `total_cmp`).
 
 use super::digits::{Key, BUCKETS};
+use super::float::window;
 use super::magnitude::{self, float_equal_from};
+use crate::engines::elements::{InWords, Word};
 use crate::engines::small::MERGE_MAX;
-
-/// A word of such a key.
-pub(crate) trait Word:
-    Copy + Default + Ord + Send + Sync + std::fmt::Debug + 'static
-{
-    const BITS: u32;
-    fn wide(self) -> u64;
-    /// The word of the low bits of `bits`.
-    fn low(bits: u64) -> Self;
-}
-
-macro_rules! word {
-    ($($t:ty),*) => {$(
-        impl Word for $t {
-            const BITS: u32 = <$t>::BITS;
-            #[inline(always)]
-            fn wide(self) -> u64 { u64::from(self) }
-            #[inline(always)]
-            fn low(bits: u64) -> Self { bits as $t }
-        }
-    )*};
-}
-word!(u8, u16, u32);
+use crate::pipelines::arrays::sort_bucket;
 
 /// `N` words, the first one the most significant.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,7 +17,7 @@ word!(u8, u16, u32);
 pub(crate) struct Narrow<W, const N: usize>(pub(super) [W; N]);
 
 impl<W: Word, const N: usize> Default for Narrow<W, N> {
-    fn default() -> Self { Self([W::default(); N]) }
+    fn default() -> Self { Self([W::low(0); N]) }
 }
 
 impl<W: Word, const N: usize> Narrow<W, N> {
@@ -45,6 +27,9 @@ impl<W: Word, const N: usize> Narrow<W, N> {
     /// The bits of the digit of the magnitude under the key's first one: every digit
     /// under 256 up to 256 bits (`magnitude::unsigned`'s rule).
     const UNDER_FIRST: u32 = 8u32.saturating_sub(Self::WIDE.next_power_of_two().trailing_zeros());
+
+    /// The bits under the first word (0 for arrays of no word, which are compiled too).
+    const UNDER_WORD: u32 = Self::WIDE.saturating_sub(W::BITS);
 
     /// The key as one integer, when it has 64 bits at most.
     #[inline(always)]
@@ -84,9 +69,12 @@ impl<W: Word, const N: usize> PartialOrd for Narrow<W, N> {
 }
 
 /// The arrays as such keys.
-pub(crate) fn of_narrow<W: Word, const N: usize>(keys: &mut [[W; N]]) -> &mut [Narrow<W, N>] {
-    // SAFETY: a transparent array of the same type; same borrow.
-    unsafe { &mut *(keys as *mut [[W; N]] as *mut [Narrow<W, N>]) }
+pub(crate) fn of_narrow<E: InWords, const N: usize>(
+    keys: &mut [[E; N]],
+) -> &mut [Narrow<E::As, N>] {
+    // SAFETY: a transparent array of words of the elements' layout and values (`InWords`); same
+    // borrow.
+    unsafe { &mut *(keys as *mut [[E; N]] as *mut [Narrow<E::As, N>]) }
 }
 
 /// The steps before the engine: keys in order are left as they are.
@@ -140,9 +128,13 @@ impl<W: Word, const N: usize> Key for Narrow<W, N> {
         self.0.iter().fold(0, |mixed, w| mix(mixed, w.wide()))
     }
     /// As `magnitude::unsigned`: the place of the first bit over the `UNDER_FIRST` next
-    /// ones, then those; the last digits of keys over 256 bits as one.
+    /// ones, then those; the last digits of keys over 256 bits as one. Of floats, the digit of
+    /// the first one's magnitude (`float::window`).
     #[inline(always)]
-    fn magnitude(self, _: u32) -> usize {
+    fn magnitude(self, form: u32) -> usize {
+        if W::FLOAT {
+            return self.magnitude_of::<BUCKETS>(form);
+        }
         let m = Self::UNDER_FIRST;
         let word = (0..N - 1).find(|&i| self.0[i] > W::default()).unwrap_or(N - 1);
         let ones = self.0[word].wide() | u64::from(word == N - 1) << m;
@@ -150,15 +142,32 @@ impl<W: Word, const N: usize> Key for Narrow<W, N> {
         let down = (W::BITS * (N - 1 - word) as u32 + first).saturating_sub(m);
         (((down << m) as usize) + self.high(down) as usize).min(BUCKETS - 1)
     }
-    fn equal_from(d: usize, _: u32, _: usize) -> u32 {
+    #[inline(always)]
+    fn magnitude_of<const B: usize>(self, form: u32) -> usize {
+        match W::FLOAT {
+            true => window::digit::<B>(self.0[0].wide(), W::BITS, form) & (B - 1),
+            false => self.magnitude(form),
+        }
+    }
+    fn wide_form(form: u32, buckets: usize) -> Option<u32> {
+        W::FLOAT.then(|| window::wide(form, buckets))
+    }
+    fn equal_from(d: usize, form: u32, buckets: usize) -> u32 {
+        if W::FLOAT {
+            return Self::UNDER_WORD + window::equal_from(d, W::BITS, form, buckets);
+        }
         match Self::UNDER_FIRST {
             0 if d >= BUCKETS - 1 => Self::WIDE,
             m => float_equal_from(d, m),
         }
     }
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32> {
-        // Over 256 bits, more places of the first bit than digits.
-        if Self::WIDE > 256 {
+        if W::FLOAT {
+            return window::form_of(sample, shift, W::BITS, |k| k.0[0].wide());
+        }
+        // Over 256 bits, more places of the first bit than digits; and no small keys near 0
+        // where the words' bits do not start there.
+        if Self::WIDE > 256 || !W::UNSIGNED {
             None
         } else {
             magnitude::form(sample, shift, most, n, t)
@@ -170,7 +179,10 @@ impl<W: Word, const N: usize> Key for Narrow<W, N> {
         let first = *keys.first()?;
         Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
     }
-    fn leaf_sort(keys: &mut [Self]) { keys.sort_unstable() }
+    fn leaf_sort(keys: &mut [Self]) {
+        // SAFETY: `Narrow` is a transparent array of words; same borrow.
+        sort_bucket(unsafe { &mut *(keys as *mut [Self] as *mut [[W; N]]) })
+    }
     fn small_max() -> usize { MERGE_MAX }
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) { chain(keys, engine) }
     fn settle_blocks(_: &mut [Self]) -> usize { 0 }

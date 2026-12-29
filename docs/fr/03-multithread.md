@@ -61,7 +61,7 @@ assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
 ```
 
 **Ce que ça fait.** Trie des tableaux de longueur fixe de `u8`, `u16`, `u32`,
-`u64` ou `usize` : par le premier nombre, puis par le deuxième quand les
+`u64`, `usize`, `i32`, `i64`, `isize`, `f32` ou `f64` : par le premier élément, puis par le deuxième quand les
 premiers sont égaux, et ainsi de suite. Les tableaux de plus de 64 octets sont
 triés sur le thread appelant.
 

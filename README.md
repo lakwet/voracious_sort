@@ -100,11 +100,11 @@ works on slices, `Vec` and arrays, and has two methods:
 
 | call | sorts |
 |---|---|
-| `voracious().sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64` |
+| `voracious().sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64`, and arrays of a fixed length (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...) in dictionary order |
 | `voracious().stable().sort_by_key(key)` | any element, by a key of one of the types above, or of a type implementing `SortKey`; equal keys keep their order |
 | `voracious().sort_by_key(key)` | the same, equal keys in any order |
 | `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
-| `voracious_mt().sort()` | the types of `voracious().sort()` and the arrays of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), on several threads (feature `voracious_multithread`, *in development*) |
+| `voracious_mt().sort()` | the types of `voracious().sort()`, on several threads (feature `multithread`, *in development*) |
 | `voracious_mt().sort_by_key(key)` | any element by a key on several threads, equal keys in any order; with `stable()`, in theirs (*in development*: right, not yet as fast as it will be) |
 
 Options of `voracious_mt()`: `threads(n)` (default: one per physical core),

@@ -14,6 +14,11 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   - `voracious_mt()`: `threads(n)` (default: one per physical core),
     `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (a memory
     beside the slice that does not grow with it).
+- **Arrays of arrays**: `sort()` takes slices of arrays of a fixed length of
+  `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+  (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...), in dictionary order, each element in
+  its type's order. On the calling thread, those of more than 128 bits go to
+  the standard library's sort.
 - **In development**, said so in the documentation: their results are
   right, their speed and their defaults may change from one release to the
   next.
@@ -48,10 +53,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   slices, long sorted runs, nearly sorted slices, plateaus, few values,
   dense values counted, keys far apart. It replaces the multithread sort of
   1.x.
-  - Types of `sort()`: `bool`, `char`, every integer type, `f32` and `f64`
-    (in the `total_cmp` order), and the arrays of a fixed length of `u8`,
-    `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), in the
-    arrays' own order.
+  - Types of `sort()`: those of `voracious().sort()`, the arrays of a fixed
+    length included.
   - Threads: the calling thread and threads of the rayon pool it is called
     in (or of the pool given); it never starts a thread. The calling
     thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits

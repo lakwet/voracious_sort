@@ -18,6 +18,9 @@ fn mt_way_by_size() {
     assert_eq!(way(LOOKS_BYTES + 1, Small::Integers, false), Way::Regions);
     assert_eq!(way(8 << 20, Small::Integers, false), Way::Regions);
     assert_eq!(way((8 << 20) + 1, Small::Integers, false), Way::Split);
+    // The arrays of arrays: no looks by one thread.
+    assert_eq!(way(1 << 20, Small::Arrays, false), Way::Regions);
+    assert_eq!(way((8 << 20) + 1, Small::Arrays, false), Way::Split);
     // A small cache: no array takes the regions, those over its share are split.
     let _small = ForcedCache::new(3 << 20);
     assert_eq!(way(1 << 20, Small::Integers, false), Way::Looks);
@@ -228,7 +231,8 @@ fn mt_way_looks_before_pieces() {
         ("runs of equal keys", 0, make(&|_, i| (i as u32 / 500).wrapping_mul(0x9E37_79B9))),
         ("4 runs", 0, make(&|_, i| (i % (N / 4)) as u32 * 40_000 + i as u32)),
         ("8 runs", 0, make(&|_, i| (i % (N / 8)) as u32 * 40_000 + i as u32)),
-        ("16 runs", N, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
+        ("16 runs", 0, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
+        ("32 runs", N, make(&|_, i| (i % (N / 32)) as u32 * 600_000 + i as u32)),
         ("16 far values", 0, make(&|r, _| (r % 16) << 27)),
         ("one value for most", 0, make(&|r, _| if r % 10 < 9 { 7 << 20 } else { r })),
         ("one value for half", N, make(&|r, _| if r % 2 < 1 { 7 << 20 } else { r })),

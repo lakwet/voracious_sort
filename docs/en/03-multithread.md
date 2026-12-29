@@ -58,8 +58,8 @@ pairs.voracious_mt().sort();
 assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
 ```
 
-**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`
-or `usize`: by the first number, then the second when the first are equal, and
+**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`,
+`usize`, `i32`, `i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal, and
 so on. Arrays of more than 64 bytes are sorted on the calling thread.
 
 **Optimised: in part.**

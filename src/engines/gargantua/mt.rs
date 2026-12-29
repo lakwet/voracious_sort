@@ -138,7 +138,7 @@ struct Shared<'a, T, const B: usize = BUCKETS> {
     /// The values the pass counts instead of moving them (`apart`).
     values: Option<Box<[T; B]>>,
     /// The buckets of the digit, if it is evened (`top::even`).
-    even: Option<Even>,
+    even: Option<Box<Even>>,
     /// The slot of each output slice (`NONE` until touched).
     out: Vec<AtomicU32>,
 }
@@ -499,6 +499,12 @@ fn slots_of<T: Key>(keys: &mut [T], k: usize, aux: usize, cfg: Config) -> Slots<
     slots
 }
 
+/// Whether the first split of keys `T` may be evened (`evened::even_wide`): wide keys, but those
+/// split on their magnitude.
+fn chained_wide<T: Key>(cfg: Config) -> bool {
+    cfg.again && T::BYTES > size_of::<u64>() && !T::MAGNITUDE
+}
+
 /// The keys split in `B` buckets (a power of two) on their top digit, each bucket then
 /// gathered from its chains, sorted and written home (`gather`); what is left to sort.
 /// Never inlined: one copy per number of buckets, each with its own tables, would add up
@@ -520,13 +526,21 @@ fn split_home<T: Key, const B: usize>(
     let mut top = wide.filter(|_| !whole).unwrap_or(first.top);
     let k = if whole { first.k } else { super::slot_keys_in::<T>(cfg, n, lots, B) };
     let k = k.min(first.k).max(w);
-    let values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
+    let mut values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
     // Buckets evened, when no value is counted apart: their order starts at 0.
     let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n, B);
     let most = super::gather::alone::<T>(n, k, t, capped, B);
     let evened = spanned.filter(|_| whole && cfg.even && values.is_none());
     let even = |_| super::top::even(keys, top, bit, most, cfg.cut, cfg.even_large);
     let evened = evened.and_then(even);
+    // Wide keys: evened before anything is counted apart, which later splits do.
+    let evened = evened.or_else(|| {
+        let span = spanned.filter(|_| chained_wide::<T>(cfg))?;
+        super::evened::even_wide(keys, top, span, bit, most, B)
+    });
+    if evened.is_some() {
+        values = None;
+    }
     if evened.is_some() {
         top.first = 0;
         crew::mark("evened");
@@ -542,7 +556,7 @@ fn split_home<T: Key, const B: usize>(
     crew::mark("shared");
     let cur = split_passes(&mut sh, crew, &[top.shift], &mut global, audit);
     crew::mark("split");
-    let bits = evened.as_ref().map(|e| &e.bits);
+    let bits = evened.as_ref().map(|e| &e.bits[..]);
     gather_split(&sh, cur, First { k, top, ..first }, crew, bits, most)
 }
 
@@ -553,7 +567,7 @@ fn gather_split<T: Key, const B: usize>(
     cur: usize,
     first: First,
     crew: &Crew,
-    bits: Option<&[u32; BUCKETS]>,
+    bits: Option<&[u32]>,
     most: usize,
 ) -> Left<T> {
     let First { k, w, cfg, par_un, top, .. } = first;

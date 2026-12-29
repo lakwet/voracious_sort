@@ -1,6 +1,7 @@
 //! The pipelines: the chains per key family, which order the detectors and
 //! the engines: `devour` (integers, `char`, `bool`), `ravenous` (floats),
-//! `famished` (records by key), `gluttonous` (argsort, feature `argsort`).
+//! `famished` (records by key), `arrays` (arrays of a fixed length), `gluttonous` (argsort,
+//! feature `argsort`).
 //! Here too what they share: the `chain!` macro they are written
 //! with (one line per rule, the first matching one wins), and the radix path
 //! every key type goes through (`path`: presorted check, near-sorted repair,
@@ -49,6 +50,7 @@ macro_rules! chain {
     };
 }
 
+pub(crate) mod arrays;
 pub(crate) mod devour;
 pub(crate) mod famished;
 // The multithread sort (`voracious_mt`); its chain alone in the A/B builds and the tests.

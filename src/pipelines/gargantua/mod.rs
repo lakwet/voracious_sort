@@ -113,14 +113,16 @@ pub(crate) enum Way {
     Split,
 }
 
-/// Whether a type has the paths of the small arrays: the 32-bit and 64-bit keys, the ones they
-/// are measured on, and whose single-thread sort has the detectors they rely on.
+/// Whether a type has the paths of the small arrays: the 32-bit and 64-bit keys, whose
+/// single-thread sort has the detectors that `Way::Looks` relies on; the arrays of a fixed length,
+/// whose has none: the regions alone.
 #[cfg(feature = "voracious_multithread")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Small {
     No,
     Integers,
     Floats,
+    Arrays,
 }
 
 #[cfg(feature = "voracious_multithread")]
@@ -152,7 +154,7 @@ pub(crate) fn way(bytes: usize, small: Small, low_memory: bool) -> Way {
     let sooner = clusters && small == Small::Integers && !low_memory;
     if !paths || bytes > regions_max(largest, l3s, sooner) {
         Way::Split
-    } else if bytes <= LOOKS_BYTES {
+    } else if bytes <= LOOKS_BYTES && small != Small::Arrays {
         Way::Looks
     } else {
         Way::Regions
@@ -186,7 +188,8 @@ pub(crate) fn cores_for(keys: usize, way: Way, cores: Cores) -> usize {
 }
 
 /// The threads for `keys` keys of `size` bytes sorted by `way` in a pool of `pool` threads on
-/// `cores` physical cores: one under `ALONE_KEYS`; else `asked`, no more than the pool has;
+/// `cores` physical cores: one under `ALONE_KEYS` (`SPLIT_ALONE_BYTES` of wider ones); else
+/// `asked`, no more than the pool has;
 /// with no number asked (0), one per core (the pool's threads at most), and no more than one
 /// per `thread_keys` (`SPLIT_ALONE_BYTES`, `SPLIT_THREAD_BYTES` for the split).
 #[cfg(feature = "voracious_multithread")]
@@ -200,7 +203,9 @@ pub(crate) fn threads_for(
 ) -> usize {
     let (amount, alone, each) = match way {
         Way::Split => (keys * size, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES),
-        Way::Looks | Way::Regions => (keys, ALONE_KEYS, thread_keys(size)),
+        Way::Looks | Way::Regions => {
+            (keys, ALONE_KEYS.min(SPLIT_ALONE_BYTES / size.max(1)), thread_keys(size))
+        },
     };
     if amount < alone {
         return 1;

@@ -9,13 +9,15 @@
 //! - `dense`: few possible values (a narrow span), counted;
 //! - `few`: a few values that hold most of the keys;
 //! - `apart`: the most frequent value of each bucket, counted instead of moved;
-//! - `top`: the digit the first pass splits on (the keys' span, a sample).
+//! - `top`: the digit the first pass splits on (the keys' span, a sample);
+//! - `evened`: buckets of about as many keys each in its place, for wide keys.
 
 // The engine's pieces these detectors work with, under the names their files know.
 use crate::engines::gargantua::{crew, digits, gather, line_head, scatter, share, slots, squeeze};
 
 pub(crate) mod apart;
 pub(crate) mod dense;
+pub(crate) mod evened;
 pub(crate) mod few;
 pub(crate) mod near;
 pub(crate) mod plateaus;

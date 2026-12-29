@@ -12,10 +12,14 @@ mod sealed {
         ($($t:ty),*) => { $(impl Sealed for $t {})* };
     }
     sealed!(bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64);
+    impl<E: crate::engines::elements::InWords, const N: usize> Sealed for [E; N] {}
 }
 
 /// The element types [`Sort::sort`] sorts directly: `bool`, `char`, every
-/// integer type and `f32` / `f64` (floats in [`f64::total_cmp`] order).
+/// integer type, `f32` / `f64` (floats in [`f64::total_cmp`] order), and the arrays of a fixed
+/// length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+/// (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`, `[u8; 16]`...), in dictionary order: the first element
+/// first, each in its type's order. Those of more than 128 bits by the standard library's sort.
 /// Other types: [`Sort::sort_by_key`].
 pub trait Sortable: sealed::Sealed + Copy {
     #[doc(hidden)]
@@ -67,6 +71,19 @@ sortable!(
     f64
 );
 
+macro_rules! sortable_arrays {
+    ($($t:ty),*) => {$(
+        impl<const N: usize> Sortable for [$t; N] {
+            fn sort_impl(arr: &mut [Self]) { crate::pipelines::arrays::sort_arrays(arr) }
+
+            fn in_place_impl(arr: &mut [Self]) {
+                crate::pipelines::arrays::sort_arrays_in_place(arr)
+            }
+        }
+    )*};
+}
+sortable_arrays!(u8, u16, u32, u64, usize, i32, i64, isize, f32, f64);
+
 mod slices {
     pub trait Sealed {}
     impl<T> Sealed for [T] {}
@@ -96,7 +113,8 @@ mod slices {
 /// ```
 pub trait Voracious<T>: slices::Sealed {
     /// A sort of the slice on the calling thread, started by [`Sort::sort`] (`bool`,
-    /// `char`, integers, `f32`, `f64`) or [`Sort::sort_by_key`] (any element, by a key).
+    /// `char`, integers, `f32`, `f64`, arrays of a fixed length of them: [`Sortable`]) or
+    /// [`Sort::sort_by_key`] (any element, by a key).
     fn voracious(&mut self) -> Sort<'_, T>;
 
     /// A sort of the slice on several threads, started by [`MtSort::sort`] or
@@ -191,8 +209,8 @@ impl<'a, T> Sort<'a, T> {
     /// change the order of elements with equal keys.
     pub fn in_place(self) -> InPlaceSort<'a, T> { InPlaceSort { keys: self.keys } }
 
-    /// Sorts the slice (`bool`, `char`, integers, `f32`, `f64`; floats in
-    /// [`f64::total_cmp`] order).
+    /// Sorts the slice (`bool`, `char`, integers, `f32`, `f64`, arrays of a fixed length:
+    /// [`Sortable`]; floats in [`f64::total_cmp`] order).
     pub fn sort(self)
     where
         T: Sortable,
@@ -254,7 +272,7 @@ pub struct InPlaceSort<'a, T> {
 }
 
 impl<T> InPlaceSort<'_, T> {
-    /// Sorts the slice with no buffer (`bool`, `char`, integers, `f32`, `f64`; floats in
+    /// Sorts the slice with no buffer (the types of [`Sort::sort`]; floats in
     /// [`f64::total_cmp`] order).
     pub fn sort(self)
     where
