@@ -3,9 +3,9 @@ name: CI
 # Every pull request and every push to master or dev: the formatting is checked and
 # the correctness tests run (public API in tests/, unit tests, doc examples),
 # plus a build with the minimum Rust version. Pull requests test on Linux
-# x86-64 only (about 30 min); pushes to master or dev also on Windows x86-64
-# and macOS ARM (Windows takes 40 min and more, macOS runners are often
-# unavailable). Miri runs on every push to master or dev (one to
+# x86-64 (about 50 min) and Linux i686 (32 bits) but its end-to-end tests; pushes to
+# master or dev also on Windows x86-64 and macOS ARM (Windows takes 40 min and
+# more, macOS runners are often unavailable), and whole on i686 (about 75 min). Miri runs on every push to master or dev (one to
 # two hours): on macOS ARM (the NEON paths) and on Linux x86-64 with AVX2
 # enabled at compile time (without it Miri detects no AVX2 and checks only
 # the scalar paths), and on s390x, interpreted (a big-endian target: byte
@@ -21,6 +21,12 @@ on:
     branches: [ master, dev ]
   pull_request:
     branches: [ master, dev ]
+
+# The latest push only: on a branch as on a pull request, it stops the run of the one before,
+# whose commits it holds. GitHub runs about 20 jobs at a time, the others wait for their turn.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,6 +102,7 @@ jobs:
   # reviews, none by a test run). Also the paths of x86 without x86-64 SIMD.
   i686:
     name: Tests (Linux i686, 32-bit, overflow checks)
+    # The end-to-end tests, which take 45 min of its 75, on dev and master only.
     runs-on: ubuntu-latest
     env:
       RUSTFLAGS: -C overflow-checks=on
@@ -108,6 +115,7 @@ jobs:
       # Two at a time: together, their large arrays exhaust the 4 GiB
       # address space of a 32-bit process.
       - name: End-to-end tests
+        if: github.event_name == 'push'
         run: cargo +stable test --release --target i686-unknown-linux-gnu --features "voracious_multithread" --test correctness -- --test-threads=2
       - name: Random tests and documentation examples
         run: |
