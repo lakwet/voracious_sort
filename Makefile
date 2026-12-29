@@ -197,6 +197,10 @@ bench-16-short-native: ## bench-16-short with -C target-cpu=native (< 1 h; borro
 	@$(MAKE) --no-print-directory bench-type T=i16 NATIVE=1 $(BENCH16_SHORT)
 	@echo "done: send the bench-type-u16-native-short-* and bench-type-i16-native-short-* files (.csv and .txt)"
 
+# The multithread sort on a borrowed machine: one file, to send.
+bench-mt: ## the multithread sort against others, 1 and 2 billion u32 and u64 (RIVALS=0: no C++ ones); send bench_work/bench-mt-*.txt
+	@RUSTFLAGS='$(BENCH_RUSTFLAGS)' bash tools/bench_mt.sh bench_work/bench-mt-$(CPU_SLUG)-$(BENCH_STAMP).txt
+
 # Simulated i16 bench (bench-vora/examples/ab_i16.rs, cold, median of 11): the generic
 # chain against std, turbosort and blazing, written to
 # bench_work/<host>/abench-cold-i16-<host>-<UTC date>.csv for the viewer.
@@ -343,4 +347,4 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 .DEFAULT_GOAL := help
-.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type trace trace-ab trace-write sentinel reach help
+.PHONY: test test-scalar test-i686 test-small-stack test-miri test-miri-avx2 test-miri-be test-fuzzy kani build check lint fmt doc clean bench bench-type bench-records bench-big bench-big-type bench-mt trace trace-ab trace-write sentinel reach help

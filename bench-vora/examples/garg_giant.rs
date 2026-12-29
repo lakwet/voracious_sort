@@ -1,6 +1,7 @@
 //! Giant arrays next to other sorts (dev): as `garg_big` (uniform keys made in place, no
 //! copy of the input, the result checked by its order and its sum), each sort in turn:
-//! SORTS (`garg,mt,rayon`: gargantua, the old multithread sort, rayon's unstable sort) and
+//! SORTS (`auto,low,v1,rdst,rayon`: the sort as called and in low memory, the 1.x multithread
+//! sort, rdst's, rayon's unstable sort; `garg,mt`: a variant of the engine, the method of 2.0) and
 //! LIBS (`name=library,...`: C functions `<name>_<T>(keys, n, threads)`, as in `garg_dist`).
 //! Env: T (u32 | u64), N (keys: `5G`, `500M`), THREADS (16), VARIANT (gargantua's letters),
 //! REPS (2).
@@ -9,9 +10,11 @@
 #![allow(deprecated)]
 
 use rayon::slice::ParallelSliceMut;
+use rdst::RadixSort as _;
 use std::time::Instant;
 use voracious_radix_sort as v;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::{RadixSort, Voracious};
+use voracious_v1::RadixSort as V1;
 
 mod libs {
     use std::ffi::{c_char, c_void, CString};
@@ -98,6 +101,22 @@ trait Big: Copy + Send + Sync + PartialOrd + Default {
     fn wide(self) -> u64;
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool;
     fn old(keys: &mut [Self], t: usize);
+    /// The sort as called, in low memory or not.
+    fn called(keys: &mut [Self], t: usize, low: bool);
+    fn v1(keys: &mut [Self], t: usize);
+    fn rdst(keys: &mut [Self]);
+}
+
+/// The sorts that every type calls by the same name.
+macro_rules! others {
+    () => {
+        fn old(keys: &mut [Self], t: usize) { RadixSort::voracious_mt_sort(keys, t) }
+        fn called(keys: &mut [Self], t: usize, low: bool) {
+            keys.voracious_mt().threads(t).low_memory(low).sort()
+        }
+        fn v1(keys: &mut [Self], t: usize) { V1::voracious_mt_sort(keys, t) }
+        fn rdst(keys: &mut [Self]) { keys.radix_sort_unstable() }
+    };
 }
 
 impl Big for u32 {
@@ -106,7 +125,7 @@ impl Big for u32 {
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
         v::ab_gargantua_mt_u32(name, keys, t, true)
     }
-    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt_sort(t) }
+    others!();
 }
 
 impl Big for u64 {
@@ -115,7 +134,7 @@ impl Big for u64 {
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
         v::ab_gargantua_mt_u64(name, keys, t, true)
     }
-    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt_sort(t) }
+    others!();
 }
 
 /// Calls `work` on the chunks of `keys`, one thread each, with the first index of each;
@@ -168,6 +187,13 @@ fn sorts<T: Big + Ord + 'static>(name: &str, t: usize) -> Vec<(String, Sort<T>)>
         out.push((sort.to_string(), match sort {
             "garg" => Box::new(move |a| assert!(T::sort(&variant, a, t), "no variant")),
             "mt" => Box::new(move |a| T::old(a, t)),
+            "auto" => Box::new(move |a| T::called(a, t, false)),
+            "low" => Box::new(move |a| T::called(a, t, true)),
+            "v1" => Box::new(move |a| T::v1(a, t)),
+            "rdst" => {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
+                Box::new(move |a| pool.install(|| T::rdst(a)))
+            }
             "rayon" => {
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
                 Box::new(move |a| pool.install(|| a.par_sort_unstable()))

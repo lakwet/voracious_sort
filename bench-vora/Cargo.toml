@@ -73,7 +73,7 @@ required-features = ["ab"]
 
 [[example]]
 name = "garg_giant"
-required-features = ["ab"]
+required-features = ["ab", "mt"]
 
 [[example]]
 name = "garg_rec"
