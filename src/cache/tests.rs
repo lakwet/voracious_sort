@@ -61,23 +61,31 @@ fn fast_cores_read() {
 fn l2_cores_read() {
     assert!((1..=64).contains(&l2_cores()));
     if cfg!(any(windows, target_os = "linux")) && !cfg!(miri) {
-        let shared = os::l2_cores();
+        let shared = os::sharing(2);
         assert!(shared.is_some_and(|s| s >= 1 && Some(s) <= os::cores()), "{:?}", shared);
     }
     let _forced = crate::testing::ForcedCache::new(1 << 16);
     assert_eq!(l2_cores(), 1);
 }
 
+/// A core's share of the largest cache: no more than that cache, no less than its share of the
+/// L2; the whole cache while its size is forced.
+#[test]
+fn core_share_read() {
+    assert!((l2_bytes() / l2_cores()..=largest_bytes()).contains(&core_share()));
+    let _forced = crate::testing::ForcedCache::new(1 << 16);
+    assert_eq!(core_share(), 1 << 16);
+}
+
 /// Linux: the CPUs of a list.
 #[cfg(all(target_os = "linux", not(miri)))]
 #[test]
 fn cpu_lists_counted() {
-    use super::os::list_len;
-    assert_eq!(
-        (list_len("0-3"), list_len("0-3,8,10-11\n"), list_len("5")),
-        (Some(4), Some(7), Some(1))
-    );
-    assert_eq!((list_len(""), list_len("3-1"), list_len("a-b")), (None, None, None));
+    use super::os::list;
+    let some = |cpus: &[usize]| Some(cpus.to_vec());
+    assert_eq!((list("0-3"), list("5")), (some(&[0, 1, 2, 3]), some(&[5])));
+    assert_eq!(list("0-3,8,10-11\n"), some(&[0, 1, 2, 3, 8, 10, 11]));
+    assert_eq!((list(""), list("3-1"), list("a-b")), (None, None, None));
 }
 
 /// Linux: a core per different list of siblings, the CPUs' folders only.

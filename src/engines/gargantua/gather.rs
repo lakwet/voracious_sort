@@ -105,11 +105,11 @@ pub(crate) const GATHER_MAX: usize = 4 << 20;
 /// threads sort `n` keys: an even share of the array per thread, or the others
 /// would wait for it, `whole_bytes` at most (a private buffer in cache);
 /// `MAX_SHARES` where that is more (large arrays), `capped` bytes at most
-/// (`Config::capped`; 0: no cap), and a slot of `k` keys.
-pub(crate) fn alone<T>(n: usize, k: usize, t: usize, capped: usize) -> usize {
+/// (`Config::capped`; 0: no cap), and a slot of `k` keys. `buckets`: those of the split.
+pub(crate) fn alone<T>(n: usize, k: usize, t: usize, capped: usize, buckets: usize) -> usize {
     let share = (n / t).min(whole_bytes() / size_of::<T>());
     let cap = if capped > 0 { capped / size_of::<T>() } else { usize::MAX };
-    share.max(tuned::get(Tuned::Shares, MAX_SHARES) * n.div_ceil(BUCKETS)).min(cap).max(k)
+    share.max(tuned::get(Tuned::Shares, MAX_SHARES) * n.div_ceil(buckets)).min(cap).max(k)
 }
 
 /// Even shares of the array (n / 256) over which a bucket is taken for one of uneven keys
@@ -129,8 +129,9 @@ pub(crate) const UNEVEN_SHARES: usize = 2;
 /// `capped` if the caller caps them (`Config::capped`); else, with `uneven`,
 /// `UNEVEN_SHARES` even shares once that is `GATHER_MAX` or more (the arrays measured;
 /// under it the limit would be lower than the one a caller gets by asking for a cap).
-pub(crate) fn gathered_max<T>(capped: usize, uneven: bool, n: usize) -> usize {
-    let shares = tuned::get(Tuned::Uneven, UNEVEN_SHARES) * n.div_ceil(BUCKETS) * size_of::<T>();
+/// `buckets`: those of the split.
+pub(crate) fn gathered_max<T>(capped: usize, uneven: bool, n: usize, buckets: usize) -> usize {
+    let shares = tuned::get(Tuned::Uneven, UNEVEN_SHARES) * n.div_ceil(buckets) * size_of::<T>();
     match (capped, uneven && shares >= GATHER_MAX) {
         (0, true) => shares,
         _ => capped,
@@ -242,9 +243,9 @@ impl Source {
     /// `buckets`, the slots of its chain in every row (`rows[i]`: a row's
     /// chains and their keys). A bucket of more than `most` keys is not to be
     /// sorted, but written home by several threads: in parts of an even share of
-    /// the array (n / 256), so at most as many more parts as there are buckets.
+    /// the array, so at most as many more parts as there are buckets.
     /// The first of `buckets` is that of the value `first` of the `digit`, the next
-    /// ones follow modulo 256. `bits`: the bit from which the keys of each bucket are equal,
+    /// ones follow modulo their number. `bits`: the bit from which the keys of each bucket are equal,
     /// when the buckets are not those of a digit (`top::even`).
     #[cfg(test)]
     pub(crate) fn chained<T: Key>(
@@ -270,9 +271,9 @@ impl Source {
         bits: Option<&[u32; BUCKETS]>,
         again: impl Fn(usize) -> bool,
     ) -> Self {
-        let share = sp.len().div_ceil(BUCKETS);
+        let share = sp.len().div_ceil(buckets.len());
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
-        for (i, (d, bucket)) in from_first(digit.first).zip(buckets).enumerate() {
+        for (i, (d, bucket)) in from_first(digit.first, buckets.len()).zip(buckets).enumerate() {
             let mut from = Vec::new();
             for (chain, count) in rows.iter().map(|(c, n)| (&c[d], n[d])) {
                 for (i, &s) in chain.iter().enumerate() {
@@ -756,7 +757,7 @@ impl<'a, T: Key> Homes<'a, T> {
         });
         let mut next = [0usize; BUCKETS];
         let mut home = part.home;
-        for d in from_first(first) {
+        for d in from_first(first, BUCKETS) {
             (next[d], home) = (home, home + counts[d]);
         }
         let held = (tuned::get(Tuned::Again, AGAIN_BYTES) / size_of::<T>()).max(1);
@@ -785,7 +786,7 @@ impl<'a, T: Key> Homes<'a, T> {
         // Read back by this thread: what it streamed is written first.
         stream::fence();
         let mut home = part.home;
-        for len in from_first(first).map(|d| counts[d]).filter(|&len| len > 0) {
+        for len in from_first(first, BUCKETS).map(|d| counts[d]).filter(|&len| len > 0) {
             // SAFETY: the part's positions lie in the array (`Space::place`), each of them
             // was just written by this thread, whose stores claimed their slots; no other
             // thread reads or writes a position of this part (each part has its own), and

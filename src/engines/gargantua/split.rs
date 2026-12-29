@@ -1,7 +1,8 @@
 //! A split pass (every digit but the last): each bucket grows a chain of
 //! full slots, the last one partial.
 
-use super::digits::{Key, BUCKETS};
+#[cfg(any(test, feature = "ab"))] use super::digits::BUCKETS;
+use super::digits::{boxed, Key};
 use super::scatter::{read_chains, Piece, Scatter, Target};
 use super::slots::Slots;
 
@@ -15,9 +16,9 @@ impl Chains {
     #[cfg(any(test, feature = "ab"))]
     pub(super) fn new() -> Self { Self { lists: vec![Vec::new(); BUCKETS] } }
 
-    /// Empties the chains (one per bucket), keeping their capacity.
-    pub(super) fn reset(&mut self) {
-        self.lists.resize_with(BUCKETS, Vec::new);
+    /// Empties the chains, one for each of `buckets`, keeping their capacity.
+    pub(super) fn reset(&mut self, buckets: usize) {
+        self.lists.resize_with(buckets, Vec::new);
         self.lists.iter_mut().for_each(Vec::clear);
     }
 }
@@ -51,15 +52,15 @@ impl<T: Copy> Target<T> for Chains {
 
 /// One split pass on the digit at `shift`: reads the lists of pieces of
 /// `input` in order, leaves the buckets in `out`.
-pub(super) fn split_pass<'c, T: Key>(
+pub(super) fn split_pass<'c, T: Key, const B: usize>(
     input: impl IntoIterator<Item = Vec<Piece<'c>>>,
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     out: &mut Chains,
 ) {
-    out.reset();
-    sc.start(&[0; BUCKETS]);
+    out.reset(B);
+    sc.start(&boxed(0));
     for pieces in input {
         read_chains(&pieces, shift, sc, slots, out);
     }

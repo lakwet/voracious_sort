@@ -18,7 +18,7 @@ use crate::detectors::multithread::top::{self, Digit, Span};
 use crate::detectors::multithread::{apart, few, runs};
 use crate::engines::gargantua::crew::{self, Crew};
 use crate::engines::gargantua::routes::{self, Route};
-use crate::engines::gargantua::{gather, Config, Key, Known};
+use crate::engines::gargantua::{gather, Config, Key, Known, BUCKETS};
 
 /// The sort of the parts of an array that a detector leaves to the engine, with what is
 /// known of their keys.
@@ -143,7 +143,7 @@ pub(crate) fn digit<T: Key>(
     // Without the cap of the gathered buckets: the digit of the magnitude is judged on
     // the buckets it leaves far over an even share (with the cap, a few MiB, it leaves
     // as many keys over it as the plain digit on large arrays, and was never chosen).
-    let most = gather::alone::<T>(n, k, t, 0);
+    let most = gather::alone::<T>(n, k, t, 0, BUCKETS);
     // Judged on the keys that the pass moves, not on those it counts apart.
     let form = |digit: Digit| {
         let sample = top::sample_of(keys, top::form_sample(n));

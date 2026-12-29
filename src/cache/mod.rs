@@ -284,7 +284,22 @@ pub(crate) fn l2_cores() -> usize {
     if TEST_CACHE.with(|c| c.get()) != 0 {
         return 1;
     }
-    SHARED.get_or_init(os::l2_cores).filter(|&c| c > 0).unwrap_or(1)
+    SHARED.get_or_init(|| os::sharing(2)).filter(|&c| c > 0).unwrap_or(1)
+}
+
+/// A core's share of the largest cache it reaches, in bytes, when every core works: the L3 or
+/// the L2, over the physical cores that share it (all of the L2 where it is larger than the
+/// core's share of the L3).
+#[cfg_attr(not(any(test, feature = "ab", feature = "voracious_multithread")), allow(dead_code))]
+pub(crate) fn core_share() -> usize {
+    static SHARED: OnceLock<Option<usize>> = OnceLock::new();
+    let (l2, largest) = (l2_bytes() / l2_cores(), largest_bytes());
+    let l3_cores = || SHARED.get_or_init(|| os::sharing(3)).filter(|&c| c > 0);
+    // An L3 whose cores are not told is taken for one that all of them share.
+    match largest > l2_bytes() {
+        true => l2.max(largest / l3_cores().unwrap_or_else(core_threads)),
+        false => l2,
+    }
 }
 
 /// Cache line size in bytes (Apple Silicon: 128; x86 and the Snapdragon X:

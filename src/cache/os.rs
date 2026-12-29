@@ -150,10 +150,10 @@ mod imp {
         cores
     }
 
-    /// The physical cores that share the L2 of the fastest cores (`fastest(2)`:
-    /// the smallest such cache): those whose logical processors are in its
-    /// mask. Entries: as `fastest`.
-    pub(crate) fn l2_cores() -> Option<usize> {
+    /// The physical cores that share the cache of `wanted` level (2 or 3) of the fastest
+    /// cores (`fastest`: the smallest such cache): those whose logical processors are in
+    /// its mask. Entries: as `fastest`.
+    pub(crate) fn sharing(wanted: u8) -> Option<usize> {
         let b = entries(RELATION_CACHE)?;
         let (fast, cores) = (fastest_cores(), core_masks());
         let mut best: Option<(usize, usize)> = None;
@@ -165,7 +165,7 @@ mod imp {
             }
             let (level, kind) = (b[off + 8], u32_at(&b, off + 16)?);
             let data = kind == CACHE_DATA || kind == CACHE_UNIFIED;
-            if rel == RELATION_CACHE && level == 2 && data {
+            if rel == RELATION_CACHE && level == wanted && data {
                 if let Some((mask, group)) = group_mask_at(&b, off + 40) {
                     let bytes = u32_at(&b, off + 12)? as usize;
                     let within = |g: u16, m: u64| g == group && m & mask != 0;
@@ -270,32 +270,38 @@ mod imp {
         Some(distinct(cpus()?.filter_map(siblings)))
     }
 
-    /// The physical cores that share the first CPU's L2 (data or unified): the
-    /// CPUs of its `shared_cpu_list`, by the logical CPUs of a core.
-    pub(crate) fn l2_cores() -> Option<usize> {
-        let cpu = std::path::Path::new("/sys/devices/system/cpu/cpu0");
+    /// The physical cores that share the first CPU's cache of `wanted` level (2 or 3; data
+    /// or unified): the CPUs of its `shared_cpu_list`, those of a core counted once.
+    pub(crate) fn sharing(wanted: u8) -> Option<usize> {
+        let cpus = std::path::Path::new("/sys/devices/system/cpu");
         let read = |f: std::path::PathBuf| std::fs::read_to_string(f).ok();
-        let per_core = list_len(&read(cpu.join("topology/thread_siblings_list"))?)?;
-        for index in std::fs::read_dir(cpu.join("cache")).ok()?.flatten() {
+        for index in std::fs::read_dir(cpus.join("cpu0/cache")).ok()?.flatten() {
             let of = |f: &str| read(index.path().join(f));
             let (Some(level), Some(kind)) = (of("level"), of("type")) else { continue };
-            if level.trim() == "2" && matches!(kind.trim(), "Data" | "Unified") {
-                return Some(list_len(&of("shared_cpu_list")?)? / per_core.max(1));
+            let level = level.trim().parse::<u8>().ok() == Some(wanted);
+            if level && matches!(kind.trim(), "Data" | "Unified") {
+                let siblings =
+                    |cpu| read(cpus.join(format!("cpu{cpu}/topology/thread_siblings_list")));
+                let cores =
+                    distinct(list(&of("shared_cpu_list")?)?.into_iter().filter_map(siblings));
+                return (cores > 0).then_some(cores);
             }
         }
         None
     }
 
     /// The CPUs of a list like "0-3,8,10-11".
-    pub(crate) fn list_len(list: &str) -> Option<usize> {
-        let len = |part: &str| match part.split_once('-') {
-            Some((a, b)) => {
-                let (a, b) = (a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?);
-                b.checked_sub(a)?.checked_add(1)
-            },
-            None => part.trim().parse::<usize>().ok().map(|_| 1),
-        };
-        list.trim().split(',').map(len).sum()
+    pub(crate) fn list(list: &str) -> Option<Vec<usize>> {
+        let mut all = Vec::new();
+        for part in list.trim().split(',') {
+            let (a, b) = part.split_once('-').unwrap_or((part, part));
+            let (a, b) = (a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?);
+            if b < a {
+                return None;
+            }
+            all.extend(a..=b);
+        }
+        Some(all)
     }
 
     /// The number of different lists.
@@ -399,8 +405,14 @@ mod imp {
     /// The physical cores of the fastest kind (`perflevel0`; none reported on Intel Macs).
     pub(crate) fn fast_cores() -> Option<usize> { sysctl(b"hw.perflevel0.physicalcpu\0") }
 
-    /// The performance cores that share an L2 (Apple Silicon: a cluster's).
-    pub(crate) fn l2_cores() -> Option<usize> { sysctl(b"hw.perflevel0.cpusperl2\0") }
+    /// The cores that share a cache of `wanted` level: the performance cores of a cluster for
+    /// the L2 of Apple Silicon, every core for the L3 of an Intel Mac.
+    pub(crate) fn sharing(wanted: u8) -> Option<usize> {
+        match wanted {
+            2 => sysctl(b"hw.perflevel0.cpusperl2\0"),
+            _ => cores(),
+        }
+    }
 
     /// The cache line size, in bytes (Apple Silicon: 128).
     pub(crate) fn line() -> Option<usize> { sysctl(b"hw.cachelinesize\0") }
@@ -422,11 +434,11 @@ mod imp {
     pub(crate) fn cores() -> Option<usize> { None }
 
     /// Unknown.
-    pub(crate) fn l2_cores() -> Option<usize> { None }
+    pub(crate) fn sharing(_: u8) -> Option<usize> { None }
 }
 
 #[cfg(all(target_os = "macos", not(miri)))] pub(super) use imp::fast_cores;
 #[cfg(all(test, windows, not(miri)))] pub(super) use imp::group_mask_at;
-pub(super) use imp::{cores, l2_cores, levels, line, query};
+pub(super) use imp::{cores, levels, line, query, sharing};
 #[cfg(all(test, target_os = "linux", not(miri)))]
-pub(super) use imp::{distinct, is_cpu, list_len, parse_size};
+pub(super) use imp::{distinct, is_cpu, list, parse_size};

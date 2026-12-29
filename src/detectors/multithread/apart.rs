@@ -19,19 +19,22 @@ use super::share::{share_with, PARTS_PER_THREAD};
 /// part of what a key costs in the whole sort.
 const SHARE: usize = 16;
 
-/// For each value of the digit at `shift`, the value counted among the keys that
+/// For each of the `B` values of the digit at `shift`, the value counted among the keys that
 /// have it: the most frequent of `sample`, or one of another bucket, that no
 /// key of this one equals. `None` when the repeated ones are too few.
-pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<Box<[T; BUCKETS]>> {
+pub(crate) fn values<T: Key, const B: usize>(
+    mut sample: Vec<T>,
+    shift: u32,
+) -> Option<Box<[T; B]>> {
     sample.sort_unstable();
-    let mut best = vec![(0, T::default()); BUCKETS];
+    let mut best = vec![(0, T::default()); B];
     for same in sample.chunk_by(|a, b| a == b).filter(|same| same.len() > 1) {
-        let best = &mut best[same[0].digit(shift)];
+        let best = &mut best[same[0].digit_of::<B>(shift)];
         *best = (*best).max((same.len(), same[0]));
     }
     let taken: usize = best.iter().map(|(times, _)| times).sum();
     let other = best.iter().find(|(times, _)| *times > 0)?.1;
-    let mut values = boxed::<T, BUCKETS>(other);
+    let mut values = boxed::<T, B>(other);
     for (of_bucket, &(_, value)) in
         values.iter_mut().zip(&best).filter(|(_, (times, _))| *times > 0)
     {
@@ -47,7 +50,7 @@ pub(crate) fn values<T: Key>(mut sample: Vec<T>, shift: u32) -> Option<Box<[T; B
 /// values of 60 % of 3 million floats: the digit of the magnitude chosen or not from
 /// one array to the next, 1.0 or 2.3 ns per key).
 pub(crate) fn moved<T: Key>(mut sample: Vec<T>, shift: u32) -> Vec<T> {
-    if let Some(values) = values(sample.clone(), shift) {
+    if let Some(values) = values::<T, BUCKETS>(sample.clone(), shift) {
         sample.retain(|&k| k != values[k.digit(shift)]);
     }
     sample

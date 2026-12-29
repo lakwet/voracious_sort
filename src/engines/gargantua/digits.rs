@@ -11,6 +11,10 @@ use crate::pipelines::devour::{chain32, chain64, devour_sort};
 /// Buckets of a pass: one per value of an 8-bit digit.
 pub(crate) const BUCKETS: usize = 256;
 
+/// Buckets of a first split at most: 4096, whose write-combining buffers (512 bytes each)
+/// take 2 MiB per thread. Measured up to there (Ryzen 3950X, two billion keys).
+pub(crate) const WIDEST: usize = 4096;
+
 /// `N` copies of `value`, on the heap: a table of one key per bucket, made on the stack,
 /// grows with the key, and the sort keeps several at each level it goes down (keys of 64
 /// bytes equal on their first bytes, level after level, overflowed a 1 MiB stack).
@@ -20,8 +24,8 @@ pub(crate) fn boxed<T: Copy, const N: usize>(value: T) -> Box<[T; N]> {
     Box::<[T; N]>::try_from(all).unwrap_or_else(|_| unreachable!("gargantua: a table of N keys"))
 }
 
-/// A histogram of one digit.
-pub(crate) type Hist = [usize; BUCKETS];
+/// A histogram of one digit, of `B` values.
+pub(crate) type Hist<const B: usize = BUCKETS> = [usize; B];
 
 /// Keys sorted by gargantua as the unsigned integers of their order (their bits): digit b
 /// is byte b of these, from the least significant (`shift` = 8 b).
@@ -39,6 +43,15 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// The 8-bit digit at bit `shift` (below `BUCKETS`: the buffer writes
     /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
+    /// The digit of `B` values (a power of two, `BUCKETS` or more) at bit `shift`, below
+    /// `B`; that of the magnitude keeps its `BUCKETS` values.
+    #[inline(always)]
+    fn digit_of<const B: usize>(self, shift: u32) -> usize {
+        match B == BUCKETS || Self::MAGNITUDE {
+            true => self.digit(shift),
+            false => self.high(shift) as usize & (B - 1),
+        }
+    }
     /// The key's bits from `shift` up (`shift` below the key's width): the 64 lowest of these.
     fn high(self, shift: u32) -> u64;
     /// The digit of the key's magnitude (`magnitude`, `float`) in the form `form`, below
@@ -208,10 +221,10 @@ pub(crate) fn active_digits(hist: &[Hist], n: usize) -> Vec<usize> {
     (0..hist.len()).filter(|&b| !hist[b].contains(&n)).collect()
 }
 
-/// The buckets in the keys' order when `first` holds the smallest ones
+/// The `buckets` buckets in the keys' order when `first` holds the smallest ones
 /// (`top::Digit`).
-pub(crate) fn from_first(first: usize) -> impl Iterator<Item = usize> {
-    (first..first + BUCKETS).map(|d| d % BUCKETS)
+pub(crate) fn from_first(first: usize, buckets: usize) -> impl Iterator<Item = usize> {
+    (first..first + buckets).map(move |d| d % buckets)
 }
 
 /// Each bucket's first position in the sorted output (exclusive prefix sums).

@@ -37,6 +37,7 @@ mod leaves;
 mod magnitude;
 mod mt;
 mod narrow;
+mod packets;
 mod pairs;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] mod permute;
 #[cfg(feature = "voracious_multithread")] mod pieces;
@@ -72,9 +73,10 @@ pub(crate) mod words;
 use crate::detectors::multithread::{apart, dense, runs, top};
 #[cfg(test)] use crate::detectors::multithread::{few, near, plateaus};
 #[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
+use digits::Hist;
 pub(crate) use digits::Key;
+pub(crate) use digits::BUCKETS;
 #[cfg(any(test, feature = "ab"))] use digits::{active_digits, histograms};
-use digits::{Hist, BUCKETS};
 #[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) use mt::sort_leaf;
 #[cfg(feature = "voracious_multithread")] pub(crate) use mt::{sort_by_pieces, sort_mt_looked};
@@ -145,11 +147,16 @@ const PAGE_BYTES: usize = 4 << 10;
 /// u32 keys, 12 threads of a Snapdragon X: 1.0 ns per key with slots of 4
 /// KiB, 1.6 with 1 KiB).
 fn slot_keys_mt<T>(cfg: Config, n: usize, t: usize) -> usize {
+    slot_keys_in::<T>(cfg, n, t, BUCKETS)
+}
+
+/// `slot_keys_mt` for a split in `buckets`.
+fn slot_keys_in<T>(cfg: Config, n: usize, t: usize, buckets: usize) -> usize {
     let k = slot_keys_cfg::<T>(cfg);
     if cfg.fitted == 0 {
         return k;
     }
-    let share = (n / (BUCKETS * t * cfg.fitted)).max(1);
+    let share = (n / (buckets * t * cfg.fitted)).max(1);
     let least = if cfg.gather { keys_in::<T>(PAGE_BYTES) } else { wc_keys_cfg::<T>(cfg) };
     (1 << share.ilog2()).clamp(least.min(k), k)
 }
@@ -267,6 +274,9 @@ pub(crate) struct Config {
     /// private buffer as large as it is (`gather::TRIAL_PLACE`); dev builds only (ignored
     /// elsewhere).
     pub(crate) place: bool,
+    /// The buckets of the first split, as a power of two (0: as many as the size asks for,
+    /// `packets::buckets`).
+    pub(crate) packets: u32,
     /// Large pages asked for the auxiliary slots and the gather's buffers
     /// (`huge`).
     pub(crate) huge: bool,
@@ -376,6 +386,7 @@ impl Config {
         even_large: false,
         resplit: false,
         whole_shr: 0,
+        packets: 0,
     };
 
     /// The default of `sort`.
@@ -437,7 +448,8 @@ impl Config {
     /// (`place`), `Z` (`even`), `C` (`cut`), `M` (`capped`), `E` (`regions`; `EE`,
     /// `EEE`: larger buckets), `G` (`grouped`), `W` (`by_word`; `WW` to `WWWW`:
     /// the type's other sorts on trial), `K` (`pieces`; `KK`: merged by one thread; `KKK`:
-    /// in one round); e.g. `a234`.
+    /// in one round), `T` (a first split in 256 buckets; `TT` to `TTTTT`: in 512 to 4096;
+    /// `packets`); e.g. `a234`.
     #[cfg(any(test, feature = "ab"))]
     pub(crate) fn parse(name: &str) -> Option<Self> {
         let workflow = match name.as_bytes().first()? {
@@ -446,7 +458,7 @@ impl Config {
             _ => return None,
         };
         let rest = &name[1..];
-        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHK".contains(&c)) {
+        if !rest.bytes().all(|c| b"234xsphqoifcdlmrgbjkvnyetwRAQPZCMUEGWSHKT".contains(&c)) {
             return None;
         }
         let has = |c| rest.contains(c);
@@ -497,6 +509,10 @@ impl Config {
             // Trial: `E` the whole digit, `EE` buckets of a group's size, `EEE` of four.
             pieces: rest.matches('K').count().min(3),
             regions: least('E'),
+            packets: match rest.matches('T').count() {
+                0 => 0,
+                times => 7 + times.min(5) as u32,
+            },
             grouped: has('G'),
             by_word: rest.matches('W').count(),
             capped: if has('M') { gather::GATHER_MAX } else { 0 },

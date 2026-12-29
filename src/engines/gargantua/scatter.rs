@@ -30,13 +30,13 @@ pub(crate) trait Target<T> {
 }
 
 /// The write-combining buffers.
-pub(crate) struct Wc<T> {
+pub(crate) struct Wc<T, const B: usize = BUCKETS> {
     /// W keys per bucket.
     pub(crate) buf: Vec<T>,
     /// Each bucket's first position.
-    off: Hist,
+    off: Box<Hist<B>>,
     /// Each bucket's rotation in its buffer, in keys (below W).
-    pub(crate) stag: Hist,
+    pub(crate) stag: Box<Hist<B>>,
     /// log2 of W.
     w_log: u32,
     /// Bytes of `buf` before the first buffer (0, or those that put the buffers' ends on
@@ -46,11 +46,13 @@ pub(crate) struct Wc<T> {
     block: usize,
 }
 
-/// The buffers, the buckets' write positions and the per-key loop to use.
-pub(crate) struct Scatter<T> {
+/// The buffers, the buckets' write positions and the per-key loop to use, for a digit of `B`
+/// values. The tables of one word per bucket are on the heap: with 4096 buckets they would
+/// overflow a stack of 1 MiB.
+pub(crate) struct Scatter<T, const B: usize = BUCKETS> {
     /// Each bucket's next position.
-    pub(crate) pos: Hist,
-    pub(crate) wc: Wc<T>,
+    pub(crate) pos: Box<Hist<B>>,
+    pub(crate) wc: Wc<T, B>,
     /// Two keys per step (`scatter2`), else one (`scatter1`).
     pair: bool,
     /// Whether the buffers are rotated (`stagger`), else all at 0.
@@ -66,7 +68,7 @@ pub(crate) struct Scatter<T> {
     /// BMI2; pair mode without stagger only.
     const_shift: bool,
     /// The lean mode (`lean`): one pointer per bucket into its buffer.
-    pub(crate) lean: Option<Lean<T>>,
+    pub(crate) lean: Option<Box<Lean<T, B>>>,
     /// The digit counted while the next pass reads the keys
     /// (`count_ahead`): its shift, its interleaved counts.
     ahead: Option<(u32, Box<Hists>)>,
@@ -74,8 +76,8 @@ pub(crate) struct Scatter<T> {
     counted: Option<Hist>,
     /// The values counted instead of moved (`count_values`), and how many
     /// keys of each bucket had its own.
-    values: Option<Box<[T; BUCKETS]>>,
-    pub(crate) with_value: Hist,
+    values: Option<Box<[T; B]>>,
+    pub(crate) with_value: Box<Hist<B>>,
     /// The buckets of an evened digit (`even_by`).
     even: Option<Box<Even>>,
 }
@@ -87,21 +89,21 @@ pub(crate) struct Scatter<T> {
 /// a flush and at the end of the pass.
 /// Idea: write pointers whose alignment tells a full buffer (Liu, Arman, Loguinov, IEEE
 /// BigData, 2025).
-pub(crate) struct Lean<T> {
+pub(crate) struct Lean<T, const B: usize = BUCKETS> {
     /// A fixed-size array: the digit's mask bounds the index, so no bounds
     /// check (a `Vec` here cost one per key).
-    ptr: [*mut T; BUCKETS],
+    ptr: [*mut T; B],
     /// The first buffer's first key (from `Vec::as_mut_ptr`, the only base
     /// the pointers are derived from).
     base: *mut T,
     /// Where each bucket's next full buffer goes.
-    out: [Out<T>; BUCKETS],
+    out: [Out<T>; B],
 }
 
 // SAFETY: `ptr` and `base` point into the buffers of the `Scatter` that owns
 // this (`Wc::buf`), and the destinations of `out` into slots its pass owns: all
 // follow the scatter to the thread it moves to.
-unsafe impl<T: Send> Send for Lean<T> {}
+unsafe impl<T: Send, const B: usize> Send for Lean<T, B> {}
 
 /// A bucket's next run of W keys.
 struct Out<T> {
@@ -130,24 +132,24 @@ impl<T> Out<T> {
 }
 
 /// A per-key loop over one input slot.
-type Loop<T, G> = fn(&[T], u32, &mut Scatter<T>, &mut Slots<'_, T>, &mut G);
+type Loop<T, G, const B: usize> = fn(&[T], u32, &mut Scatter<T, B>, &mut Slots<'_, T>, &mut G);
 
-impl<T: Key> Scatter<T> {
+impl<T: Key, const B: usize> Scatter<T, B> {
     /// Buffers of 2^`w_log` keys per bucket; two keys per step if `pair`;
     /// the buffers rotated by `stagger` (this machine's line and page) if
     /// `staggered`; bounds checks on the buffer writes.
     pub(crate) fn new(w_log: u32, pair: bool, staggered: bool) -> Self {
-        let buf = vec![T::default(); BUCKETS << w_log];
+        let buf = vec![T::default(); B << w_log];
         let wc_bytes = size_of::<T>() << w_log;
         let stag = if staggered {
             stagger(wc_bytes, line_bytes(), page_bytes(), size_of::<T>())
         } else {
-            [0; BUCKETS]
+            boxed(0)
         };
-        let wc = Wc { buf, off: [0; BUCKETS], stag, w_log, skew: 0, block: wc_bytes };
+        let wc = Wc { buf, off: boxed(0), stag, w_log, skew: 0, block: wc_bytes };
         let (unchecked, prefetch, const_shift) = (false, false, false);
         Self {
-            pos: [0; BUCKETS],
+            pos: boxed(0),
             wc,
             pair,
             staggered,
@@ -158,7 +160,7 @@ impl<T: Key> Scatter<T> {
             ahead: None,
             counted: None,
             values: None,
-            with_value: [0; BUCKETS],
+            with_value: boxed(0),
             even: None,
         }
     }
@@ -191,16 +193,16 @@ impl<T: Key> Scatter<T> {
         }
         let keys = size_of::<T>() << self.wc.w_log;
         let block = keys.next_power_of_two();
-        self.wc.buf = vec![T::default(); ((BUCKETS + 1) * block).div_ceil(size_of::<T>())];
+        self.wc.buf = vec![T::default(); ((B + 1) * block).div_ceil(size_of::<T>())];
         let addr = self.wc.buf.as_ptr() as usize;
         self.wc.skew = addr.next_multiple_of(block) - addr + block - keys;
         self.wc.block = block;
         let base = self.wc.buf.as_mut_ptr().wrapping_byte_add(self.wc.skew);
-        self.lean = Some(Lean {
-            ptr: [std::ptr::null_mut(); BUCKETS],
+        self.lean = Some(Box::new(Lean {
+            ptr: [std::ptr::null_mut(); B],
             base,
-            out: [Out { dst: std::ptr::null_mut(), run: 0 }; BUCKETS],
-        });
+            out: [Out { dst: std::ptr::null_mut(), run: 0 }; B],
+        }));
         self
     }
 
@@ -214,9 +216,9 @@ impl<T: Key> Scatter<T> {
 
     /// The passes count the keys equal to their bucket's value of `values`
     /// instead of moving them (the lean mode only: the others move them).
-    pub(crate) fn count_values(&mut self, values: &[T; BUCKETS]) {
+    pub(crate) fn count_values(&mut self, values: &[T; B]) {
         self.values = self.lean.is_some().then(|| {
-            let mut own = boxed::<T, BUCKETS>(values[0]);
+            let mut own = boxed::<T, B>(values[0]);
             own.copy_from_slice(values);
             own
         });
@@ -238,13 +240,13 @@ impl<T: Key> Scatter<T> {
     pub(crate) fn counted(&self) -> Option<Hist> { self.counted }
 
     /// Starts a pass whose buckets begin at `off`.
-    pub(crate) fn start(&mut self, off: &Hist) {
-        self.wc.off = *off;
-        self.pos = *off;
-        self.with_value = [0; BUCKETS];
+    pub(crate) fn start(&mut self, off: &Hist<B>) {
+        self.wc.off.copy_from_slice(off);
+        self.pos.copy_from_slice(off);
+        self.with_value.fill(0);
         if let Some(l) = &mut self.lean {
             let (block, mask) = (self.wc.block, (1usize << self.wc.w_log) - 1);
-            for d in 0..BUCKETS {
+            for d in 0..B {
                 l.out[d] = Out { dst: std::ptr::null_mut(), run: off[d] & !mask };
                 l.ptr[d] = l.buffer(d, block).wrapping_add(off[d] & mask);
             }
@@ -254,7 +256,7 @@ impl<T: Key> Scatter<T> {
     /// The lean mode's positions back into `pos` (end of a pass).
     fn lean_positions(&mut self) {
         if let Some(l) = &self.lean {
-            for d in 0..BUCKETS {
+            for d in 0..B {
                 let start = l.buffer(d, self.wc.block) as usize;
                 self.pos[d] = l.out[d].run + (l.ptr[d] as usize - start) / size_of::<T>();
             }
@@ -265,7 +267,7 @@ impl<T: Key> Scatter<T> {
     pub(crate) fn drain<G: Target<T>>(&mut self, slots: &mut Slots<'_, T>, tg: &mut G) {
         self.lean_positions();
         let mask = (1 << self.wc.w_log) - 1;
-        for d in 0..BUCKETS {
+        for d in 0..B {
             let end = self.pos[d];
             if end > self.wc.off[d] && end & mask != 0 {
                 self.wc.emit(d, end, slots, tg);
@@ -275,38 +277,47 @@ impl<T: Key> Scatter<T> {
     }
 
     /// The per-key loop of this scatter's mode for the digit at `shift`.
-    fn per_key<G: Target<T>>(&self, shift: u32, slots: &Slots<'_, T>) -> Loop<T, G> {
+    fn per_key<G: Target<T>>(&self, shift: u32, slots: &Slots<'_, T>) -> Loop<T, G, B> {
         if self.lean.is_some() {
             let count = self.ahead.is_some() && !self.counts_apart();
             let wide = slots.wide_lines() && (size_of::<T>() << self.wc.w_log).is_multiple_of(64);
             if self.even.is_some() {
                 return match (wide, self.values.is_some()) {
-                    (false, false) => scatter2l::<T, G, ANY, false, false, false, true>,
-                    (false, true) => scatter2l::<T, G, ANY, false, false, true, true>,
-                    (true, false) => scatter2l::<T, G, ANY, false, true, false, true>,
-                    (true, true) => scatter2l::<T, G, ANY, false, true, true, true>,
+                    (false, false) => scatter2l::<T, G, B, ANY, false, false, false, true>,
+                    (false, true) => scatter2l::<T, G, B, ANY, false, false, true, true>,
+                    (true, false) => scatter2l::<T, G, B, ANY, false, true, false, true>,
+                    (true, true) => scatter2l::<T, G, B, ANY, false, true, true, true>,
                 };
             }
             if self.values.is_some() {
                 return if wide {
-                    scatter2l::<T, G, ANY, false, true, true, false>
+                    scatter2l::<T, G, B, ANY, false, true, true, false>
                 } else {
-                    scatter2l::<T, G, ANY, false, false, true, false>
+                    scatter2l::<T, G, B, ANY, false, false, true, false>
+                };
+            }
+            if B != BUCKETS {
+                // The first split alone, on a digit that is no byte of the key.
+                return match (wide, self.values.is_some()) {
+                    (false, false) => scatter2l::<T, G, B, ANY, false, false, false, false>,
+                    (false, true) => scatter2l::<T, G, B, ANY, false, false, true, false>,
+                    (true, false) => scatter2l::<T, G, B, ANY, false, true, false, false>,
+                    (true, true) => scatter2l::<T, G, B, ANY, false, true, true, false>,
                 };
             }
             macro_rules! by_shift {
                 ($($s:literal)*) => {
                     match (shift, count, wide) {
                         $(
-                            ($s, false, false) => scatter2l::<T, G, $s, false, false, false, false>,
-                            ($s, true, false) => scatter2l::<T, G, $s, true, false, false, false>,
-                            ($s, false, true) => scatter2l::<T, G, $s, false, true, false, false>,
-                            ($s, true, true) => scatter2l::<T, G, $s, true, true, false, false>,
+                            ($s, false, false) => scatter2l::<T, G, B, $s, false, false, false, false>,
+                            ($s, true, false) => scatter2l::<T, G, B, $s, true, false, false, false>,
+                            ($s, false, true) => scatter2l::<T, G, B, $s, false, true, false, false>,
+                            ($s, true, true) => scatter2l::<T, G, B, $s, true, true, false, false>,
                         )*
-                        (_, false, false) => scatter2l::<T, G, ANY, false, false, false, false>,
-                        (_, true, false) => scatter2l::<T, G, ANY, true, false, false, false>,
-                        (_, false, true) => scatter2l::<T, G, ANY, false, true, false, false>,
-                        (_, true, true) => scatter2l::<T, G, ANY, true, true, false, false>,
+                        (_, false, false) => scatter2l::<T, G, B, ANY, false, false, false, false>,
+                        (_, true, false) => scatter2l::<T, G, B, ANY, true, false, false, false>,
+                        (_, false, true) => scatter2l::<T, G, B, ANY, false, true, false, false>,
+                        (_, true, true) => scatter2l::<T, G, B, ANY, true, true, false, false>,
                     }
                 };
             }
@@ -314,34 +325,34 @@ impl<T: Key> Scatter<T> {
         }
         if self.const_shift && self.pair && !self.staggered {
             return match (shift, self.unchecked) {
-                (0, false) => scatter2c::<T, G, 0, false>,
-                (8, false) => scatter2c::<T, G, 8, false>,
-                (16, false) => scatter2c::<T, G, 16, false>,
-                (24, false) => scatter2c::<T, G, 24, false>,
-                (32, false) => scatter2c::<T, G, 32, false>,
-                (40, false) => scatter2c::<T, G, 40, false>,
-                (48, false) => scatter2c::<T, G, 48, false>,
-                (56, false) => scatter2c::<T, G, 56, false>,
-                (0, true) => scatter2c::<T, G, 0, true>,
-                (8, true) => scatter2c::<T, G, 8, true>,
-                (16, true) => scatter2c::<T, G, 16, true>,
-                (24, true) => scatter2c::<T, G, 24, true>,
-                (32, true) => scatter2c::<T, G, 32, true>,
-                (40, true) => scatter2c::<T, G, 40, true>,
-                (48, true) => scatter2c::<T, G, 48, true>,
-                (56, true) => scatter2c::<T, G, 56, true>,
+                (0, false) => scatter2c::<T, G, B, 0, false>,
+                (8, false) => scatter2c::<T, G, B, 8, false>,
+                (16, false) => scatter2c::<T, G, B, 16, false>,
+                (24, false) => scatter2c::<T, G, B, 24, false>,
+                (32, false) => scatter2c::<T, G, B, 32, false>,
+                (40, false) => scatter2c::<T, G, B, 40, false>,
+                (48, false) => scatter2c::<T, G, B, 48, false>,
+                (56, false) => scatter2c::<T, G, B, 56, false>,
+                (0, true) => scatter2c::<T, G, B, 0, true>,
+                (8, true) => scatter2c::<T, G, B, 8, true>,
+                (16, true) => scatter2c::<T, G, B, 16, true>,
+                (24, true) => scatter2c::<T, G, B, 24, true>,
+                (32, true) => scatter2c::<T, G, B, 32, true>,
+                (40, true) => scatter2c::<T, G, B, 40, true>,
+                (48, true) => scatter2c::<T, G, B, 48, true>,
+                (56, true) => scatter2c::<T, G, B, 56, true>,
                 _ => panic!("gargantua: shift {}", shift),
             };
         }
         match (self.pair, self.staggered, self.unchecked) {
-            (false, false, false) => scatter1::<T, G, false, false>,
-            (false, true, false) => scatter1::<T, G, true, false>,
-            (true, false, false) => scatter2::<T, G, false, false>,
-            (true, true, false) => scatter2::<T, G, true, false>,
-            (false, false, true) => scatter1::<T, G, false, true>,
-            (false, true, true) => scatter1::<T, G, true, true>,
-            (true, false, true) => scatter2::<T, G, false, true>,
-            (true, true, true) => scatter2::<T, G, true, true>,
+            (false, false, false) => scatter1::<T, G, B, false, false>,
+            (false, true, false) => scatter1::<T, G, B, true, false>,
+            (true, false, false) => scatter2::<T, G, B, false, false>,
+            (true, true, false) => scatter2::<T, G, B, true, false>,
+            (false, false, true) => scatter1::<T, G, B, false, true>,
+            (false, true, true) => scatter1::<T, G, B, true, true>,
+            (true, false, true) => scatter2::<T, G, B, false, true>,
+            (true, true, true) => scatter2::<T, G, B, true, true>,
         }
     }
 }
@@ -360,14 +371,19 @@ const STAGGER_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// buffer), so that buckets written in lockstep (a round-robin input) spread
 /// over all the sets instead of piling onto one; then the rotations are
 /// shuffled (fixed seed).
-pub(crate) fn stagger(wc_bytes: usize, line: usize, way: usize, key_bytes: usize) -> Hist {
+pub(crate) fn stagger<const B: usize>(
+    wc_bytes: usize,
+    line: usize,
+    way: usize,
+    key_bytes: usize,
+) -> Box<Hist<B>> {
     let group = (way / wc_bytes).max(1);
-    let mut stag = [0; BUCKETS];
+    let mut stag = boxed::<usize, B>(0);
     for (i, s) in stag.iter_mut().enumerate() {
         *s = (i / group * line) % wc_bytes / key_bytes;
     }
     let mut x = STAGGER_SEED;
-    for i in (1..BUCKETS).rev() {
+    for i in (1..B).rev() {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
@@ -376,17 +392,17 @@ pub(crate) fn stagger(wc_bytes: usize, line: usize, way: usize, key_bytes: usize
     stag
 }
 
-impl<T> Lean<T> {
+impl<T, const B: usize> Lean<T, B> {
     /// The buffer of bucket `d`, the buffers `block` bytes apart.
     #[inline(always)]
     fn buffer(&self, d: usize, block: usize) -> *mut T { self.base.wrapping_byte_add(d * block) }
 }
 
-impl<T: Copy> Wc<T> {
+impl<T: Copy, const B: usize> Wc<T, B> {
     /// The `len` keys of bucket `d`'s buffer from its key `at`, all written.
     fn held(&self, d: usize, at: usize, len: usize) -> &[T] {
-        assert!(d < BUCKETS && at + len <= 1 << self.w_log, "gargantua: buffer");
-        // SAFETY: W keys of `d < BUCKETS` buffers, `block` bytes apart after `skew`, lie in
+        assert!(d < B && at + len <= 1 << self.w_log, "gargantua: buffer");
+        // SAFETY: W keys of `d < B` buffers, `block` bytes apart after `skew`, lie in
         // `buf` (`Scatter::new`, `Scatter::lean`), at a multiple of a key's alignment (a
         // key's size is one, `block` is one or whole keys); these were written.
         unsafe {
@@ -422,8 +438,8 @@ impl<T: Copy> Wc<T> {
 /// check if `UNCHECKED`), the buffer flushed if it reaches a W boundary;
 /// returns the next position.
 #[inline(always)]
-fn put<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
-    wc: &mut Wc<T>,
+fn put<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHECKED: bool>(
+    wc: &mut Wc<T, B>,
     w_log: u32,
     d: usize,
     p: usize,
@@ -435,9 +451,9 @@ fn put<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
     let at = if STAG { p + wc.stag[d] } else { p };
     let i = (d << w_log) + (at & mask);
     if UNCHECKED {
-        debug_assert!(d < BUCKETS && i < wc.buf.len());
-        // SAFETY: d is a digit (below BUCKETS, `Key::digit`) and at & mask
-        // below W, so i < BUCKETS W, the buffer's length (`Scatter::new`).
+        debug_assert!(d < B && i < wc.buf.len());
+        // SAFETY: d is a digit (below B, `Key::digit_of`) and at & mask
+        // below W, so i < B W, the buffer's length (`Scatter::new`).
         unsafe { *wc.buf.get_unchecked_mut(i) = k }
     } else {
         wc.buf[i] = k;
@@ -450,18 +466,18 @@ fn put<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 
 /// One key per step: each key of `input` to its bucket at digit `shift`.
 #[inline(never)]
-fn scatter1<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
+fn scatter1<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHECKED: bool>(
     input: &[T],
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
     let Scatter { pos, wc, .. } = sc;
     let w_log = wc.w_log;
     for &k in input {
-        let d = k.digit(shift);
-        pos[d] = put::<T, G, STAG, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
+        let d = k.digit_of::<B>(shift);
+        pos[d] = put::<T, G, B, STAG, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
     }
 }
 
@@ -470,10 +486,10 @@ fn scatter1<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
 /// a bucket (a select, no reload of a position just stored); an odd last
 /// key alone.
 #[inline(never)]
-fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
+fn scatter2<T: Key, G: Target<T>, const B: usize, const STAG: bool, const UNCHECKED: bool>(
     input: &[T],
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
@@ -481,16 +497,16 @@ fn scatter2<T: Key, G: Target<T>, const STAG: bool, const UNCHECKED: bool>(
     let w_log = wc.w_log;
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
-        let (d0, d1) = (k0.digit(shift), k1.digit(shift));
+        let (d0, d1) = (k0.digit_of::<B>(shift), k1.digit_of::<B>(shift));
         let (p0, p1) = (pos[d0], pos[d1]);
-        let n0 = put::<T, G, STAG, UNCHECKED>(wc, w_log, d0, p0, k0, slots, tg);
+        let n0 = put::<T, G, B, STAG, UNCHECKED>(wc, w_log, d0, p0, k0, slots, tg);
         pos[d0] = n0;
         let p1 = if d0 == d1 { n0 } else { p1 };
-        pos[d1] = put::<T, G, STAG, UNCHECKED>(wc, w_log, d1, p1, k1, slots, tg);
+        pos[d1] = put::<T, G, B, STAG, UNCHECKED>(wc, w_log, d1, p1, k1, slots, tg);
     }
     for &k in rest {
-        let d = k.digit(shift);
-        pos[d] = put::<T, G, STAG, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
+        let d = k.digit_of::<B>(shift);
+        pos[d] = put::<T, G, B, STAG, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
     }
 }
 
@@ -573,6 +589,7 @@ const ANY: u32 = u32::MAX;
 fn scatter2l<
     T: Key,
     G: Target<T>,
+    const B: usize,
     const SHIFT: u32,
     const COUNT: bool,
     const WIDE: bool,
@@ -581,7 +598,7 @@ fn scatter2l<
 >(
     input: &[T],
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
@@ -591,7 +608,7 @@ fn scatter2l<
     let even: &Even = even.as_deref().unwrap_or(&WHOLE);
     let digit = |k: T| match EVEN {
         true => even.bucket(k.high(0)),
-        false => k.digit(shift),
+        false => k.digit_of::<B>(shift),
     };
     let l = lean.as_mut().expect("gargantua: lean mode");
     let mut none = ([0; BUCKETS + 1], [0; BUCKETS + 1]);
@@ -600,7 +617,7 @@ fn scatter2l<
         _ => (&mut none.0, &mut none.1),
     };
     let top = 8 * (T::BYTES as u32 - 1);
-    let flush = |l: &mut Lean<T>, d: usize, slots: &mut Slots<'_, T>, tg: &mut G| {
+    let flush = |l: &mut Lean<T, B>, d: usize, slots: &mut Slots<'_, T>, tg: &mut G| {
         #[cfg(target_arch = "x86_64")]
         if WIDE {
             // SAFETY: chosen by `per_key` when `wide_lines` holds.
@@ -613,14 +630,15 @@ fn scatter2l<
     // full. From the offset `p` had and the step, not from the comparison, which
     // the compiler then turns into a branch, taken at random.
     // The table's address read once: the stores of keys could alias it.
-    let unused = [T::default(); BUCKETS];
-    let values: &[T; BUCKETS] = values.as_deref().unwrap_or(&unused);
+    let values = values.as_deref().map_or(std::ptr::null(), |v| v.as_ptr());
+    assert!(!VALUES || !values.is_null(), "gargantua: no values to count");
     let mut next = |p: *mut T, d: usize, k: T| {
         if !VALUES {
             let n = p.wrapping_add(1);
             return (n, n as usize & full == 0);
         }
-        let kept = usize::from(k != values[d]);
+        // SAFETY: the table of `B` values (not null, checked above), `d` below `B`.
+        let kept = usize::from(k != unsafe { *values.add(d) });
         with_value[d] += 1 - kept;
         let step = kept * size_of::<T>();
         (p.wrapping_byte_add(step), (p as usize & full) + step > full)
@@ -671,9 +689,9 @@ fn scatter2l<
 /// destination is known (`Out::dst`) in all but the first run of a slot or
 /// of a pass (`flush_first`): W keys copied, both advanced.
 #[inline(never)]
-fn flush_lean<T: Key, G: Target<T>>(
-    wc: &Wc<T>,
-    l: &mut Lean<T>,
+fn flush_lean<T: Key, G: Target<T>, const B: usize>(
+    wc: &Wc<T, B>,
+    l: &mut Lean<T, B>,
     d: usize,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
@@ -700,9 +718,9 @@ fn flush_lean<T: Key, G: Target<T>>(
 /// and W keys are whole lines.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn flush_wide<T: Key, G: Target<T>>(
-    wc: &Wc<T>,
-    l: &mut Lean<T>,
+unsafe fn flush_wide<T: Key, G: Target<T>, const B: usize>(
+    wc: &Wc<T, B>,
+    l: &mut Lean<T, B>,
     d: usize,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
@@ -725,9 +743,9 @@ unsafe fn flush_wide<T: Key, G: Target<T>>(
 /// none; the bucket's first run when it starts inside the run: the last pass).
 #[cold]
 #[inline(never)]
-fn flush_first<T: Key, G: Target<T>>(
-    wc: &Wc<T>,
-    l: &mut Lean<T>,
+fn flush_first<T: Key, G: Target<T>, const B: usize>(
+    wc: &Wc<T, B>,
+    l: &mut Lean<T, B>,
     d: usize,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
@@ -756,10 +774,10 @@ fn flush_first<T: Key, G: Target<T>>(
 /// As `scatter2` without stagger, the digit's shift a constant (`SHIFT`, the
 /// `shift` argument ignored): one loop per digit, an immediate shift.
 #[inline(never)]
-fn scatter2c<T: Key, G: Target<T>, const SHIFT: u32, const UNCHECKED: bool>(
+fn scatter2c<T: Key, G: Target<T>, const B: usize, const SHIFT: u32, const UNCHECKED: bool>(
     input: &[T],
     _shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
@@ -767,25 +785,25 @@ fn scatter2c<T: Key, G: Target<T>, const SHIFT: u32, const UNCHECKED: bool>(
     let w_log = wc.w_log;
     let (pairs, rest) = input.as_chunks::<2>();
     for &[k0, k1] in pairs {
-        let (d0, d1) = (k0.digit(SHIFT), k1.digit(SHIFT));
+        let (d0, d1) = (k0.digit_of::<B>(SHIFT), k1.digit_of::<B>(SHIFT));
         let (p0, p1) = (pos[d0], pos[d1]);
-        let n0 = put::<T, G, false, UNCHECKED>(wc, w_log, d0, p0, k0, slots, tg);
+        let n0 = put::<T, G, B, false, UNCHECKED>(wc, w_log, d0, p0, k0, slots, tg);
         pos[d0] = n0;
         let p1 = if d0 == d1 { n0 } else { p1 };
-        pos[d1] = put::<T, G, false, UNCHECKED>(wc, w_log, d1, p1, k1, slots, tg);
+        pos[d1] = put::<T, G, B, false, UNCHECKED>(wc, w_log, d1, p1, k1, slots, tg);
     }
     for &k in rest {
-        let d = k.digit(SHIFT);
-        pos[d] = put::<T, G, false, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
+        let d = k.digit_of::<B>(SHIFT);
+        pos[d] = put::<T, G, B, false, UNCHECKED>(wc, w_log, d, pos[d], k, slots, tg);
     }
 }
 
 /// The per-key loop of `sc`'s mode on `input` at digit `shift`.
 #[cfg(test)]
-pub(crate) fn scatter<T: Key, G: Target<T>>(
+pub(crate) fn scatter<T: Key, G: Target<T>, const B: usize>(
     input: &[T],
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {
@@ -810,10 +828,10 @@ const COUNT_BYTES: usize = 4096;
 /// slots in order) through the per-key loop, each slot freed once read; if
 /// `sc` prefetches, the next slot is requested at the pace of the reading
 /// (`prefetch`).
-pub(crate) fn read_chains<T: Key, G: Target<T>>(
+pub(crate) fn read_chains<T: Key, G: Target<T>, const B: usize>(
     pieces: &[Piece<'_>],
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
     tg: &mut G,
 ) {

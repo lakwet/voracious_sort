@@ -667,11 +667,14 @@ fn gargantua_mt_batches_partition() {
 
 #[test]
 fn gargantua_mt_pool_bound() {
-    assert_eq!(a0(1 << 20), BUCKETS + 1);
+    assert_eq!(a0(1 << 20, BUCKETS), BUCKETS + 1);
     assert_eq!(aux_mt(1 << 20, 1), AUX_MAX);
     assert_eq!(aux_mt(1 << 20, 4), 4 * AUX_MAX);
     assert_eq!(aux_mt(10, 3), 3 * 11 + 2 * 10);
-    assert_eq!((aux_gather(1 << 20, 4), aux_gather(10, 3)), (4 * 257 + 2, 3 * 11 + 2));
+    assert_eq!(
+        (aux_gather(1 << 20, 4, BUCKETS), aux_gather(10, 3, BUCKETS)),
+        (4 * 257 + 2, 3 * 11 + 2)
+    );
 }
 
 /// The gather with the fewest vacant slots: every bucket of the split one key
@@ -2536,16 +2539,16 @@ fn gargantua_span_straddles() {
 #[test]
 fn gargantua_values() {
     use super::apart::values;
-    assert_eq!(values::<u32>(vec![], 24), None);
-    assert_eq!(values(vec![7u32], 24), None);
+    assert_eq!(values::<u32, BUCKETS>(vec![], 24), None);
+    assert_eq!(values::<_, BUCKETS>(vec![7u32], 24), None);
     let sample = |fives: usize| -> Vec<u32> {
         (0..256).map(|i| if i < fives { 5 } else { (i as u32) << 24 | 9 }).rev().collect()
     };
-    assert!(values(sample(15), 24).is_none());
+    assert!(values::<_, BUCKETS>(sample(15), 24).is_none());
     assert_eq!(values(sample(16), 24), Some(Box::new([5; BUCKETS])));
     // Two in bucket 0, the second more frequent, and one in bucket 3.
     let keys = [vec![3u32; 40], vec![9; 41], vec![3 << 24; 2], vec![4 << 24]].concat();
-    let got = values(keys, 24).unwrap();
+    let got = values::<_, BUCKETS>(keys, 24).unwrap();
     assert_eq!((got[0], got[3]), (9, 3 << 24));
     for (d, v) in got.iter().enumerate().filter(|(d, _)| ![0, 3].contains(d)) {
         assert_ne!(v.digit(24), d);
@@ -2633,7 +2636,7 @@ fn gargantua_scatter_values() {
             let values: [u32; BUCKETS] = std::array::from_fn(|d| (d as u32) << 24 | 1);
             let mut array = keys.clone();
             let mut slots = Slots::new(&mut array, 0, 4, n + 2 * BUCKETS + 2);
-            let mut sc = Scatter::new(2, true, false).lean();
+            let mut sc = Scatter::<_, BUCKETS>::new(2, true, false).lean();
             sc.count_values(&values);
             let mut chains = Chains::new();
             let first = slots.first_chain();
@@ -3125,7 +3128,7 @@ fn gargantua_each_range_on() {
 #[test]
 fn gargantua_from_first() {
     for first in [0, 1, 200, 255] {
-        let order: Vec<usize> = super::digits::from_first(first).collect();
+        let order: Vec<usize> = super::digits::from_first(first, BUCKETS).collect();
         assert!(order[0] == first && order.len() == BUCKETS);
         assert!(order.windows(2).all(|w| w[1] == (w[0] + 1) % BUCKETS));
     }
@@ -3544,40 +3547,46 @@ fn gargantua_pieces_by_letters() {
 fn gargantua_alone_sizes() {
     use super::gather::{alone, whole_bytes};
     let whole = whole_bytes() / 4;
-    assert_eq!(alone::<u32>(whole, 64, 4, 0), whole / 4);
-    assert_eq!(alone::<u32>(100 * whole, 64, 4, 0), 4 * (100 * whole).div_ceil(256));
-    assert_eq!(alone::<u32>(16 * whole, 64, 4, 0), whole);
-    assert_eq!(alone::<u32>(100, 64, 4, 0), 64);
+    assert_eq!(alone::<u32>(whole, 64, 4, 0, BUCKETS), whole / 4);
+    assert_eq!(alone::<u32>(100 * whole, 64, 4, 0, BUCKETS), 4 * (100 * whole).div_ceil(256));
+    assert_eq!(alone::<u32>(16 * whole, 64, 4, 0, BUCKETS), whole);
+    assert_eq!(alone::<u32>(100, 64, 4, 0, BUCKETS), 64);
     // Capped: the same up to `GATHER_MAX` bytes, that beyond, whatever the array and
     // the threads; a slot at least.
     let max = super::gather::GATHER_MAX;
     let cap = max / size_of::<u32>();
-    assert_eq!(alone::<u32>(whole, 64, 4, max), whole / 4);
-    assert_eq!(alone::<u32>(16 * whole, 64, 4, max), whole);
-    assert_eq!(alone::<u32>(64 * cap, 64, 4, max), cap);
-    assert_eq!(alone::<u32>(64 * cap + 256, 64, 4, max), cap);
+    assert_eq!(alone::<u32>(whole, 64, 4, max, BUCKETS), whole / 4);
+    assert_eq!(alone::<u32>(16 * whole, 64, 4, max, BUCKETS), whole);
+    assert_eq!(alone::<u32>(64 * cap, 64, 4, max, BUCKETS), cap);
+    assert_eq!(alone::<u32>(64 * cap + 256, 64, 4, max, BUCKETS), cap);
     // Arrays as large as can be (a 32-bit target has no 2^40 keys).
     let huge = usize::MAX / 16;
-    assert_eq!(alone::<u32>(huge, 64, 192, max), cap);
-    assert_eq!(alone::<u64>(huge, 64, 192, max), cap / 2);
-    assert_eq!(alone::<u32>(huge, 2 * cap, 192, max), 2 * cap);
-    assert_eq!(alone::<u32>(1 << 20, 64, 4, 4096), 1024);
+    assert_eq!(alone::<u32>(huge, 64, 192, max, BUCKETS), cap);
+    assert_eq!(alone::<u64>(huge, 64, 192, max, BUCKETS), cap / 2);
+    assert_eq!(alone::<u32>(huge, 2 * cap, 192, max, BUCKETS), 2 * cap);
+    assert_eq!(alone::<u32>(1 << 20, 64, 4, 4096, BUCKETS), 1024);
     // No cap asked: none, or with `uneven` two even shares (n / 256) once they are as
     // many bytes as `GATHER_MAX`; a cap asked stays.
     use super::gather::gathered_max;
     assert_eq!(
-        (gathered_max::<u32>(0, false, 1 << 30), gathered_max::<u32>(max, false, 9)),
+        (
+            gathered_max::<u32>(0, false, 1 << 30, BUCKETS),
+            gathered_max::<u32>(max, false, 9, BUCKETS)
+        ),
         (0, max)
     );
     assert_eq!(
-        (gathered_max::<u32>(max, true, 1 << 30), gathered_max::<u32>(0, true, 1 << 20)),
+        (
+            gathered_max::<u32>(max, true, 1 << 30, BUCKETS),
+            gathered_max::<u32>(0, true, 1 << 20, BUCKETS)
+        ),
         (max, 0)
     );
-    assert_eq!(gathered_max::<u32>(0, true, 1 << 30), 2 * (1 << 22) * 4);
-    assert_eq!(gathered_max::<u64>(0, true, 1 << 30), 2 * (1 << 22) * 8);
-    assert_eq!(gathered_max::<u32>(0, true, 128 * cap), max);
-    assert_eq!(gathered_max::<u32>(0, true, 128 * cap - 256), 0);
-    assert_eq!(gathered_max::<u32>(0, true, 128 * cap + 256), max + 8);
+    assert_eq!(gathered_max::<u32>(0, true, 1 << 30, BUCKETS), 2 * (1 << 22) * 4);
+    assert_eq!(gathered_max::<u64>(0, true, 1 << 30, BUCKETS), 2 * (1 << 22) * 8);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap, BUCKETS), max);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap - 256, BUCKETS), 0);
+    assert_eq!(gathered_max::<u32>(0, true, 128 * cap + 256, BUCKETS), max + 8);
 }
 
 /// Keys whose buckets are uneven at every level.
@@ -3658,6 +3667,140 @@ fn gargantua_again_uneven() {
             }
         }
     }
+}
+
+/// The variants of the first split in 512 to 4096 buckets.
+const WIDE: [&str; 7] = [
+    "a24slmgbonewARUTT",
+    "a24slmgbonewARUTTT",
+    "a24slmgbonewARUTTTT",
+    "a24slmgbonewARUTTTTT",
+    "a24slmgbonewARMTTTTT",
+    "a24slmgbewATTTT",
+    "a24slvmgbonewARUTTTTT",
+];
+
+/// `keys` sorted as `want` by every variant of `WIDE`, audited on slots of 16 keys, then on
+/// the default ones.
+fn check_wide<T: Key>(name: &str, keys: &[T], t: usize) {
+    let mut want = keys.to_vec();
+    want.sort_unstable_by_key(|k| k.high(0));
+    let same = |got: &[T]| got.iter().zip(&want).all(|(a, b)| a.high(0) == b.high(0));
+    for variant in WIDE {
+        let cfg = Config::parse(variant).unwrap();
+        let mut got = keys.to_vec();
+        let (_, errors) = sort_mt_audited(&mut got, 16, 4, t, cfg);
+        assert!(errors.is_empty(), "{variant} {name} n {} t {t}: {errors:?}", keys.len());
+        assert!(same(&got), "{variant} {name} n {} t {t}", keys.len());
+        let mut got = keys.to_vec();
+        sort_mt_cfg(&mut got, t, cfg, true);
+        assert!(same(&got), "{variant} {name} n {} t {t}, slots of the size", keys.len());
+    }
+}
+
+/// The first split in more buckets than 256: every type, even and uneven keys, a value that
+/// holds half of them (counted apart), arrays of fewer keys than buckets.
+#[test]
+fn gargantua_wide_split() {
+    for t in [1, 2, 5, 8] {
+        for n in [2, 300, 5_000, 40_000, 400_000] {
+            let mut rng = Rng((n * t) as u64);
+            let mut shapes = uneven(n, (n + t) as u64);
+            shapes.push(("even", (0..n).map(|_| rng.next()).collect()));
+            for (name, keys) in shapes {
+                check_wide(name, &keys, t);
+                check_wide(name, &keys.iter().map(|&k| k as u32).collect::<Vec<_>>(), t);
+                if t == 5 {
+                    check_wide(name, &keys.iter().map(|&k| k as i32).collect::<Vec<_>>(), t);
+                    check_wide(name, &keys.iter().map(|&k| k as i64).collect::<Vec<_>>(), t);
+                    let mut floats: Vec<f32> =
+                        keys.iter().map(|&k| f32::from_bits(k as u32)).collect();
+                    check_wide(name, super::float::of_f32(&mut floats), t);
+                    let mut doubles: Vec<f64> = keys.iter().map(|&k| f64::from_bits(k)).collect();
+                    check_wide(name, super::float::of_f64(&mut doubles), t);
+                }
+            }
+        }
+    }
+}
+
+/// The same on a calling thread whose stack is that of the main thread on Windows, 1 MiB: the
+/// tables of 4096 buckets are not on it, whatever the level the sort calls itself at (keys
+/// that share a byte, most of them the next one too and so on).
+#[test]
+fn gargantua_wide_split_small_stack() {
+    let work = || {
+        let keys =
+            |i: u64| u64::MAX << (8 * (i % 8)) | (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32);
+        check_wide("nested", &(0..200_000).map(keys).collect::<Vec<u64>>(), 4);
+    };
+    let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(work).unwrap();
+    thread.join().unwrap();
+}
+
+/// What depends on the number of buckets: the digit of the keys, the lowest one that covers a
+/// span, the order of the buckets, the slots, the largest bucket gathered.
+#[test]
+fn gargantua_wide_digits() {
+    use super::top::{Digit, Span};
+    let key = 0xFEDC_BA98u32;
+    assert_eq!((key.digit_of::<256>(24), key.digit_of::<4096>(20)), (0xFE, 0xFED));
+    assert_eq!((key.digit_of::<512>(23), key.digit_of::<1024>(0)), (0x1FD, 0x298));
+    let span = Span::of(0u32, u32::MAX);
+    let shifts = [256, 512, 1024, 2048, 4096].map(|b| Digit::of_span_in(span, b).unwrap().shift);
+    assert_eq!(shifts, [24, 23, 22, 21, 20]);
+    // The keys start inside a value of the digit and end inside the one before: the order starts
+    // from that of the smallest.
+    let around = Digit::of_span_in(Span::of(0x7FFF_FFFFu32, 0x8000_0FFE), 4096).unwrap();
+    assert_eq!((around.shift, around.first), (0, 0xFFF));
+    assert_eq!(Digit::of_span_in(Span::of(5u32, 5), 4096), None);
+    let order: Vec<usize> = super::digits::from_first(4095, 4096).collect();
+    assert_eq!((order.len(), order[0], order[1], order[4095]), (4096, 4095, 0, 4094));
+    assert_eq!((a0(1 << 20, 4096), a0(10, 4096)), (4097, 11));
+    assert_eq!(aux_gather(1 << 20, 4, 4096), 4 * 4097 + 2);
+    let (n, whole) = (1usize << 28, super::gather::whole_bytes() / 4);
+    use super::gather::{alone, gathered_max};
+    assert_eq!(alone::<u32>(n, 64, 16, 0, 4096), whole.max(4 * (n / 4096)));
+    assert_eq!(gathered_max::<u32>(0, true, n, 4096), 0, "two shares under `GATHER_MAX`");
+    assert_eq!(gathered_max::<u32>(0, true, 8 * n, 4096), 2 * (8 * n / 4096) * 4);
+}
+
+/// `packets`: a packet fits in half of a core's share of the caches, or in its L2; the buffers
+/// in that half too; five machines, their largest arrays measured.
+#[test]
+fn gargantua_packets_rule() {
+    use super::packets::{buckets, Caches};
+    let mb = |x: f64| (x * 1048576.0) as usize;
+    let of = |share, own, narrow_whole| Caches { share: mb(share), own: mb(own), narrow_whole };
+    let (ryzen, m2, snapdragon) = (of(4.0, 0.5, false), of(4.0, 0.0, false), of(3.0, 0.0, false));
+    let (ultra, haswell) = (of(2.0, 2.0, true), of(1.5, 0.25, true));
+    let packets = [ryzen, m2, snapdragon, ultra, haswell].map(|c| c.packet());
+    assert_eq!(packets, [2.0, 2.0, 1.5, 2.0, 0.75].map(mb));
+    let million = |c: Caches, n: usize, key| c.packets(n * 1_000_000 * key, key, 512);
+    assert_eq!([100, 268, 1000, 2000].map(|n| million(ryzen, n, 4)), [256, 512, 2048, 4096]);
+    assert_eq!([30, 100, 268, 1000].map(|n| million(m2, n, 8)), [256, 512, 1024, 4096]);
+    assert_eq!([100, 268, 500, 4000].map(|n| million(snapdragon, n, 4)), [256, 1024, 2048, 2048]);
+    assert_eq!([100, 268, 1000, 9000].map(|n| million(ultra, n, 8)), [512, 1024, 2048, 2048]);
+    assert_eq!([100, 9000].map(|n| million(ultra, n, 4)), [256, 256]);
+    assert_eq!([30, 100, 9000].map(|n| million(haswell, n, 8)), [512, 1024, 1024]);
+    // Caches so small that nothing fits, an array of no key.
+    let tiny = Caches { share: 0, own: 0, narrow_whole: false };
+    assert_eq!((tiny.packets(1 << 30, 8, 512), ryzen.packets(0, 8, 512)), (256, 256));
+    // The number asked for, and the cases that keep 256: the span not read, a low memory.
+    let of = |name: &str| buckets::<u64>(Config::parse(name).unwrap(), 1 << 40, true);
+    assert_eq!(["a2T", "a2TT", "a2TTTTT", "a2MTTTTT"].map(of), [256, 512, 4096, 4096]);
+    assert_eq!((of("a2M"), buckets::<u64>(Config::MT, 1 << 40, false)), (256, 256));
+    assert!(of("a2").is_power_of_two() && (256..=4096).contains(&of("a2")));
+}
+
+/// `apart::values` for a digit of 4096 values: the most frequent key of each one.
+#[test]
+fn gargantua_wide_values() {
+    use super::apart::values;
+    let keys: Vec<u32> = (0..256).map(|i| if i % 2 == 0 { 0xABC_00007 } else { i << 20 }).collect();
+    let got = values::<_, 4096>(keys, 20).unwrap();
+    assert_eq!((got.len(), got[0xABC]), (4096, 0xABC_00007));
+    assert!(got.iter().enumerate().all(|(d, v)| d == 0xABC || v.digit_of::<4096>(20) != d));
 }
 
 /// `mt::by_all`: past a thread's share or half of the work, and two lots' worth of keys when the

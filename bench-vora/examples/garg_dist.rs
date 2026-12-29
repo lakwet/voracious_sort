@@ -15,7 +15,7 @@
 //! under 1 MiB of keys, then the split through slots, a thread per 512 KiB); ASK=2,4,...: the
 //! same with so many threads asked for (`ask2`, `ask4`...); REPS (5); GENS=a,b (only these,
 //! names as printed); ONE=0 (no single-thread column); CHECK=full (each result against
-//! `sort_unstable`; default: the order of successive keys). Each sort on a fresh copy made
+//! `sort_unstable`; default: the order of successive keys and their sum, mixed). Each sort on a fresh copy made
 //! outside the timer, the columns in a new random order every round. Output: one line per cell,
 //! `column=ns` per key (median).
 
@@ -241,6 +241,26 @@ fn name_of(title: &str) -> String {
     title.trim_start_matches("--").trim().trim_end_matches(':').trim().replace(' ', "_")
 }
 
+/// The sum of a mix of each key's bytes: the same for the same keys in any order, another
+/// one (but once in 2^64) when a key is lost, there twice, or has a bit changed: what the
+/// order of successive keys does not tell.
+fn total<T: Copy>(keys: &[T]) -> u64 {
+    let word = |k: &T| {
+        // SAFETY: the bytes of a plain key without padding, read as bytes.
+        let bytes: &[u8] =
+            unsafe { std::slice::from_raw_parts((k as *const T).cast(), size_of::<T>()) };
+        let mut mixed = 0u64;
+        for part in bytes.chunks(8) {
+            let mut eight = [0; 8];
+            eight[..part.len()].copy_from_slice(part);
+            mixed = (mixed ^ u64::from_ne_bytes(eight)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            mixed ^= mixed >> 29;
+        }
+        mixed
+    };
+    keys.iter().map(word).fold(0, u64::wrapping_add)
+}
+
 /// The median ns per key of each column on fresh copies of `input`.
 fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -> Vec<f64> {
     let mut want = Vec::new();
@@ -248,6 +268,7 @@ fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -
         want = input.to_vec();
         want.sort_unstable_by(T::order);
     }
+    let keys = total(input);
     let mut ns = vec![Vec::new(); cols.len()];
     for _ in 0..reps {
         for c in order(cols.len(), s) {
@@ -256,6 +277,7 @@ fn cell<T: Ordered>(input: &[T], cols: &[Column<T>], reps: usize, s: &mut u64) -
             cols[c].1(&mut a);
             ns[c].push(t.elapsed().as_nanos() as f64 / input.len() as f64);
             let sorted = a.is_sorted_by(|x, y| x.order(y).is_le());
+            assert!(total(&a) == keys, "keys lost or changed: {}", cols[c].0);
             assert!(sorted && (want.is_empty() || same(&a, &want)), "wrong: {}", cols[c].0);
         }
     }

@@ -50,21 +50,21 @@ use super::unscramble_mt::unscramble_mt;
 use super::{timed_unscramble, Config, Workflow};
 use crate::pipelines::gargantua::chain::{self, Choice};
 
-/// Free slots a thread holds at the start of a pass, for n keys.
-pub(super) fn a0(n: usize) -> usize { 1 + BUCKETS.min(n) }
+/// Free slots a thread holds at the start of a pass over n keys that writes `buckets`.
+pub(super) fn a0(n: usize, buckets: usize) -> usize { 1 + buckets.min(n) }
 
 /// Auxiliary slots of a sort of n keys on t threads.
-pub(super) fn aux_mt(n: usize, t: usize) -> usize { t * a0(n) + 2 * (t * BUCKETS).min(n) }
+pub(super) fn aux_mt(n: usize, t: usize) -> usize { t * a0(n, BUCKETS) + 2 * (t * BUCKETS).min(n) }
 
-/// Auxiliary slots of a split pass over n keys on t threads that the gather
+/// Auxiliary slots of a split pass over n keys on t threads, in `buckets`, that the gather
 /// follows: A0 per thread, and the two slots at most of the loose keys, read by
 /// the pass (`Slots::new`). A bucket begun takes one slot more than its keys
-/// fill, 256 per thread at most, so t slots at least are vacant when the gather
+/// fill, `buckets` per thread at most, so t slots at least are vacant when the gather
 /// begins: one for each thread that makes room for a bucket at home. Fewer than
 /// `aux_mt`'s, which the placement pass needs: the system maps, zeroes and takes
 /// back at each sort every page touched here (5M u64 keys on 8 threads of a
 /// Snapdragon X: 10 % of the sort).
-pub(super) fn aux_gather(n: usize, t: usize) -> usize { t * a0(n) + 2 }
+pub(super) fn aux_gather(n: usize, t: usize, buckets: usize) -> usize { t * a0(n, buckets) + 2 }
 
 /// What is known of keys before their sort.
 #[derive(Clone, Copy)]
@@ -99,8 +99,8 @@ impl Rows {
     }
 }
 
-/// What the lots of a pass share.
-struct Shared<'a, T> {
+/// What the lots of a pass share, for a first split in `B` buckets.
+struct Shared<'a, T, const B: usize = BUCKETS> {
     sp: Space<'a, T>,
     t: usize,
     a0: usize,
@@ -111,7 +111,7 @@ struct Shared<'a, T> {
     /// No count of the last digit in a pass of its own on one thread: the
     /// first split pass does it.
     ahead: bool,
-    lots: Vec<Mutex<Lot<'a, T>>>,
+    lots: Vec<Mutex<Lot<'a, T, B>>>,
     /// Each lot's buckets: one set read by a pass, the other written.
     sets: [Vec<RwLock<Rows>>; 2],
     /// The batches of the first pass begun, when the lots take them as they
@@ -122,7 +122,7 @@ struct Shared<'a, T> {
     /// Each lot's buckets' first positions in the output.
     offs: Vec<Hist>,
     /// The values the pass counts instead of moving them (`apart`).
-    values: Option<Box<[T; BUCKETS]>>,
+    values: Option<Box<[T; B]>>,
     /// The buckets of the digit, if it is evened (`top::even`).
     even: Option<Even>,
     /// The slot of each output slice (`NONE` until touched).
@@ -130,11 +130,11 @@ struct Shared<'a, T> {
 }
 
 /// What a lot keeps from one pass to the next.
-struct Lot<'a, T> {
+struct Lot<'a, T, const B: usize = BUCKETS> {
     /// Its view of the slots, with its free stack.
     slots: Slots<'a, T>,
     /// Its buffers (made by its first pass, on the thread that runs it).
-    sc: Option<Scatter<T>>,
+    sc: Option<Scatter<T, B>>,
     /// Its batch's count of the last digit.
     hist: Hist,
 }
@@ -325,7 +325,7 @@ fn run_crew<T: Key>(
         }
     }
     crew::mark("form");
-    let Some(mut top) = top else { return };
+    let Some(top) = top else { return };
     // Small arrays, in place by regions. Keys split on their magnitude go by groups only
     // (a bucket's keys are equal from a bit that depends on the bucket, which the sort of
     // a bucket by `known`'s passes cannot take; a group is sorted whole).
@@ -379,90 +379,33 @@ fn run_crew<T: Key>(
         }
         return crew::mark("pieces");
     }
-    let frequent = || super::apart::values(super::top::sample(keys), top.shift);
-    let values = (chained && cfg.again).then(frequent).flatten();
-    // Buckets evened, when no value is counted apart: their order starts at 0.
-    let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n);
-    let most = super::gather::alone::<T>(n, k, t, capped);
-    let evened = spanned.filter(|_| cfg.even && values.is_none());
-    let even = |_| super::top::even(keys, top, bit, most, cfg.cut, cfg.even_large);
-    let evened = evened.and_then(even);
-    if evened.is_some() {
-        top.first = 0;
-        crew::mark("evened");
+    if chained && cfg.again {
+        let first = First { k, w, lots, cfg, par_un, bit, top, spanned };
+        let left = match super::packets::buckets::<T>(cfg, n, spanned.is_some()) {
+            512 => split_home::<T, 512>(keys, first, crew, audit),
+            1024 => split_home::<T, 1024>(keys, first, crew, audit),
+            2048 => split_home::<T, 2048>(keys, first, crew, audit),
+            4096 => split_home::<T, 4096>(keys, first, crew, audit),
+            _ => split_home::<T, BUCKETS>(keys, first, crew, audit),
+        };
+        return sort_left(keys, left, k, w, crew, cfg, par_un, audit);
     }
-    let Digit { shift: last, first } = top;
+    let last = top.shift;
     let finish_at = if chained { Some(super::Finish::Buckets(last)) } else { finish_at };
     let splits = splits.iter().map(|&b| 8 * b as u32);
     let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
-    let head = super::line_head(keys, k);
-    let aux = if chained && cfg.again { aux_gather(n, lots) } else { aux_mt(n, lots) };
-    // A bucket split again writes 256 sub-buckets at once: as many homes claimed before
-    // the slots of their keys are all read, per thread at work.
-    let aux = aux + if cfg.resplit { t * BUCKETS } else { 0 };
-    let aux = aux + super::short_slots(n, head, k);
-    assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
-    crew::mark("frequent");
-    let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
-    crew::mark("slots");
-    slots.set_stream(cfg.stream);
-    slots.set_wide(cfg.wide);
-    slots.set_ahead(cfg.prefetch);
-    slots.set_fixed(cfg.fixed);
-    if cfg.huge {
-        slots.ask_huge();
-    }
-    let (mut sh, mut global) = Shared::new(&mut slots, lots, cfg, w, last);
+    let mut slots = slots_of(keys, k, aux_mt(n, lots), cfg);
+    let (mut sh, mut global) = Shared::<T>::new(&mut slots, lots, cfg, w, last);
     sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
     sh.taken = chained.then(Default::default);
-    sh.values = values;
-    sh.even = evened.as_ref().map(|e| e.even.clone());
-    crew::mark("shared");
     let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
     crew::mark("split");
-    if chained && (cfg.again || gather_fits(&sh, cur)) {
-        let most = match cfg.again {
-            true => super::gather::alone::<T>(n, k, t, capped),
-            false => usize::MAX,
-        };
-        let locked = read_set(&sh, cur);
-        let rows: Vec<_> =
-            locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
-        let buckets = buckets(&locked, sh.values.as_deref(), first);
-        let bits = evened.as_ref().map(|e| &e.bits);
-        // Split again on their way home: the buckets over `most` that one thread
-        // would sort (`sort_parts`), but those of keys split on their magnitude.
-        let work: usize = buckets.iter().map(|b| b.moved).filter(|&m| m > most).sum();
-        let again =
-            |m: usize| cfg.resplit && !T::MAGNITUDE && m > most && !by_all::<T>(cfg, m, n, work, t);
-        let source = || {
-            super::gather::Source::chained_again(&sh.sp, &rows, &buckets, top, most, bits, again)
-        };
-        crew::mark("buckets");
-        let alone = |part: &mut [T], bit: u32| {
-            let lots = super::lots::<T>(cfg, part.len(), 1);
-            let k = k.min(super::slot_keys_mt::<T>(cfg, part.len(), lots)).max(w);
-            sort_alone(T::plain(part), k, w, cfg, par_un, Known::from(bit));
-        };
-        super::gather_home_again(cfg, sh.sp, last, &buckets, crew, source, &alone);
-        crew::mark("gather");
-        // The large buckets, by the bit from which their keys are equal (one bit for
-        // all of them but with evened buckets); none of keys all equal.
-        let mut large = std::collections::BTreeMap::<u32, Vec<_>>::new();
-        let left = |b: &&Bucket<T>| b.moved > most && !again(b.moved);
-        for (i, b) in buckets.iter().enumerate().filter(|(_, b)| left(b)) {
-            let bit = bits.map_or(last, |bits| bits[i]);
-            large.entry(bit).or_default().push(b.home..b.home + b.moved);
-        }
-        // The array's borrows, over before its large buckets are sorted.
-        drop(rows);
-        drop(locked);
+    if chained && gather_fits(&sh, cur) {
+        let first = First { k, w, lots, cfg, par_un, bit, top, spanned };
+        let left = gather_split(&sh, cur, first, crew, None, usize::MAX);
         drop(sh);
         drop(slots);
-        for (bit, parts) in large.into_iter().filter(|&(bit, _)| bit > 0) {
-            sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit));
-        }
-        return super::apart::fill(keys, &buckets, most, crew);
+        return sort_left(keys, left, k, w, crew, cfg, par_un, audit);
     }
     let (src, hists) = last_pass(sh, crew, cur, &mut global, audit);
     if super::gathered(cfg, finish_at, &slots, &src, &hists, crew) {
@@ -483,6 +426,152 @@ fn run_crew<T: Key>(
         Some(super::Finish::Groups(at)) => super::leaves::sort_groups(keys, at, crew, parts),
         None => {},
     }
+}
+
+/// A first split to do: slots of `k` keys, buffers of `w`, the `lots`, the variant, the
+/// digit of `BUCKETS` values, the bit from which the keys are equal and, if it was read,
+/// their span.
+#[derive(Clone, Copy)]
+struct First {
+    k: usize,
+    w: usize,
+    lots: usize,
+    cfg: Config,
+    par_un: bool,
+    bit: u32,
+    top: Digit,
+    spanned: Option<super::top::Span>,
+}
+
+/// What the gather leaves: its buckets, those of more than `most` keys not sorted yet, by
+/// the bit from which their keys are equal.
+struct Left<T> {
+    buckets: Vec<Bucket<T>>,
+    most: usize,
+    large: std::collections::BTreeMap<u32, Vec<std::ops::Range<usize>>>,
+}
+
+/// The slots of `k` keys over `keys` and `aux` more (and those of a short head), as the
+/// variant wants them.
+fn slots_of<T: Key>(keys: &mut [T], k: usize, aux: usize, cfg: Config) -> Slots<'_, T> {
+    let (n, head) = (keys.len(), super::line_head(keys, k));
+    let aux = aux + super::short_slots(n, head, k);
+    assert!(n / k + aux < u32::MAX as usize, "gargantua: too many slots");
+    let mut slots = Slots::new(keys, head, k.trailing_zeros(), aux);
+    slots.set_stream(cfg.stream);
+    slots.set_wide(cfg.wide);
+    slots.set_ahead(cfg.prefetch);
+    slots.set_fixed(cfg.fixed);
+    if cfg.huge {
+        slots.ask_huge();
+    }
+    slots
+}
+
+/// The keys split in `B` buckets (a power of two) on their top digit, each bucket then
+/// gathered from its chains, sorted and written home (`gather`); what is left to sort.
+/// Never inlined: one copy per number of buckets, each with its own tables, would add up
+/// in the frame of `run_crew`, which calls itself.
+#[inline(never)]
+fn split_home<T: Key, const B: usize>(
+    keys: &mut [T],
+    first: First,
+    crew: &Crew,
+    audit: &mut Option<Audit>,
+) -> Left<T> {
+    let First { w, lots, cfg, bit, spanned, .. } = first;
+    let (n, t, whole) = (keys.len(), crew.threads(), B == BUCKETS);
+    let wide = spanned.filter(|_| !whole).and_then(|span| Digit::of_span_in(span, B));
+    let mut top = wide.unwrap_or(first.top);
+    let k = if whole { first.k } else { super::slot_keys_in::<T>(cfg, n, lots, B) };
+    let k = k.min(first.k).max(w);
+    let values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
+    // Buckets evened, when no value is counted apart: their order starts at 0.
+    let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n, B);
+    let most = super::gather::alone::<T>(n, k, t, capped, B);
+    let evened = spanned.filter(|_| whole && cfg.even && values.is_none());
+    let even = |_| super::top::even(keys, top, bit, most, cfg.cut, cfg.even_large);
+    let evened = evened.and_then(even);
+    if evened.is_some() {
+        top.first = 0;
+        crew::mark("evened");
+    }
+    crew::mark("frequent");
+    // A bucket split again writes 256 sub-buckets at once: as many homes claimed before
+    // the slots of their keys are all read, per thread at work.
+    let aux = aux_gather(n, lots, B) + if cfg.resplit { t * BUCKETS } else { 0 };
+    let mut slots = slots_of(keys, k, aux, cfg);
+    crew::mark("slots");
+    let (mut sh, mut global) = Shared::<T, B>::new(&mut slots, lots, cfg, w, top.shift);
+    sh.taken = Some(Default::default());
+    sh.values = values;
+    sh.even = evened.as_ref().map(|e| e.even.clone());
+    crew::mark("shared");
+    let cur = split_passes(&mut sh, crew, &[top.shift], &mut global, audit);
+    crew::mark("split");
+    let bits = evened.as_ref().map(|e| &e.bits);
+    gather_split(&sh, cur, First { k, top, ..first }, crew, bits, most)
+}
+
+/// The buckets of set `cur` gathered from their chains, those of `most` keys at most sorted;
+/// `bits`: the bit from which the keys of each one are equal, if they are evened.
+fn gather_split<T: Key, const B: usize>(
+    sh: &Shared<'_, T, B>,
+    cur: usize,
+    first: First,
+    crew: &Crew,
+    bits: Option<&[u32; BUCKETS]>,
+    most: usize,
+) -> Left<T> {
+    let First { k, w, cfg, par_un, top, .. } = first;
+    let (n, t) = (sh.sp.len(), crew.threads());
+    let locked = read_set(sh, cur);
+    let rows: Vec<_> =
+        locked.iter().map(|r| (r.chains.lists.as_slice(), r.counts.as_slice())).collect();
+    let buckets = buckets(&locked, sh.values.as_deref(), top.first);
+    // Split again on their way home: the buckets over `most` that one thread
+    // would sort (`sort_parts`), but those of keys split on their magnitude.
+    let work: usize = buckets.iter().map(|b| b.moved).filter(|&m| m > most).sum();
+    let again =
+        |m: usize| cfg.resplit && !T::MAGNITUDE && m > most && !by_all::<T>(cfg, m, n, work, t);
+    let source =
+        || super::gather::Source::chained_again(&sh.sp, &rows, &buckets, top, most, bits, again);
+    crew::mark("buckets");
+    let alone = |part: &mut [T], bit: u32| {
+        let lots = super::lots::<T>(cfg, part.len(), 1);
+        let k = k.min(super::slot_keys_mt::<T>(cfg, part.len(), lots)).max(w);
+        sort_alone(T::plain(part), k, w, cfg, par_un, Known::from(bit));
+    };
+    super::gather_home_again(cfg, sh.sp, top.shift, &buckets, crew, source, &alone);
+    crew::mark("gather");
+    // The large buckets, by the bit from which their keys are equal (one bit for
+    // all of them but with evened buckets).
+    let mut large = std::collections::BTreeMap::<u32, Vec<_>>::new();
+    let left = |b: &&Bucket<T>| b.moved > most && !again(b.moved);
+    for (i, b) in buckets.iter().enumerate().filter(|(_, b)| left(b)) {
+        let bit = bits.map_or(top.shift, |bits| bits[i]);
+        large.entry(bit).or_default().push(b.home..b.home + b.moved);
+    }
+    Left { buckets, most, large }
+}
+
+/// Sorts the large buckets that the gather left (none of keys all equal), then writes the
+/// keys counted apart in their gaps.
+#[allow(clippy::too_many_arguments)]
+fn sort_left<T: Key>(
+    keys: &mut [T],
+    left: Left<T>,
+    k: usize,
+    w: usize,
+    crew: &Crew,
+    cfg: Config,
+    par_un: bool,
+    audit: &mut Option<Audit>,
+) {
+    for (bit, parts) in left.large.into_iter().filter(|&(bit, _)| bit > 0) {
+        sort_parts(keys, parts, k, w, crew, cfg, par_un, audit, Known::from(bit));
+    }
+    super::apart::fill(keys, &left.buckets, left.most, crew)
 }
 
 /// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:
@@ -554,13 +643,13 @@ pub(super) fn by_all<T>(cfg: Config, m: usize, n: usize, work: usize, t: usize) 
 
 /// The buckets of the split pass that wrote `rows`, in the output's order (from
 /// that of the digit's value `first`); `values`: `Shared::values`.
-fn buckets<T: Key>(
+fn buckets<T: Key, const B: usize>(
     rows: &[RwLockReadGuard<'_, Rows>],
-    values: Option<&[T; BUCKETS]>,
+    values: Option<&[T; B]>,
     first: usize,
 ) -> Vec<Bucket<T>> {
     let mut end = 0;
-    from_first(first)
+    from_first(first, B)
         .map(|d| {
             let sum = |of: fn(&Rows) -> &[usize]| rows.iter().map(|r| of(r)[d]).sum::<usize>();
             let (moved, counted) = (sum(|r| &r.counts), sum(|r| &r.apart));
@@ -584,7 +673,7 @@ fn par_histograms<T: Key>(keys: &[T], crew: &Crew) -> Vec<Hist> {
     sum.into_inner().expect("gargantua: lock")
 }
 
-impl<'a, T: Key> Shared<'a, T> {
+impl<'a, T: Key, const B: usize> Shared<'a, T, B> {
     /// The input in set 0's first row, `t` lots with A0 free slots each; and
     /// the other free slots, the global stack.
     fn new(
@@ -597,7 +686,7 @@ impl<'a, T: Key> Shared<'a, T> {
         let mut global = slots.take_free();
         let slots = &*slots;
         let sp = slots.space();
-        let (n, a0) = (sp.len(), a0(sp.len()));
+        let (n, a0) = (sp.len(), a0(sp.len(), B));
         let lots = (0..t).map(|_| {
             let free = global.split_off(global.len() - a0);
             // SAFETY: one view per lot, each popping from its own stack, a lot
@@ -638,9 +727,9 @@ impl<'a, T: Key> Shared<'a, T> {
     }
 
     /// The scatter of the variant.
-    fn scatter(&self) -> Scatter<T> {
+    fn scatter(&self) -> Scatter<T, B> {
         let cfg = self.cfg;
-        let mut sc = Scatter::new(self.w_log, cfg.pair, cfg.stagger);
+        let mut sc = Scatter::<T, B>::new(self.w_log, cfg.pair, cfg.stagger);
         if cfg.unchecked {
             sc = sc.unchecked();
         }
@@ -670,7 +759,7 @@ impl<'a, T: Key> Shared<'a, T> {
     fn each_lot(
         &self,
         crew: &Crew,
-        work: impl Fn(usize, &mut Scatter<T>, &mut Slots<'a, T>, &mut Hist) + Sync,
+        work: impl Fn(usize, &mut Scatter<T, B>, &mut Slots<'a, T>, &mut Hist) + Sync,
     ) {
         crew.run(self.t, &|p| {
             let mut lot = self.lots[p].lock().expect("gargantua: lock");
@@ -681,8 +770,8 @@ impl<'a, T: Key> Shared<'a, T> {
 }
 
 /// The split passes on the digits at `splits`; the set they end in.
-fn split_passes<T: Key>(
-    sh: &mut Shared<'_, T>,
+fn split_passes<T: Key, const B: usize>(
+    sh: &mut Shared<'_, T, B>,
     crew: &Crew,
     splits: &[u32],
     global: &mut Vec<u32>,
@@ -749,13 +838,16 @@ fn gather_fits<T: Copy>(sh: &Shared<'_, T>, cur: usize) -> bool {
 }
 
 /// Every lot's buckets of set `cur`, read-locked.
-fn read_set<'s, T>(sh: &'s Shared<'_, T>, cur: usize) -> Vec<RwLockReadGuard<'s, Rows>> {
+fn read_set<'s, T, const B: usize>(
+    sh: &'s Shared<'_, T, B>,
+    cur: usize,
+) -> Vec<RwLockReadGuard<'s, Rows>> {
     sh.sets[cur].iter().map(|r| r.read().expect("gargantua: lock")).collect()
 }
 
 /// Batch p of the t batches of the matrix `src`.
-fn my_batch<'c, T: Copy>(
-    sh: &Shared<'_, T>,
+fn my_batch<'c, T: Copy, const B: usize>(
+    sh: &Shared<'_, T, B>,
     src: &'c [RwLockReadGuard<'_, Rows>],
     t: usize,
     p: usize,
@@ -767,12 +859,12 @@ fn my_batch<'c, T: Copy>(
 
 /// A split pass of lot p on the digit at `shift`: its batch of set `cur` (or
 /// those it takes, `Shared::taken`), its buckets into set `cur ^ 1`.
-fn split_level<T: Key>(
-    sh: &Shared<'_, T>,
+fn split_level<T: Key, const B: usize>(
+    sh: &Shared<'_, T, B>,
     p: usize,
     cur: usize,
     shift: u32,
-    sc: &mut Scatter<T>,
+    sc: &mut Scatter<T, B>,
     slots: &mut Slots<'_, T>,
 ) {
     let src = read_set(sh, cur);
@@ -787,15 +879,15 @@ fn split_level<T: Key>(
         split_pass(mine, shift, sc, slots, &mut rows.chains);
     }
     rows.counts.clear();
-    rows.counts.extend_from_slice(&sc.pos);
+    rows.counts.extend_from_slice(&sc.pos[..]);
     rows.apart.clear();
-    rows.apart.extend_from_slice(&sc.with_value);
+    rows.apart.extend_from_slice(&sc.with_value[..]);
 }
 
 /// After a pass that wrote set `cur`: the lots' excess above A0 to the
 /// global stack, then to each what it lacks from it.
-fn balance<T: Key>(
-    sh: &mut Shared<'_, T>,
+fn balance<T: Key, const B: usize>(
+    sh: &mut Shared<'_, T, B>,
     cur: usize,
     global: &mut Vec<u32>,
     audit: &mut Option<Audit>,
@@ -861,8 +953,8 @@ struct Audit {
 /// `None`: the last pass, the output slices), every slot is in exactly one
 /// place among the matrix (or the output), the lots' stacks and the global
 /// stack, and the matrix holds the n keys in ceil(count / K) slots each.
-fn check_slots<T: Copy>(
-    sh: &mut Shared<'_, T>,
+fn check_slots<T: Copy, const B: usize>(
+    sh: &mut Shared<'_, T, B>,
     set: Option<usize>,
     global: &[u32],
     audit: &mut Option<Audit>,
@@ -873,8 +965,8 @@ fn check_slots<T: Copy>(
 }
 
 /// The check of `check_slots`.
-fn find_error<T: Copy>(
-    sh: &mut Shared<'_, T>,
+fn find_error<T: Copy, const B: usize>(
+    sh: &mut Shared<'_, T, B>,
     set: Option<usize>,
     global: &[u32],
 ) -> Result<(), String> {

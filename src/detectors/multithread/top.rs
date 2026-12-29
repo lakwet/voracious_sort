@@ -28,7 +28,7 @@ const SAMPLE: usize = BUCKETS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Digit {
     pub(crate) shift: u32,
-    /// The value the keys' order starts from, modulo `BUCKETS`: that of the
+    /// The value the keys' order starts from, modulo the digit's values: that of the
     /// smallest keys, or one before it that no key takes.
     pub(crate) first: usize,
 }
@@ -52,13 +52,16 @@ impl Span {
 
 impl Digit {
     /// The lowest digit whose values cover the span, `None` if its ends are equal.
-    pub(crate) fn of_span(Span { lo, hi, base }: Span) -> Option<Self> {
+    pub(crate) fn of_span(span: Span) -> Option<Self> { Self::of_span_in(span, BUCKETS) }
+
+    /// `of_span` for a digit of `buckets` values, a power of two.
+    pub(crate) fn of_span_in(Span { lo, hi, base }: Span, buckets: usize) -> Option<Self> {
         let bits = 64 - (hi - lo).leading_zeros();
-        let shift = bits.saturating_sub(BUCKETS.trailing_zeros());
+        let shift = bits.saturating_sub(buckets.trailing_zeros());
         // One bit more when the keys start inside a value of the digit and
         // end inside another.
-        let shift = shift + u32::from((hi >> shift) - (lo >> shift) >= BUCKETS as u64);
-        let first = (lo >> shift) as usize % BUCKETS;
+        let shift = shift + u32::from((hi >> shift) - (lo >> shift) >= buckets as u64);
+        let first = (lo >> shift) as usize % buckets;
         (hi > lo).then_some(Self { shift: base + shift, first })
     }
 }
