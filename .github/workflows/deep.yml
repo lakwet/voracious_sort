@@ -390,6 +390,11 @@ jobs:
       LSAN_OPTIONS: suppressions=${{ github.workspace }}/.github/lsan.supp:print_suppressions=1
     steps:
       - uses: actions/checkout@v4
+      # The test build of the library with these checks takes more than the runner's memory.
+      - name: Swap for the compiler
+        run: |
+          sudo fallocate -l 16G /deep.swap && sudo chmod 600 /deep.swap
+          sudo mkswap /deep.swap > /dev/null && sudo swapon /deep.swap && free -g
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       # The symbolizer that turns the reports' addresses into names.
       - run: |
@@ -429,6 +434,11 @@ jobs:
       RUSTFLAGS: -Zsanitizer=memory -Zsanitizer-memory-track-origins -Cdebuginfo=line-tables-only
     steps:
       - uses: actions/checkout@v4
+      # The test build of the library with these checks takes more than the runner's memory.
+      - name: Swap for the compiler
+        run: |
+          sudo fallocate -l 16G /deep.swap && sudo chmod 600 /deep.swap
+          sudo mkswap /deep.swap > /dev/null && sudo swapon /deep.swap && free -g
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Library tests (report only)
         id: msan
@@ -455,6 +465,11 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+      # The test build of the library with these checks takes more than the runner's memory.
+      - name: Swap for the compiler
+        run: |
+          sudo fallocate -l 16G /deep.swap && sudo chmod 600 /deep.swap
+          sudo mkswap /deep.swap > /dev/null && sudo swapon /deep.swap && free -g
       - run: rustup toolchain install stable --profile minimal
       - run: cargo test --profile checked --lib --features voracious_multithread
       - run: cargo test --profile checked --test correctness --features voracious_multithread
