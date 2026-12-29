@@ -7,7 +7,7 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
 - **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
   with two methods: `voracious()`, the sort on the calling thread, and
   `voracious_mt()`, the sort on several threads (feature
-  `voracious_multithread`). Each returns a sort to set up, started by
+  `multithread`). Each returns a sort to set up, started by
   `sort()` or `sort_by_key(key)`:
   - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
     key), `in_place()` (no buffer);
@@ -35,6 +35,11 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   The multithread sort that `voracious_mt_sort` ran worked in place: with
   `low_memory(true)` the memory of the new one does not grow with the slice;
   without it, it is faster on many slices.
+- **Cargo features by use.** `multithread` (`voracious_multithread` still
+  works, as another name for it) has `voracious_mt()` for the integers of 32
+  and 64 bits, `char`, `f32`, `f64`, the arrays of a fixed length and the
+  sorts by key; `multithread_small` adds `bool` and the integers of 8 and 16
+  bits, `multithread_128` adds `u128` and `i128`, `multithread_all` both.
 - **A new multithread sort.** A radix sort on 8-bit digits whose buckets
   are chains of slots of the slice itself, put back in order at the end;
   the buckets too large for a thread's caches are split again by all the

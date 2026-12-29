@@ -1,7 +1,7 @@
 # Multithread
 
 `voracious_mt()` sorts on several threads. Turn the feature
-[`voracious_multithread`](05-features.md#voracious_multithread) on first. Its options
+[`multithread`](05-features.md#which-one-to-use) on first. Its options
 (`threads`, `with_pool`, `low_memory`, `stable`) go together, in any order.
 
 **Optimised** says how much a sort was worked on: **yes**, measured against the best other
@@ -22,7 +22,8 @@ assert!(v.is_sorted());
 physical core. Call it at any size: short slices (under 65 536 keys of 32 or
 64 bits) are sorted on the calling thread by themselves.
 
-**Optimised: yes** for the keys of 32 and 64 bits; in part for the others. *In
+**Optimised: yes** for the keys of 32 and 64 bits; in part for those of 8, 16 and 128 bits, which need
+[a feature of their own](05-features.md#which-one-to-use). *In
 development*: the speed and the defaults may change from one release to the
 next, not the results.
 

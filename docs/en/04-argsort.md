@@ -14,7 +14,7 @@ assert_eq!(voracious_argsort(keys.as_flattened()), [1, 2, 0]);
 **What it does.** Returns the indices (`u32`) that put keys of 16 bytes in
 order (UUID columns), one after the other in the slice of bytes, compared as
 bytes; the keys do not move. At most `u32::MAX` keys. Equal keys may come out
-in any order. Feature [`argsort`](05-features.md#argsort).
+in any order. Feature [`argsort`](05-features.md#which-one-to-use).
 
 **Experimental**: this function will change (every key type, options, a
 stable order).

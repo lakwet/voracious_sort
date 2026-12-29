@@ -13,7 +13,7 @@ name = "bench_cpu"
 path = "src/main.rs"
 
 [dependencies]
-voracious_radix_sort = { path = "..", features = ["voracious_multithread", "bench_api"] }
+voracious_radix_sort = { path = "..", features = ["multithread_all", "bench_api"] }
 # The rival sorts: dependencies of the benchmarks only, never of the library.
 voracious_v1 = { package = "voracious_radix_sort", version = "=1.2.2", default-features = false }
 blazing-radix = "0.1.0"

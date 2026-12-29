@@ -1,6 +1,6 @@
 # `make` alone lists the targets.
 
-FEATURES = --features "voracious_multithread"
+FEATURES = --features "multithread_all"
 # The benchmarks also build the rival sorts (feature `bench`, off for `make test`).
 # The benchmarks and the A/B examples live in bench-vora/ (own crate, the rival
 # sorts as its dependencies; the library depends on rayon only).
@@ -38,7 +38,7 @@ test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar p
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
 
 test-docs: ## the examples of docs/ (en, fr) compiled and run
-	@RUSTFLAGS="--cfg voracious_docs" RUSTDOCFLAGS="--cfg voracious_docs" cargo test --doc --features "voracious_multithread argsort"
+	@RUSTFLAGS="--cfg voracious_docs" RUSTDOCFLAGS="--cfg voracious_docs" cargo test --doc --features "multithread_all argsort"
 
 test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
 	@cargo test --release $(FEATURES) --lib --tests --no-run
@@ -65,12 +65,12 @@ build: ## build the library (release)
 	@cargo build --release $(FEATURES)
 
 check: ## compile everything (library, tests, benchmarks) without running it
-	@cargo check --tests --features voracious_multithread
+	@cargo check --tests --features multithread_all
 	@cargo check $(BENCH_VORA) --features ab --bins --examples
 
 lint: ## clippy on the library, the tests and the trace
 	@rustup component add clippy
-	@cargo clippy --lib --tests --features "voracious_multithread v2_trace"
+	@cargo clippy --lib --tests --features "multithread_all v2_trace"
 	@cargo clippy $(BENCH_VORA) --features ab --bins --examples
 
 fmt: ## format the code (nightly rustfmt, as the CI checks it)
@@ -321,7 +321,7 @@ bench-big-type: ## one key type, 30M keys up to what the RAM holds: make bench-b
 # Development: a change goes trace-ab (which cells it moves) -> sentinel
 # (time those cells and controls) -> tests -> trace-write (see README).
 
-TRACE_RUN = cargo test --release --lib --features "voracious_multithread v2_trace" tests::tools::trace -- --ignored --nocapture --test-threads=1
+TRACE_RUN = cargo test --release --lib --features "multithread_all v2_trace" tests::tools::trace -- --ignored --nocapture --test-threads=1
 
 trace: ## decision trace against the reference of this CPU (no timing; TRACE_MAX=10M: faster)
 	@$(TRACE_RUN)

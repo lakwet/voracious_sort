@@ -13,7 +13,7 @@ est construit, mesuré et testé : les [publications](https://voracioussort.fr/p
 voracious_radix_sort = "3.0"
 ```
 
-Aucune dépendance par défaut. Les features `voracious_multithread` et
+Aucune dépendance par défaut. Les features `multithread` et
 `argsort` sont décrites dans [Features Cargo](05-features.md).
 
 ## Premier tri
