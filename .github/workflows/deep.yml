@@ -130,7 +130,7 @@ jobs:
           timeout --signal=INT 320m cargo +stable mutants \
             --in-diff mutants.diff --in-place --no-shuffle \
             --shard ${{ matrix.shard }}/4 \
-            --features voracious_multithread --profile release \
+            --features multithread_all --profile release \
             --exclude 'src/dev/**' --exclude 'src/tests/**' --exclude 'src/generators/**' \
             --exclude '**/tests.rs' --exclude '**/ab_copy*.rs' --exclude '**/*_ab.rs' \
             --exclude '**/ab_flags.rs' --exclude 'src/engines/small/short64.rs' \
@@ -290,10 +290,10 @@ jobs:
         if: matrix.part == 'unit'
         run: |
           cargo +nightly llvm-cov --no-report --branch --release --lib \
-            --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
+            --features multithread_all -- --skip adversarial:: --skip generators:: --skip tests::tools::
           cargo +nightly llvm-cov report --branch --release --lcov --output-path lcov-unit.info
           cargo +nightly llvm-cov --no-report --branch --release --lib \
-            --features voracious_multithread -- adversarial:: generators:: tests::tools::
+            --features multithread_all -- adversarial:: generators:: tests::tools::
       # The public API tests (tests/correctness), one group of modules per
       # part.
       - name: Public API tests with coverage
@@ -311,7 +311,7 @@ jobs:
             stability) filter="records::sort_by_key_stability" ;;
           esac
           cargo +nightly llvm-cov --no-report --branch --release \
-            --features voracious_multithread --test correctness -- $filter
+            --features multithread_all --test correctness -- $filter
       - run: >
           cargo +nightly llvm-cov report --branch --release --lcov
           --output-path lcov-part-${{ matrix.part }}.info
@@ -401,14 +401,14 @@ jobs:
       - name: Library tests (blocking)
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
+          --features multithread_all -- --skip adversarial:: --skip generators:: --skip tests::tools::
       - name: Generators and dev tools tests (report only)
         id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- adversarial:: generators:: tests::tools::
+          --features multithread_all -- adversarial:: generators:: tests::tools::
       - if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
         run: |
           echo "AddressSanitizer (${{ matrix.arch }}): the generators / dev tools tests failed" \
@@ -435,7 +435,7 @@ jobs:
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --release --lib
-          --features voracious_multithread -- --skip generators:: --skip tests::tools::
+          --features multithread_all -- --skip generators:: --skip tests::tools::
       - if: ${{ !cancelled() && steps.msan.outcome == 'failure' }}
         run: |
           echo "MemorySanitizer: the v2 tests failed (report only, see the log)." \
@@ -456,8 +456,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo test --profile checked --lib --features voracious_multithread
-      - run: cargo test --profile checked --test correctness --features voracious_multithread
+      - run: cargo test --profile checked --lib --features multithread_all
+      - run: cargo test --profile checked --test correctness --features multithread_all
 
   # ThreadSanitizer (nightly, std rebuilt with it): data races. Report only
   # for now: the multithread sort (new in 3.0) was never checked by it
@@ -491,14 +491,14 @@ jobs:
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- --skip adversarial:: --skip generators:: --skip tests::tools::
+          --features multithread_all -- --skip adversarial:: --skip generators:: --skip tests::tools::
       - name: Generators and dev tools tests (report only)
         id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
           cargo +nightly test -Zbuild-std --target ${{ matrix.arch == 'ARM64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }} --release --lib
-          --features voracious_multithread -- adversarial:: generators:: tests::tools::
+          --features multithread_all -- adversarial:: generators:: tests::tools::
       - if: ${{ !cancelled() }}
         run: |
           echo "ThreadSanitizer (${{ matrix.arch }}, report only):" \
@@ -527,14 +527,14 @@ jobs:
           tool: cargo-careful
       - name: Library tests (blocking)
         run: >
-          cargo +nightly careful test --release --lib --features voracious_multithread
+          cargo +nightly careful test --release --lib --features multithread_all
           -- --skip adversarial:: --skip generators:: --skip tests::tools::
       - name: Generators and dev tools tests (report only)
         id: other
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: >
-          cargo +nightly careful test --release --lib --features voracious_multithread
+          cargo +nightly careful test --release --lib --features multithread_all
           -- adversarial:: generators:: tests::tools::
       - if: ${{ !cancelled() && steps.other.outcome == 'failure' }}
         run: |

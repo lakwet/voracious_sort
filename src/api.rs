@@ -74,7 +74,7 @@ mod slices {
 
 /// The sorts of a slice, each set up by options then started: [`Voracious::voracious`] on
 /// the calling thread, [`Voracious::voracious_mt`] on several threads (feature
-/// `voracious_multithread`).
+/// `multithread`).
 ///
 /// ```
 /// use voracious_radix_sort::Voracious;

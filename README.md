@@ -72,7 +72,7 @@ releases are measured against. You can run the benchmarks on your own machine
 [dependencies]
 voracious_radix_sort = "2.1"
 # The multithread sort:
-# voracious_radix_sort = { version = "2.1", features = ["voracious_multithread"] }
+# voracious_radix_sort = { version = "2.1", features = ["multithread"] }
 ```
 
 ```rust
@@ -89,7 +89,7 @@ events.voracious().stable().sort_by_key(|e| e.time);
 // Or unstably (equal keys in any order, sometimes faster):
 events.voracious().sort_by_key(|e| e.time);
 
-// On several threads (feature `voracious_multithread`):
+// On several threads (feature `multithread`):
 let mut keys: Vec<u64> = (0..3_000_000u64).rev().collect();
 keys.voracious_mt().sort();
 keys.voracious_mt().threads(4).low_memory(true).sort();
@@ -262,7 +262,7 @@ make test-miri    # memory checks under Miri
 make test-fuzzy   # random arrays, for a while
 ```
 
-- **`make test`** (or `cargo test --release --features voracious_multithread`):
+- **`make test`** (or `cargo test --release --features multithread_all`):
   every key type on many distributions of the keys (uniform, sorted, reversed,
   sawtooth, runs, few values, Zipf, clusters, timestamps, NaNs...), at every
   size where the sort changes its method and at the benchmark sizes, compared

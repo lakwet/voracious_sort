@@ -13,7 +13,7 @@ built, measured and tested: the [publications](https://voracioussort.fr/publicat
 voracious_radix_sort = "3.0"
 ```
 
-No dependency by default. The features `voracious_multithread` and `argsort`
+No dependency by default. The features `multithread` and `argsort`
 are described in [Cargo features](05-features.md).
 
 ## Quick start

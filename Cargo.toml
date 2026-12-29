@@ -46,6 +46,14 @@ include = [
 ]
 
 [features]
+# The sort on several threads (`voracious_mt()`): the integers of 32 and 64 bits, `char`, `f32`,
+# `f64`, the arrays of a fixed length (compiled where they are sorted) and the sorts by key. The
+# other types on demand: with them, the crate takes twice as long to compile.
+multithread = ["voracious_multithread"]
+multithread_small = ["multithread"]
+multithread_128 = ["multithread"]
+multithread_all = ["multithread_small", "multithread_128"]
+# Its name in 1.x and 2.x: the same as `multithread`.
 voracious_multithread = ["rayon"]
 # Decision trace of the v2 sorts (tests only, see src/dev/trace.rs).
 v2_trace = []
@@ -74,7 +82,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 ] }
 
 [dependencies]
-# The only dependency: the multithread sort (feature voracious_multithread).
+# The only dependency: the multithread sort (feature multithread).
 # The rival sorts of the benchmarks are dependencies of bench-vora/ only.
 rayon = { version = "1.12.0", optional = true }
 

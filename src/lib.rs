@@ -8,7 +8,7 @@
 //! (see `RELEASES.md`); version 1.2.2 stays available. Since 3.0 a sort is set up
 //! by options then started: [`Voracious::voracious`] on the calling thread,
 //! [`Voracious::voracious_mt`] on several threads (a new multithread sort, feature
-//! `voracious_multithread`). They replace the methods of 1.x and 2.x (`voracious_sort`
+//! `multithread`). They replace the methods of 1.x and 2.x (`voracious_sort`
 //! and its variants), removed in 3.0.
 //!
 //! # Primitive types
