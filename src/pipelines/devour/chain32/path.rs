@@ -49,14 +49,14 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
     }
 }
 
-/// The radix path (as `pipelines::path`); the first matching rule wins. `crowd`: `sort` is a
-/// sort on several threads (`sort_before_crowd`), which leaves less for this one to merge or
-/// to repair.
+/// The radix path (as `pipelines::path`); the first matching rule wins. `crowd`: whether
+/// `sort` is a sort on several threads that leaves less for this one to repair
+/// (`sort_before_crowd`), the most levels of runs merged here.
 fn path(
     arr: &mut [Key],
     known: Unsorted,
     detect: &dyn Fn(&mut [Key], usize) -> bool,
-    crowd: bool,
+    crowd: (bool, usize),
     sort: &dyn Fn(&mut [Key]),
 ) {
     let n = arr.len();
@@ -71,7 +71,7 @@ fn path(
     let random_runs = !simd_rule && starts_with_random_runs(arr, p);
     let (sorted, equal_pairs) = if random_runs {
         (false, known.probes.map_or(0, |p| p.equal()))
-    } else if crowd {
+    } else if crowd.0 {
         // Local noise put right in place takes one thread up to 7 ns per key (f32).
         repair_nearly_sorted_with::<_, false>(arr, known)
     } else {
@@ -85,7 +85,7 @@ fn path(
         _ => try detect(arr, equal_pairs);
         "no_verge" if random_runs || can_skip_verge(arr) => do { sort(arr) };
     }
-    verge(arr, simd_rule, crowd, sort);
+    verge(arr, simd_rule, crowd.1, sort);
 }
 
 /// A sorted head `arr[..p]` of at least half the array: a short
@@ -97,7 +97,7 @@ fn tail_then_merge(
     arr: &mut [Key],
     p: usize,
     detect: &dyn Fn(&mut [Key], usize) -> bool,
-    crowd: bool,
+    crowd: (bool, usize),
     sort: &dyn Fn(&mut [Key]),
 ) {
     let n = arr.len();
@@ -119,9 +119,9 @@ fn tail_then_merge(
 
 /// Verge: long sorted runs kept, the unsorted chunks recorded and
 /// sorted, then the runs merged (SIMD merges up to a few levels),
-/// or the whole array sorted when the merges look unpredictable, or before a `crowd` take more
-/// than `CROWD_LEVELS` levels.
-fn verge(arr: &mut [Key], simd_rule: bool, crowd: bool, sort: &dyn Fn(&mut [Key])) {
+/// or the whole array sorted when the merges look unpredictable, or take more than `most`
+/// levels.
+fn verge(arr: &mut [Key], simd_rule: bool, most: usize, sort: &dyn Fn(&mut [Key])) {
     // Verge: the unsorted chunks are recorded, sorted after the merge rule.
     let base = arr.as_ptr() as usize;
     let chunks: std::cell::RefCell<Vec<(usize, usize)>> =
@@ -144,7 +144,7 @@ fn verge(arr: &mut [Key], simd_rule: bool, crowd: bool, sort: &dyn Fn(&mut [Key]
         }
     };
     chain! {
-        "verge_whole" if (crowd && levels > CROWD_LEVELS)
+        "verge_whole" if levels > most
             || (unpredictable && !simd_merge) => do { sort(arr) };
         "verge_simd_merge" if unpredictable => do {
             sort_chunks(arr);

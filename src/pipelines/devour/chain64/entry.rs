@@ -18,12 +18,18 @@ pub(crate) fn sort(arr: &mut [Key]) {
 /// detectors, the runs merged.
 #[allow(dead_code)] // the 32-bit and 64-bit types that need it only
 pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
+    sort_merging(arr, usize::MAX, engine)
+}
+
+/// As `sort_with`, `engine` a sort on several threads: runs merged up to `most` levels only.
+#[allow(dead_code)] // as `sort_with`
+pub(crate) fn sort_merging(arr: &mut [Key], most: usize, engine: &dyn Fn(&mut [Key])) {
     if all_equal_xor(bits_of(arr)) {
         return;
     }
     let Err(known) = presorted64(arr) else { return };
     if !profile::hook(arr, false) {
-        path(arr, known, &detect, engine);
+        path(arr, known, &detect, most, engine);
     }
 }
 
@@ -85,5 +91,5 @@ fn sort_large(arr: &mut [Key]) {
         light(arr, &sort_chunk);
         return;
     }
-    path(arr, known, &detect, &sort_chunk);
+    path(arr, known, &detect, usize::MAX, &sort_chunk);
 }

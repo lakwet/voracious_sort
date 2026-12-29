@@ -19,21 +19,29 @@ pub(crate) enum Tuned {
     /// compare them at each size; 0, the default, the one of its size.
     #[cfg_attr(not(feature = "voracious_multithread"), allow(dead_code))]
     Way,
+    /// `runs::most_runs`: the most sorted runs that the threads merge.
+    Runs,
+    /// The levels of runs that one thread merges before a sort on several
+    /// (`pipelines::devour`: `crowd_levels`), one more than them.
+    #[cfg_attr(not(feature = "voracious_multithread"), allow(dead_code))]
+    Levels,
 }
 
 /// The names of the sizes, as `set` takes them.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [(&str, Tuned); 5] = [
+const NAMES: [(&str, Tuned); 7] = [
     ("whole", Tuned::Whole),
     ("again", Tuned::Again),
     ("uneven", Tuned::Uneven),
     ("shares", Tuned::Shares),
     ("way", Tuned::Way),
+    ("runs", Tuned::Runs),
+    ("levels", Tuned::Levels),
 ];
 
 /// The values given by `set` (0: none).
 #[cfg(any(test, feature = "ab"))]
-static GIVEN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static GIVEN: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
 
 /// The size `which`: `default`, or in a dev build the value given by `set`.
 #[inline]

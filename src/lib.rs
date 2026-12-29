@@ -137,8 +137,9 @@ pub(crate) mod cache;
 pub(crate) mod engines;
 pub(crate) mod pipelines;
 #[cfg(test)] pub(crate) mod testing;
-// Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
-#[cfg(kani)] mod kani;
+// Proofs for the Kani model checker (`make kani`, see `kani.rs`): not in the published package,
+// hence the feature (`cfg(kani)` alone is on for every crate of a project that Kani checks).
+#[cfg(all(kani, feature = "kani_proofs"))] mod kani;
 
 // The examples of the user documentation, compiled and run by `make test-docs` (docs/ is not in
 // the published package, so only under this cfg).

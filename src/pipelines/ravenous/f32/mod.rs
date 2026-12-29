@@ -62,14 +62,15 @@ pub(super) fn sort_bits(b: &mut [u32]) { sort_by(b, cf32::sort) }
 /// before which fewer of them pay (`cf32::sort_before_crowd`).
 #[cfg(feature = "voracious_multithread")]
 pub(crate) fn sort_with(arr: &mut [f32], quick: bool, engine: &dyn Fn(&mut [u32])) {
+    use crate::pipelines::devour::crowd_levels;
     // The chain works in the i32 order: the negatives backwards.
     let backwards = |piece: &mut [i32]| {
         engine(as_u32(piece));
         negatives_reversed(piece);
     };
     sort_by(f32_bits::bits(arr), |s| match quick {
-        true => cf32::sort_before_crowd(s, &backwards),
-        false => cf32::sort_with(s, &backwards),
+        true => cf32::sort_before_crowd(s, crowd_levels(), &backwards),
+        false => cf32::sort_merging(s, crowd_levels(), &backwards),
     })
 }
 

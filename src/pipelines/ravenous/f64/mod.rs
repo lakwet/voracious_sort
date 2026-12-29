@@ -60,8 +60,8 @@ pub(super) fn sort_bits(bits: &mut [u64]) {
 }
 
 /// Sorts `arr` as `sort`, with `engine` (a sort in the total order) in place of the chain's
-/// own engines: what the detectors leave in disorder is sorted by it (the flag: f32's, of no
-/// effect here).
+/// own engines: what the detectors leave in disorder is sorted by it, runs merged up to
+/// `crowd_levels` (the flag: f32's, of no effect here).
 #[cfg(feature = "voracious_multithread")]
 pub(crate) fn sort_with(arr: &mut [f64], _: bool, engine: &dyn Fn(&mut [u64])) {
     let bits = f64_bits::bits(arr);
@@ -73,7 +73,8 @@ pub(crate) fn sort_with(arr: &mut [f64], _: bool, engine: &dyn Fn(&mut [u64])) {
         engine(as_u64(piece));
         negatives_reversed(piece);
     };
-    large_by(bits, |s| cf64::sort_with(s, &backwards))
+    let levels = crate::pipelines::devour::crowd_levels();
+    large_by(bits, |s| cf64::sort_merging(s, levels, &backwards))
 }
 
 /// The negative keys, first in `s`, reversed.

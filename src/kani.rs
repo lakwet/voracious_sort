@@ -1,8 +1,8 @@
-//! Proofs for the Kani model checker (`cargo kani --lib`): each harness
+//! Proofs for the Kani model checker (`cargo kani --lib --features kani_proofs`): each harness
 //! states a property of a piece of the sort for every input up to a small
 //! size, which Kani checks exhaustively (bounded model checking), together
 //! with the absence of panics, overflows and out-of-bounds accesses. Built
-//! only under `cfg(kani)`: no cost for the library.
+//! only under `cfg(kani)` and this feature: no cost for the library.
 
 use crate::engines::counting::fill_run;
 

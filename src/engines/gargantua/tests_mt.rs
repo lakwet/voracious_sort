@@ -2330,7 +2330,7 @@ fn settled<T: super::Key>(
     crew: &super::crew::Crew,
     sort: impl FnOnce(&mut [T], Vec<std::ops::Range<usize>>),
 ) -> bool {
-    super::runs::plain(keys, crew) || super::runs::settled(keys, slot, crew, sort)
+    super::runs::plain(keys, crew) || super::runs::settled(keys, slot, false, crew, sort)
 }
 
 /// `runs::plain`: reversed keys and long plateaus alone, the others untouched.
@@ -2482,6 +2482,39 @@ fn gargantua_runs_sink() {
     assert!(sinks(&[2u32, 1], Way::NearlyDown) && !sinks(&[1u32], Way::NearlyDown));
     for way in [Way::Up, Way::NearlyUp, Way::Disorder] {
         assert!(!sinks(&down, way));
+    }
+}
+
+/// `runs::most_runs`: the runs merged, by the keys' size and kind, fewer before the split in place
+/// of the small arrays on x86.
+#[test]
+fn gargantua_runs_most() {
+    use super::float::{F32, F64};
+    use super::runs::most_runs;
+    let arm = cfg!(target_arch = "aarch64");
+    assert_eq!([most_runs::<u32>(false), most_runs::<i32>(false)], [8; 2]);
+    assert_eq!([most_runs::<u64>(false), most_runs::<i64>(false)], [8; 2]);
+    assert_eq!([most_runs::<F32>(false), most_runs::<F64>(false)], [64; 2]);
+    let small = [most_runs::<u32>(true), most_runs::<u64>(true), most_runs::<F64>(true)];
+    assert_eq!(small, if arm { [8, 8, 64] } else { [2, 2, 8] });
+    assert_eq!(most_runs::<u16>(true), most_runs::<u128>(false));
+}
+
+/// `runs::settled`: more runs than `most_runs`, left as they are in the array, unsorted; as many,
+/// merged.
+#[test]
+fn gargantua_runs_too_many() {
+    let mut rng = Rng(582);
+    for n in [40_000usize, 300_000] {
+        for (runs, done) in [(2, true), (8, true), (9, false), (40, false)] {
+            let mut keys: Vec<u32> = (0..n).map(|_| rng.next() as u32).collect();
+            keys.chunks_mut(n.div_ceil(runs)).for_each(<[u32]>::sort_unstable);
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let sort = |_: &mut [u32], parts: Vec<_>| assert!(parts.is_empty());
+            let did = with(4, |crew| settled(&mut keys, 64, crew, sort));
+            assert_eq!((did, keys == want), (done, done), "{} keys in {} runs", n, runs);
+        }
     }
 }
 

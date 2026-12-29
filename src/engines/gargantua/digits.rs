@@ -6,6 +6,7 @@ use std::convert::identity;
 use super::pairs::{blocks_i32, blocks_u32};
 use super::squeeze::Squeeze;
 use crate::engines::small::MERGE_MAX;
+#[cfg(feature = "voracious_multithread")] use crate::pipelines::devour::crowd_levels;
 use crate::pipelines::devour::{chain32, chain64, devour_sort};
 
 /// Buckets of a pass: one per value of an 8-bit digit.
@@ -189,8 +190,8 @@ key_impl!(
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
             match quick {
-                true => chain32::cu32::sort_before_crowd(keys, engine),
-                false => chain32::cu32::sort_with(keys, engine),
+                true => chain32::cu32::sort_before_crowd(keys, crowd_levels(), engine),
+                false => chain32::cu32::sort_merging(keys, crowd_levels(), engine),
             }
         };
     i32 as u32: i32_bits, i32_key, super::magnitude::signed, blocks_i32,
@@ -198,14 +199,22 @@ key_impl!(
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
             match quick {
-                true => chain32::ci32::sort_before_crowd(keys, engine),
-                false => chain32::ci32::sort_with(keys, engine),
+                true => chain32::ci32::sort_before_crowd(keys, crowd_levels(), engine),
+                false => chain32::ci32::sort_merging(keys, crowd_levels(), engine),
             }
         };
     u64 as u64: identity, identity, super::magnitude::unsigned, |_| 0,
-        MERGE_MAX, devour_sort, chain64::cu64::sort_with;
+        MERGE_MAX, devour_sort, chain64::cu64::sort_with,
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], _: bool, engine: &dyn Fn(&mut [Self])) {
+            chain64::cu64::sort_merging(keys, crowd_levels(), engine)
+        };
     i64 as u64: i64_bits, i64_key, super::magnitude::signed, |_| 0,
-        MERGE_MAX, devour_sort, chain64::ci64::sort_with
+        MERGE_MAX, devour_sort, chain64::ci64::sort_with,
+        #[cfg(feature = "voracious_multithread")]
+        fn looks_with(keys: &mut [Self], _: bool, engine: &dyn Fn(&mut [Self])) {
+            chain64::ci64::sort_merging(keys, crowd_levels(), engine)
+        }
 );
 
 /// `Key::small_max` of 32-bit keys.
