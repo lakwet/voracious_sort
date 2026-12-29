@@ -68,6 +68,19 @@ fn l2_cores_read() {
     assert_eq!(l2_cores(), 1);
 }
 
+/// The L3 caches: one per core at most, none where the largest cache is an L2.
+#[test]
+fn l3_count_read() {
+    let has_l3 = largest_bytes() > l2_bytes();
+    assert_eq!(l3_count() > 0, has_l3);
+    assert!(l3_count() <= core_threads());
+    let _l2_only = crate::testing::ForcedCache::new(1 << 20);
+    assert_eq!(l3_count(), 0);
+    // 16 cores by 4 (Ryzen 9 3950X), one L3 for all, 12 by 8, more than there are, not told.
+    let of = |cores, sharing| caches_of(cores, Some(sharing));
+    assert_eq!([of(16, 4), of(16, 16), of(12, 8), of(4, 8), caches_of(16, None)], [4, 1, 1, 1, 1]);
+}
+
 /// A core's share of the largest cache: no more than that cache, no less than its share of the
 /// L2; the whole cache while its size is forced.
 #[test]

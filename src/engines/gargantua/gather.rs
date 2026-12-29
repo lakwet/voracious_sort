@@ -255,7 +255,7 @@ impl Source {
         most: usize,
         bits: Option<&[u32; BUCKETS]>,
     ) -> Self {
-        Self::chained_again(sp, rows, buckets, digit, most, bits, |_| false)
+        Self::chained_again(sp, rows, buckets, digit, most, bits, &|_| false)
     }
 
     /// `chained`, the buckets of more than `most` keys whose number of keys `again`
@@ -268,7 +268,7 @@ impl Source {
         digit: Digit,
         most: usize,
         bits: Option<&[u32; BUCKETS]>,
-        again: impl Fn(usize) -> bool,
+        again: &dyn Fn(usize) -> bool,
     ) -> Self {
         let share = sp.len().div_ceil(buckets.len());
         let mut out = Self { slots: Vec::new(), spans: Vec::new(), parts: Vec::new() };
@@ -438,7 +438,8 @@ pub(crate) fn sort_home<T: Key>(
 }
 
 /// `sort_home`, with the sort of what a part split again leaves out of the caches
-/// (`Homes::split_home`): `alone`, given such keys and the bit from which they are equal.
+/// (`Homes::split_home`): `alone`, given such keys and the bit from which they are equal; a
+/// `dyn` one: this is then compiled once per type of key, not for each width of the first split.
 pub(crate) fn sort_home_again<T: Key>(
     sp: Space<'_, T>,
     source: Source,
@@ -446,7 +447,7 @@ pub(crate) fn sort_home_again<T: Key>(
     crew: &Crew,
     below: Below,
     work: &(impl Fn(&mut [T]) + Sync),
-    alone: &(impl Fn(&mut [T], u32) + Sync),
+    alone: &(dyn Fn(&mut [T], u32) + Sync),
 ) {
     if source.parts.is_empty() {
         return;
@@ -750,7 +751,7 @@ impl<'a, T: Key> Homes<'a, T> {
         hand: &mut Hand<'_, T>,
         below: Below,
         work: &impl Fn(&mut [T]),
-        alone: &impl Fn(&mut [T], u32),
+        alone: &dyn Fn(&mut [T], u32),
     ) {
         let Hand { stock, group, scratch, stage, .. } = hand;
         let mut ends: Option<(T, T)> = None;

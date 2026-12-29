@@ -635,7 +635,7 @@ fn gathered<T: Key>(
     let ok = gather::fits(&ends, slots.slot_keys());
     if ok {
         let source = || gather::Source::placed(&slots.space(), src, &ends);
-        gather_home(cfg, slots.space(), at, &[], crew, source);
+        gather_home(cfg, slots.space(), at, &[], crew, &source);
     }
     ok
 }
@@ -648,7 +648,7 @@ fn gather_home<T: Key>(
     at: u32,
     buckets: &[apart::Bucket<T>],
     crew: &crew::Crew,
-    source: impl FnOnce() -> gather::Source,
+    source: &dyn Fn() -> gather::Source,
 ) {
     // No part split again here.
     gather_home_again(cfg, sp, at, buckets, crew, source, &|keys: &mut [T], _| T::leaf_sort(keys))
@@ -662,8 +662,8 @@ fn gather_home_again<T: Key>(
     at: u32,
     buckets: &[apart::Bucket<T>],
     crew: &crew::Crew,
-    source: impl FnOnce() -> gather::Source,
-    alone: &(impl Fn(&mut [T], u32) + Sync),
+    source: &dyn Fn() -> gather::Source,
+    alone: &(dyn Fn(&mut [T], u32) + Sync),
 ) {
     let below = gather::Below { bit: at, split: cfg.split, huge: cfg.huge, known: cfg.known };
     #[cfg(any(test, feature = "ab"))]
