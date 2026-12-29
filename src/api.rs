@@ -157,7 +157,7 @@ pub trait Voracious<T>: slices::Sealed {
 
 impl<T> Voracious<T> for [T] {
     #[inline]
-    fn voracious(&mut self) -> Sort<'_, T> { Sort { keys: self, stable: false } }
+    fn voracious(&mut self) -> Sort<'_, T> { Sort { keys: self } }
 
     #[cfg(feature = "voracious_multithread")]
     #[inline]
@@ -168,16 +168,22 @@ impl<T> Voracious<T> for [T] {
 #[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
 pub struct Sort<'a, T> {
     keys: &'a mut [T],
-    stable: bool,
 }
 
 impl<'a, T> Sort<'a, T> {
-    /// Elements with equal keys keep their order ([`Sort::sort_by_key`]; the elements
-    /// [`Sort::sort`] takes are indistinguishable when equal, so it is stable anyway).
-    pub fn stable(mut self) -> Self {
-        self.stable = true;
-        self
-    }
+    /// Elements with equal keys keep their order: see [`StableSort`]. Not with
+    /// [`Sort::in_place`], which would not keep it: the two do not compile together.
+    ///
+    /// ```compile_fail,E0599
+    /// use voracious_radix_sort::Voracious;
+    /// vec![3u32, 1, 2].voracious().stable().in_place().sort();
+    /// ```
+    ///
+    /// ```compile_fail,E0599
+    /// use voracious_radix_sort::Voracious;
+    /// vec![3u32, 1, 2].voracious().in_place().stable().sort();
+    /// ```
+    pub fn stable(self) -> StableSort<'a, T> { StableSort { keys: self.keys } }
 
     /// No buffer: the slice is sorted where it is, with a constant memory beside it.
     /// In development: for now the standard library's unstable sort, slower than the
@@ -211,10 +217,33 @@ impl<'a, T> Sort<'a, T> {
     /// still holds its elements), or the process aborts with a message.
     /// Never undefined behaviour.
     pub fn sort_by_key<K: SortKey, F: Fn(&T) -> K>(self, key: F) {
-        match self.stable {
-            true => famished_sort_by_key(self.keys, key),
-            false => famished_sort_unstable_by_key(self.keys, key),
-        }
+        famished_sort_unstable_by_key(self.keys, key)
+    }
+}
+
+// `StableSort` and `InPlaceSort` are types of their own so that both cannot be asked for, whatever
+// comes between: an option added to one of them returns that same type, never a `Sort`. If the
+// sorts on several threads get an `in_place()`, theirs go the same way.
+
+/// A stable sort on the calling thread being set up: see [`Sort::stable`].
+#[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
+pub struct StableSort<'a, T> {
+    keys: &'a mut [T],
+}
+
+impl<T> StableSort<'_, T> {
+    /// The same as [`Sort::sort`]: the elements it takes are identical when equal.
+    pub fn sort(self)
+    where
+        T: Sortable,
+    {
+        T::sort_impl(self.keys)
+    }
+
+    /// Sorts the elements by `key`; elements with equal keys keep their order. The keys and
+    /// the key function: as for [`Sort::sort_by_key`].
+    pub fn sort_by_key<K: SortKey, F: Fn(&T) -> K>(self, key: F) {
+        famished_sort_by_key(self.keys, key)
     }
 }
 

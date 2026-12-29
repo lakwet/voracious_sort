@@ -82,8 +82,8 @@ assert_eq!(customers, [3, 2, 1]);
 **What it does.** With `stable()`, two orders of the same amount stay in the order they
 came in. It only matters for `sort_by_key`: equal numbers are identical.
 
-> **⚠ `stable()` and [`in_place()`](#in-place) do not work together:** the sort in place is
-> never stable, even after `stable()`.
+> **⚠ `stable()` and [`in_place()`](#in-place) do not go together:** the sort in place is not
+> stable, so asking for both does not compile.
 
 **Optimised: in part.**
 
@@ -101,8 +101,8 @@ assert_eq!(v, [4, 7, 9]);
 take a buffer as large as the slice. `in_place().sort_by_key(key)` works too,
 equal keys in any order.
 
-> **⚠ `in_place()` and [`stable()`](#stable) do not work together:** the sort in place is never
-> stable, even after `stable()`.
+> **⚠ `in_place()` and [`stable()`](#stable) do not go together:** the sort in place is not
+> stable, so asking for both does not compile.
 
 **Optimised: not yet.** For now it is the standard library's unstable sort,
 slower than `voracious().sort()` on most inputs. Take it only if you lack

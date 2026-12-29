@@ -167,7 +167,7 @@ mod docs {
 }
 
 #[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
-pub use crate::api::{InPlaceSort, Sort, Sortable, Voracious};
+pub use crate::api::{InPlaceSort, Sort, Sortable, StableSort, Voracious};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
 pub use crate::pipelines::famished::{
     famished_sort_by_key, famished_sort_unstable_by_key, SortKey,

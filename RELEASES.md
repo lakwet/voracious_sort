@@ -18,8 +18,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   right, their speed and their defaults may change from one release to the
   next.
   - `voracious().in_place()`: for now the standard library's unstable sort,
-    slower than the default on most inputs. It does not combine with
-    `stable()`.
+    slower than the default on most inputs. With `stable()` it does not
+    compile: it is not stable.
   - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
     right, not yet as fast as it will be.
 - **Removed**: the trait `RadixSort` and its methods.
