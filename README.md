@@ -178,8 +178,8 @@ created with a smaller stack may not.
 
 The multithread sort allocates, beside the slice and for the time of the
 call: in low memory mode about 8 MiB per thread, whatever the slice; by
-default the same plus a share of the slice (threads / 256 on evenly spread
-keys: 3 % on 8 threads, 6 % on 16). It uses more stack: plan for 512 KiB per
+default a share of the slice (about 5 % on 8 threads and 9 % on 16 from 4 GB
+of evenly spread keys, more of a smaller slice). It uses more stack: plan for 512 KiB per
 thread, the pool's included. Elements of more than 64 bytes are sorted on
 the calling thread. The calculation and measured examples are in
 [Guarantees](https://voracioussort.fr/docs.html?lang=en&page=04-guarantees#memory-of-the-multithread-sort).

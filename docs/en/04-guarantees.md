@@ -47,49 +47,58 @@ stack, on the calling thread and on the pool's: plan for 512 KiB per thread
 - in low memory mode (`low_memory(true)`): a fixed amount, about 8 MiB per
   thread, whatever the slice (but for keys of few possible values, which are
   counted: up to 1/64 of the keys is then set aside);
-- by default: the same, plus a share of the slice that depends on the number
-  of threads: threads / 256 on evenly spread keys (3 % on 8 threads, 6 % on
-  16).
+- by default: more, a share of the slice that depends on the number of threads:
+  about 5 % on 8 threads and 9 % on 16 for slices of 4 GB or more of evenly
+  spread keys, a larger share of smaller slices.
 
-Example: 4 GB of `u32` (a billion keys) on 16 threads. Low memory: 90 MB
-more, measured. Default: 350 MB more, and a sort 2 to 15 % faster depending
-on the keys. Under about 1 GB of evenly spread keys, both modes take the
-same memory. In detail:
+Example: 4 GB of `u32` (a billion keys) on 16 threads of a Ryzen 9 3950X. Low
+memory: 90 MB more. Default: 370 MB more, and a sort 1.7 times as fast. Up to
+400 MB or so, both modes take the same memory. In detail:
 
-[`voracious_mt`](02-sorts.md#voracious_mt) allocates, beside the slice and
-for the time of the call, two things per thread:
+[`voracious_mt`](02-sorts.md#voracious_mt) first splits the keys into groups
+of neighbouring values, 256 to 4096 of them: as many as it takes for a group
+to fit in the caches of a core (about 2 MB on the processors measured). It
+allocates, beside the slice and for the time of the call, two things per
+thread:
 
-- **slots**: 257 of them, of 4 KiB (16 KiB from about 100 million keys):
-  1 to 4 MiB per thread;
-- **one buffer**, as large as the largest group of keys that the thread
-  sorts apart. On evenly spread keys a group is a 256th of the slice.
+- **slots**: one per group, of 4 to 16 KiB: 1 to 4 MiB per thread with 256
+  groups, 32 MiB with 4096 (64 MiB where a page of memory is 16 KiB, as on
+  Apple Silicon);
+- **one buffer**, as large as the largest group that the thread sorts apart.
 
-What differs between the two modes is the buffer:
+The low memory mode keeps 256 groups whatever the slice, and caps the buffer:
 
-| Mode | Buffer of a thread | Memory beside the slice, about |
-|---|---|---|
-| `low_memory(false)` (default) | the group: slice / 256 on evenly spread keys | threads × (4 MiB + slice / 256) |
-| `low_memory(true)` | 4 MiB at most | threads × 8 MiB at most |
+| Mode | Groups | Buffer of a thread | Memory beside the slice, about |
+|---|---|---|---|
+| `low_memory(false)` (default) | 256 to 4096 | one group | threads × (slots + slice / groups) |
+| `low_memory(true)` | 256 | 4 MiB at most | threads × 8 MiB at most |
 
-Examples of the calculation, 16 threads:
+On an Intel processor, the 32-bit keys keep 256 groups by default too: more of
+them gain nothing there.
 
-- 100 million `u32` (400 MB): a group is 400 MB / 256 = 1.5 MiB, under the
-  cap: both modes take 16 × (4 + 1.5) = 88 MiB.
-- A billion `u32` (4 GB): a group is 15 MiB. Default: 16 × (4 + 15) =
-  304 MiB. Low memory: 16 × 8 = 128 MiB at most.
+Examples of the calculation, 16 threads, evenly spread keys, on a processor
+whose cores have 4 MiB of the largest cache each (Ryzen 9 3950X):
 
-Measured (Core Ultra 9 185H, 16 threads, peak allocated beside the slice,
-as a share of the slice):
+- 100 million `u32` (400 MB): 256 groups of 1.5 MiB. Both modes take
+  16 × (4 + 1.5) = 88 MiB.
+- A billion `u32` (4 GB): 2048 groups of 1.9 MiB, slots of 8 KiB. Default:
+  16 × (16 + 1.9) = 286 MiB, and the smaller buffers of the split. Low
+  memory: 16 × 8 = 128 MiB at most.
+
+Measured (Ryzen 9 3950X, 16 threads, peak allocated beside the slice, as a
+share of the slice; on 8 threads, about half of it):
 
 | Slice | Keys | Default | Low memory |
 |---|---|---|---|
 | 100 million `u32` (400 MB) | evenly spread | 26 % | 26 % |
-| 300 million `u32` (1.2 GB) | evenly spread | 13 % | 7 % |
-| a billion `u32` (4 GB) | evenly spread | 9 % (350 MB) | 2 % (90 MB) |
-| 300 million `u64` (2.4 GB) | evenly spread | 10 % | 4 % |
-| 100 million `u32` (400 MB) | two fields, 64 values of the first | 94 % | 18 % |
-| 300 million `u32` (1.2 GB) | two fields, 64 values of the first | 7 % | 7 % |
-| a billion `u32` (4 GB) | two fields, 64 values of the first | 2 % | 2 % |
+| 300 million `u32` (1.2 GB) | evenly spread | 15 % | 7 % |
+| a billion `u32` (4 GB) | evenly spread | 9 % (370 MB) | 2 % (90 MB) |
+| two billion `u32` (8 GB) | evenly spread | 9 % (700 MB) | 1 % (110 MB) |
+| 300 million `u64` (2.4 GB) | evenly spread | 15 % | 4 % |
+| a billion `u64` (8 GB) | evenly spread | 9 % (700 MB) | 1 % (110 MB) |
+| 100 million `u32` (400 MB) | two fields, 64 values of the first | 45 % | 18 % |
+| 300 million `u32` (1.2 GB) | two fields, 64 values of the first | 14 % | 7 % |
+| a billion `u32` (4 GB) | two fields, 64 values of the first | 8 % | 2 % |
 
 On keys gathered around a few values (a tenant or a category in the high
 bits), the groups are uneven: by default, in a slice under about 1 GiB, the
@@ -104,9 +113,11 @@ slice in all. The low memory mode sorts them where they are.
 
 Which to choose:
 
-- **Default** when speed comes first. On evenly spread keys it is the
-  faster of the two from a few hundred million keys: the low memory mode
-  was measured 6 to 19 % slower from 300 million to a billion keys.
+- **Default** when speed comes first. From a few hundred million keys it is
+  the faster of the two: the low memory mode takes 1.3 to 1.4 times as long
+  in the median, up to 2.1 times on `f64` in a bell (Ryzen 9 3950X, 16
+  threads, 268 million and a billion keys; keys already in order, or with few
+  different values: the same time).
 - **`low_memory(true)`** when the memory must be known in advance (a
   server, many sorts at once, slices of several GiB), or when the keys are
   gathered around few values in slices under 1 GiB: there it is also the

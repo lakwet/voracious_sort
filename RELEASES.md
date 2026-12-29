@@ -55,9 +55,9 @@ code has to change to upgrade. The minimum Rust version becomes 1.89.
   - Memory beside the slice, for the time of the call: with
     `low_memory(true)` about 8 MiB per thread, whatever the slice (but for
     keys of few possible values, which are counted: up to 1/64 of the keys
-    is then set aside); by default the same plus a share of the slice that
-    depends on the number of threads (threads / 256 on evenly spread keys:
-    3 % on 8 threads, 6 % on 16). Neither mode is a sort in place.
+    is then set aside); by default a share of the slice that depends on the
+    number of threads (about 5 % on 8 threads and 9 % on 16 from 4 GB of
+    evenly spread keys, more of a smaller slice). Neither mode is a sort in place.
   - Stack: plan for 512 KiB per thread, the pool's included (128 KiB is not
     enough). A thread goes down a bounded number of levels of the keys,
     whatever they are.

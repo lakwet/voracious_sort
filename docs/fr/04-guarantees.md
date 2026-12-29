@@ -50,50 +50,61 @@ descendre le plus profond possible ; 128 Kio ne suffisent pas).
   l'ordre de 8 Mio par thread, quelle que soit la slice (sauf pour des clés
   de peu de valeurs possibles, comptées : jusqu'à 1/64 des clés est alors
   mis de côté) ;
-- par défaut : la même chose, plus une part de la slice qui dépend du
-  nombre de threads : threads / 256 sur des clés réparties régulièrement
-  (3 % à 8 threads, 6 % à 16).
+- par défaut : davantage, une part de la slice qui dépend du nombre de
+  threads : environ 5 % à 8 threads et 9 % à 16 pour des slices de 4 Go ou
+  plus de clés réparties régulièrement, une part plus grande des slices plus
+  petites.
 
-Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads. Mémoire
-basse : 90 Mo de plus, mesurés. Défaut : 350 Mo de plus, et un tri 2 à 15 %
-plus rapide selon les clés. Sous environ 1 Go de clés régulières, les deux
-modes prennent la même mémoire. Le détail :
+Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads d'un Ryzen 9
+3950X. Mémoire basse : 90 Mo de plus. Défaut : 370 Mo de plus, et un tri 1,7
+fois plus rapide. Jusqu'à 400 Mo environ, les deux modes prennent la même
+mémoire. Le détail :
 
-[`voracious_mt`](02-sorts.md#voracious_mt) alloue, à côté de la slice et le
-temps de l'appel, deux choses par thread :
+[`voracious_mt`](02-sorts.md#voracious_mt) découpe d'abord les clés en groupes
+de valeurs voisines, de 256 à 4096 : autant qu'il en faut pour qu'un groupe
+tienne dans les caches d'un cœur (environ 2 Mo sur les processeurs mesurés).
+Il alloue, à côté de la slice et le temps de l'appel, deux choses par thread :
 
-- **des cases** : 257, de 4 Kio (16 Kio à partir d'environ 100 millions de
-  clés) : 1 à 4 Mio par thread ;
-- **un tampon**, aussi grand que le plus grand groupe de clés que le thread
-  trie à part. Sur des clés réparties régulièrement, un groupe est un 256e
-  de la slice.
+- **des cases** : une par groupe, de 4 à 16 Kio : 1 à 4 Mio par thread avec
+  256 groupes, 32 Mio avec 4096 (64 Mio là où une page de mémoire fait
+  16 Kio, comme sur Apple Silicon) ;
+- **un tampon**, aussi grand que le plus grand groupe que le thread trie à
+  part.
 
-Ce qui change entre les deux modes, c'est le tampon :
+Le mode mémoire basse garde 256 groupes quelle que soit la slice, et plafonne
+le tampon :
 
-| Mode | Tampon d'un thread | Mémoire à côté de la slice, environ |
-|---|---|---|
-| `low_memory(false)` (défaut) | le groupe : slice / 256 sur clés régulières | threads × (4 Mio + slice / 256) |
-| `low_memory(true)` | 4 Mio au plus | threads × 8 Mio au plus |
+| Mode | Groupes | Tampon d'un thread | Mémoire à côté de la slice, environ |
+|---|---|---|---|
+| `low_memory(false)` (défaut) | 256 à 4096 | un groupe | threads × (cases + slice / groupes) |
+| `low_memory(true)` | 256 | 4 Mio au plus | threads × 8 Mio au plus |
 
-Exemples de calcul, 16 threads :
+Sur un processeur Intel, les clés de 32 bits gardent 256 groupes par défaut
+aussi : elles n'y gagnent rien à en avoir plus.
 
-- 100 millions de `u32` (400 Mo) : un groupe fait 400 Mo / 256 = 1,5 Mio,
-  sous le plafond : les deux modes prennent 16 × (4 + 1,5) = 88 Mio.
-- Un milliard de `u32` (4 Go) : un groupe fait 15 Mio. Défaut : 16 ×
-  (4 + 15) = 304 Mio. Mémoire basse : 16 × 8 = 128 Mio au plus.
+Exemples de calcul, 16 threads, clés régulières, sur un processeur dont chaque
+cœur a 4 Mio du plus grand cache (Ryzen 9 3950X) :
 
-Mesuré (Core Ultra 9 185H, 16 threads, pic alloué à côté de la slice, en
-part de la slice) :
+- 100 millions de `u32` (400 Mo) : 256 groupes de 1,5 Mio. Les deux modes
+  prennent 16 × (4 + 1,5) = 88 Mio.
+- Un milliard de `u32` (4 Go) : 2048 groupes de 1,9 Mio, cases de 8 Kio.
+  Défaut : 16 × (16 + 1,9) = 286 Mio, et les tampons plus petits du
+  découpage. Mémoire basse : 16 × 8 = 128 Mio au plus.
+
+Mesuré (Ryzen 9 3950X, 16 threads, pic alloué à côté de la slice, en part de
+la slice ; à 8 threads, environ la moitié) :
 
 | Slice | Clés | Défaut | Mémoire basse |
 |---|---|---|---|
 | 100 millions de `u32` (400 Mo) | régulières | 26 % | 26 % |
-| 300 millions de `u32` (1,2 Go) | régulières | 13 % | 7 % |
-| un milliard de `u32` (4 Go) | régulières | 9 % (350 Mo) | 2 % (90 Mo) |
-| 300 millions de `u64` (2,4 Go) | régulières | 10 % | 4 % |
-| 100 millions de `u32` (400 Mo) | deux champs, 64 valeurs du premier | 94 % | 18 % |
-| 300 millions de `u32` (1,2 Go) | deux champs, 64 valeurs du premier | 7 % | 7 % |
-| un milliard de `u32` (4 Go) | deux champs, 64 valeurs du premier | 2 % | 2 % |
+| 300 millions de `u32` (1,2 Go) | régulières | 15 % | 7 % |
+| un milliard de `u32` (4 Go) | régulières | 9 % (370 Mo) | 2 % (90 Mo) |
+| deux milliards de `u32` (8 Go) | régulières | 9 % (700 Mo) | 1 % (110 Mo) |
+| 300 millions de `u64` (2,4 Go) | régulières | 15 % | 4 % |
+| un milliard de `u64` (8 Go) | régulières | 9 % (700 Mo) | 1 % (110 Mo) |
+| 100 millions de `u32` (400 Mo) | deux champs, 64 valeurs du premier | 45 % | 18 % |
+| 300 millions de `u32` (1,2 Go) | deux champs, 64 valeurs du premier | 14 % | 7 % |
+| un milliard de `u32` (4 Go) | deux champs, 64 valeurs du premier | 8 % | 2 % |
 
 Sur des clés regroupées autour de quelques valeurs (un client ou une
 catégorie dans les bits de tête), les groupes sont inégaux : par défaut,
@@ -109,10 +120,11 @@ fois la taille de la slice en tout. Le mode mémoire basse les trie sur place.
 
 Lequel choisir :
 
-- **Le défaut** quand la vitesse passe d'abord. Sur des clés régulières,
-  c'est le plus rapide des deux à partir de quelques centaines de millions
-  de clés : le mode mémoire basse a été mesuré 6 à 19 % plus lent de 300
-  millions à un milliard de clés.
+- **Le défaut** quand la vitesse passe d'abord. À partir de quelques
+  centaines de millions de clés, c'est le plus rapide des deux : le mode
+  mémoire basse prend 1,3 à 1,4 fois son temps en médiane, jusqu'à 2,1 fois sur des `f64` en cloche (Ryzen 9 3950X, 16 threads, 268
+  millions et un milliard de clés ; clés déjà triées ou de peu de valeurs
+  différentes : le même temps).
 - **`low_memory(true)`** quand la mémoire doit être connue d'avance (un
   serveur, beaucoup de tris à la fois, des slices de plusieurs Gio), ou
   quand les clés sont regroupées autour de peu de valeurs dans des slices
