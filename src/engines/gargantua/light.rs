@@ -107,19 +107,28 @@ pub(super) fn count_by<T: Key>(part: &[T], place: impl Fn(&T) -> usize) -> Hist 
     hist
 }
 
-/// Splits `part` in place into its buckets (`place`), `hist` their counts: see `flag`.
-pub(super) fn swap_by<T: Key>(part: &mut [T], place: impl Fn(&T) -> usize, hist: &Hist) {
+/// Splits `part` in place into its buckets (`place`), `hist` their counts: see `flag`. Returns the
+/// buckets gone through, no more than the keys and the buckets: a round takes those still open
+/// alone, each of which places a key unless the others have filled it. Nearly sorted keys may take
+/// a round per key: with every bucket looked at in each, 100 000 of them took 11 ms on 4 threads
+/// instead of 0.2 (Apple M2).
+pub(super) fn swap_by<T: Key>(part: &mut [T], place: impl Fn(&T) -> usize, hist: &Hist) -> usize {
     assert_eq!(hist.iter().sum::<usize>(), part.len(), "gargantua: counts of another part");
     let mut heads = super::digits::offsets(hist);
     let tails: Hist = std::array::from_fn(|b| heads[b] + hist[b]);
     let largest = (0..BUCKETS).max_by_key(|&b| hist[b]).unwrap_or(0);
     let keys = part.as_mut_ptr();
-    let mut left = true;
-    while left {
-        left = false;
-        for b in (0..BUCKETS).filter(|&b| b != largest) {
+    // The buckets with places left to fill, in order: the first `opened` of `open`.
+    let (mut open, mut opened, mut visits) = ([0usize; BUCKETS], 0, 0);
+    for b in (0..BUCKETS).filter(|&b| b != largest && hist[b] > 0) {
+        (open[opened], opened) = (b, opened + 1);
+    }
+    while opened > 0 {
+        visits += opened;
+        let round = std::mem::take(&mut opened);
+        for r in 0..round {
+            let b = open[r];
             let (mut at, end) = (heads[b], tails[b]);
-            left |= at < end;
             while at + 4 <= end {
                 // SAFETY: `at + 3` is below the bucket's end, in `part`; a head is below
                 // its bucket's end while a key of that bucket is found out of the places
@@ -141,8 +150,12 @@ pub(super) fn swap_by<T: Key>(part: &mut [T], place: impl Fn(&T) -> usize, hist:
                     heads[d] += 1;
                 }
             }
+            if heads[b] < end {
+                (open[opened], opened) = (b, opened + 1);
+            }
         }
     }
+    visits
 }
 
 /// The group of each bucket, for `groups` groups (256 at most) of successive buckets
