@@ -1,8 +1,5 @@
 //! Unit tests of `v2/api/mt.rs` (a child module: sees its private items).
 
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
-
 use std::convert::{TryFrom, TryInto};
 
 use super::*;
@@ -10,7 +7,7 @@ use crate::pipelines::gargantua::{
     Small, ALONE_KEYS, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES, THREAD_KEYS,
 };
 use crate::testing::Rng;
-use crate::{RadixSort, Voracious};
+use crate::Voracious;
 
 /// Keys of `n` bytes worth of `T` or so, from `make`.
 fn keys<T>(bytes: usize, r: &mut Rng, make: fn(u64) -> T) -> Vec<T> {
@@ -67,8 +64,8 @@ macro_rules! sorted_as_std {
                 want.sort_unstable();
                 check(&input, &want, stringify!($t));
                 let mut got = input.clone();
-                got.voracious_mt_sort(4);
-                assert!(got == want, "{} {} keys: voracious_mt_sort", input.len(), stringify!($t));
+                got.voracious_mt().threads(4).low_memory(true).sort();
+                assert!(got == want, "{} {} keys: low memory", input.len(), stringify!($t));
             }
         }
     )*};
@@ -122,8 +119,8 @@ macro_rules! floats_as_total_cmp {
                 got.voracious_mt().with_pool(&pool).sort();
                 assert!(bits(&got) == bits(&want), "{} keys: pool", input.len());
                 let mut got = input.clone();
-                got.voracious_mt_sort(0);
-                assert!(bits(&got) == bits(&want), "{} keys: voracious_mt_sort", input.len());
+                got.voracious_mt().threads(0).low_memory(true).sort();
+                assert!(bits(&got) == bits(&want), "{} keys: low memory", input.len());
             }
         }
     )*};
@@ -224,8 +221,7 @@ fn mt_api_variant() {
     assert_eq!(Some(Config::small(true)), Config::parse("a24slmgbonewARMEG"));
 }
 
-/// `low_memory`: off by default, set and unset by the builder; on in the entry kept
-/// from 1.x; both modes sort.
+/// `low_memory`: off by default, set and unset by the builder; both modes sort.
 #[test]
 fn mt_api_low_memory() {
     let mix = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -242,9 +238,6 @@ fn mt_api_low_memory() {
         got.voracious_mt().low_memory(low).threads(4).sort();
         assert!(got == want, "low memory {}", low);
     }
-    let mut got = input.clone();
-    got.voracious_mt_sort(4);
-    assert!(got == want, "voracious_mt_sort");
 }
 
 /// A record of the sorts by key: its key, and where it was (what tells equal keys apart).

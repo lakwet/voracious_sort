@@ -1,11 +1,11 @@
-//! Integers and `char`: `devour_sort` and `RadixSort::voracious_sort`
+//! Integers and `char`: `devour_sort` and `voracious().sort()`
 //! against the standard sort.
 
 use rayon::slice::ParallelSliceMut;
 
 use crate::{quick_max, BENCH_SIZES, THRESHOLD_SIZES};
 
-/// `devour_sort` and `voracious_sort` on one integer type or `char`: every
+/// `devour_sort` and `voracious().sort()` on one integer type or `char`: every
 /// generator and the extra ones, the thresholds and the benchmark sizes,
 /// extreme values.
 fn check_integers<T>(
@@ -31,7 +31,7 @@ fn check_integers<T>(
             devour_sort(&mut arr);
             assert!(arr == expected, "{} {} size {}", ty, name, size);
             by_trait.voracious().sort();
-            assert!(by_trait == expected, "voracious_sort {} {} size {}", ty, name, size);
+            assert!(by_trait == expected, "voracious() {} {} size {}", ty, name, size);
         }
         let mut arr: Vec<T> = (0..size)
             .map(|i| extremes[((i as u64 * 7919) % extremes.len() as u64) as usize])

@@ -5,11 +5,11 @@
 //! `f64`) and for any element sorted by a key.
 //!
 //! Version 2.0 is a rewrite of the single-thread sort and a breaking change
-//! (see `RELEASES.md`); version 1.2.2 stays available. Since 2.2 a sort is set up
+//! (see `RELEASES.md`); version 1.2.2 stays available. Since 3.0 a sort is set up
 //! by options then started: [`Voracious::voracious`] on the calling thread,
 //! [`Voracious::voracious_mt`] on several threads (a new multithread sort, feature
-//! `voracious_multithread`). The methods of 2.0 ([`RadixSort`]) still work and are
-//! deprecated.
+//! `voracious_multithread`). They replace the methods of 1.x and 2.x (`voracious_sort`
+//! and its variants), removed in 3.0.
 //!
 //! # Primitive types
 //!
@@ -86,7 +86,7 @@ mod generators;
 mod tests;
 // How the code is laid out.
 //
-// How a sort goes: `api` (the `RadixSort` trait) or the free functions
+// How a sort goes: `api` (the `Voracious` trait) or the free functions
 // (`devour_sort`, `ravenous_sort`, `famished_sort_by_key`) call the
 // pipeline of the key type. The code is laid out in three roles, one
 // folder each (`detectors/`, `engines/`, `pipelines/`), beside the support:
@@ -119,7 +119,7 @@ mod tests;
 // invoked in the chain's module: they keep its key type and codec (no
 // generic rewrite).
 //
-// Support: `api` (the `RadixSort` trait: `voracious_sort`, `_by_key`...),
+// Support: `api` (the `Voracious` trait: `voracious()`, `voracious_mt()`),
 // `cache` (cache sizes detected at run time, the thresholds' budgets), the
 // key codecs (`pipelines::devour::keys`, the `ravenous::f32` profile...),
 // `dev` (the decision trace, feature `v2_trace`, and the switch of the
@@ -141,7 +141,7 @@ pub(crate) mod pipelines;
 #[cfg(kani)] mod kani;
 
 #[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
-pub use crate::api::{InPlaceSort, RadixSort, Sort, Sortable, Voracious};
+pub use crate::api::{InPlaceSort, Sort, Sortable, Voracious};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
 pub use crate::pipelines::famished::{
     famished_sort_by_key, famished_sort_unstable_by_key, SortKey,

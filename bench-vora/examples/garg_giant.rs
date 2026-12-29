@@ -5,13 +5,10 @@
 //! Env: T (u32 | u64), N (keys: `5G`, `500M`), THREADS (16), VARIANT (gargantua's letters),
 //! REPS (2).
 
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
-
 use rayon::slice::ParallelSliceMut;
 use std::time::Instant;
 use voracious_radix_sort as v;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 mod libs {
     use std::ffi::{c_char, c_void, CString};
@@ -106,7 +103,7 @@ impl Big for u32 {
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
         v::ab_gargantua_mt_u32(name, keys, t, true)
     }
-    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt_sort(t) }
+    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt().threads(t).low_memory(true).sort() }
 }
 
 impl Big for u64 {
@@ -115,7 +112,7 @@ impl Big for u64 {
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
         v::ab_gargantua_mt_u64(name, keys, t, true)
     }
-    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt_sort(t) }
+    fn old(keys: &mut [Self], t: usize) { keys.voracious_mt().threads(t).low_memory(true).sort() }
 }
 
 /// Calls `work` on the chunks of `keys`, one thread each, with the first index of each;

@@ -1,13 +1,13 @@
 //! Dev only (feature `mt`): the multithread sorts side by side, cold (a fresh copy of the input
 //! for each sort, outside the timer), median of `REPS` (default 5): `v2mt` (this library's
-//! `voracious_mt_sort`, the v2 peeka), `v1mt` (voracious 1.2.2's), `rayon` (`par_sort_unstable`),
+//! `voracious_mt()` with a low memory), `v1mt` (voracious 1.2.2's), `rayon` (`par_sort_unstable`),
 //! `rdst` (rdst's multithread sort), `v2` (the single-thread sort, the reference). Each result
 //! checked against `sort_unstable` (floats: `total_cmp`). Env: `T` (u32, u64, i64, f64, f32),
 //! `SIZES` (keys, comma-separated), `THREADS` (0: all), `SHAPES` (random, normal, few, sorted).
 
 use rayon::prelude::*;
 use std::time::Instant;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 struct Rng(u64);
 impl Rng {
@@ -36,7 +36,7 @@ fn raw(shape: &str, n: usize, r: &mut Rng) -> Vec<u64> {
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or(d.into()) }
 
-trait Key: Copy + Send + Sync + voracious_radix_sort::Sortable + PartialOrd {
+trait Key: Copy + Send + Sync + voracious_radix_sort::Sortable + voracious_radix_sort::MtSortable + PartialOrd {
     fn v1mt(a: &mut [Self], threads: usize);
     fn of(x: u64) -> Self;
     fn want(a: &mut Vec<Self>);
@@ -89,12 +89,12 @@ fn run<T: Key>() {
             T::want(&mut want);
             let ok = |a: &[T]| T::same(a, &want);
             let ms = |f: &dyn Fn(&mut Vec<T>)| time(&src, reps, f, &ok) * 1e3;
-            let v2mt = ms(&|a| a.voracious_mt_sort(threads));
+            let v2mt = ms(&|a| a.voracious_mt().threads(threads).low_memory(true).sort());
             let v1mt = ms(&|a| T::v1mt(a.as_mut_slice(), n_threads));
             let pool = rayon::ThreadPoolBuilder::new().num_threads(n_threads).build().unwrap();
             let ray = ms(&|a| pool.install(|| a.par_sort_unstable_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal))));
             let rd = ms(&|a| pool.install(|| T::rdst(a)));
-            let st = ms(&|a| a.voracious_sort());
+            let st = ms(&|a| a.voracious().sort());
             println!("{:>10} {:8} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>9.2}", n, shape, v2mt, v1mt, ray, rd, st);
         }
     }

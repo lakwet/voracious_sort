@@ -15,10 +15,11 @@
 //!
 //! Inputs: generated here from fixed seeds (the same on both sides, whatever
 //! the library's generators became), shapes covering what the chains
-//! detect. Each count is the median of `RUNS` sorts of the same input.
+//! detect. Each count is the median of `RUNS` sorts of the same input. Both versions
+//! have `voracious()`: 3.0 on.
 
 use std::os::raw::{c_int, c_long, c_ulong, c_void};
-use voracious_radix_sort::{RadixSort, Sortable};
+use voracious_radix_sort::{Sortable, Voracious};
 
 /// Sorts counted per cell (median kept: an interrupt or a first call's
 /// one-time set-up shows on one of them only).
@@ -221,10 +222,7 @@ impl Key for char {
 
 const SIZES: [usize; 8] = [100, 500, 1000, 3000, 10_000, 30_000, 100_000, 1_000_000];
 
-fn cells<T: Key>(c: &Counter)
-where
-    [T]: RadixSort<T>,
-{
+fn cells<T: Key>(c: &Counter) {
     for (s, &name) in SHAPES.iter().enumerate() {
         for &n in SIZES.iter() {
             let seed = 0x9e37_79b9 ^ (s as u64) << 40 ^ n as u64;
@@ -232,7 +230,7 @@ where
             let mut counts: Vec<u64> = (0..RUNS)
                 .map(|_| {
                     let mut v = keys.clone();
-                    c.count(|| v.voracious_sort())
+                    c.count(|| v.voracious().sort())
                 })
                 .collect();
             counts.sort_unstable();

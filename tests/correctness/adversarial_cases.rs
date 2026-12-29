@@ -4,10 +4,6 @@
 //! key moved to the end), and the planted values that made the heavy and
 //! dominant steps recurse, on a 1 MiB stack. Against the standard sort.
 
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
-
-#[cfg(feature = "voracious_multithread")] use voracious_radix_sort::RadixSort;
 use voracious_radix_sort::{devour_sort, ravenous_sort, Voracious};
 
 use crate::adversarial::{
@@ -376,12 +372,12 @@ fn adversarial_multithread() {
                 let mut a: Vec<u64> = raw.iter().map(|&x| x as u64).collect();
                 let mut e = a.clone();
                 e.sort_unstable();
-                a.voracious_mt_sort(threads);
+                a.voracious_mt().threads(threads).low_memory(true).sort();
                 assert!(a == e, "u64 mt {} {} n={}", threads, name, n);
                 let mut a: Vec<f64> = raw.iter().map(|&x| f64::from_bits(x as u64)).collect();
                 let mut e = a.clone();
                 e.sort_unstable_by(|x, y| x.total_cmp(y));
-                a.voracious_mt_sort(threads);
+                a.voracious_mt().threads(threads).low_memory(true).sort();
                 assert!(
                     a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()),
                     "f64 mt {} {} n={}",
@@ -392,7 +388,7 @@ fn adversarial_multithread() {
                 let mut a: Vec<u32> = raw.iter().map(|&x| x as u32).collect();
                 let mut e = a.clone();
                 e.sort_unstable();
-                a.voracious_mt_sort(threads);
+                a.voracious_mt().threads(threads).low_memory(true).sort();
                 assert!(a == e, "u32 mt {} {} n={}", threads, name, n);
             }
         }

@@ -14,9 +14,9 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 
 | Tri | Stable |
 |---|---|
-| `voracious().sort()`, `voracious_mt().sort()` (et les anciennes `voracious_sort`, `voracious_stable_sort`, `voracious_mt_sort`) | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
-| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` (et l'ancienne `voracious_sort_by_key`) | **oui, garanti** |
-| `voracious().sort_by_key(key)` sans `stable()`, `voracious().in_place().sort_by_key(key)` (et l'ancienne `voracious_sort_unstable_by_key`) | **non** |
+| `voracious().sort()`, `voracious_mt().sort()` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` | **oui, garanti** |
+| `voracious().sort_by_key(key)` sans `stable()`, `voracious().in_place().sort_by_key(key)` | **non** |
 | `voracious_argsort` (expérimental) | pas encore garanti |
 
 ## Mémoire et pile

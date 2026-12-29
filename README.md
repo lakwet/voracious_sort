@@ -33,11 +33,10 @@ you prefer something that has been used for years, version **1.2.2** remains
 a good choice and stays available on crates.io. Both are yours to pick.
 
 The multithread sort was the code of 1.x, unchanged, until 2.1.13. **Version
-2.2 replaces it by a new one** (`voracious_mt()`), with a new way to call
+3.0 replaces it by a new one** (`voracious_mt()`), with a new way to call
 the sorts: options first, then `sort()` (see [Usage](#usage)). The methods
-of 2.0 and 2.1 still work and are deprecated; the new multithread sort is
-marked *in development* (its speed and its defaults may still change, not
-its results).
+of 1.x and 2.x are removed; the new multithread sort is marked *in
+development* (its speed and its defaults may still change, not its results).
 
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
@@ -51,7 +50,7 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
 2.1.12 widens the tests and has the detectors read and judge their samples once;
 2.1.13 speeds up the primitive types, above all the 64-bit integers and `f64`;
-2.2 brings the new multithread sort and the sorts set up by options;
+3.0 brings the new multithread sort and the sorts set up by options;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.13 (every primitive type but `bool` and the
@@ -96,7 +95,7 @@ keys.voracious_mt().sort();
 keys.voracious_mt().threads(4).low_memory(true).sort();
 ```
 
-Since 2.2 a sort is set up by options, then started. The trait `Voracious`
+Since 3.0 a sort is set up by options, then started. The trait `Voracious`
 works on slices, `Vec` and arrays, and has two methods:
 
 | call | sorts |
@@ -112,11 +111,9 @@ Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
 `with_pool(&pool)` (a rayon pool of yours; the sort never starts a thread),
 `low_memory(true)` (a memory beside the slice that does not grow with it).
 
-The methods of the trait `RadixSort` (`voracious_sort`,
-`voracious_stable_sort`, `voracious_sort_by_key`,
-`voracious_sort_unstable_by_key`, `voracious_mt_sort`) still work and are
-**deprecated since 2.2**; they will be removed at the next major version.
-What replaces each one is in
+They replace the methods of 1.x and 2.x (trait `RadixSort`:
+`voracious_sort` and its variants), **removed in 3.0**. What replaces each
+one is in
 [the documentation](https://voracioussort.fr/docs.html?lang=en&page=02-sorts).
 
 Free functions do the same as the single-thread calls, one family of types
@@ -153,10 +150,6 @@ the input. Each sort of the library, explicitly:
 | `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
 | `voracious().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
 | `voracious_argsort` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
-
-The deprecated methods keep the stability they had: `voracious_sort`,
-`voracious_stable_sort`, `voracious_mt_sort` and `voracious_sort_by_key` are
-stable, `voracious_sort_unstable_by_key` is not.
 
 ### Memory
 
@@ -213,7 +206,7 @@ run detection, the merges, the codecs of the keys):
   variable radix.
 - **Rollercoaster sort**: an MSD radix sort that switches to an LSD radix
   sort on its buckets.
-- **Peeka sort** (the multithread sort of 1.x to 2.1, replaced in 2.2): an
+- **Peeka sort** (the multithread sort of 1.x to 2.1, replaced in 3.0): an
   improvement of
   [Regions sort](https://people.csail.mit.edu/jshun/RegionsSort.pdf)
   (Obeya et al., MIT, 2019).
@@ -221,7 +214,7 @@ run detection, the merges, the codecs of the keys):
 Algorithms and ideas from others:
 
 - **Slice-scrambled LSD** (Liu, Arman & Loguinov, IEEE BigData 2025): the
-  passes of the multithread sort of 2.2, whose buckets are chains of slots
+  passes of the multithread sort of 3.0, whose buckets are chains of slots
   of the array itself, put back in order at the end; and its splitter,
   whose write pointers tell a full buffer by their alignment.
 - **Verge sort** pre-processing ([Morwenn](https://github.com/Morwenn/vergesort)):

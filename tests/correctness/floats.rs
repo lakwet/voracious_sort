@@ -1,4 +1,4 @@
-//! f32 / f64: `ravenous_sort` and `RadixSort::voracious_sort`, bit for bit
+//! f32 / f64: `ravenous_sort` and `voracious().sort()`, bit for bit
 //! the `total_cmp` order (NaNs of both signs, -0.0 / +0.0, infinities).
 
 use voracious_radix_sort::{ravenous_sort, Voracious};
