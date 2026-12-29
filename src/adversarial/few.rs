@@ -166,3 +166,30 @@ pub fn engine_sample_repeats(n: usize, width: u32, seed: u64) -> Vec<(&'static s
     }
     vec![("engine sample repeats", a)]
 }
+
+/// Against a search for long plateaus (`engines::gargantua::plateaus`: 16
+/// probes of 16 keys, at `i * (n - 2048) / 16`, then a list given up when the
+/// plateaus are short): plateaus of 100 keys, but short ones after the first
+/// `long` keys, or the plateaus at the probes alone. 2048 keys and more.
+pub fn plateau_probes(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    assert!(n >= 2048, "plateau_probes: 2048 keys or more");
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut key = || ((r.next() as u128) << 64 | r.next() as u128) & m;
+    let late: Vec<u128> = {
+        let mut a = Vec::with_capacity(n);
+        while a.len() < n {
+            let len = if a.len() < n - n / 10 { 100 } else { 2 };
+            let k = key();
+            a.resize(n.min(a.len() + len), k);
+        }
+        a
+    };
+    let mut probes: Vec<u128> = (0..n).map(|_| key()).collect();
+    for i in 0..16 {
+        let at = i * (n - 2048) / 16;
+        let k = probes[at];
+        probes[at..at + 16].fill(k);
+    }
+    vec![("plateaus short at the end", late), ("plateaus at the probes", probes)]
+}

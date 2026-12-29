@@ -25,7 +25,7 @@ pub trait SortKey: Copy {
 `u128` non signé dont l'ordre est l'ordre voulu.
 
 ```rust
-use voracious_radix_sort::{RadixSort, SortKey};
+use voracious_radix_sort::{SortKey, Voracious};
 
 #[derive(Clone, Copy)]
 struct Date { year: u16, month: u8, day: u8 }
@@ -42,7 +42,7 @@ let mut payments = vec![
     Payment { date: Date { year: 2026, month: 12, day: 1 }, amount: 10 },
     Payment { date: Date { year: 2025, month: 3, day: 9 }, amount: 20 },
 ];
-payments.voracious_sort_by_key(|p| p.date);
+payments.voracious().stable().sort_by_key(|p| p.date);
 assert_eq!(payments[0].amount, 20);
 ```
 
@@ -59,8 +59,8 @@ Soit une clé qui les combine (`SortKey` ci-dessus), soit des tris stables
 successifs, du dernier champ au premier :
 
 ```rust
-orders.voracious_sort_by_key(|o| o.id);       // le dernier critère d'abord
-orders.voracious_sort_by_key(|o| o.customer); // puis le principal (stable)
+orders.voracious().stable().sort_by_key(|o| o.id);       // le dernier critère d'abord
+orders.voracious().stable().sort_by_key(|o| o.customer); // puis le principal (stable)
 ```
 
 ## Clés très larges
@@ -69,5 +69,5 @@ Les tris par clé rangent chaque clé (moins la plus petite) avec sa position
 dans 128 bits. Quand l'étendue des clés demande plus de 128 − log2(n) bits
 (typiquement des `u128` / `i128` aléatoires : UUID, empreintes), la slice
 est triée par le `sort_by_key` de la bibliothèque standard, à sa vitesse.
-Les slices de `u128` / `i128` elles-mêmes (`voracious_sort`) ne sont pas
+Les slices de `u128` / `i128` elles-mêmes (`voracious().sort()`) ne sont pas
 concernées.

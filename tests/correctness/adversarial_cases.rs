@@ -4,7 +4,11 @@
 //! key moved to the end), and the planted values that made the heavy and
 //! dominant steps recurse, on a 1 MiB stack. Against the standard sort.
 
-use voracious_radix_sort::{devour_sort, ravenous_sort, RadixSort};
+// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
+#![allow(deprecated)]
+
+#[cfg(feature = "voracious_multithread")] use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::{devour_sort, ravenous_sort, Voracious};
 
 use crate::adversarial::{
     adversarialize, cases, char_block_outliers, char_far, dlsd_ladder, heavy_per_level, planted,
@@ -44,7 +48,7 @@ macro_rules! integers {
                         let mut a: Vec<$t> = raw.iter().map(|&x| from(x)).collect();
                         let mut e = a.clone();
                         e.sort_unstable();
-                        a.voracious_sort();
+                        a.voracious().sort();
                         assert!(a == e, "{} {} {} n={}", stringify!($t), gname, name, n);
                     }
                 }
@@ -156,7 +160,7 @@ fn adversarial_floats() {
             let mut a: Vec<f64> = raw.iter().map(|&x| f64::from_bits(x as u64)).collect();
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(
                 a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()),
                 "f64 {} n={}",
@@ -180,13 +184,13 @@ fn adversarial_char_and_records() {
                 .collect();
             let mut e = a.clone();
             e.sort_unstable();
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(a == e, "char {} n={}", name, n);
             let mut r: Vec<(u32, u32)> =
                 raw.iter().enumerate().map(|(i, &x)| (x as u32, i as u32)).collect();
             let mut e = r.clone();
             e.sort_by_key(|x| x.0);
-            r.voracious_sort_by_key(|x| x.0);
+            r.voracious().stable().sort_by_key(|x| x.0);
             assert!(r == e, "records {} n={}", name, n);
         }
     }
@@ -204,7 +208,7 @@ fn adversarial_char_own() {
         let mut e = a.clone();
         e.sort_unstable();
         let mut a = a;
-        a.voracious_sort();
+        a.voracious().sort();
         assert!(a == e, "{}", what);
     };
     for n in sizes(1100) {
@@ -233,7 +237,7 @@ fn adversarial_char_own() {
                 let mut e = a.clone();
                 e.sort_unstable();
                 let mut a = a;
-                a.voracious_sort();
+                a.voracious().sort();
                 assert!(a == e, "char {} k={}", what, k);
             }
         });
@@ -269,42 +273,42 @@ fn adversarial_planted_floats_records() {
                 let mut a: Vec<f32> = raw32.iter().map(|&x| f32::from_bits(x as u32)).collect();
                 let mut e = a.clone();
                 e.sort_unstable_by(|x, y| x.total_cmp(y));
-                a.voracious_sort();
+                a.voracious().sort();
                 assert!(a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()), "f32 {}", what);
                 let mut a: Vec<f64> = raw64.iter().map(|&x| f64::from_bits(x as u64)).collect();
                 let mut e = a.clone();
                 e.sort_unstable_by(|x, y| x.total_cmp(y));
-                a.voracious_sort();
+                a.voracious().sort();
                 assert!(a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()), "f64 {}", what);
                 let mut a: Vec<u16> = raw16.iter().map(|&x| x as u16).collect();
                 let mut e = a.clone();
                 e.sort_unstable();
-                a.voracious_sort();
+                a.voracious().sort();
                 assert!(a == e, "u16 {}", what);
                 let mut a: Vec<i16> = raw16.iter().map(|&x| x as u16 as i16).collect();
                 let mut e = a.clone();
                 e.sort_unstable();
-                a.voracious_sort();
+                a.voracious().sort();
                 assert!(a == e, "i16 {}", what);
                 let r: Vec<(u32, u32)> =
                     raw32.iter().enumerate().map(|(i, &x)| (x as u32, i as u32)).collect();
                 let mut e = r.clone();
                 e.sort_by_key(|x| x.0);
                 let mut a = r.clone();
-                a.voracious_sort_by_key(|x| x.0);
+                a.voracious().stable().sort_by_key(|x| x.0);
                 assert!(a == e, "records (u32, u32) stable {}", what);
                 let mut a = r;
-                a.voracious_sort_unstable_by_key(|x| x.0);
+                a.voracious().sort_by_key(|x| x.0);
                 assert!(a.iter().map(|x| x.0).eq(e.iter().map(|x| x.0)), "unstable {}", what);
                 let r: Vec<(u64, u32)> =
                     raw64.iter().enumerate().map(|(i, &x)| (x as u64, i as u32)).collect();
                 let mut e = r.clone();
                 e.sort_by_key(|x| x.0);
                 let mut a = r.clone();
-                a.voracious_sort_by_key(|x| x.0);
+                a.voracious().stable().sort_by_key(|x| x.0);
                 assert!(a == e, "records (u64, u32) stable {}", what);
                 let mut a = r;
-                a.voracious_sort_unstable_by_key(|x| x.0);
+                a.voracious().sort_by_key(|x| x.0);
                 assert!(a.iter().map(|x| x.0).eq(e.iter().map(|x| x.0)), "unstable {}", what);
             });
         }
@@ -330,14 +334,14 @@ fn adversarial_records_wide() {
             let mut e = r.clone();
             e.sort_by_key(|x| x.0);
             let mut a = r.clone();
-            a.voracious_sort_by_key(|x| x.0);
+            a.voracious().stable().sort_by_key(|x| x.0);
             assert!(a == e, "(u64, u32) stable {} n={}", name, n);
             let mut a = r.clone();
-            a.voracious_sort_unstable_by_key(|x| x.0);
+            a.voracious().sort_by_key(|x| x.0);
             assert!(a.iter().map(|x| x.0).eq(e.iter().map(|x| x.0)), "(u64, u32) {} n={}", name, n);
             let b: Vec<Big> = r.iter().map(|&(k, i)| Big { key: k, pad: [i as u64; 7] }).collect();
             let mut a = b.clone();
-            a.voracious_sort_unstable_by_key(|x| x.key);
+            a.voracious().sort_by_key(|x| x.key);
             assert!(a.iter().map(|x| x.key).eq(e.iter().map(|x| x.0)), "64 B {} n={}", name, n);
         }
         for (name, raw) in cases(n, 128, n as u64) {
@@ -346,10 +350,10 @@ fn adversarial_records_wide() {
             let mut e = r.clone();
             e.sort_by_key(|x| x.0);
             let mut a = r.clone();
-            a.voracious_sort_by_key(|x| x.0);
+            a.voracious().stable().sort_by_key(|x| x.0);
             assert!(a == e, "(i128, u32) stable {} n={}", name, n);
             let mut a = r;
-            a.voracious_sort_unstable_by_key(|x| x.0);
+            a.voracious().sort_by_key(|x| x.0);
             assert!(
                 a.iter().map(|x| x.0).eq(e.iter().map(|x| x.0)),
                 "(i128, u32) {} n={}",

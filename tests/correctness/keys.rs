@@ -16,7 +16,7 @@ fn check_integers<T>(
 ) where
     T: voracious_radix_sort::DevourSort + voracious_radix_sort::Sortable + std::fmt::Debug + Send,
 {
-    use voracious_radix_sort::{devour_sort, RadixSort};
+    use voracious_radix_sort::{devour_sort, Voracious};
     gens.extend(extra);
     let sizes: Vec<usize> = (0..=70)
         .chain(THRESHOLD_SIZES.iter().copied())
@@ -30,7 +30,7 @@ fn check_integers<T>(
             let mut by_trait = arr.clone();
             devour_sort(&mut arr);
             assert!(arr == expected, "{} {} size {}", ty, name, size);
-            by_trait.voracious_sort();
+            by_trait.voracious().sort();
             assert!(by_trait == expected, "voracious_sort {} {} size {}", ty, name, size);
         }
         let mut arr: Vec<T> = (0..size)

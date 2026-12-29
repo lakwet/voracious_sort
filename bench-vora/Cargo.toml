@@ -31,9 +31,17 @@ rand_distr = "0.6.0"
 ab = ["voracious_radix_sort/ab"]
 # Decision traces (ab_u32 built with it prints the labels of each cell).
 v2_trace = ["voracious_radix_sort/v2_trace"]
+# The multithread rivals (examples mt_*): the 1.x multithread sort, rdst's.
+mt = ["voracious_v1/voracious_multithread", "rdst/multi-threaded"]
 
 [lints.rust]
+# The benchmarks still call the methods of 2.0, deprecated since 2.2 (the same sorts).
+deprecated = "allow"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("rdrand"))', 'cfg(target_pointer_width, values("8", "128"))'] }
+
+[[example]]
+name = "mt_smoke"
+required-features = ["mt"]
 
 [[example]]
 name = "ab_u16"
@@ -49,4 +57,28 @@ required-features = ["ab"]
 
 [[example]]
 name = "small_prof"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_time"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_dist"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_big"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_giant"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_rec"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_mem"
 required-features = ["ab"]

@@ -23,6 +23,7 @@ mod heavy;
 mod order;
 mod runs;
 mod text;
+mod words;
 
 pub use bounds::*;
 pub use dlsd::*;
@@ -31,6 +32,7 @@ pub use heavy::*;
 pub use order::*;
 pub use runs::*;
 pub use text::*;
+pub use words::*;
 
 /// splitmix64: one seed gives the whole array.
 pub struct Rng(pub u64);

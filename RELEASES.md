@@ -1,3 +1,83 @@
+# Version **2.2.0** (date to be set)
+
+A new multithread sort and a new way to call every sort: options first,
+then `sort()`. The methods of 2.0 and 2.1 still work and are deprecated: no
+code has to change to upgrade. The minimum Rust version becomes 1.89.
+
+- **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
+  with two methods: `voracious()`, the sort on the calling thread, and
+  `voracious_mt()`, the sort on several threads (feature
+  `voracious_multithread`). Each returns a sort to set up, started by
+  `sort()` or `sort_by_key(key)`:
+  - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
+    key), `in_place()` (no buffer);
+  - `voracious_mt()`: `threads(n)` (default: one per physical core),
+    `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (a memory
+    beside the slice that does not grow with it).
+- **In development**, said so in the documentation: their results are
+  right, their speed and their defaults may change from one release to the
+  next.
+  - `voracious().in_place()`: for now the standard library's unstable sort,
+    slower than the default on most inputs. It does not combine with
+    `stable()`.
+  - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
+    stable and right, not yet as fast as it will be.
+- **Deprecated** (trait `RadixSort`; removed at the next major version):
+
+  | Method | Call instead |
+  |---|---|
+  | `voracious_sort()` | `voracious().sort()` |
+  | `voracious_stable_sort()` | `voracious().sort()` |
+  | `voracious_sort_by_key(key)` | `voracious().stable().sort_by_key(key)` |
+  | `voracious_sort_unstable_by_key(key)` | `voracious().sort_by_key(key)` |
+  | `voracious_mt_sort(threads)` | `voracious_mt().threads(threads).low_memory(true).sort()` |
+
+  `voracious_mt_sort` is that call since this version: the multithread sort
+  it ran before worked in place, so it keeps a memory that does not grow
+  with the slice.
+- **A new multithread sort.** A radix sort on 8-bit digits whose buckets
+  are chains of slots of the slice itself, put back in order at the end;
+  the buckets too large for a thread's caches are split again by all the
+  threads, the others sorted one per thread. In front of it, the checks of
+  the single-thread sorts that pay on several threads: sorted and reversed
+  slices, long sorted runs, nearly sorted slices, plateaus, few values,
+  dense values counted, keys far apart. It replaces the multithread sort of
+  1.x.
+  - Types of `sort()`: `bool`, `char`, every integer type, `f32` and `f64`
+    (in the `total_cmp` order), and the arrays of a fixed length of `u8`,
+    `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), in the
+    arrays' own order.
+  - Threads: the calling thread and threads of the rayon pool it is called
+    in (or of the pool given); it never starts a thread. The calling
+    thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits
+    (262 144 of 32 bits on Intel processors with cores of two kinds), those
+    under 1 MiB of other keys, and elements of more than 64 bytes.
+  - Memory beside the slice, for the time of the call: with
+    `low_memory(true)` about 8 MiB per thread, whatever the slice (but for
+    keys of few possible values, which are counted: up to 1/64 of the keys
+    is then set aside); by default a share of the slice that depends on the
+    number of threads (about 5 % on 8 threads and 9 % on 16 from 4 GB of
+    evenly spread keys, more of a smaller slice). Neither mode is a sort in place.
+  - Stack: plan for 512 KiB per thread, the pool's included (128 KiB is not
+    enough). A thread goes down a bounded number of levels of the keys,
+    whatever they are.
+  - `sort_by_key(key)`: any element by a key, stably; beside the slice, 8 or
+    16 bytes per element and by default a room as large as the slice (with
+    `low_memory(true)`, 8 more bytes per element instead). The key function
+    is called from several threads.
+- **The 1.x code is removed** from the crate (the single-thread sorts of
+  1.x were no longer reachable since 2.0; its multithread sort is the one
+  replaced here). Version 1.2.2 stays on crates.io.
+- **32-bit targets**, the multithread sort: keys of 64 bits far from the
+  window of values being counted are no longer taken for one of its values
+  (their place was narrowed to 32 bits before it was compared); the square
+  of a slice's length is computed in 64 bits.
+- **Minimum Rust version: 1.89** (it was 1.88).
+- Tests: the multithread sort on stacks of 512 KiB and 1 MiB with keys of
+  8 to 64 bytes built to make it go as deep as it can, elements of 8 KiB,
+  every option of the new API; the 32-bit job of the CI now runs the
+  multithread engine with overflow checks.
+
 # Version **2.1.13** (December 22<sup>nd</sup> 2026)
 
 A performance release for the primitive types (all but 128-bit keys), above

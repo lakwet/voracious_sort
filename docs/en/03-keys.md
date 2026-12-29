@@ -24,7 +24,7 @@ pub trait SortKey: Copy {
 unsigned `u128` whose order is the order you want.
 
 ```rust
-use voracious_radix_sort::{RadixSort, SortKey};
+use voracious_radix_sort::{SortKey, Voracious};
 
 #[derive(Clone, Copy)]
 struct Date { year: u16, month: u8, day: u8 }
@@ -41,7 +41,7 @@ let mut payments = vec![
     Payment { date: Date { year: 2026, month: 12, day: 1 }, amount: 10 },
     Payment { date: Date { year: 2025, month: 3, day: 9 }, amount: 20 },
 ];
-payments.voracious_sort_by_key(|p| p.date);
+payments.voracious().stable().sort_by_key(|p| p.date);
 assert_eq!(payments[0].amount, 20);
 ```
 
@@ -58,8 +58,8 @@ Either one key combining them (`SortKey` above), or successive stable sorts
 from the last field to the first:
 
 ```rust
-orders.voracious_sort_by_key(|o| o.id);       // last criterion first
-orders.voracious_sort_by_key(|o| o.customer); // then the main one (stable)
+orders.voracious().stable().sort_by_key(|o| o.id);       // last criterion first
+orders.voracious().stable().sort_by_key(|o| o.customer); // then the main one (stable)
 ```
 
 ## Very wide keys
@@ -68,4 +68,4 @@ The sorts by key pack each key (minus the smallest) with its position into
 128 bits. When the range of the keys needs more than 128 − log2(n) bits
 (typically random `u128` / `i128`: UUIDs, hashes), the slice is sorted by the
 standard library's `sort_by_key` instead, at its speed. Slices of `u128` /
-`i128` themselves (`voracious_sort`) are not affected.
+`i128` themselves (`voracious().sort()`) are not affected.

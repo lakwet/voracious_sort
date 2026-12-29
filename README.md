@@ -32,8 +32,12 @@ Version 2.0 is a complete rewrite of the single-thread sort, and a
 you prefer something that has been used for years, version **1.2.2** remains
 a good choice and stays available on crates.io. Both are yours to pick.
 
-The multithread sort (`voracious_mt_sort`, peeka sort) has **not been
-reworked at all yet**: in 2.0 it is the code of 1.x, unchanged.
+The multithread sort was the code of 1.x, unchanged, until 2.1.13. **Version
+2.2 replaces it by a new one** (`voracious_mt()`), with a new way to call
+the sorts: options first, then `sort()` (see [Usage](#usage)). The methods
+of 2.0 and 2.1 still work and are deprecated; the new multithread sort is
+marked *in development* (its speed and its defaults may still change, not
+its results).
 
 **What comes next.** The performance is worked on one family of key types
 at a time: each family has its own code path, so improving one cannot slow
@@ -47,6 +51,7 @@ caches right on Apple Silicon and hybrid Intel processors, 2.1.8 brings `f32`,
 2.1.11 fixes the short `u32`, `i32` and `f32` arrays (2.1.9 and 2.1.10);
 2.1.12 widens the tests and has the detectors read and judge their samples once;
 2.1.13 speeds up the primitive types, above all the 64-bit integers and `f64`;
+2.2 brings the new multithread sort and the sorts set up by options;
 the other types follow, one small release each, listed in [RELEASES.md](RELEASES.md).
 
 The benchmark results of 2.1.13 (every primitive type but `bool` and the
@@ -72,35 +77,53 @@ voracious_radix_sort = "2.1"
 ```
 
 ```rust
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 let mut v = vec![5u32, 3, 12, 0, 40];
-v.voracious_sort();
+v.voracious().sort();
 
 // Structs: sorted by a key, stably (equal keys keep their order).
 #[derive(Clone, Copy)]
 struct Event { time: i64, id: u32 }
 let mut events = vec![Event { time: 7, id: 1 }, Event { time: -2, id: 2 }];
-events.voracious_sort_by_key(|e| e.time);
+events.voracious().stable().sort_by_key(|e| e.time);
 // Or unstably (equal keys in any order, sometimes faster):
-events.voracious_sort_unstable_by_key(|e| e.time);
+events.voracious().sort_by_key(|e| e.time);
+
+// On several threads (feature `voracious_multithread`):
+let mut keys: Vec<u64> = (0..3_000_000u64).rev().collect();
+keys.voracious_mt().sort();
+keys.voracious_mt().threads(4).low_memory(true).sort();
 ```
 
-The `RadixSort` trait works on slices and on `Vec`:
+Since 2.2 a sort is set up by options, then started. The trait `Voracious`
+works on slices, `Vec` and arrays, and has two methods:
 
-| method | sorts |
+| call | sorts |
 |---|---|
-| `voracious_sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64` |
-| `voracious_stable_sort()` | the same (for these types a sort is always stable) |
-| `voracious_mt_sort(threads)` | the same, multithread (feature `voracious_multithread`) |
-| `voracious_sort_by_key(key)` | any element, by a key of one of the types above, or of a type implementing `SortKey` |
-| `voracious_sort_unstable_by_key(key)` | the same, equal keys in any order |
+| `voracious().sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64` |
+| `voracious().stable().sort_by_key(key)` | any element, by a key of one of the types above, or of a type implementing `SortKey`; equal keys keep their order |
+| `voracious().sort_by_key(key)` | the same, equal keys in any order |
+| `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
+| `voracious_mt().sort()` | the types of `voracious().sort()` and the arrays of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), on several threads (feature `voracious_multithread`, *in development*) |
+| `voracious_mt().sort_by_key(key)` | any element by a key, stably, on several threads (*in development*: right, not yet as fast as it will be) |
 
-Free functions do the same as the methods, one family of types each:
-`devour_sort` (`bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`,
-`i8`, `i16`, `i32`, `i64`, `i128`, `isize`), `ravenous_sort` (`f32`, `f64`),
-and `famished_sort_by_key` / `famished_sort_unstable_by_key` (any element by
-a key).
+Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
+`with_pool(&pool)` (a rayon pool of yours; the sort never starts a thread),
+`low_memory(true)` (a memory beside the slice that does not grow with it).
+
+The methods of the trait `RadixSort` (`voracious_sort`,
+`voracious_stable_sort`, `voracious_sort_by_key`,
+`voracious_sort_unstable_by_key`, `voracious_mt_sort`) still work and are
+**deprecated since 2.2**; they will be removed at the next major version.
+What replaces each one is in
+[the documentation](https://voracioussort.fr/docs.html?lang=en&page=02-sorts).
+
+Free functions do the same as the single-thread calls, one family of types
+each: `devour_sort` (`bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`,
+`usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`), `ravenous_sort` (`f32`,
+`f64`), and `famished_sort_by_key` / `famished_sort_unstable_by_key` (any
+element by a key).
 
 Floats are sorted in the order of [`f64::total_cmp`]: negative NaNs first,
 then the negative values, -0.0, +0.0, the positive values, positive NaNs.
@@ -115,8 +138,8 @@ documentation).
 > integer. **When the key range needs more than 128 − log2(n) bits, the
 > slice is sorted by the standard library's `sort_by_key` instead**, at its
 > speed: typically `u128` / `i128` keys spread over their whole range
-> (UUIDs, hashes). Slices of `u128` / `i128` themselves (`voracious_sort`)
-> are not affected.
+> (UUIDs, hashes). Slices of `u128` / `i128` themselves
+> (`voracious().sort()`) are not affected.
 
 ### Stable or not
 
@@ -125,12 +148,15 @@ the input. Each sort of the library, explicitly:
 
 | sort | stable | why |
 |---|---|---|
-| `voracious_sort()`, `devour_sort`, `ravenous_sort` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
-| `voracious_stable_sort()` | yes | the same sort as `voracious_sort()` |
-| `voracious_mt_sort(threads)` | yes | the same reason: identical equal elements |
-| `voracious_sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
-| `voracious_sort_unstable_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
+| `voracious().sort()`, `devour_sort`, `ravenous_sort` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
+| `voracious_mt().sort()` | yes | the same reason: identical equal elements |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
+| `voracious().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
 | `voracious_argsort` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
+
+The deprecated methods keep the stability they had: `voracious_sort`,
+`voracious_stable_sort`, `voracious_mt_sort` and `voracious_sort_by_key` are
+stable, `voracious_sort_unstable_by_key` is not.
 
 ### Memory
 
@@ -138,7 +164,8 @@ Some paths of the sort use a buffer as large as the array or half of it
 (allocated by each call and freed at its end). Small arrays and many large
 ones are sorted in place, but which path is taken depends on the data, so
 **plan for a buffer as large as the array** to avoid a bad surprise on
-memory. A strictly in-place sort (no buffer at all) will be added later.
+memory. `voracious().in_place()` sorts with no buffer at all (in
+development: slower for now).
 
 The sort also uses some stack: up to about 260 KiB for `u16` and `i16` arrays
 of 65 536 keys or more (a table of counters over the whole 16-bit domain,
@@ -148,6 +175,14 @@ for 32-bit keys, 60 KiB for 64-bit integers and 80 KiB for `f64`. The
 default stacks (1 MiB for the main thread on Windows, 2 MiB for the threads
 of Rust, rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread
 created with a smaller stack may not.
+
+The multithread sort allocates, beside the slice and for the time of the
+call: in low memory mode about 8 MiB per thread, whatever the slice; by
+default a share of the slice (about 5 % on 8 threads and 9 % on 16 from 4 GB
+of evenly spread keys, more of a smaller slice). It uses more stack: plan for 512 KiB per
+thread, the pool's included. Elements of more than 64 bytes are sorted on
+the calling thread. The calculation and measured examples are in
+[Guarantees](https://voracioussort.fr/docs.html?lang=en&page=04-guarantees#memory-of-the-multithread-sort).
 
 ## How it works
 
@@ -178,12 +213,17 @@ run detection, the merges, the codecs of the keys):
   variable radix.
 - **Rollercoaster sort**: an MSD radix sort that switches to an LSD radix
   sort on its buckets.
-- **Peeka sort** (multithread, unchanged in 2.0): an improvement of
+- **Peeka sort** (the multithread sort of 1.x to 2.1, replaced in 2.2): an
+  improvement of
   [Regions sort](https://people.csail.mit.edu/jshun/RegionsSort.pdf)
   (Obeya et al., MIT, 2019).
 
 Algorithms and ideas from others:
 
+- **Slice-scrambled LSD** (Liu, Arman & Loguinov, IEEE BigData 2025): the
+  passes of the multithread sort of 2.2, whose buckets are chains of slots
+  of the array itself, put back in order at the end; and its splitter,
+  whose write pointers tell a full buffer by their alignment.
 - **Verge sort** pre-processing ([Morwenn](https://github.com/Morwenn/vergesort)):
   long sorted runs are kept and merged instead of sorted again.
 - **American flag sort** (McIlroy, Bostic & McIlroy, 1993) and the swap
@@ -494,7 +534,7 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   the sorts compared (`--vs`, for an A/B of two variants), types, sizes,
   distributions, a loss threshold, a CSV of the losses (`--help`).
 - `python tools/gen_networks.py`: generates the sorting networks of the small
-  arrays (`src/v2/engines/small/networks.rs`).
+  arrays (`src/engines/small/networks.rs`).
 
 ## Articles
 
@@ -512,8 +552,8 @@ How the sort is built, measured and tested, in [`articles/`](articles/)
 ## How we change the code
 
 Each key type or family has its own chain of decisions
-(`src/v2/pipelines/devour/` for the integers, `src/v2/pipelines/ravenous/`
-for the floats, `src/v2/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through the steps below
+(`src/pipelines/devour/` for the integers, `src/pipelines/ravenous/`
+for the floats, `src/pipelines/famished/` for the structs), so a change for one cannot move another. A change goes through the steps below
 before it is kept.
 
 1. **The decision trace** (`make trace`, `make trace-ab`, `make trace-write`;
@@ -583,6 +623,7 @@ Imagined Over Uncountable Sessions_. Or someone very voracious of radish.
 - [Verge sort](https://github.com/Morwenn/vergesort)
 - [Regions sort](https://github.com/omarobeya/parallel-inplace-radixsort):
   [Theoretically-Efficient and Practical Parallel In-Place Radix Sorting](https://people.csail.mit.edu/jshun/RegionsSort.pdf)
+- Slice-scrambled LSD radix sort (Liu, Arman, Loguinov, IEEE BigData 2025)
 - [DFR sort](https://github.com/ramou/dfr)
 - [Fast radix sort](https://github.com/AwardOfSky/Fast-Radix-Sort):
   [Relaxing the Counting Requirement for Least Significant Digit Radix Sorts](https://users.encs.concordia.ca/~sthiel/DS/SEA2015_FastRadix.pdf)

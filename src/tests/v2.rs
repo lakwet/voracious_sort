@@ -1,5 +1,5 @@
 //! Correctness at the thresholds derived from the cache (internal: reads
-//! the budgets of `v2::cache`). The public API: `tests/correctness`.
+//! the budgets of `cache`). The public API: `tests/correctness`.
 
 use super::super::generators::unsigned_u32::generators_u32;
 use rayon::slice::ParallelSliceMut;
@@ -29,10 +29,10 @@ fn test_v2_cache_thresholds() {
     use super::super::generators::unsigned_u128::generators_u128;
     use super::super::generators::unsigned_u16::generators_u16;
     use super::super::generators::unsigned_u64::generators_u64;
-    use super::super::v2::pipelines::devour::{devour_sort, DevourSort};
-    use super::super::v2::pipelines::ravenous::ravenous_sort;
+    use super::super::pipelines::devour::{devour_sort, DevourSort};
+    use super::super::pipelines::ravenous::ravenous_sort;
     const SHAPES: [&str; 5] = ["Unif", "Runs 8", "Asc Saw", "Few 16", "Sqrt"];
-    let sizes = super::super::v2::testing::cache_sizes(quick_max().min(16_000_000));
+    let sizes = super::super::testing::cache_sizes(quick_max().min(16_000_000));
     let wanted = |name: &str| SHAPES.iter().any(|s| name.contains(s));
     fn ints<T: DevourSort + std::fmt::Debug + Send>(
         mut gens: Vec<(&dyn Fn(usize) -> Vec<T>, &str)>,
