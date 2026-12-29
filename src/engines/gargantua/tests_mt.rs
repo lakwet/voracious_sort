@@ -3237,6 +3237,39 @@ fn gargantua_light_groups() {
     assert!(group.is_sorted() && group[7] == 0 && group[8] == 7 && group[255] == 7);
 }
 
+/// `light::swap_by`: the keys in their buckets, and no more buckets gone through than keys and
+/// buckets, on the keys that take the most rounds: two large buckets in order but for the keys
+/// next to their limit (rising keys, each off by a little), one key out of place, random keys.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_light_swap_visits() {
+    use super::light::{count_by, swap_by};
+    let mut rng = Rng(13);
+    for n in [0usize, 1, 5, 256, 25_000] {
+        let rising: Vec<u32> = (0..n as u32).map(|i| 16 * i + rng.next() as u32 % 256).collect();
+        let mut one: Vec<u32> = (0..n as u32).map(|i| 16 * i).collect();
+        if n > 2 {
+            one.swap(n / 2 - 1, n - 1);
+        }
+        let random: Vec<u32> = (0..n).map(|_| rng.next() as u32 % (16 * n as u32)).collect();
+        for keys in [&rising, &one, &random] {
+            // Two buckets, one of them a little larger, then many.
+            for limits in [2, 3, 200] {
+                let place = |k: &u32| (*k as usize * limits / (16 * n + 256)).min(BUCKETS - 1);
+                let mut got = keys.clone();
+                let hist = count_by(&got, place);
+                let visits = swap_by(&mut got, place, &hist);
+                assert!(got.is_sorted_by_key(place), "{} keys, {} buckets", n, limits);
+                assert!(visits <= n + BUCKETS, "{} keys, {}: {} visits", n, limits, visits);
+                let (mut got, mut want) = (got, keys.clone());
+                got.sort_unstable();
+                want.sort_unstable();
+                assert!(got == want);
+            }
+        }
+    }
+}
+
 /// `light::parts`: parts that cover the keys, none empty when there are as many keys as
 /// threads.
 #[cfg(feature = "voracious_multithread")]
