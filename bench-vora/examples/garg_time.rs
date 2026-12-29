@@ -1,5 +1,5 @@
 //! Dev only (feature `ab`): gargantua's variants, time in full and without the un-scramble (the
-//! part the page remapping is meant to remove), next to the crate's LSD, `voracious_sort` and
+//! part the page remapping is meant to remove), next to the crate's LSD, `voracious()` and
 //! `sort_unstable`. Cold: a fresh copy of the input for each sort (outside the timer), the
 //! columns interleaved within each round, median of `REPS` rounds (default 3). Each result
 //! checked against `sort_unstable` (`CHECK=order`: only its order, for smoke tests). Stops
@@ -10,19 +10,16 @@
 //! u64, both), `VARIANTS` (gargantua variants, `ab_gargantua_cfg_u32` names, default
 //! u,a,a2,a23,a234,u23), `SHAPES` (uniform: random keys; runs16: each random key 16 times in a
 //! row; rr16: random keys whose low byte is 16 i mod 256, a round-robin over 16 buckets; default
-//! all three), `OTHERS` (1: also the LSD, voracious_sort, sort_unstable; default 1).
+//! all three), `OTHERS` (1: also the LSD, voracious(), sort_unstable; default 1).
 //!
 //! `MT=1`: the multithread version instead, uniform keys (`SIZES` default 100M for u32, 50M for
 //! u64), on each of `THREADS` (default 1,2,4,6,8,12) for each of `VARIANTS` (default a24,a234),
 //! the un-scramble on the threads (`par`) and on the calling thread (`one`); next to
-//! voracious_sort, voracious_mt_sort and rayon's par_sort_unstable on as many threads.
-
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
+//! voracious(), voracious_mt() and rayon's par_sort_unstable on as many threads.
 
 use rayon::prelude::*;
 use std::time::Instant;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 fn rng(s: &mut u64) -> u64 {
     *s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -169,7 +166,7 @@ fn run<T: Copy + Ord>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
             }
             if others {
                 cols.push(("lsd".into(), Box::new(lsd), false));
-                cols.push(("voracious_sort".into(), Box::new(vora), false));
+                cols.push(("voracious".into(), Box::new(vora), false));
                 let std_sort = |a: &mut [T]| a.sort_unstable();
                 cols.push(("sort_unstable".into(), Box::new(std_sort), false));
             }
@@ -196,7 +193,7 @@ fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u6
             std::process::exit(0);
         }
         let mut cols: Vec<Column<'_, T>> = Vec::new();
-        cols.push(("voracious_sort".into(), Box::new(vora), false));
+        cols.push(("voracious".into(), Box::new(vora), false));
         for &t in &threads {
             for v in variants.split(',').map(str::trim) {
                 for (par, tag) in [(true, "par"), (false, "one")] {
@@ -223,25 +220,25 @@ fn main() {
     if env("MT", "0") == "1" {
         if t == "u32" || t == "both" {
             run_mt::<u32>("u32", &env("SIZES", "100M"), reps, |x| x as u32,
-                          voracious_radix_sort::ab_gargantua_mt_u32, |a| a.voracious_sort(),
-                          |a, t| a.voracious_mt_sort(t));
+                          voracious_radix_sort::ab_gargantua_mt_u32, |a| a.voracious().sort(),
+                          |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
         }
         if t == "u64" || t == "both" {
             run_mt::<u64>("u64", &env("SIZES", "50M"), reps, |x| x,
-                          voracious_radix_sort::ab_gargantua_mt_u64, |a| a.voracious_sort(),
-                          |a, t| a.voracious_mt_sort(t));
+                          voracious_radix_sort::ab_gargantua_mt_u64, |a| a.voracious().sort(),
+                          |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
         }
         return;
     }
     if t == "u32" || t == "both" {
         run::<u32>("u32", &env("SIZES", "10M,100M"), reps, |x| x as u32,
                    voracious_radix_sort::ab_gargantua_cfg_u32, voracious_radix_sort::ab_u32_lsd,
-                   |a| a.voracious_sort());
+                   |a| a.voracious().sort());
     }
     if t == "u64" || t == "both" {
         run::<u64>("u64", &env("SIZES", "10M,50M"), reps, |x| x,
                    voracious_radix_sort::ab_gargantua_cfg_u64,
                    |a| voracious_radix_sort::ab_u64_engine("lsd", a),
-                   |a| a.voracious_sort());
+                   |a| a.voracious().sort());
     }
 }

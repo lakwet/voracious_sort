@@ -203,7 +203,7 @@ fn merge_u64_edge_cases_and_parity() {
         check_pair(&evens, &odds, "interleaved");
     }
 
-    // End-to-end RadixSort parity across 0..=1024 (including reverse, duplicates,
+    // End-to-end parity across 0..=1024 (including reverse, duplicates,
     // and two sorted runs) for u64, i64, u32, and f64.
     use crate::Voracious;
     for n in (0..=65usize).chain([127, 128, 129, 255, 511, 513, 1023, 1024]) {
@@ -215,19 +215,19 @@ fn merge_u64_edge_cases_and_parity() {
         let mut want_u = u.clone();
         want_u.sort_unstable();
         u.voracious().sort();
-        assert_eq!(u, want_u, "voracious_sort u64 runs n={}", n);
+        assert_eq!(u, want_u, "voracious() u64 runs n={}", n);
 
         let mut rev_u: Vec<u64> = (0..n as u64).rev().collect();
         let mut want_rev_u = rev_u.clone();
         want_rev_u.sort_unstable();
         rev_u.voracious().sort();
-        assert_eq!(rev_u, want_rev_u, "voracious_sort u64 rev n={}", n);
+        assert_eq!(rev_u, want_rev_u, "voracious() u64 rev n={}", n);
 
         let mut dup_u: Vec<u64> = (0..n).map(|_| r.next() % 5).collect();
         let mut want_dup_u = dup_u.clone();
         want_dup_u.sort_unstable();
         dup_u.voracious().sort();
-        assert_eq!(dup_u, want_dup_u, "voracious_sort u64 dups n={}", n);
+        assert_eq!(dup_u, want_dup_u, "voracious() u64 dups n={}", n);
 
         let mut s: Vec<i64> = (0..n).map(|_| r.next() as i64).collect();
         s[..mid].sort_unstable();
@@ -235,7 +235,7 @@ fn merge_u64_edge_cases_and_parity() {
         let mut want_s = s.clone();
         want_s.sort_unstable();
         s.voracious().sort();
-        assert_eq!(s, want_s, "voracious_sort i64 runs n={}", n);
+        assert_eq!(s, want_s, "voracious() i64 runs n={}", n);
 
         let mut u32v: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
         u32v[..mid].sort_unstable();
@@ -243,7 +243,7 @@ fn merge_u64_edge_cases_and_parity() {
         let mut want_u32 = u32v.clone();
         want_u32.sort_unstable();
         u32v.voracious().sort();
-        assert_eq!(u32v, want_u32, "voracious_sort u32 runs n={}", n);
+        assert_eq!(u32v, want_u32, "voracious() u32 runs n={}", n);
 
         let mut fv: Vec<f64> = (0..n)
             .map(|i| {
@@ -265,7 +265,7 @@ fn merge_u64_edge_cases_and_parity() {
         fv.voracious().sort();
         assert!(
             fv.iter().zip(&want_f).all(|(a, b)| a.to_bits() == b.to_bits()),
-            "voracious_sort f64 n={}",
+            "voracious() f64 n={}",
             n
         );
     }

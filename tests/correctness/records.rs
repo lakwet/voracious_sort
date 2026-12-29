@@ -1,5 +1,5 @@
-//! Records sorted by key: `voracious_sort_by_key` (stable) and
-//! `voracious_sort_unstable_by_key`.
+//! Records sorted by key: `voracious().stable().sort_by_key` and
+//! `voracious().sort_by_key`.
 
 use rayon::slice::ParallelSliceMut;
 use voracious_radix_sort::Voracious;

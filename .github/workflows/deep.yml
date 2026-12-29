@@ -14,7 +14,7 @@ name: Deep checks
 # (never fail the run): the mutants missed, the tests of the generators and of
 # the dev tools (`adversarial::`, `generators::`, `tests::tools::`) under the
 # sanitizers, and the whole ThreadSanitizer job (the multithread sort was never
-# checked by it before 2.2).
+# checked by it before 3.0).
 
 on:
   push:
@@ -116,7 +116,7 @@ jobs:
           # buckets of one key, the rank sort's limit); the positions of the
           # records' heavy pre-test (any 16 records do: only the operators of
           # `i * 2 + 1`, by column; the thresholds of the step stay tested); the block counts of
-          # the 1.x multithread sorts (removed in 2.2); the Kani harnesses. Added after the
+          # the 1.x multithread sorts (removed in 3.0); the Kani harnesses. Added after the
           # 2.1.12 run: the merges' choices between their correct merges
           # (`merge_out`'s balance test, `merge_in_place`'s gap / two-ended /
           # one-chain choice), the heavy step's guard below `DENSE_MIN` (8
@@ -474,7 +474,7 @@ jobs:
       - run: cargo test --profile checked --test correctness --features voracious_multithread
 
   # ThreadSanitizer (nightly, std rebuilt with it): data races. Report only
-  # for now: the multithread sort (new in 2.2) was never checked by it
+  # for now: the multithread sort (new in 3.0) was never checked by it
   # before. The library's tests run first, then those of the generators and
   # of the dev tools (TSan is slow).
   tsan:

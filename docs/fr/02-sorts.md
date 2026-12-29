@@ -1,15 +1,25 @@
 # Trier
 
-Depuis la 2.2, un tri se règle par des options puis se lance : `voracious()`
+Depuis la 3.0, un tri se règle par des options puis se lance : `voracious()`
 sur le thread appelant, `voracious_mt()` sur plusieurs threads. Ce sont les
 deux méthodes du trait `Voracious`, implémenté pour les slices
 (`use voracious_radix_sort::Voracious;`). Un tri modifie la slice et ne rend
 rien, sauf l'argsort, qui rend les indices des clés dans l'ordre.
 
-Les méthodes de la 2.0 (`voracious_sort` et les suivantes, trait `RadixSort`)
-marchent toujours et sont **dépréciées depuis la 2.2** : chacune indique plus
-bas l'appel qui la remplace. Elles seront retirées à la prochaine version
-majeure.
+Elles remplacent les méthodes de la 1.x et de la 2.x (trait `RadixSort`),
+retirées dans la 3.0 :
+
+| avant la 3.0 | maintenant |
+|---|---|
+| `v.voracious_sort()`, `v.voracious_stable_sort()` | `v.voracious().sort()` |
+| `v.voracious_sort_by_key(key)` | `v.voracious().stable().sort_by_key(key)` |
+| `v.voracious_sort_unstable_by_key(key)` | `v.voracious().sort_by_key(key)` |
+| `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
+
+L'ancien tri multithread ne prenait aucun tampon qui grandit avec la slice,
+d'où `low_memory(true)` ; sans lui, le nouveau est plus rapide sur les très
+grandes slices. `threads(n)` prend au plus les threads du pool rayon où il est
+appelé.
 
 ## `voracious`
 
@@ -29,7 +39,7 @@ impl InPlaceSort<'_, T> {
 }
 ```
 
-*Depuis la 2.2.* Le tri sur le thread appelant, réglé par des options puis
+*Depuis la 3.0.* Le tri sur le thread appelant, réglé par des options puis
 lancé par `sort()` ou `sort_by_key(key)`.
 
 - **`sort()`** trie la slice dans l'ordre croissant. `T` : `bool`, `char`,
@@ -41,13 +51,24 @@ lancé par `sort()` ou `sort_by_key(key)`.
   des types de `sort()`, ou un type qui implémente
   [`SortKey`](03-keys.md#sortkey). Avec **`stable()`**, les éléments de même
   clé gardent leur ordre d'entrée ; sans, ils peuvent sortir dans n'importe
-  quel ordre (plus rapide sur certaines entrées). La fonction de clé suit
-  les règles décrites à [`voracious_sort_by_key`](#voracious_sort_by_key).
+  quel ordre (plus rapide sur certaines entrées). Voir [clés
+  très larges](03-keys.md#clés-très-larges) pour le seul cas où il passe la
+  main au tri de la bibliothèque standard.
 - **`in_place()`** trie sans tampon, avec une mémoire constante à côté de la
   slice. *En développement* : c'est pour l'instant le tri instable de la
   bibliothèque standard, plus lent que le défaut sur la plupart des entrées.
   Il ne se combine pas avec `stable()` : un tri par clé sans tampon peut
   changer l'ordre des éléments de même clé.
+
+**La fonction de clé** (un champ, une conversion, un calcul) est appelée
+plusieurs fois par élément : elle doit rendre la même clé pour le même élément
+à chaque fois et ne pas paniquer. Quoi qu'elle fasse, le tri reste sûr : si
+elle panique, la panique se propage et la slice contient toujours tous ses
+éléments, dans un ordre quelconque, sauf si des éléments étaient en cours de
+déplacement à ce moment-là, auquel cas le processus s'arrête (abort) ; si elle
+rend des clés différentes pour le même élément, l'ordre n'est pas défini, ou le
+tri panique (la slice contient toujours ses éléments), ou le processus s'arrête
+avec un message. Jamais de comportement indéfini.
 
 ```rust
 use voracious_radix_sort::Voracious;
@@ -72,124 +93,6 @@ w.voracious().in_place().sort();   // sans tampon
 assert_eq!(w, vec![4, 7, 9]);
 ```
 
-## `voracious_sort`
-
-```rust
-fn voracious_sort(&mut self)   // RadixSort, sur [T] où T: Sortable
-```
-
-*Depuis la 1.0, dépréciée depuis la 2.2 : appelez `voracious().sort()`.*
-Trie la slice dans l'ordre croissant. `T` : `bool`, `char`,
-`u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`,
-`i128`, `isize`, `f32`, `f64`. Les flottants sont rangés dans l'[ordre de
-`total_cmp`](04-guarantees.md#ordre-des-flottants). Stable de fait : les
-éléments égaux sont identiques.
-
-```rust
-use voracious_radix_sort::RadixSort;
-
-let mut v = vec![3.5f64, -1.0, 2.0];
-v.voracious_sort();
-assert_eq!(v, vec![-1.0, 2.0, 3.5]);
-
-// Flottants : NaN et signe de zéro dans l'ordre de total_cmp, bits gardés.
-let mut w = vec![1.5f32, f32::NAN, -0.0, 0.0, -2.0];
-w.voracious_sort();
-// -2.0, -0.0, 0.0, 1.5, NaN
-assert!(w[4].is_nan() && w[1].is_sign_negative());
-```
-
-## `voracious_stable_sort`
-
-```rust
-fn voracious_stable_sort(&mut self)   // RadixSort
-```
-
-*Depuis la 1.0, dépréciée depuis la 2.2 : appelez `voracious().sort()`.*
-Le même tri que `voracious_sort` (gardé de la 1.x) : pour
-ces types, tout tri est stable.
-
-## `voracious_sort_by_key`
-
-```rust
-fn voracious_sort_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F)   // RadixSort
-```
-
-*Depuis la 2.0, dépréciée depuis la 2.2 : appelez
-`voracious().stable().sort_by_key(key)`.* Trie n'importe quels éléments par une clé, **de façon
-stable** : les éléments de même clé gardent leur ordre d'entrée. La clé :
-l'un des types de `voracious_sort`, ou un type qui implémente
-[`SortKey`](03-keys.md#sortkey).
-
-**Arguments.** `key` : calcule la clé d'un élément (un champ, une
-conversion, un calcul).
-
-**La fonction de clé.** Elle est appelée plusieurs fois par élément : elle
-doit rendre la même clé pour le même élément à chaque fois et ne pas
-paniquer. *Depuis la 2.1.10*, quoi qu'elle fasse, le tri reste sûr : si
-elle panique, la panique se propage et la slice contient toujours tous ses
-éléments, dans un ordre quelconque, sauf si des éléments étaient en cours
-de déplacement à ce moment-là, auquel cas le processus s'arrête (abort) ;
-si elle rend des clés différentes pour le même élément, l'ordre n'est pas
-défini, ou le tri panique (la slice contient toujours ses éléments), ou le
-processus s'arrête avec un message. Jamais de comportement
-indéfini.
-
-```rust
-use voracious_radix_sort::RadixSort;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Order { customer: u32, amount: i64 }
-let mut orders = vec![
-    Order { customer: 2, amount: 30 },
-    Order { customer: 1, amount: 30 },
-    Order { customer: 3, amount: -5 },
-];
-orders.voracious_sort_by_key(|o| o.amount);
-// le montant -5 d'abord ; les deux commandes de 30 dans leur ordre d'entrée.
-assert_eq!(orders.iter().map(|o| o.customer).collect::<Vec<_>>(), vec![3, 2, 1]);
-```
-
-Voir [clés très larges](03-keys.md#clés-très-larges) pour le seul cas où il
-passe la main au tri de la bibliothèque standard.
-
-## `voracious_sort_unstable_by_key`
-
-```rust
-fn voracious_sort_unstable_by_key<K: SortKey, F: Fn(&T) -> K>(&mut self, key: F)   // RadixSort
-```
-
-*Depuis la 2.0, dépréciée depuis la 2.2 : appelez
-`voracious().sort_by_key(key)`.* Comme `voracious_sort_by_key`, mais les éléments de même
-clé peuvent sortir dans n'importe quel ordre ; plus rapide sur certaines
-entrées.
-
-## `voracious_mt_sort`
-
-```rust
-fn voracious_mt_sort(&mut self, thread_n: usize)   // RadixSort, feature voracious_multithread
-```
-
-*Depuis la 1.0, dépréciée depuis la 2.2 : appelez
-`voracious_mt().threads(thread_n).low_memory(true).sort()` (le même tri) ; elle
-reste jusqu'à la prochaine version majeure.* Trie la slice sur `thread_n` threads (`0` : un par cœur
-physique) ; les mêmes types que `voracious_sort`. Depuis la 2.2, c'est
-[`voracious_mt`](#voracious_mt) avec `threads(thread_n)` et
-`low_memory(true)` : le tri multithread de la 1.x qu'il remplace
-travaillait sur place, cette entrée garde donc une mémoire qui ne grandit
-pas avec la slice. Pour le tri le plus rapide, les tableaux de mots ou
-votre propre pool rayon, appelez `voracious_mt`. Feature
-[`voracious_multithread`](05-features.md#voracious_multithread).
-
-```rust
-use voracious_radix_sort::RadixSort;
-
-let mut v: Vec<u64> = (0..1_000_000u64).rev().collect();
-#[allow(deprecated)]
-v.voracious_mt_sort(8);
-assert!(v.windows(2).all(|w| w[0] <= w[1]));
-```
-
 ## `voracious_mt`
 
 ```rust
@@ -205,7 +108,7 @@ impl MtSort<'_, T> {
 }
 ```
 
-*Depuis la 2.2, en développement : sa vitesse et ses réglages par défaut
+*Depuis la 3.0, en développement : sa vitesse et ses réglages par défaut
 peuvent changer d'une version à l'autre, pas ses résultats.* Le tri radix
 multithread, réglé par des options puis lancé par `sort()` ou
 `sort_by_key(key)`. Types de `sort()` : `bool`,

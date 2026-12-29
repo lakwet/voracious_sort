@@ -1,8 +1,5 @@
 //! Unit tests of `v2/api.rs` (a child module: sees its private items).
 
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
-
 use super::*;
 use crate::testing::Rng;
 
@@ -26,13 +23,13 @@ fn mt_sort_orders_signed_zeros() {
             let mut want = a.clone();
             want.sort_unstable_by(|x, y| x.total_cmp(y));
             let mut got = a.clone();
-            got.voracious_mt_sort(threads);
+            got.voracious_mt().threads(threads).low_memory(true).sort();
             assert!(got.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits()), "f64 n={}", n);
             let a32: Vec<f32> = a.iter().map(|&x| x as f32).collect();
             let mut want = a32.clone();
             want.sort_unstable_by(|x, y| x.total_cmp(y));
             let mut got = a32.clone();
-            got.voracious_mt_sort(threads);
+            got.voracious_mt().threads(threads).low_memory(true).sort();
             assert!(got.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits()), "f32 n={}", n);
         }
     }

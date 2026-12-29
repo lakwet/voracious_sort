@@ -9,8 +9,7 @@ sans elles.
 voracious_radix_sort = { version = "2.1", features = ["voracious_multithread"] }
 ```
 
-Ajoute [`voracious_mt`](02-sorts.md#voracious_mt) et
-[`voracious_mt_sort`](02-sorts.md#voracious_mt_sort). Dépend de rayon.
+Ajoute [`voracious_mt`](02-sorts.md#voracious_mt). Dépend de rayon.
 
 ## `argsort`
 

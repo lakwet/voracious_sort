@@ -492,7 +492,7 @@ fn merge_runs_as_a_stable_sort() {
 }
 
 /// Verifies `kway::hybrid`, `gap::merge_two_gap`, `gap::merge_asc_desc`, and
-/// public `voracious_sort` across the AVX2 merge dispatch thresholds (`n` from
+/// public `voracious().sort()` across the AVX2 merge dispatch thresholds (`n` from
 /// 512 through out-of-cache sizes) on `u64`, `i64`, `u32`, `i32`, and `f64`,
 /// including duplicates, extremes, and multi-run inputs.
 #[test]
@@ -516,7 +516,7 @@ fn avx2_kway_and_gap_merge_parity() {
 
             let mut got_pub = u64_a;
             got_pub.voracious().sort();
-            assert_eq!(got_pub, want, "voracious_sort u64 runs n={}", n);
+            assert_eq!(got_pub, want, "voracious() u64 runs n={}", n);
 
             let mut i64_a: Vec<i64> = (0..n)
                 .map(|_| if distinct == 5 { (r.next() % 5) as i64 - 2 } else { r.next() as i64 })
@@ -530,7 +530,7 @@ fn avx2_kway_and_gap_merge_parity() {
             kway::hybrid(&mut got_i, &sep, &mut Vec::new());
             assert_eq!(got_i, want_i, "kway i64 n={}", n);
             i64_a.voracious().sort();
-            assert_eq!(i64_a, want_i, "voracious_sort i64 runs n={}", n);
+            assert_eq!(i64_a, want_i, "voracious() i64 runs n={}", n);
 
             let mut u32_a: Vec<u32> = (0..n).map(|_| (r.next() % distinct) as u32).collect();
             let mid = n / 2;
@@ -545,7 +545,7 @@ fn avx2_kway_and_gap_merge_parity() {
             kway::hybrid(&mut got32_k, &[0, mid, n], &mut Vec::new());
             assert_eq!(got32_k, want32, "kway u32 n={}", n);
             u32_a.voracious().sort();
-            assert_eq!(u32_a, want32, "voracious_sort u32 runs n={}", n);
+            assert_eq!(u32_a, want32, "voracious() u32 runs n={}", n);
 
             let mut i32_a: Vec<i32> = (0..n).map(|_| r.next() as i32).collect();
             i32_a[..mid].sort_unstable();
@@ -556,9 +556,9 @@ fn avx2_kway_and_gap_merge_parity() {
             gap::merge_two_gap(&mut got_i32, mid, &mut Vec::new());
             assert_eq!(got_i32, want_i32, "gap i32 n={}", n);
             i32_a.voracious().sort();
-            assert_eq!(i32_a, want_i32, "voracious_sort i32 runs n={}", n);
+            assert_eq!(i32_a, want_i32, "voracious() i32 runs n={}", n);
 
-            // Random pipe organ through merge_asc_desc and voracious_sort.
+            // Random pipe organ through merge_asc_desc and voracious().
             let mut organ: Vec<u64> = (0..n).map(|_| r.next() % distinct).collect();
             let m = n - n / 2; // m >= n - m as required by merge_asc_desc
             organ[..m].sort_unstable();
@@ -569,7 +569,7 @@ fn avx2_kway_and_gap_merge_parity() {
             merge_asc_desc(&mut got_o, m);
             assert_eq!(got_o, want_o, "merge_asc_desc u64 n={}", n);
             organ.voracious().sort();
-            assert_eq!(organ, want_o, "voracious_sort organ u64 n={}", n);
+            assert_eq!(organ, want_o, "voracious() organ u64 n={}", n);
             let _ = &mut sep;
         }
     }
@@ -584,7 +584,7 @@ fn avx2_kway_and_gap_merge_parity() {
     let mut want_u64 = u64_runs.clone();
     want_u64.sort_unstable();
     u64_runs.voracious().sort();
-    assert_eq!(u64_runs, want_u64, "voracious_sort u64 8 runs 70k");
+    assert_eq!(u64_runs, want_u64, "voracious() u64 8 runs 70k");
 
     let mut f64_runs: Vec<f64> = (0..n)
         .map(|_| {
@@ -605,6 +605,6 @@ fn avx2_kway_and_gap_merge_parity() {
     f64_runs.voracious().sort();
     assert!(
         f64_runs.iter().zip(&want_f64).all(|(a, b)| a.to_bits() == b.to_bits()),
-        "voracious_sort f64 8 runs 70k"
+        "voracious() f64 8 runs 70k"
     );
 }

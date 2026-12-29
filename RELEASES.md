@@ -1,8 +1,8 @@
-# Version **2.2.0** (date to be set)
+# Version **3.0.0** (date to be set)
 
 A new multithread sort and a new way to call every sort: options first,
-then `sort()`. The methods of 2.0 and 2.1 still work and are deprecated: no
-code has to change to upgrade. The minimum Rust version becomes 1.89.
+then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
+(what to call instead is below). The minimum Rust version becomes 1.89.
 
 - **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
   with two methods: `voracious()`, the sort on the calling thread, and
@@ -22,7 +22,7 @@ code has to change to upgrade. The minimum Rust version becomes 1.89.
     `stable()`.
   - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
     stable and right, not yet as fast as it will be.
-- **Deprecated** (trait `RadixSort`; removed at the next major version):
+- **Removed**: the trait `RadixSort` and its methods.
 
   | Method | Call instead |
   |---|---|
@@ -32,9 +32,9 @@ code has to change to upgrade. The minimum Rust version becomes 1.89.
   | `voracious_sort_unstable_by_key(key)` | `voracious().sort_by_key(key)` |
   | `voracious_mt_sort(threads)` | `voracious_mt().threads(threads).low_memory(true).sort()` |
 
-  `voracious_mt_sort` is that call since this version: the multithread sort
-  it ran before worked in place, so it keeps a memory that does not grow
-  with the slice.
+  The multithread sort that `voracious_mt_sort` ran worked in place: with
+  `low_memory(true)` the memory of the new one does not grow with the slice;
+  without it, it is faster on many slices.
 - **A new multithread sort.** A radix sort on 8-bit digits whose buckets
   are chains of slots of the slice itself, put back in order at the end;
   the buckets too large for a thread's caches are split again by all the

@@ -95,12 +95,6 @@ impl<const N: usize> MtSortable for [usize; N] {
     fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
 }
 
-/// `RadixSort::voracious_mt_sort`: `keys` on `threads` threads (0: one per core), with
-/// a low memory: the sort it replaced worked in place.
-pub(super) fn sort_on<T: MtSortable>(keys: &mut [T], threads: usize) {
-    MtSort { keys, threads, pool: None, low_memory: true }.sort()
-}
-
 /// A multithread sort being set up: see [`Voracious::voracious_mt`](crate::Voracious::voracious_mt).
 #[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
 pub struct MtSort<'a, T> {

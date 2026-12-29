@@ -11,7 +11,7 @@ use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use std::cmp::Ordering;
 use std::fmt::Debug;
-use voracious_radix_sort::{RadixSort, SortKey, Sortable};
+use voracious_radix_sort::{SortKey, Sortable, Voracious};
 
 /// A key type under test: built from raw bits, compared in the order of the
 /// library (for these types, equal in that order means identical).
@@ -150,45 +150,45 @@ fn reference<T: Key>(input: &[T]) -> Vec<T> {
     expected
 }
 
-/// `voracious_sort`: sorted, same multiset.
+/// `voracious().sort`: sorted, same multiset.
 pub fn check_sort<T: Key>(input: &[T]) -> Result<(), TestCaseError> {
     let mut keys = input.to_vec();
-    keys.voracious_sort();
-    same(&keys, &reference(input), "voracious_sort")
+    keys.voracious().sort();
+    same(&keys, &reference(input), "sort")
 }
 
-/// `voracious_sort_by_key` on (key, position) records: keys sorted, and the
+/// `voracious().stable().sort_by_key` on (key, position) records: keys sorted, and the
 /// positions of equal keys in order (exactly the standard stable sort).
 pub fn check_by_key<T: Key>(input: &[T]) -> Result<(), TestCaseError> {
     let records: Vec<(T, usize)> = input.iter().copied().zip(0..).collect();
     let mut sorted = records.clone();
-    sorted.voracious_sort_by_key(|r| r.0);
+    sorted.voracious().stable().sort_by_key(|r| r.0);
     let keys: Vec<T> = sorted.iter().map(|r| r.0).collect();
-    same(&keys, &reference(input), "voracious_sort_by_key")?;
+    same(&keys, &reference(input), "stable().sort_by_key")?;
     let mut expected = records;
     expected.sort_by(|a, b| a.0.order(&b.0));
     let positions = |r: &[(T, usize)]| r.iter().map(|r| r.1).collect::<Vec<_>>();
     prop_assert!(
         positions(&sorted) == positions(&expected),
-        "voracious_sort_by_key: equal keys out of their order"
+        "stable().sort_by_key: equal keys out of their order"
     );
     Ok(())
 }
 
-/// `voracious_sort_unstable_by_key` on (key, position) records: keys
+/// `voracious().sort_by_key` on (key, position) records: keys
 /// sorted, every record whole and present once.
 pub fn check_unstable_by_key<T: Key>(input: &[T]) -> Result<(), TestCaseError> {
     let mut sorted: Vec<(T, usize)> = input.iter().copied().zip(0..).collect();
-    sorted.voracious_sort_unstable_by_key(|r| r.0);
+    sorted.voracious().sort_by_key(|r| r.0);
     let keys: Vec<T> = sorted.iter().map(|r| r.0).collect();
-    same(&keys, &reference(input), "voracious_sort_unstable_by_key")?;
+    same(&keys, &reference(input), "sort_by_key")?;
     let mut seen = vec![false; input.len()];
     for &(key, pos) in &sorted {
-        prop_assert!(!seen[pos], "voracious_sort_unstable_by_key: record {} twice", pos);
+        prop_assert!(!seen[pos], "sort_by_key: record {} twice", pos);
         seen[pos] = true;
         prop_assert!(
             key.order(&input[pos]) == Ordering::Equal,
-            "voracious_sort_unstable_by_key: record {} changed",
+            "sort_by_key: record {} changed",
             pos
         );
     }

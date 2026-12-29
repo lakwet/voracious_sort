@@ -4,15 +4,12 @@
 //!
 //! Env: T=u32|u64 (default u64); SIZES (keys, comma-separated); THREADS;
 //! VARIANT (gargantua's letters); REPS (3); SHAPES=uniform,few,sorted,bimodal,expo,clusters;
-//! PEEKA=1 (`voracious_mt_sort` too). Output: a line per cell, each round's ns
+//! PEEKA=1 (`voracious_mt()` with a low memory too). Output: a line per cell, each round's ns
 //! per key.
-
-// `voracious_mt_sort`, deprecated since 2.2, is still called here on purpose.
-#![allow(deprecated)]
 
 use rayon::prelude::*;
 use std::time::Instant;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or(d.into()) }
 
@@ -83,8 +80,8 @@ fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u
 fn main() {
     use voracious_radix_sort::{ab_gargantua_mt_u32, ab_gargantua_mt_u64};
     if env("T", "u64") == "u32" {
-        run("u32", |x| (x >> 32) as u32, ab_gargantua_mt_u32, |a, t| a.voracious_mt_sort(t));
+        run("u32", |x| (x >> 32) as u32, ab_gargantua_mt_u32, |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
     } else {
-        run("u64", |x| x, ab_gargantua_mt_u64, |a, t| a.voracious_mt_sort(t));
+        run("u64", |x| x, ab_gargantua_mt_u64, |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
     }
 }

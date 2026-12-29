@@ -35,8 +35,6 @@ v2_trace = ["voracious_radix_sort/v2_trace"]
 mt = ["voracious_v1/voracious_multithread", "rdst/multi-threaded"]
 
 [lints.rust]
-# The benchmarks still call the methods of 2.0, deprecated since 2.2 (the same sorts).
-deprecated = "allow"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("rdrand"))', 'cfg(target_pointer_width, values("8", "128"))'] }
 
 [[example]]

@@ -12,7 +12,7 @@ mod generators;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
@@ -110,10 +110,10 @@ fn main() {
     if env("T", "u32") == "u32" {
         let mut gens = generators::unsigned_u32::generators_u32();
         gens.extend(generators::int_extra::extra_u32::generators());
-        run("u32", gens, ab_gargantua_mt_u32, |a| a.voracious_sort());
+        run("u32", gens, ab_gargantua_mt_u32, |a| a.voracious().sort());
     } else {
         let mut gens = generators::unsigned_u64::generators_u64();
         gens.extend(generators::int_extra::extra_u64::generators());
-        run("u64", gens, ab_gargantua_mt_u64, |a| a.voracious_sort());
+        run("u64", gens, ab_gargantua_mt_u64, |a| a.voracious().sort());
     }
 }
