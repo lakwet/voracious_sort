@@ -7,7 +7,7 @@ use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
 use crate::engines::gargantua::words::of_arrays;
 #[cfg(test)] use crate::engines::gargantua::Config;
-use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Cores, Way};
+use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Cores, Small, Way};
 
 mod sealed {
     pub trait Sealed {}
@@ -20,7 +20,7 @@ mod sealed {
 pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
     /// Whether the type has the paths of the small arrays (`pipelines::gargantua::way`).
     #[doc(hidden)]
-    const SMALL: bool = false;
+    const SMALL: Small = Small::No;
 
     /// Sorts on `threads` threads (2 or more): the calling one and threads of
     /// the rayon pool it is called in; `low_memory`: see [`MtSort::low_memory`].
@@ -33,10 +33,10 @@ pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
 }
 
 macro_rules! mt_sortable {
-    ($as_keys:path: $($t:ty),*) => {$(
+    ($as_keys:path, floats $floats:literal: $($t:ty),*) => {$(
         impl sealed::Sealed for $t {}
         impl MtSortable for $t {
-            const SMALL: bool = matches!(size_of::<$t>(), 4 | 8);
+            const SMALL: Small = Small::of(size_of::<$t>(), $floats);
 
             fn crew_sort(keys: &mut [$t], threads: usize, low_memory: bool) {
                 pipeline::sort($as_keys(keys), Self::SMALL, threads, low_memory)
@@ -46,11 +46,11 @@ macro_rules! mt_sortable {
         }
     )*};
 }
-mt_sortable!(std::convert::identity: bool, char, u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
-mt_sortable!(of_usize: usize);
-mt_sortable!(of_isize: isize);
-mt_sortable!(of_f32: f32);
-mt_sortable!(of_f64: f64);
+mt_sortable!(std::convert::identity, floats false: bool, char, u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
+mt_sortable!(of_usize, floats false: usize);
+mt_sortable!(of_isize, floats false: isize);
+mt_sortable!(of_f32, floats true: f32);
+mt_sortable!(of_f64, floats true: f64);
 
 impl<const N: usize> sealed::Sealed for [u64; N] {}
 impl<const N: usize> MtSortable for [u64; N] {

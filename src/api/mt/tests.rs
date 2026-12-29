@@ -6,7 +6,9 @@
 use std::convert::{TryFrom, TryInto};
 
 use super::*;
-use crate::pipelines::gargantua::{ALONE_KEYS, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES, THREAD_KEYS};
+use crate::pipelines::gargantua::{
+    Small, ALONE_KEYS, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES, THREAD_KEYS,
+};
 use crate::testing::Rng;
 use crate::{RadixSort, Voracious};
 
@@ -202,12 +204,13 @@ fn mt_api_threads_for() {
 /// The types with the paths of the small arrays: the primitive ones of 32 and 64 bits.
 #[test]
 fn mt_api_small_types() {
-    fn small<T: MtSortable>(_: T) -> bool { T::SMALL }
-    assert!(small(1u32) && small(1i32) && small(1f32) && small('a'));
-    assert!(small(1u64) && small(1i64) && small(1f64) && small(1usize) && small(1isize));
-    assert!(!small(true) && !small(1u8) && !small(1i8) && !small(1u16) && !small(1i16));
-    assert!(!small(1u128) && !small(1i128) && !small([1u64]) && !small([1u32; 2]));
-    assert!(!small([1u8; 4]) && !small([1usize; 1]));
+    fn small<T: MtSortable>(_: T) -> Small { T::SMALL }
+    let integers = [small(1u32), small(1i32), small('a'), small(1u64), small(1i64), small(1usize)];
+    assert_eq!((integers, small(1isize)), ([Small::Integers; 6], Small::Integers));
+    assert_eq!([small(1f32), small(1f64)], [Small::Floats; 2]);
+    let narrow = [small(true), small(1u8), small(1i8), small(1u16), small(1i16)];
+    let wide = [small(1u128), small(1i128), small([1u64]), small([1u32; 2]), small([1u8; 4])];
+    assert_eq!((narrow, wide, small([1usize; 1])), ([Small::No; 5], [Small::No; 5], Small::No));
 }
 
 /// `Config::MT`, `Config::mt` and `Config::small`: the multithread variants by their letters,
@@ -348,10 +351,10 @@ fn mt_api_wide_elements() {
     use crate::pipelines::gargantua::{threads_of, Cores, WIDEST};
     let cores = Cores { all: 8, fast: 8 };
     assert_eq!(WIDEST, 64);
-    assert_eq!(threads_of(&[[0u64; 8]; 40_000], false, 4, 8, cores), 4);
-    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], false, 4, 8, cores), 1);
-    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], false, 0, 8, cores), 1);
-    assert_eq!(threads_of(&[[0u8; 64]; 10], false, 4, 8, cores), 1);
+    assert_eq!(threads_of(&[[0u64; 8]; 40_000], Small::No, 4, 8, cores), 4);
+    assert_eq!(threads_of(&vec![[0u64; 9]; 40_000][..], Small::No, 4, 8, cores), 1);
+    assert_eq!(threads_of(&vec![[0u8; 65]; 40_000][..], Small::No, 0, 8, cores), 1);
+    assert_eq!(threads_of(&[[0u8; 64]; 10], Small::No, 4, 8, cores), 1);
     on_small_stack(|| {
         let mut r = Rng(331);
         macro_rules! wide {

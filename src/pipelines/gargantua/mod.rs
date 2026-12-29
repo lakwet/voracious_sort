@@ -56,9 +56,28 @@ pub(crate) const LOOKS_BYTES: usize = 1 << 21;
 
 /// The arrays split in place by regions take at most this share of the largest cache: the
 /// split through slots wins over it on the three machines above, whose largest caches hold
-/// 24, 16 and 12 MiB (from about 8, 5 and 4 MiB of keys on).
+/// 24, 16 and 12 MiB (from about 8, 5 and 4 MiB of keys on). Checked again with the first split
+/// in as many packets as the caches ask for: the same on the two with an L3 (six key types,
+/// every shape, 100 000 to 5 million keys).
 #[cfg(feature = "voracious_multithread")]
 const REGIONS_SHARE: usize = 3;
+
+/// The same where the largest cache is an L2 that each cluster of cores has for itself: the
+/// threads of the other clusters read the array from the memory or from that cluster. The
+/// split wins from 700 000 keys on (Snapdragon X, 3 clusters of 12 MiB, and Apple M2, 16
+/// MiB for its fast cores: at a million u32 keys the regions lose over 10 % to it on 40 and 14
+/// shapes of 61, the split to them on 7 and 6). The integers only: the split of the floats, on
+/// their magnitude, loses to the regions up to a third there (f32 at 700 000 keys, against the
+/// best of two other sorts: 5 shapes of 69 lost with a third, 23 with a sixth).
+#[cfg(feature = "voracious_multithread")]
+const REGIONS_SHARE_OF_L2: usize = 6;
+
+/// Bytes of the largest array split by regions; `clusters`: integers, and the largest cache, of
+/// `largest` bytes, is an L2 shared by some of the cores only.
+#[cfg(feature = "voracious_multithread")]
+fn regions_max(largest: usize, clusters: bool) -> usize {
+    largest / if clusters { REGIONS_SHARE_OF_L2 } else { REGIONS_SHARE }
+}
 
 /// How several threads sort an array.
 #[cfg(feature = "voracious_multithread")]
@@ -74,18 +93,41 @@ pub(crate) enum Way {
     Split,
 }
 
-/// The way for `bytes` of keys. `small`: the type has the paths of the small arrays (the
-/// 32-bit and 64-bit keys: the ones they are measured on, and whose single-thread sort has
-/// the detectors they rely on).
+/// Whether a type has the paths of the small arrays: the 32-bit and 64-bit keys, the ones they
+/// are measured on, and whose single-thread sort has the detectors they rely on.
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn way(bytes: usize, small: bool) -> Way {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Small {
+    No,
+    Integers,
+    Floats,
+}
+
+#[cfg(feature = "voracious_multithread")]
+impl Small {
+    /// For keys of `bytes` bytes.
+    pub(crate) const fn of(bytes: usize, floats: bool) -> Self {
+        match (bytes, floats) {
+            (4 | 8, false) => Self::Integers,
+            (4 | 8, true) => Self::Floats,
+            _ => Self::No,
+        }
+    }
+}
+
+/// The way for `bytes` of keys of a type that has the paths `small`.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn way(bytes: usize, small: Small) -> Way {
+    let paths = small != Small::No;
     match tuned::get(Tuned::Way, 0) {
-        1 if small => return Way::Looks,
-        2 if small => return Way::Regions,
+        1 if paths => return Way::Looks,
+        2 if paths => return Way::Regions,
         3 => return Way::Split,
         _ => {},
     }
-    if !small || bytes > crate::cache::largest_bytes() / REGIONS_SHARE {
+    let largest = crate::cache::largest_bytes();
+    let clusters = crate::cache::l2_cores() > 1 && largest == crate::cache::l2_bytes();
+    if !paths || bytes > regions_max(largest, clusters && small == Small::Integers) {
         Way::Split
     } else if bytes <= LOOKS_BYTES {
         Way::Looks
@@ -160,7 +202,7 @@ pub(crate) const WIDEST: usize = crate::engines::STAGING_LINE;
 #[cfg(feature = "voracious_multithread")]
 pub(crate) fn threads_of<T>(
     keys: &[T],
-    small: bool,
+    small: Small,
     asked: usize,
     pool: usize,
     cores: Cores,
@@ -176,7 +218,7 @@ pub(crate) fn threads_of<T>(
 /// pool it is called in), by their `way`; `low_memory`: with a memory beside them that
 /// stays low (`Config::mt`; the regions are in place in both modes).
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn sort<T: Key>(keys: &mut [T], small: bool, threads: usize, low_memory: bool) {
+pub(crate) fn sort<T: Key>(keys: &mut [T], small: Small, threads: usize, low_memory: bool) {
     match way(size_of_val(keys), small) {
         Way::Looks => T::looks_with(keys, by_pieces::<T>(low_memory), &|piece| {
             in_disorder(piece, threads, low_memory)

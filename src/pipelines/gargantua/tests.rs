@@ -11,17 +11,33 @@ use crate::testing::{ForcedCache, Rng};
 fn mt_way_by_size() {
     let _forced = ForcedCache::new(24 << 20);
     for bytes in [0, 8 * ALONE_KEYS, LOOKS_BYTES, 8 << 20, 1 << 30] {
-        assert_eq!(way(bytes, false), Way::Split);
+        assert_eq!(way(bytes, Small::No), Way::Split);
     }
-    assert_eq!(way(4 * ALONE_KEYS, true), Way::Looks);
-    assert_eq!(way(LOOKS_BYTES, true), Way::Looks);
-    assert_eq!(way(LOOKS_BYTES + 1, true), Way::Regions);
-    assert_eq!(way(8 << 20, true), Way::Regions);
-    assert_eq!(way((8 << 20) + 1, true), Way::Split);
+    assert_eq!(way(4 * ALONE_KEYS, Small::Integers), Way::Looks);
+    assert_eq!(way(LOOKS_BYTES, Small::Integers), Way::Looks);
+    assert_eq!(way(LOOKS_BYTES + 1, Small::Integers), Way::Regions);
+    assert_eq!(way(8 << 20, Small::Integers), Way::Regions);
+    assert_eq!(way((8 << 20) + 1, Small::Integers), Way::Split);
     // A small cache: no array takes the regions, those over its share are split.
     let _small = ForcedCache::new(3 << 20);
-    assert_eq!(way(1 << 20, true), Way::Looks);
-    assert_eq!(way((1 << 20) + 1, true), Way::Split);
+    assert_eq!(way(1 << 20, Small::Integers), Way::Looks);
+    assert_eq!(way((1 << 20) + 1, Small::Integers), Way::Split);
+}
+
+/// The regions' limit: a third of the largest cache, a sixth of an L2 that a cluster of cores
+/// has for itself.
+#[test]
+fn mt_way_regions_max() {
+    assert_eq!([regions_max(24 << 20, false), regions_max(12 << 20, true)], [8 << 20, 2 << 20]);
+    let largest = crate::cache::largest_bytes();
+    let clusters = crate::cache::l2_cores() > 1 && largest == crate::cache::l2_bytes();
+    for (small, clusters) in [(Small::Integers, clusters), (Small::Floats, false)] {
+        let max = regions_max(largest, clusters);
+        assert_eq!(way(max + 1, small), Way::Split);
+        assert_ne!(way(max, small), Way::Split);
+    }
+    assert_eq!([Small::of(4, true), Small::of(8, false)], [Small::Floats, Small::Integers]);
+    assert_eq!([Small::of(2, false), Small::of(16, false)], [Small::No, Small::No]);
 }
 
 /// `sort` against the standard sort: `input` on 2, 4 and 7 threads, both memory modes.
@@ -31,8 +47,8 @@ fn check<T: Key + std::fmt::Debug>(input: &[T], what: &str) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(7).build().unwrap();
     for (threads, low) in [(2, false), (4, true), (7, false), (7, true)] {
         let mut got = input.to_vec();
-        pool.install(|| sort(&mut got, true, threads, low));
-        let how = (what, input.len(), threads, low, way(size_of_val(input), true));
+        pool.install(|| sort(&mut got, Small::Integers, threads, low));
+        let how = (what, input.len(), threads, low, way(size_of_val(input), Small::Integers));
         assert!(got == want, "{:?}", how);
     }
 }
@@ -113,10 +129,10 @@ fn mt_way_fast_cores() {
     }
     assert_eq!(cores_for(1, Way::Split, cores), 8);
     let keys = vec![0u32; limit];
-    assert_eq!(threads_of(&keys[1..], true, 0, 8, cores), 4);
-    assert_eq!(threads_of(&keys[1..], true, 6, 8, cores), 6);
-    assert_eq!(threads_of(&keys[1..], true, 0, 2, cores), 2);
-    assert_eq!(threads_of(&keys, true, 0, 8, cores), 8);
+    assert_eq!(threads_of(&keys[1..], Small::Integers, 0, 8, cores), 4);
+    assert_eq!(threads_of(&keys[1..], Small::Integers, 6, 8, cores), 6);
+    assert_eq!(threads_of(&keys[1..], Small::Integers, 0, 2, cores), 2);
+    assert_eq!(threads_of(&keys, Small::Integers, 0, 8, cores), 8);
     let here = Cores::here();
     assert!((1..=here.all).contains(&here.fast));
 }
