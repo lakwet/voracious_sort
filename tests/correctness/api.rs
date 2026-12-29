@@ -67,12 +67,23 @@ fn every_builder_on_vec_and_slice() {
             assert_eq!(v, expected, "voracious_mt().with_pool n={}", n);
             for low in [false, true] {
                 let mut r = rows.clone();
-                r.voracious_mt().threads(4).low_memory(low).sort_by_key(|row| row.0);
+                r.voracious_mt().threads(4).low_memory(low).stable().sort_by_key(|row| row.0);
                 assert_eq!(r, stable, "voracious_mt().sort_by_key n={} low {}", n, low);
             }
             let mut r = rows.clone();
-            r.voracious_mt().with_pool(&pool).sort_by_key(|row| row.0);
+            r.voracious_mt().with_pool(&pool).stable().sort_by_key(|row| row.0);
             assert_eq!(r, stable, "voracious_mt().with_pool().sort_by_key n={}", n);
+            let mut r = rows.clone();
+            r.voracious_mt().sort_by_key(|row| row.0);
+            assert!(
+                r.is_sorted_by_key(|row| row.0),
+                "voracious_mt().sort_by_key, in order n={}",
+                n
+            );
+            r.sort_unstable();
+            let mut all = rows.clone();
+            all.sort_unstable();
+            assert_eq!(r, all, "voracious_mt().sort_by_key, the same rows n={}", n);
         }
     }
 }

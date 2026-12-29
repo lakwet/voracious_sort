@@ -21,7 +21,7 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
     slower than the default on most inputs. It does not combine with
     `stable()`.
   - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
-    stable and right, not yet as fast as it will be.
+    right, not yet as fast as it will be.
 - **Removed**: the trait `RadixSort` and its methods.
 
   | Method | Call instead |
@@ -61,7 +61,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   - Stack: plan for 512 KiB per thread, the pool's included (128 KiB is not
     enough). A thread goes down a bounded number of levels of the keys,
     whatever they are.
-  - `sort_by_key(key)`: any element by a key, stably; beside the slice, 8 or
+  - `sort_by_key(key)`: any element by a key (equal keys keep their order with
+    `stable()` only); beside the slice, 8 or
     16 bytes per element and by default a room as large as the slice (with
     `low_memory(true)`, 8 more bytes per element instead). The key function
     is called from several threads.

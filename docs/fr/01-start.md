@@ -1,6 +1,6 @@
 # Démarrer
 
-*voracious_radix_sort 2.1.13.* Un tri à la pointe de l'état de l'art pour Rust : entiers, flottants,
+*voracious_radix_sort 3.0, en développement.* Un tri à la pointe de l'état de l'art pour Rust : entiers, flottants,
 `char`, `bool`, et structures par clé. La référence de chaque élément est
 aussi sur [docs.rs](https://docs.rs/voracious_radix_sort/). Sa vitesse, case
 par case face aux autres tris : le [bench viewer](https://voracioussort.fr/viewer.html) ; comment il
@@ -10,7 +10,7 @@ est construit, mesuré et testé : les [publications](https://voracioussort.fr/p
 
 ```toml
 [dependencies]
-voracious_radix_sort = "2.1"
+voracious_radix_sort = "3.0"
 ```
 
 Aucune dépendance par défaut. Les features `voracious_multithread` et
@@ -38,14 +38,90 @@ assert_eq!(events[0].id, 2);
 `Voracious` est implémenté pour les slices : il marche sur `&mut [T]`,
 `Vec<T>` et les tableaux.
 
-## Quelle fonction pour quoi
+## Quel tri utiliser
 
-| Je veux trier | J'appelle |
+| Je veux trier | Je copie | Optimisé ? |
+|---|---|---|
+| [des nombres](02-single-thread.md#nombres) | `v.voracious().sort()` | oui |
+| [des structures, par une clé](02-single-thread.md#structures) | `v.voracious().sort_by_key(cle)` | en partie |
+| [des structures, clés égales dans leur ordre](02-single-thread.md#stable) | `v.voracious().stable().sort_by_key(cle)` | en partie |
+| [sans mémoire en plus](02-single-thread.md#in-place) | `v.voracious().in_place().sort()` | pas encore |
+| [des nombres, sur plusieurs threads](03-multithread.md#nombres) | `v.voracious_mt().sort()` | oui (32 et 64 bits) |
+| [des tableaux, `[u64; 2]`...](03-multithread.md#tableaux) | `v.voracious_mt().sort()` | en partie |
+| [des structures, sur plusieurs threads](03-multithread.md#structures) | `v.voracious_mt().sort_by_key(cle)` | pas encore |
+| [l'ordre seulement (les indices)](04-argsort.md) | `voracious_argsort(octets)` | expérimental |
+
+**Optimisé** dit à quel point un tri a été travaillé : **oui**, mesuré face aux meilleurs
+autres tris ; **en partie**, un tri radix à nous, pas encore autant travaillé ; **pas encore**,
+le résultat est juste, la vitesse reste à faire.
+
+## Venir de la version 1
+
+Il faut Rust 1.89 au moins.
+
+**Nombres.** Changez l'import et les appels :
+
+| Avant | Maintenant |
 |---|---|
-| des nombres, des `char` ou des `bool` | [`voracious().sort()`](02-sorts.md#voracious) |
-| des structures par une clé, clés égales dans leur ordre | [`voracious().stable().sort_by_key(key)`](02-sorts.md#voracious) |
-| des structures par une clé, clés égales dans n'importe quel ordre | [`voracious().sort_by_key(key)`](02-sorts.md#voracious) |
-| sans tampon | [`voracious().in_place()`](02-sorts.md#voracious) (en développement) |
-| sur plusieurs threads | [`voracious_mt()`](02-sorts.md#voracious_mt), avec `.sort()` ou `.sort_by_key(key)` |
-| l'ordre des clés (les indices), sans toucher aux clés | [`voracious_argsort`](02-sorts.md#voracious_argsort) |
-| par un type de clé à moi | [`SortKey`](03-keys.md#sortkey) |
+| `use voracious_radix_sort::RadixSort;` | `use voracious_radix_sort::Voracious;` |
+| `v.voracious_sort()` | `v.voracious().sort()` |
+| `v.voracious_stable_sort()` | `v.voracious().sort()` |
+| `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
+
+`low_memory(true)` garde la mémoire de l'ancien tri multithread, qui ne prenait aucun tampon
+qui grandit avec la slice ; sans lui, le nouveau est plus rapide sur les très grandes slices.
+`threads(n)` prend au plus les threads du [pool rayon](03-multithread.md#dans-mon-pool-rayon)
+où il est appelé.
+
+**Structures.** Enlevez `Radixable`, et `PartialOrd` / `PartialEq` si seul le tri s'en servait.
+Donnez la clé là où vous triez :
+
+```rust,ignore
+// Version 1
+impl Radixable<f32> for Item {
+    type Key = f32;
+    fn key(&self) -> f32 { self.value }
+}
+items.voracious_sort();
+```
+
+```rust
+// Version 3
+use voracious_radix_sort::Voracious;
+
+#[derive(Clone, Copy)]
+struct Item { value: f32, id: usize }
+
+let mut items = vec![Item { value: 5.7, id: 29 }, Item { value: 2.7, id: 23 }];
+items.voracious().sort_by_key(|item| item.value);
+assert_eq!(items[0].id, 23);
+```
+
+Si vous appeliez `voracious_stable_sort()` sur des structures, ajoutez `stable()` :
+`items.voracious().stable().sort_by_key(|item| item.value)`.
+
+**Flottants.** `-0.0` vient maintenant toujours avant `0.0`.
+
+**Retirés.** Les tris appelés un par un (`american_flag_sort`, `lsd_radixsort`, `ska_sort`,
+`peeka_sort`...) : `voracious()` choisit pour vous.
+
+## Venir de la version 2
+
+Il faut Rust 1.89 au moins. Changez l'import et les appels ; les résultats sont les mêmes :
+
+| Avant | Maintenant |
+|---|---|
+| `use voracious_radix_sort::RadixSort;` | `use voracious_radix_sort::Voracious;` |
+| `v.voracious_sort()` | `v.voracious().sort()` |
+| `v.voracious_stable_sort()` | `v.voracious().sort()` |
+| `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
+| `v.voracious_sort_by_key(cle)` | `v.voracious().stable().sort_by_key(cle)` |
+| `v.voracious_sort_unstable_by_key(cle)` | `v.voracious().sort_by_key(cle)` |
+
+`low_memory(true)` garde la mémoire de l'ancien tri multithread, qui ne prenait aucun tampon
+qui grandit avec la slice ; sans lui, le nouveau est plus rapide sur les très grandes slices.
+`threads(n)` prend au plus les threads du [pool rayon](03-multithread.md#dans-mon-pool-rayon)
+où il est appelé.
+
+`devour_sort`, `ravenous_sort`, `famished_sort_by_key`, `SortKey` et `voracious_argsort` ne
+changent pas.

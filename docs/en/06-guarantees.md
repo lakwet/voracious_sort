@@ -1,12 +1,6 @@
 # Guarantees
 
-## Order of floats
-
-Floats are put in the order of
-[`f64::total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp):
-negative NaNs first, then the negative values, -0.0, +0.0, the positive
-values, positive NaNs. Every value comes back with its bits untouched (NaN
-payloads, the sign of zero).
+What you can rely on, whatever the data. Nothing here is needed to sort.
 
 ## Stability
 
@@ -15,9 +9,17 @@ A sort is stable when elements that compare equal keep their input order.
 | Sort | Stable |
 |---|---|
 | `voracious().sort()`, `voracious_mt().sort()` | yes: equal elements are identical bit for bit, no order between them can be seen |
-| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` | **yes, guaranteed** |
-| `voracious().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)` | **no** |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)` | **yes, guaranteed** |
+| `voracious().sort_by_key(key)`, `voracious_mt().sort_by_key(key)`: without `stable()`;  `voracious().in_place().sort_by_key(key)` | **no** |
 | `voracious_argsort` (experimental) | not guaranteed yet |
+
+## Order of floats
+
+Floats are put in the order of
+[`f64::total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp):
+negative NaNs first, then the negative values, -0.0, +0.0, the positive
+values, positive NaNs. Every value comes back with its bits untouched (NaN
+payloads, the sign of zero).
 
 ## Memory and stack
 
@@ -35,7 +37,7 @@ stacks (1 MiB for the main thread on Windows, 2 MiB for the threads of Rust,
 rayon or tokio, 8 MiB on Linux and macOS) hold it; a thread created with a
 smaller stack may not.
 
-The multithread sort ([`voracious_mt`](02-sorts.md#voracious_mt)) uses more
+The multithread sort ([`voracious_mt()`](03-multithread.md)) uses more
 stack, on the calling thread and on the pool's: plan for 512 KiB per thread
 (tested on keys of 8 to 64 bytes built to make it go as deep as it can;
 128 KiB is not enough).
@@ -55,7 +57,7 @@ Example: 4 GB of `u32` (a billion keys) on 16 threads of a Ryzen 9 3950X. Low
 memory: 90 MB more. Default: 370 MB more, and a sort 1.7 times as fast. Up to
 400 MB or so, both modes take the same memory. In detail:
 
-[`voracious_mt`](02-sorts.md#voracious_mt) first splits the keys into groups
+[`voracious_mt()`](03-multithread.md) first splits the keys into groups
 of neighbouring values, 256 to 4096 of them: as many as it takes for a group
 to fit in the caches of a core (about 2 MB on the processors measured). It
 allocates, beside the slice and for the time of the call, two things per
@@ -126,6 +128,24 @@ Which to choose:
 
 The single-thread sorts are described above
 ([Memory and stack](#memory-and-stack)).
+
+## Rules for the key
+
+The key function (a field, a cast, a computation) is called several times per
+element: keep it cheap, return the same key for the same element every time,
+and do not panic. If you break these rules the order is not guaranteed, but
+memory safety always is: a panic leaves the slice with all its elements in
+some order, or aborts the process if it struck while elements were being
+moved; keys that change give an unspecified order, a panic, or a process that
+aborts with a message. Never undefined behaviour.
+
+## Very wide keys
+
+The sorts by key pack each key (minus the smallest) with its position into
+128 bits. When the range of the keys needs more than 128 − log2(n) bits
+(typically random `u128` / `i128`: UUIDs, hashes), the slice is sorted by the
+standard library's `sort_by_key` instead, at its speed. Slices of `u128` /
+`i128` themselves (`voracious().sort()`) are not affected.
 
 ## Platforms
 

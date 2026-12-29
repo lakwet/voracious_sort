@@ -1,12 +1,6 @@
 # Garanties
 
-## Ordre des flottants
-
-Les flottants sont rangés dans l'ordre de
-[`f64::total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp) :
-les NaN négatifs d'abord, puis les valeurs négatives, -0.0, +0.0, les
-valeurs positives, les NaN positifs. Chaque valeur revient avec ses bits
-intacts (charge utile des NaN, signe de zéro).
+Ce sur quoi vous pouvez compter, quelles que soient les données. Rien ici n'est nécessaire pour trier.
 
 ## Stabilité
 
@@ -15,9 +9,17 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 | Tri | Stable |
 |---|---|
 | `voracious().sort()`, `voracious_mt().sort()` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
-| `voracious().stable().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` | **oui, garanti** |
-| `voracious().sort_by_key(key)` sans `stable()`, `voracious().in_place().sort_by_key(key)` | **non** |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)` | **oui, garanti** |
+| `voracious().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` : sans `stable()` ;  `voracious().in_place().sort_by_key(key)` | **non** |
 | `voracious_argsort` (expérimental) | pas encore garanti |
+
+## Ordre des flottants
+
+Les flottants sont rangés dans l'ordre de
+[`f64::total_cmp`](https://doc.rust-lang.org/std/primitive.f64.html#method.total_cmp) :
+les NaN négatifs d'abord, puis les valeurs négatives, -0.0, +0.0, les
+valeurs positives, les NaN positifs. Chaque valeur revient avec ses bits
+intacts (charge utile des NaN, signe de zéro).
 
 ## Mémoire et pile
 
@@ -37,7 +39,7 @@ défaut (1 Mio pour le thread principal sous Windows, 2 Mio pour les threads
 de Rust, rayon ou tokio, 8 Mio sous Linux et macOS) suffisent ; un thread
 créé avec une pile plus petite peut ne pas suffire.
 
-Le tri multithread ([`voracious_mt`](02-sorts.md#voracious_mt)) utilise plus
+Le tri multithread ([`voracious_mt()`](03-multithread.md)) utilise plus
 de pile, sur le thread appelant et sur ceux du pool : prévoyez 512 Kio par
 thread (testé sur des clés de 8 à 64 octets construites pour le faire
 descendre le plus profond possible ; 128 Kio ne suffisent pas).
@@ -60,7 +62,7 @@ Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads d'un Ryzen 9
 fois plus rapide. Jusqu'à 400 Mo environ, les deux modes prennent la même
 mémoire. Le détail :
 
-[`voracious_mt`](02-sorts.md#voracious_mt) découpe d'abord les clés en groupes
+[`voracious_mt()`](03-multithread.md) découpe d'abord les clés en groupes
 de valeurs voisines, de 256 à 4096 : autant qu'il en faut pour qu'un groupe
 tienne dans les caches d'un cœur (environ 2 Mo sur les processeurs mesurés).
 Il alloue, à côté de la slice et le temps de l'appel, deux choses par thread :
@@ -134,6 +136,26 @@ Lequel choisir :
 
 Les tris à un thread sont décrits plus haut
 ([Mémoire et pile](#mémoire-et-pile)).
+
+## Règles pour la clé
+
+La fonction de clé (un champ, une conversion, un calcul) est appelée plusieurs
+fois par élément : gardez-la légère, rendez toujours la même clé pour le même
+élément, et ne paniquez pas. Si vous sortez de ces règles, l'ordre n'est plus
+garanti, mais la sûreté de la mémoire l'est toujours : une panique laisse la
+slice avec tous ses éléments, dans un ordre quelconque, ou arrête le processus
+si elle tombe pendant un déplacement d'éléments ; des clés qui changent
+donnent un ordre non défini, une panique, ou un processus qui s'arrête avec un
+message. Jamais de comportement indéfini.
+
+## Clés très larges
+
+Les tris par clé rangent chaque clé (moins la plus petite) avec sa position
+dans 128 bits. Quand l'étendue des clés demande plus de 128 − log2(n) bits
+(typiquement des `u128` / `i128` aléatoires : UUID, empreintes), la slice
+est triée par le `sort_by_key` de la bibliothèque standard, à sa vitesse.
+Les slices de `u128` / `i128` elles-mêmes (`voracious().sort()`) ne sont pas
+concernées.
 
 ## Plateformes
 
