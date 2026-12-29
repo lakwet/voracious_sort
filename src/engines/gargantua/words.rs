@@ -103,7 +103,7 @@ impl<const N: usize> Key for Words<N> {
         let down = 64 * (N - word) as u32 - 1 - ones.leading_zeros() - m;
         (((down << m) as usize) + self.high(down) as usize).min(BUCKETS - 1)
     }
-    fn equal_from(d: usize, _: u32) -> u32 {
+    fn equal_from(d: usize, _: u32, _: usize) -> u32 {
         match Self::UNDER_FIRST {
             0 if d >= BUCKETS - 1 => u64::BITS * N as u32,
             m => float_equal_from(d, m),

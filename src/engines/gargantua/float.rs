@@ -104,31 +104,45 @@ pub(super) mod window {
     use super::super::digits::{Key, BUCKETS};
     use super::super::squeeze::{sides, sides_masked};
 
-    /// The signs of the sample's keys, and the values next to 0 of the negative then
-    /// the positive ones: a key of the sign not sampled gets that value.
-    const NEXT_TO_ZERO: [(u32, u32); 3] = [(LAST / 2, LAST / 2 + 1), (0, 0), (LAST, LAST)];
-    const LAST: u32 = BUCKETS as u32 - 1;
+    /// The values next to 0 of the negative then the positive keys, for each of the sample's
+    /// signs, in a window whose last value is `last`: a key of the sign not sampled gets that
+    /// value.
+    const fn next_to_zero(last: u32) -> [(u32, u32); 3] {
+        [(last / 2, last / 2 + 1), (0, 0), (last, last)]
+    }
 
     /// The values per exponent tried, as powers of two: 16 leave 16 exponents of one sign, 8 of
     /// both, in the window.
     const TRIED: std::ops::Range<u32> = 2..7;
 
     #[inline(always)]
-    pub(in super::super) fn digit(key: u64, bits: u32, form: u32) -> usize {
+    pub(in super::super) fn digit<const B: usize>(key: u64, bits: u32, form: u32) -> usize {
+        let last = B as u32 - 1;
         let (negative, far) = sides_masked(key, bits);
-        let (under, over) = NEXT_TO_ZERO[(form >> 6) as usize % 4 % 3];
-        let down = (form >> 8).saturating_sub((far >> (form % 64)) as u32).min(LAST);
+        let (under, over) = next_to_zero(last)[(form >> 6) as usize % 4 % 3];
+        let down = (form >> 8).saturating_sub((far >> (form % 64)) as u32).min(last);
         // Both sides computed, one kept by a mask: no branch on the sign (`sides_masked`).
-        let (below, above) = (down.min(under), (LAST - down).max(over));
+        let (below, above) = (down.min(under), (last - down).max(over));
         (above ^ ((below ^ above) & (negative as u32).wrapping_neg())) as usize
     }
 
-    pub(in super::super) fn equal_from(d: usize, bits: u32, form: u32) -> u32 {
-        let (under, over) = NEXT_TO_ZERO[(form >> 6) as usize % 4 % 3];
-        match [0, LAST, under, over].contains(&(d as u32)) {
+    pub(in super::super) fn equal_from(d: usize, bits: u32, form: u32, buckets: usize) -> u32 {
+        let last = buckets as u32 - 1;
+        let (under, over) = next_to_zero(last)[(form >> 6) as usize % 4 % 3];
+        match [0, last, under, over].contains(&(d as u32)) {
             true => bits,
             false => form % 64,
         }
+    }
+
+    /// The window of `buckets` values over the exponents of the window `form` of `BUCKETS`:
+    /// each value cut in as many as there are more, by the bits under its own. They fit in the
+    /// form: a float has 52 bits at least under its exponent and 23 at least, `TRIED` and the
+    /// widest split take 10 of them.
+    pub(in super::super) fn wide(form: u32, buckets: usize) -> u32 {
+        let more = (buckets / BUCKETS).trailing_zeros();
+        let largest = ((form >> 8) + 1 << more) - 1;
+        (form % 64 - more) | form & 0xC0 | largest << 8
     }
 
     /// The window whose values the sample fills most evenly (its values per exponent and
@@ -181,7 +195,7 @@ pub(super) mod window {
             let uneven = move |far: u64| {
                 let form = shift | signs << 6 | ((far >> shift) as u32) << 8;
                 let mut counts = [0usize; BUCKETS];
-                runs.iter().for_each(|&(k, keys)| counts[digit(k, bits, form)] += keys);
+                runs.iter().for_each(|&(k, keys)| counts[digit::<BUCKETS>(k, bits, form)] += keys);
                 (squares(&counts), form)
             };
             fars.clone().into_iter().map(uneven)

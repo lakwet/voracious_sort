@@ -150,7 +150,7 @@ impl<W: Word, const N: usize> Key for Narrow<W, N> {
         let down = (W::BITS * (N - 1 - word) as u32 + first).saturating_sub(m);
         (((down << m) as usize) + self.high(down) as usize).min(BUCKETS - 1)
     }
-    fn equal_from(d: usize, _: u32) -> u32 {
+    fn equal_from(d: usize, _: u32, _: usize) -> u32 {
         match Self::UNDER_FIRST {
             0 if d >= BUCKETS - 1 => Self::WIDE,
             m => float_equal_from(d, m),

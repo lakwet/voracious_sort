@@ -15,20 +15,25 @@ pub(crate) enum Tuned {
     Uneven,
     /// `gather::MAX_SHARES`: even shares of the largest bucket gathered at all.
     Shares,
+    /// `pipelines::gargantua::way`: the way of every array (1 looks, 2 regions, 3 split), to
+    /// compare them at each size; 0, the default, the one of its size.
+    #[cfg_attr(not(feature = "voracious_multithread"), allow(dead_code))]
+    Way,
 }
 
 /// The names of the sizes, as `set` takes them.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [(&str, Tuned); 4] = [
+const NAMES: [(&str, Tuned); 5] = [
     ("whole", Tuned::Whole),
     ("again", Tuned::Again),
     ("uneven", Tuned::Uneven),
     ("shares", Tuned::Shares),
+    ("way", Tuned::Way),
 ];
 
 /// The values given by `set` (0: none).
 #[cfg(any(test, feature = "ab"))]
-static GIVEN: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+static GIVEN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 
 /// The size `which`: `default`, or in a dev build the value given by `set`.
 #[inline]

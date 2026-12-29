@@ -124,6 +124,82 @@ fn magnitudes(bits: u32, offset: u64) -> Vec<u64> {
     keys.iter().map(|k| k.wrapping_add(offset) & u64::MAX >> (64 - bits)).collect()
 }
 
+/// The digit of the magnitude of `B` values over the keys of `bits` bits, unsigned and signed:
+/// in the keys' order, equal from the bit said, under `B`, and the digit of `BUCKETS` values
+/// of 32-bit and 64-bit keys cut finer.
+fn check_wide_magnitude<const B: usize>() {
+    use magnitude::{signed, unsigned};
+    for (bits, offset) in [(32, 0), (32, 1 << 31), (64, 0), (64, 1 << 63)] {
+        let keys = magnitudes(bits, offset);
+        let below = |d: usize| if d < B { d.min(BUCKETS - 1) } else { usize::MAX };
+        // In order and under `B` (`check_digit` asks for less than `BUCKETS`), then the bit.
+        check_digit(keys.clone(), |k| below(unsigned::digit::<B>(k, bits, 1)), |_| bits);
+        check_digit(keys.clone(), |k| below(signed::digit::<B>(k, bits, 1)), |_| bits);
+        let mut keys = keys;
+        keys.sort_unstable();
+        for pair in keys.windows(2) {
+            let of = |k| (unsigned::digit::<B>(k, bits, 1), signed::digit::<B>(k, bits, 1));
+            let ((a, c), (b, d)) = (of(pair[0]), of(pair[1]));
+            assert!(a <= b && c <= d, "{} {:x?}: {} {}, {} {}", B, pair, a, b, c, d);
+            let same = |bit| {
+                let above = |k: u64| k.checked_shr(bit).unwrap_or(0);
+                above(pair[0]) == above(pair[1])
+            };
+            assert!(a != b || same(unsigned::equal_from(a, bits, 1, B)), "{} {:x?} {}", B, pair, a);
+            assert!(c != d || same(signed::equal_from(c, bits, 1, B)), "{} {:x?} {}", B, pair, c);
+        }
+    }
+}
+
+/// The digit of the magnitude of 512 to 4096 values.
+#[test]
+fn gargantua_wide_magnitude() {
+    check_wide_magnitude::<512>();
+    check_wide_magnitude::<1024>();
+    check_wide_magnitude::<2048>();
+    check_wide_magnitude::<4096>();
+}
+
+/// The floats' window of 512 to 4096 values: each value of the window of `BUCKETS` cut in as
+/// many as there are more, on any keys, whatever the signs and the window's end.
+#[test]
+fn gargantua_wide_window() {
+    fn check<const B: usize>(key: u64, bits: u32, form: u32) {
+        let wide = window::wide(form, B);
+        let (d, narrow) =
+            (window::digit::<B>(key, bits, wide), window::digit::<BUCKETS>(key, bits, form));
+        assert_eq!((d / (B / BUCKETS), d < B), (narrow, true), "{B} {bits} {key:x} {form:x}");
+        // The bits of the digit's keys: those over the wide window's, or any at its ends.
+        let from = window::equal_from(d, bits, wide, B);
+        let under = form % 64 - (B / BUCKETS).trailing_zeros();
+        assert!([bits, under].contains(&from), "{} {} {:x}: {}", B, bits, key, from);
+        // The digit's keys share their bits from there up: the first and the last of them.
+        if from < bits {
+            for other in [key >> from << from, key | ((1 << from) - 1)] {
+                assert_eq!(window::digit::<B>(other, bits, wide), d, "{B} {bits} {key:x}");
+            }
+        }
+    }
+    let mut rng = Rng(77);
+    for bits in [32, 64] {
+        let mantissa = if bits == 32 { 23 } else { 52 };
+        for signs in 0..3 {
+            for m in 2..7 {
+                for _ in 0..300 {
+                    let far = rng.next() >> (65 - bits);
+                    let form = (mantissa - m) | signs << 6 | ((far >> (mantissa - m)) as u32) << 8;
+                    let near = far.wrapping_add(rng.next() % (1 << mantissa)) >> 1;
+                    for key in [rng.next() >> (64 - bits), far | 1 << (bits - 1), near, 0] {
+                        check::<256>(key, bits, form);
+                        check::<512>(key, bits, form);
+                        check::<4096>(key, bits, form);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The integers' digits, unsigned and signed: small keys near 0 and near the middle.
 #[test]
 fn gargantua_magnitude_digit() {
@@ -134,21 +210,29 @@ fn gargantua_magnitude_digit() {
             let keys = magnitudes(bits, offset);
             check_digit(
                 keys.clone(),
-                |k| unsigned::digit(k, bits, 1),
-                |d| unsigned::equal_from(d, bits, 1),
+                |k| unsigned::digit::<BUCKETS>(k, bits, 1),
+                |d| unsigned::equal_from(d, bits, 1, BUCKETS),
             );
-            check_digit(keys, |k| signed::digit(k, bits, 1), |d| signed::equal_from(d, bits, 1));
+            check_digit(
+                keys,
+                |k| signed::digit::<BUCKETS>(k, bits, 1),
+                |d| signed::equal_from(d, bits, 1, BUCKETS),
+            );
         }
-        let at = |k: u64| signed::digit(middle.wrapping_add(k), bits, 1);
+        let at = |k: u64| signed::digit::<BUCKETS>(middle.wrapping_add(k), bits, 1);
         assert_eq!(
             (at(0), at(1), at(1u64.wrapping_neg()), at(2u64.wrapping_neg())),
             (128, 129, 127, 126)
         );
         let ends = if bits == 32 { (8, 247) } else { (2, 253) };
-        assert_eq!((signed::digit(0, bits, 1), at(middle - 1)), ends);
+        assert_eq!((signed::digit::<BUCKETS>(0, bits, 1), at(middle - 1)), ends);
     }
-    assert_eq!((unsigned::digit(0, 64, 1), unsigned::digit(8, 32, 1)), (0, 8));
-    let from = |k, bits| unsigned::equal_from(unsigned::digit(k, bits, 1), bits, 1);
+    assert_eq!(
+        (unsigned::digit::<BUCKETS>(0, 64, 1), unsigned::digit::<BUCKETS>(8, 32, 1)),
+        (0, 8)
+    );
+    let from =
+        |k, bits| unsigned::equal_from(unsigned::digit::<BUCKETS>(k, bits, 1), bits, 1, BUCKETS);
     assert_eq!((from(8, 32), from(u64::MAX, 64), from(1 << 31, 32)), (0, 61, 28));
 }
 
@@ -167,19 +251,19 @@ fn gargantua_window_digit() {
         let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
         check_digit(
             keys.collect(),
-            |k| window::digit(k, 64, form),
-            |d| window::equal_from(d, 64, form),
+            |k| window::digit::<BUCKETS>(k, 64, form),
+            |d| window::equal_from(d, 64, form, BUCKETS),
         );
         let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: even in the window");
         let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
         let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
         check_digit(
             keys.collect(),
-            |k| window::digit(k, 32, form),
-            |d| window::equal_from(d, 32, form),
+            |k| window::digit::<BUCKETS>(k, 32, form),
+            |d| window::equal_from(d, 32, form, BUCKETS),
         );
         let mut counts = [0; BUCKETS];
-        f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
+        f32s.iter().for_each(|k| counts[window::digit::<BUCKETS>(k.high(0), 32, form)] += 1);
         assert!(counts.iter().all(|&c| c < 256 / 8), "{:?}", counts);
     }
 }
@@ -237,7 +321,8 @@ fn gargantua_window_form_by_keys() {
                 shift | signs << 6 | ((far >> shift) as u32) << 8
             })
         });
-        let tried = forms.map(|form| (uneven(&|k| window::digit(k.high(0), 32, form)), form));
+        let tried =
+            forms.map(|form| (uneven(&|k| window::digit::<BUCKETS>(k.high(0), 32, form)), form));
         let (window, form) = tried.min()?;
         (2 * window < uneven(&|k| k.digit(shift))).then_some(form)
     }
@@ -284,7 +369,7 @@ fn gargantua_window_far_keys() {
     let f32s: Vec<F32> = floats.iter().map(|&x| F32((x as f32).to_bits())).collect();
     let form = window::form(&f64s, 56, 1, 1, 8).expect("f64: a window");
     let mut counts = [0; BUCKETS];
-    f64s.iter().for_each(|k| counts[window::digit(k.high(0), 64, form)] += 1);
+    f64s.iter().for_each(|k| counts[window::digit::<BUCKETS>(k.high(0), 64, form)] += 1);
     assert!(counts.iter().all(|&c| c < 256 / 4), "f64 {:?}", counts);
     // The 13 keys far over the others, and the few of the others over the window.
     assert!(counts[BUCKETS - 1] >= 13, "the keys over the window: its last value");
@@ -292,19 +377,19 @@ fn gargantua_window_far_keys() {
     let keys = all.iter().map(|&b| f64_bits::encode(b)).chain(f64s.iter().map(|k| k.high(0)));
     check_digit(
         keys.collect(),
-        |k| window::digit(k, 64, form),
-        |d| window::equal_from(d, 64, form),
+        |k| window::digit::<BUCKETS>(k, 64, form),
+        |d| window::equal_from(d, 64, form, BUCKETS),
     );
     let form = window::form(&f32s, 24, 1, 1, 8).expect("f32: a window");
     let mut counts = [0; BUCKETS];
-    f32s.iter().for_each(|k| counts[window::digit(k.high(0), 32, form)] += 1);
+    f32s.iter().for_each(|k| counts[window::digit::<BUCKETS>(k.high(0), 32, form)] += 1);
     assert!(counts.iter().all(|&c| c < 256 / 4), "f32 {:?}", counts);
     let keys = all.iter().map(|&b| u64::from(f32_bits::encode(b as u32)));
     let keys = keys.chain(f32s.iter().map(|k| k.high(0)));
     check_digit(
         keys.collect(),
-        |k| window::digit(k, 32, form),
-        |d| window::equal_from(d, 32, form),
+        |k| window::digit::<BUCKETS>(k, 32, form),
+        |d| window::equal_from(d, 32, form, BUCKETS),
     );
 }
 
@@ -846,7 +931,12 @@ fn gargantua_words_magnitude() {
         for pair in keys.windows(2) {
             let (a, b) = (pair[0].magnitude(1), pair[1].magnitude(1));
             assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
-            assert!(a < b || pair[0].apart(pair[1]) <= T::equal_from(a, 1), "{:x?} {}", pair, a);
+            assert!(
+                a < b || pair[0].apart(pair[1]) <= T::equal_from(a, 1, BUCKETS),
+                "{:x?} {}",
+                pair,
+                a
+            );
         }
         let mut digits: Vec<usize> = keys.iter().map(|k| k.magnitude(1)).collect();
         digits.dedup();
@@ -1198,7 +1288,7 @@ fn gargantua_arrays_bits() {
         for pair in keys.windows(2) {
             let (a, b) = (pair[0].magnitude(1), pair[1].magnitude(1));
             assert!(a <= b && b < BUCKETS, "{:x?}: {} {}", pair, a, b);
-            let equal = Narrow::<W, N>::equal_from(a, 1);
+            let equal = Narrow::<W, N>::equal_from(a, 1, BUCKETS);
             assert!(a < b || pair[0].apart(pair[1]) <= equal, "{:x?} {}", pair, a);
         }
     }

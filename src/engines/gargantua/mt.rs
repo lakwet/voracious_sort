@@ -381,7 +381,13 @@ fn run_crew<T: Key>(
     }
     if chained && cfg.again {
         let first = First { k, w, lots, cfg, par_un, bit, top, spanned };
-        let left = match super::packets::buckets::<T>(cfg, n, spanned.is_some()) {
+        // A wider digit: drawn from the span if it was read, or from the magnitude's form.
+        let wider = match T::MAGNITUDE {
+            true => T::wide_form(top.shift, BUCKETS).is_some(),
+            false => spanned.is_some(),
+        };
+        let bytes = super::packets::crowded_bytes(keys, top.shift);
+        let left = match super::packets::buckets::<T>(cfg, bytes, wider) {
             512 => split_home::<T, 512>(keys, first, crew, audit),
             1024 => split_home::<T, 1024>(keys, first, crew, audit),
             2048 => split_home::<T, 2048>(keys, first, crew, audit),
@@ -481,8 +487,12 @@ fn split_home<T: Key, const B: usize>(
 ) -> Left<T> {
     let First { w, lots, cfg, bit, spanned, .. } = first;
     let (n, t, whole) = (keys.len(), crew.threads(), B == BUCKETS);
-    let wide = spanned.filter(|_| !whole).and_then(|span| Digit::of_span_in(span, B));
-    let mut top = wide.unwrap_or(first.top);
+    let of_form = || T::wide_form(first.top.shift, B).map(|shift| Digit { shift, ..first.top });
+    let wide = match T::MAGNITUDE {
+        true => of_form(),
+        false => spanned.and_then(|span| Digit::of_span_in(span, B)),
+    };
+    let mut top = wide.filter(|_| !whole).unwrap_or(first.top);
     let k = if whole { first.k } else { super::slot_keys_in::<T>(cfg, n, lots, B) };
     let k = k.min(first.k).max(w);
     let values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
@@ -545,11 +555,15 @@ fn gather_split<T: Key, const B: usize>(
     super::gather_home_again(cfg, sh.sp, top.shift, &buckets, crew, source, &alone);
     crew::mark("gather");
     // The large buckets, by the bit from which their keys are equal (one bit for
-    // all of them but with evened buckets).
+    // all of them but with evened buckets, or with keys split on their magnitude).
     let mut large = std::collections::BTreeMap::<u32, Vec<_>>::new();
     let left = |b: &&Bucket<T>| b.moved > most && !again(b.moved);
-    for (i, b) in buckets.iter().enumerate().filter(|(_, b)| left(b)) {
-        let bit = bits.map_or(top.shift, |bits| bits[i]);
+    let digits = from_first(top.first, B);
+    for (i, (d, b)) in digits.zip(&buckets).enumerate().filter(|(_, (_, b))| left(b)) {
+        let bit = match T::MAGNITUDE {
+            true => T::equal_from(d, top.shift, B),
+            false => bits.map_or(top.shift, |bits| bits[i]),
+        };
         large.entry(bit).or_default().push(b.home..b.home + b.moved);
     }
     Left { buckets, most, large }
@@ -574,8 +588,7 @@ fn sort_left<T: Key>(
     super::apart::fill(keys, &left.buckets, left.most, crew)
 }
 
-/// Sorts the `parts` of `keys`, what is `known` of theirs (a split on the magnitude:
-/// told by their digit): by one thread each, or the largest by all of them
+/// Sorts the `parts` of `keys`, what is `known` of theirs: by one thread each, or the largest by all of them
 /// (`by_all`).
 #[allow(clippy::too_many_arguments)]
 fn sort_parts<T: Key>(
@@ -591,22 +604,16 @@ fn sort_parts<T: Key>(
 ) {
     let (n, t) = (keys.len(), crew.threads());
     let work: usize = parts.iter().map(|p| p.len()).sum();
-    // What is known of the keys of one part.
-    let known = |part: &[T]| match T::MAGNITUDE {
-        true => Known::from(T::equal_from(part[0].digit(known.bit), known.bit)),
-        false => known,
-    };
     let slot = |n, t| k.min(super::slot_keys_mt::<T>(cfg, n, super::lots::<T>(cfg, n, t))).max(w);
     let (large, medium): (Vec<_>, Vec<_>) =
         parts.into_iter().partition(|p| by_all::<T>(cfg, p.len(), n, work, t));
     super::leaves::sort_ranges(keys, &medium, crew, |part| {
-        let (known, k) = (known(part), slot(part.len(), 1));
+        let k = slot(part.len(), 1);
         let len = part.len();
         routes::on(Route::Alone, len, || sort_alone(T::plain(part), k, w, cfg, par_un, known));
     });
     for part in large {
         let (k, part) = (slot(part.len(), t), &mut keys[part]);
-        let known = known(part);
         let len = part.len();
         let again = || run_crew(T::plain(part), k, w, crew, cfg, par_un, audit, known);
         routes::on(Route::Crew, len, again);

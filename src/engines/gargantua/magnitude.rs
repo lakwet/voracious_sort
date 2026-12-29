@@ -18,8 +18,9 @@ pub(crate) struct Magnitude<T>(T);
 /// The bit from which the keys of `float` digit `d` are equal.
 pub(super) fn float_equal_from(d: usize, m: u32) -> u32 { ((d >> m) as u32).saturating_sub(1) }
 
-/// Half of the digits: those of each sign.
-const HALF: usize = BUCKETS / 2;
+/// The bits kept under the first one of keys of `bits` (a power of two) bits, for a digit of
+/// `values` values: as many as leave each place of the first bit its share of them.
+const fn under(values: usize, bits: u32) -> u32 { values.trailing_zeros() - bits.trailing_zeros() }
 
 /// The digits of keys read as `$u`, the modules of `Key::form`, `Key::magnitude` and
 /// `Key::equal_from`: `$unsigned` and `$signed`.
@@ -33,18 +34,19 @@ macro_rules! digits {
             ((down << m) as usize) + (key >> down) as usize
         }
 
-        /// Keys of `bits` (a power of two) bits, small ones near 0: `m` = 8 -
-        /// log2(`bits`), so that the digit stays under 256.
+        /// Keys of `bits` (a power of two) bits, small ones near 0 (`under`: the digit stays
+        /// under `B`).
         pub(super) mod $unsigned {
-            pub(in super::super) use super::form;
+            use super::under;
+            pub(in super::super) use super::{form, wide};
 
             #[inline(always)]
-            pub(in super::super) fn digit(key: $u, bits: u32, _: u32) -> usize {
-                super::$float(key, 8 - bits.trailing_zeros())
+            pub(in super::super) fn digit<const B: usize>(key: $u, bits: u32, _: u32) -> usize {
+                super::$float(key, under(B, bits))
             }
 
-            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
-                super::float_equal_from(d, 8 - bits.trailing_zeros())
+            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32, b: usize) -> u32 {
+                super::float_equal_from(d, under(b, bits))
             }
         }
 
@@ -52,22 +54,23 @@ macro_rules! digits {
         /// both sides of the middle. Half of the digits for each sign, a bit less after the
         /// first.
         pub(super) mod $signed {
-            pub(in super::super) use super::form;
-            use super::HALF;
+            use super::under;
+            pub(in super::super) use super::{form, wide};
 
             #[inline(always)]
-            pub(in super::super) fn digit(key: $u, bits: u32, _: u32) -> usize {
+            pub(in super::super) fn digit<const B: usize>(key: $u, bits: u32, _: u32) -> usize {
                 let sign = 1 << (bits - 1);
                 // Below the middle, as far from it: the same digits downwards.
                 let negative = (key & sign == 0) as $u;
                 let far = (key ^ negative.wrapping_neg()) & (sign - 1);
-                let d = super::$float(far, 7 - bits.trailing_zeros());
-                (HALF + d) ^ (negative as usize).wrapping_neg() & (super::BUCKETS - 1)
+                let d = super::$float(far, under(B / 2, bits));
+                (B / 2 + d) ^ (negative as usize).wrapping_neg() & (B - 1)
             }
 
-            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32) -> u32 {
-                let far = if d >= HALF { d - HALF } else { HALF - 1 - d };
-                super::float_equal_from(far, 7 - bits.trailing_zeros())
+            pub(in super::super) fn equal_from(d: usize, bits: u32, _: u32, b: usize) -> u32 {
+                let half = b / 2;
+                let far = if d >= half { d - half } else { half - 1 - d };
+                super::float_equal_from(far, under(half, bits))
             }
         }
     };
@@ -111,6 +114,9 @@ pub(super) fn pays<T: Key>(sample: &[T], shift: u32, most: usize, n: usize, t: u
 /// The only form of the integers' digit.
 const FORM: u32 = 1;
 
+/// `Key::wide_form` of the integers: the number of values says it all.
+pub(super) fn wide(form: u32, _: usize) -> u32 { form }
+
 /// `Key::form` of the integers (`pays`).
 pub(super) fn form<T: Key>(
     sample: &[T],
@@ -134,8 +140,13 @@ impl<T: Key<Plain = T>> Key for Magnitude<T> {
     #[inline(always)]
     fn high(self, shift: u32) -> u64 { self.0.high(shift) }
     #[inline(always)]
+    fn digit_of<const B: usize>(self, form: u32) -> usize { self.0.magnitude_of::<B>(form) }
+    #[inline(always)]
     fn magnitude(self, form: u32) -> usize { self.0.magnitude(form) }
-    fn equal_from(d: usize, form: u32) -> u32 { T::equal_from(d, form) }
+    #[inline(always)]
+    fn magnitude_of<const B: usize>(self, form: u32) -> usize { self.0.magnitude_of::<B>(form) }
+    fn equal_from(d: usize, form: u32, buckets: usize) -> u32 { T::equal_from(d, form, buckets) }
+    fn wide_form(form: u32, buckets: usize) -> Option<u32> { T::wide_form(form, buckets) }
     fn form(_: &[Self], _: u32, _: usize, _: usize, _: usize) -> Option<u32> { None }
     #[inline(always)]
     fn from_bits(bits: u64) -> Self { Self(T::from_bits(bits)) }

@@ -15,6 +15,7 @@
 
 pub(crate) mod chain;
 
+#[cfg(feature = "voracious_multithread")] use crate::engines::gargantua::tuned::{self, Tuned};
 #[cfg(feature = "voracious_multithread")]
 use crate::engines::gargantua::{
     sort_by_pieces, sort_mt_cfg, sort_mt_looked, vectorised, Config, Key,
@@ -78,6 +79,12 @@ pub(crate) enum Way {
 /// the detectors they rely on).
 #[cfg(feature = "voracious_multithread")]
 pub(crate) fn way(bytes: usize, small: bool) -> Way {
+    match tuned::get(Tuned::Way, 0) {
+        1 if small => return Way::Looks,
+        2 if small => return Way::Regions,
+        3 => return Way::Split,
+        _ => {},
+    }
     if !small || bytes > crate::cache::largest_bytes() / REGIONS_SHARE {
         Way::Split
     } else if bytes <= LOOKS_BYTES {

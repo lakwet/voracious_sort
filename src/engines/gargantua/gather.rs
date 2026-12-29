@@ -284,7 +284,7 @@ impl Source {
                 }
             }
             let (home, len) = (sp.first() + bucket.home, bucket.moved);
-            let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift));
+            let bit = T::MAGNITUDE.then(|| T::equal_from(d, digit.shift, buckets.len()));
             let bit = bit.or(bits.map(|bits| bits[i]));
             if len > most && again(len) {
                 // Its counted keys, if any, get their gap once it is sorted (`apart::fill`).

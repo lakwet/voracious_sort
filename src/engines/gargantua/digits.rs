@@ -44,10 +44,10 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// without bounds checks rely on it).
     fn digit(self, shift: u32) -> usize;
     /// The digit of `B` values (a power of two, `BUCKETS` or more) at bit `shift`, below
-    /// `B`; that of the magnitude keeps its `BUCKETS` values.
+    /// `B`; of keys split on their magnitude, `magnitude_of` in the form `shift`.
     #[inline(always)]
     fn digit_of<const B: usize>(self, shift: u32) -> usize {
-        match B == BUCKETS || Self::MAGNITUDE {
+        match B == BUCKETS {
             true => self.digit(shift),
             false => self.high(shift) as usize & (B - 1),
         }
@@ -57,7 +57,14 @@ pub(crate) trait Key: Copy + Default + Send + Sync + Ord + 'static {
     /// The digit of the key's magnitude (`magnitude`, `float`) in the form `form`, below
     /// `BUCKETS`, and the bit from which the keys of that digit are equal.
     fn magnitude(self, form: u32) -> usize;
-    fn equal_from(digit: usize, form: u32) -> u32;
+    /// The same of `B` values, in a form that `wide_form` gave; and the bit from which the
+    /// keys of the digit `digit` of `buckets` values are equal.
+    #[inline(always)]
+    fn magnitude_of<const B: usize>(self, form: u32) -> usize { self.magnitude(form) }
+    fn equal_from(digit: usize, form: u32, buckets: usize) -> u32;
+    /// The form of that digit for `buckets` values, from the one for `BUCKETS`: the same
+    /// values, each cut in as many; `None` if the type has none but that one.
+    fn wide_form(_form: u32, _buckets: usize) -> Option<u32> { None }
     /// The form of that digit (over 0) if a sample says that `t` threads gain from it
     /// against the digit at `shift`, of `n` keys, buckets over `most` being split again.
     fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32>;
@@ -128,13 +135,19 @@ macro_rules! key_impl {
             #[inline(always)]
             fn from_bits(bits: u64) -> Self { $dec(bits as $u) }
             #[inline(always)]
-            fn magnitude(self, form: u32) -> usize {
+            fn magnitude(self, form: u32) -> usize { self.magnitude_of::<BUCKETS>(form) }
+            #[inline(always)]
+            fn magnitude_of<const B: usize>(self, form: u32) -> usize {
                 use $mag as magnitude;
-                magnitude::digit($enc(self).into(), <$u>::BITS, form) & (BUCKETS - 1)
+                magnitude::digit::<B>($enc(self).into(), <$u>::BITS, form) & (B - 1)
             }
-            fn equal_from(d: usize, form: u32) -> u32 {
+            fn equal_from(d: usize, form: u32, buckets: usize) -> u32 {
                 use $mag as magnitude;
-                magnitude::equal_from(d, <$u>::BITS, form)
+                magnitude::equal_from(d, <$u>::BITS, form, buckets)
+            }
+            fn wide_form(form: u32, buckets: usize) -> Option<u32> {
+                use $mag as magnitude;
+                Some(magnitude::wide(form, buckets))
             }
             fn form(sample: &[Self], shift: u32, most: usize, n: usize, t: usize) -> Option<u32> {
                 use $mag as magnitude;

@@ -3724,6 +3724,32 @@ fn gargantua_wide_split() {
     }
 }
 
+/// The floats and the integers whose first split is on their magnitude (`Key::form`): between 0 and 1,
+/// around 0, in a bell, with some that are not numbers; of every magnitude.
+#[test]
+fn gargantua_wide_split_magnitudes() {
+    let mut rng = Rng(12);
+    let mut unit = move || (rng.next() >> 11) as f64 / (1u64 << 53) as f64;
+    let shapes: [(&str, fn(f64, f64) -> f64); 5] = [
+        ("0 to 1", |a, _| a),
+        ("around 0", |a, _| 2.0 * a - 1.0),
+        ("a bell", |a, b| (-2.0 * (a + 1e-300).ln()).sqrt() * (6.283 * b).cos()),
+        ("not numbers", |a, b| if b < 0.05 { f64::NAN } else { a }),
+        ("every magnitude", |a, b| (a * 60.0).exp2() * (1.0 + b)),
+    ];
+    for (name, of) in shapes {
+        for n in [5_000, 300_000] {
+            let mut f64s: Vec<f64> = (0..n).map(|_| of(unit(), unit())).collect();
+            let mut f32s: Vec<f32> = f64s.iter().map(|&x| x as f32).collect();
+            check_wide(name, &f64s.iter().map(|&x| x as u64).collect::<Vec<_>>(), 5);
+            check_wide(name, &f64s.iter().map(|&x| x as i64).collect::<Vec<_>>(), 5);
+            check_wide(name, &f32s.iter().map(|&x| x as u32).collect::<Vec<_>>(), 5);
+            check_wide(name, super::float::of_f64(&mut f64s), 5);
+            check_wide(name, super::float::of_f32(&mut f32s), 5);
+        }
+    }
+}
+
 /// The same on a calling thread whose stack is that of the main thread on Windows, 1 MiB: the
 /// tables of 4096 buckets are not on it, whatever the level the sort calls itself at (keys
 /// that share a byte, most of them the next one too and so on).
@@ -3791,6 +3817,28 @@ fn gargantua_packets_rule() {
     assert_eq!(["a2T", "a2TT", "a2TTTTT", "a2MTTTTT"].map(of), [256, 512, 4096, 4096]);
     assert_eq!((of("a2M"), buckets::<u64>(Config::MT, 1 << 40, false)), (256, 256));
     assert!(of("a2").is_power_of_two() && (256..=4096).contains(&of("a2")));
+}
+
+/// `packets::crowded_bytes`: the array's bytes for keys split on their value, twice as many or so
+/// for floats between 0 and 1 split on their magnitude (half of the window's values), four
+/// times at most (one value of the digit for all, but the frequent keys left out).
+#[test]
+fn gargantua_crowded_packets() {
+    use super::packets::crowded_bytes;
+    use super::{float, magnitude};
+    let mut rng = Rng(3);
+    let even: Vec<u64> = (0..1 << 20).map(|_| rng.next()).collect();
+    assert_eq!(crowded_bytes(&even, 56), 8 << 20);
+    let mut unit: Vec<f64> = even.iter().map(|&k| (k >> 11) as f64 / (1u64 << 53) as f64).collect();
+    let keys = float::of_f64(&mut unit);
+    let form = float::F64::form(&super::top::sample_of(keys, 4096), 56, 1, keys.len(), 8);
+    let bytes = crowded_bytes(magnitude::of(keys), form.expect("floats in a window"));
+    assert!((14 << 20..19 << 20).contains(&bytes), "{} bytes", bytes);
+    // Integers of one magnitude: a few values of the digit.
+    let mut near: Vec<u64> = even.iter().map(|k| (1 << 40) + (k >> 34)).collect();
+    assert_eq!(crowded_bytes(magnitude::of(&mut near), 1), 4 * (8 << 20));
+    let mut none: Vec<u64> = Vec::new();
+    assert_eq!(crowded_bytes(magnitude::of(&mut none), 1), 0);
 }
 
 /// `apart::values` for a digit of 4096 values: the most frequent key of each one.

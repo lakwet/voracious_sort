@@ -4,7 +4,7 @@
 //! and wait for it (Ryzen 3950X, 16 threads: 1.17 ns per key, 0.77 with 4096 packets of 2 MB).
 
 use super::digits::{Key, BUCKETS, WIDEST};
-use super::{wc_keys_cfg, Config};
+use super::{apart, top, wc_keys_cfg, Config};
 
 /// What decides of the packets, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,19 +58,44 @@ impl Caches {
     }
 }
 
-/// The buckets of the first split of `n` keys: those of the variant (`Config::packets`), or
-/// as many as the caches ask for; `BUCKETS` when the keys' span was not read (`spanned`: a
-/// wider digit is drawn from it), and for a caller who asks for a low memory
-/// (`Config::capped`: each thread keeps a slot in advance per packet).
-pub(super) fn buckets<T: Key>(cfg: Config, n: usize, spanned: bool) -> usize {
-    if !spanned || T::MAGNITUDE {
+/// The bytes of `keys` as the packets of the digit at `shift` will hold them: those of an
+/// array of even keys whose packets would be as large as the one a key falls in on average.
+/// Keys split on their magnitude fill the values of their digit unevenly (floats between 0 and
+/// 1: half of the window's values hold them all), so their packets, larger than an even
+/// share, need to be that many times more. Up to `CROWDED` times the array: past that, no
+/// number of packets evens the keys. The others are taken for even.
+pub(super) fn crowded_bytes<T: Key>(keys: &[T], shift: u32) -> usize {
+    let bytes = size_of_val(keys);
+    if !T::MAGNITUDE {
+        return bytes;
+    }
+    let sample = top::sample_of(keys, top::form_sample(keys.len()));
+    let mut counts = [0usize; BUCKETS];
+    let sample = apart::moved(sample, shift);
+    sample.iter().for_each(|k| counts[k.digit(shift)] += 1);
+    // The pairs of the sample's keys in one packet, over those there would be on even keys.
+    let pairs: usize = counts.iter().map(|&c| c * c.saturating_sub(1)).sum();
+    let even = (sample.len() * sample.len().saturating_sub(1) / BUCKETS).max(1);
+    (bytes as u128 * pairs as u128 / even as u128).clamp(bytes as u128, bytes as u128 * CROWDED)
+        as usize
+}
+
+/// The largest factor of `crowded_bytes`.
+const CROWDED: u128 = 4;
+
+/// The buckets of the first split of keys that weigh `bytes` (`crowded_bytes`): those of the
+/// variant (`Config::packets`), or as many as the caches ask for; `BUCKETS` when there is
+/// no wider digit (`wider`), and for a caller who asks for a low memory (`Config::capped`:
+/// each thread keeps a slot in advance per packet).
+pub(super) fn buckets<T: Key>(cfg: Config, bytes: usize, wider: bool) -> usize {
+    if !wider {
         return BUCKETS;
     }
     match cfg.packets {
         0 if cfg.capped > 0 => BUCKETS,
         0 => {
             let buffer = wc_keys_cfg::<T>(cfg) * size_of::<T>();
-            Caches::here().packets(n.saturating_mul(size_of::<T>()), size_of::<T>(), buffer)
+            Caches::here().packets(bytes, size_of::<T>(), buffer)
         },
         given => (1 << given).clamp(BUCKETS, WIDEST),
     }
