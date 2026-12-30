@@ -1,13 +1,68 @@
 /* The site's pages around the bench viewer: the links between the pages,
-   the documentation (docs.html) and the home page (index.html). Colours and
-   fonts come from style.css. */
+   the documentation (docs.html) and the home page (index.html). Fonts and
+   greys come from style.css; the colours of the site, those of the mascot
+   (radish, leaf, lilac), are here. The bench viewer keeps its own: they
+   carry the data. */
+
+:root {
+  --radish: #b8195a;
+  --radish-2: #ef5f8e;
+  --radish-soft: #fbe6ee;
+  --leaf: #2c7542;
+  --leaf-2: #6cc27a;
+  --leaf-soft: #e4f3e7;
+  --lilac: #68457f;
+  --lilac-soft: #f0e8f5;
+  --tok-keyword: #a8184f;
+  --tok-type: #6a3fa3;
+  --tok-func: #1a5a9e;
+  --tok-string: #2c7542;
+  --tok-number: #a14a00;
+  --tok-macro: #0b6b66;
+  --tok-attr: #7a5a12;
+  --tok-comment: #72706a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --radish: #ff86ac; --radish-2: #d9295f; --radish-soft: #391d29;
+    --leaf: #83d293; --leaf-2: #3f9152; --leaf-soft: #1a2e20;
+    --lilac: #cbb1e3; --lilac-soft: #2a2232;
+    --tok-keyword: #ff86ac; --tok-type: #c8abf7; --tok-func: #84b9f6; --tok-string: #83d293;
+    --tok-number: #f2b571; --tok-macro: #63d0c6; --tok-attr: #d9bd76; --tok-comment: #96948b;
+  }
+}
+/* The publications are dark by default, whatever the system (style.css). */
+:root[data-theme="dark"], body.articles-mode, body.articles-mode .top {
+  --radish: #ff86ac; --radish-2: #d9295f; --radish-soft: #391d29;
+  --leaf: #83d293; --leaf-2: #3f9152; --leaf-soft: #1a2e20;
+  --lilac: #cbb1e3; --lilac-soft: #2a2232;
+  --tok-keyword: #ff86ac; --tok-type: #c8abf7; --tok-func: #84b9f6; --tok-string: #83d293;
+  --tok-number: #f2b571; --tok-macro: #63d0c6; --tok-attr: #d9bd76; --tok-comment: #96948b;
+}
+body.articles-mode.art-light, body.articles-mode.art-light .top {
+  --radish: #b8195a; --radish-2: #ef5f8e; --radish-soft: #fbe6ee;
+  --leaf: #2c7542; --leaf-2: #6cc27a; --leaf-soft: #e4f3e7;
+  --lilac: #68457f; --lilac-soft: #f0e8f5;
+  --tok-keyword: #a8184f; --tok-type: #6a3fa3; --tok-func: #1a5a9e; --tok-string: #2c7542;
+  --tok-number: #a14a00; --tok-macro: #0b6b66; --tok-attr: #7a5a12; --tok-comment: #72706a;
+}
+/* The links and marks of the site's own pages, not of the viewer. */
+body.site-page, body.site-page .top, body.articles-mode.site-page, body.articles-mode.site-page .top,
+body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .top { --accent: var(--radish); }
+
+/* Header: a line of the mascot's colours on top, the mascot before the name. */
+.top.site-top {
+  background: linear-gradient(90deg, var(--radish), var(--radish-2) 45%, var(--leaf-2)) 0 0 / 100% 3px no-repeat, var(--surface);
+}
+.site-home { display: inline-flex; align-items: center; gap: 8px; }
+.site-home::before { content: ""; width: 28px; height: 28px; background: url("img/mascot.svg") center / contain no-repeat; }
 
 .site-nav { display: flex; gap: 4px; align-items: center; }
 .site-nav a {
   color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px;
 }
 .site-nav a:hover { background: var(--surface-2); color: var(--ink); }
-.site-nav a.current { color: var(--ink); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.site-nav a.current { color: var(--radish); font-weight: 600; background: var(--radish-soft); }
 .site-home { color: var(--ink); text-decoration: none; }
 /* The same header height on every page, whatever it holds (the viewer's
    select and buttons, the docs' buttons, nothing on the home page). */
@@ -26,7 +81,8 @@
 }
 .doc-nav { overflow-y: auto; display: flex; flex-direction: column; padding-bottom: 24px; }
 .doc-page { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; padding: 10px 10px 4px; border-radius: 6px; }
-.doc-page.active { color: var(--accent); }
+.doc-page.active { color: var(--radish); }
+.doc-page:not(:first-child) { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); border-radius: 0; }
 .doc-sec { color: var(--ink-2); text-decoration: none; padding: 3px 10px 3px 18px; border-radius: 6px; font-size: 13px; }
 .doc-sec code { background: none; padding: 0; font-size: 12.5px; }
 .doc-sec:hover, .doc-page:hover { background: var(--surface-2); }
@@ -41,12 +97,60 @@
 .doc-body pre code { white-space: pre; overflow-wrap: normal; word-break: normal; }
 .doc-body h2 { scroll-margin-top: 12px; }
 
+
+/* Text of the docs and of the publications: a line with a touch of colour
+   before each section, tinted headings, tables and inline code. */
+.site-page .art-body h1 { padding-bottom: 14px; margin-bottom: 20px; border-bottom: 1px solid var(--border); position: relative; }
+.site-page .art-body h1::after, .site-page .art-body h2::before, .home-sec::before {
+  content: ""; position: absolute; left: 0; width: 64px; height: 3px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--radish), var(--radish-2));
+}
+.site-page .art-body h1::after { bottom: -2px; width: 110px; background: linear-gradient(90deg, var(--radish), var(--radish-2) 60%, var(--leaf-2)); }
+.site-page .art-body h2, .home-sec { position: relative; margin: 44px 0 14px; padding-top: 20px; border-top: 1px solid var(--border); }
+.site-page .art-body h2::before, .home-sec::before { top: -2px; }
+.site-page .art-body h3 { color: var(--lilac); }
+.site-page .art-body :not(pre) > code { background: var(--lilac-soft); color: var(--lilac); }
+.site-page .art-body a > code { color: inherit; }
+.site-page .art-body th { background: var(--lilac-soft); border-bottom: 2px solid color-mix(in srgb, var(--lilac) 45%, transparent); }
+.site-page .art-body tbody tr:hover td { background: color-mix(in srgb, var(--radish-soft) 55%, transparent); }
+.site-page .art-body blockquote { border-left-color: var(--leaf-2); background: var(--leaf-soft); padding-top: 10px; padding-bottom: 1px; }
+.site-page .art-body hr { border: 0; height: 2px; background: linear-gradient(90deg, var(--radish-2), var(--leaf-2), transparent); }
+/* "What it does.", "Optimised: yes": the labels that start the docs' paragraphs. */
+.doc-body p > strong:first-child { color: var(--leaf); }
+
+/* Code blocks: a bar of the language's colour, its name in the corner; long
+   lines scroll inside the block. */
+.code { --lang: var(--lilac); position: relative; max-width: 100%; min-width: 0; margin: 0 0 16px; }
+.code[data-lang="rust"] { --lang: var(--radish); }
+.code[data-lang="toml"] { --lang: var(--leaf); }
+.site-page .code pre { margin: 0; border-left: 3px solid var(--lang); }
+.code[data-lang]::after {
+  content: attr(data-lang); position: absolute; top: 1px; right: 1px; padding: 2px 8px; pointer-events: none;
+  font: 600 11px/1.5 var(--mono); color: var(--lang); background: var(--surface); border-radius: 0 8px 0 8px;
+}
+.code[data-lang] pre { padding-top: 22px; }
+.tok-keyword { color: var(--tok-keyword); font-weight: 600; }
+.tok-type { color: var(--tok-type); }
+.tok-func { color: var(--tok-func); }
+.tok-string { color: var(--tok-string); }
+.tok-number { color: var(--tok-number); }
+.tok-macro { color: var(--tok-macro); }
+.tok-attr { color: var(--tok-attr); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+
 /* Home page. */
 .home { max-width: 980px; margin: 0 auto; padding: 48px 24px 64px; }
-.home-title { display: flex; align-items: center; gap: 16px; margin: 0 0 12px; }
-.mascot { width: 88px; height: 88px; flex: none; }
+.hero {
+  padding: 28px 28px 24px; border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow);
+  background:
+    radial-gradient(120% 140% at 100% 0, var(--leaf-soft), transparent 55%),
+    radial-gradient(120% 160% at 0 0, var(--radish-soft), transparent 60%), var(--surface);
+}
+.home-sec { font-size: 20px; }
+.home-title { display: flex; align-items: center; gap: 18px; margin: 0 0 14px; min-width: 0; }
+.mascot { width: 96px; height: 96px; flex: none; }
 .home h1 { font-size: 40px; line-height: 1.1; margin: 0; letter-spacing: -.02em; overflow-wrap: anywhere; }
-.home .lead { font-size: 18px; color: var(--ink-2); line-height: 1.55; margin: 0 0 28px; max-width: 720px; }
+.home .lead { font-size: 18px; color: var(--ink-2); line-height: 1.55; margin: 0; max-width: 720px; }
 .home pre { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; overflow-x: auto; font-size: 14px; }
 .home pre code { background: none; padding: 0; font-size: inherit; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin: 28px 0; }
@@ -54,12 +158,28 @@
   display: block; text-decoration: none; color: var(--ink); background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow);
 }
-.card:hover { border-color: var(--accent); }
+.cards .card { border-top: 3px solid var(--tint, var(--radish-2)); transition: transform .12s, border-color .12s; }
+.cards .card:nth-child(3n + 2) { --tint: var(--leaf-2); }
+.cards .card:nth-child(3n) { --tint: var(--lilac); }
+.cards .card:hover { border-color: var(--tint, var(--radish-2)); transform: translateY(-2px); }
+
 .card h2 { font-size: 18px; margin: 0 0 6px; }
 .card p { margin: 0; color: var(--ink-2); line-height: 1.5; font-size: 14.5px; }
 
+/* Any width: a long word or a wide select never pushes the page sideways; tables and code
+   scroll inside their own frame. */
+.site-page .art-body { overflow-wrap: anywhere; max-width: min(820px, 100%); }
+.site-page .art-body table { overflow-wrap: normal; }
+.articles { width: 100%; }
+.articles > * { min-width: 0; max-width: 100%; }
+select.repo-select { min-width: min(340px, 100%); }
+
+@media (max-width: 960px) {
+  .top.site-top { height: auto; min-height: 64px; padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
+}
 @media (max-width: 760px) {
-  .top.site-top { height: auto; padding: 10px 16px; flex-wrap: wrap; }
+  .top.site-top { padding: 10px 16px; }
+  .articles { align-items: stretch; }
   .site-nav { flex-wrap: wrap; }
   .site-top .brand { flex-wrap: wrap; min-width: 0; gap: 4px 12px; }
   .site-top .actions { margin-left: 0; }
@@ -72,4 +192,11 @@
   .home { padding: 28px 16px 48px; }
   .home h1 { font-size: 26px; }
   .mascot { width: 64px; height: 64px; }
+  .hero { padding: 18px 16px; border-radius: 12px; }
+  .home .lead { font-size: 16px; }
+  .site-page .art-body h2, .home-sec { margin-top: 32px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cards .card, .cards .card:hover { transition: none; transform: none; }
 }
