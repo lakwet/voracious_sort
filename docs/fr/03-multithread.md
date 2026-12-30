@@ -65,7 +65,10 @@ assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
 premiers sont égaux, et ainsi de suite. Les tableaux de plus de 64 octets sont
 triés sur le thread appelant.
 
-**Optimisé : en partie.**
+**Optimisé : en partie.** Jusqu'à un million de tableaux de plus de 8 ou 16
+octets (cela dépend du processeur), et ceux qui commencent presque tous pareil,
+sont triés en les comparant, sur tous les threads du pool, sauf si `threads(n)`
+en demande moins ; les autres par leurs chiffres, comme les nombres.
 
 ## Nombre de threads
 
@@ -79,8 +82,9 @@ assert!(v.is_sorted());
 
 **Ce que ça fait.** Utilise au plus 4 threads, et au plus ceux du pool rayon où
 il est appelé. Sans `threads`, ou avec
-`threads(0)` : un par cœur physique. Plus de threads que de cœurs va rarement
-plus vite.
+`threads(0)` : un par cœur physique, ou tout le pool pour les
+[tableaux](#tableaux) triés en les comparant. Plus de threads que de cœurs va
+rarement plus vite.
 
 **Optimisé : oui**, comme sans.
 
@@ -111,9 +115,9 @@ v.voracious_mt().low_memory(true).sort();
 assert!(v.is_sorted());
 ```
 
-**Ce que ça fait.** Prend environ 8 Mio par thread à côté de la slice, quelle
-que soit sa taille. Sans cette option, la mémoire grandit avec la slice (5 à
-10 % d'une grande), et le tri est plus rapide sur les très grandes slices de
+**Ce que ça fait.** Prend 8 Mio par thread au plus à côté de la slice, et 0,6 %
+de la slice. Sans cette option, le tri prend davantage (2 à 10 % d'une grande
+slice), et il est plus rapide sur les très grandes slices de
 clés aléatoires. Les chiffres : [Mémoire du tri
 multithread](06-guarantees.md#mémoire-du-tri-multithread).
 

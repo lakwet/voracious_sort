@@ -13,8 +13,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
     key), `in_place()` (no buffer);
   - `voracious_mt()`: `threads(n)` (default: one per physical core),
-    `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (a memory
-    beside the slice that does not grow with it).
+    `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (little
+    memory beside the slice: under 1 % of a large one).
   - `voracious_arg()`, experimental: `sort()` returns the indices; slices of
     `[u8; 16]` for now.
 - **Arrays of arrays**: `sort()` takes slices of arrays of a fixed length of
@@ -46,8 +46,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   | `voracious_argsort(bytes)` | `v.voracious_arg().sort()`, on a slice of `[u8; 16]` |
 
   The multithread sort that `voracious_mt_sort` ran worked in place: with
-  `low_memory(true)` the memory of the new one does not grow with the slice;
-  without it, it is faster on many slices.
+  `low_memory(true)` the new one takes little memory beside the slice (under
+  1 % of a large one); without it, it is faster on many slices.
 - **Cargo features by use.** `multithread` (`voracious_multithread` still
   works, as another name for it) has `voracious_mt()` for the integers of 32
   and 64 bits, `char`, `f32`, `f64`, the arrays of a fixed length and the
@@ -69,11 +69,12 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
     (262 144 of 32 bits on Intel processors with cores of two kinds), those
     under 1 MiB of other keys, and elements of more than 64 bytes.
   - Memory beside the slice, for the time of the call: with
-    `low_memory(true)` about 8 MiB per thread, whatever the slice (but for
-    keys of few possible values, which are counted: up to 1/64 of the keys
-    is then set aside); by default a share of the slice that depends on the
-    number of threads (about 5 % on 8 threads and 9 % on 16 from 4 GB of
-    evenly spread keys, more of a smaller slice). Neither mode is a sort in place.
+    `low_memory(true)` 8 MiB per thread at most and 0.6 % of the slice (0.5 GB
+    for 80 GB of `u64` on 16 threads; for keys of few possible values, which
+    are counted, up to 1/64 of the keys); by default a share of the slice that
+    depends on the number of threads (about 5 % on 8 threads and 9 % on 16 for
+    4 to 8 GB of evenly spread keys, more of a smaller slice, less of a larger
+    one). Neither mode is a sort in place.
   - Stack: plan for 512 KiB per thread, the pool's included (128 KiB is not
     enough). A thread goes down a bounded number of levels of the keys,
     whatever they are.
@@ -82,6 +83,16 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
     16 bytes per element and by default a room as large as the slice (with
     `low_memory(true)`, 8 more bytes per element instead). The key function
     is called from several threads.
+  - Arrays of a fixed length: by digits, or by comparing where that is faster
+    (up to a million arrays of more than 8 or 16 bytes, by processor, and
+    those that mostly start alike).
+- **32-bit keys on one thread, on x86-64 with AVX2** (`u32`, `i32`, `f32`, and
+  the wider keys that 32 bits hold): what the checks leave in disorder is
+  sorted by a quicksort that partitions whole SIMD registers, in place,
+  instead of a radix sort; the
+  radix sort keeps the slices of 2000 to 32 000 keys that 22 bits tell apart.
+  Over all shapes from 500 to 10 million keys, 9 to 12 % less time on average;
+  on random keys, about a quarter less from 100 000 keys to 10 million.
 - **The 1.x code is removed** from the crate (the single-thread sorts of
   1.x were no longer reachable since 2.0; its multithread sort is the one
   replaced here). Version 1.2.2 stays on crates.io.

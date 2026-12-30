@@ -50,19 +50,20 @@ descendre le plus profond possible ; 128 Kio ne suffisent pas).
 
 **En bref.** En plus de la slice, le tri prend :
 
-- en mode mémoire basse (`low_memory(true)`) : une quantité fixe, de
-  l'ordre de 8 Mio par thread, quelle que soit la slice (sauf pour des clés
-  de peu de valeurs possibles, comptées : jusqu'à 1/64 des clés est alors
-  mis de côté) ;
+- en mode mémoire basse (`low_memory(true)`) : 8 Mio par thread au plus, et
+  0,6 % de la slice, la liste de ses morceaux (pour des clés de peu de valeurs
+  possibles, comptées, jusqu'à 1/64 des clés est aussi mis de côté) ;
 - par défaut : davantage, une part de la slice qui dépend du nombre de
-  threads : environ 5 % à 8 threads et 9 % à 16 pour des slices de 4 Go ou
-  plus de clés réparties régulièrement, une part plus grande des slices plus
-  petites.
+  threads : environ 5 % à 8 threads et 9 % à 16 pour des slices de 4 à 8 Go
+  de clés réparties régulièrement, une part plus grande des slices plus
+  petites, plus petite des plus grandes.
 
 Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads d'un Ryzen 9
 3950X. Mémoire basse : 90 Mo de plus. Défaut : 370 Mo de plus, et un tri 1,7
 fois plus rapide. Jusqu'à 400 Mo environ, les deux modes prennent la même
-mémoire. Le détail :
+mémoire. Sur 80 Go de `u64` (dix milliards de clés), le mode mémoire basse
+prend 0,5 Go de plus, le mode par défaut 1,8 Go et 8 % de temps en moins. Le
+détail :
 
 [`voracious_mt()`](03-multithread.md) découpe d'abord les clés en groupes
 de valeurs voisines, de 256 à 4096 : autant qu'il en faut pour qu'un groupe
@@ -81,7 +82,7 @@ le tampon :
 | Mode | Groupes | Tampon d'un thread | Mémoire à côté de la slice, environ |
 |---|---|---|---|
 | `low_memory(false)` (défaut) | 256 à 4096 | un groupe | threads × (cases + slice / groupes) |
-| `low_memory(true)` | 256 | 4 Mio au plus | threads × 8 Mio au plus |
+| `low_memory(true)` | 256 | 4 Mio au plus | threads × 8 Mio au plus, + 0,6 % de la slice |
 
 Sur un processeur Intel, les clés de 32 bits gardent 256 groupes par défaut
 aussi : elles n'y gagnent rien à en avoir plus.
