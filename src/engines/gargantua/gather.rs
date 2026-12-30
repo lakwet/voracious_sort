@@ -7,7 +7,9 @@
 //!
 //! In the way: the home of a bucket being written may still hold slices of
 //! buckets not gathered yet; each is moved to a vacant slot first. Buckets
-//! gathered earlier left theirs vacant, so about half of the slices move.
+//! gathered earlier left theirs vacant, where a slice moved may have to move again: nearly as
+//! many moves as slots. In large arrays it goes to a slot that a later bucket than its own
+//! claims, if there is one: half as many (`vacant.rs`).
 //!
 //! Who touches what: each slot has a lock. A slice is read, and moved, under
 //! the lock of the slot it lies in; a home is claimed under its own lock,
@@ -36,7 +38,7 @@ use super::slots::{Space, NONE};
 use super::stream;
 use super::top::{Digit, Span};
 use super::tuned::{self, Tuned};
-use super::vacant::{Stock, Vacant};
+use super::vacant::{by_class, Stock, Vacant, CLASSES};
 
 /// A slot claimed as a home: written by its owners' ranges only.
 const HOME: u32 = NONE - 1;
@@ -361,6 +363,31 @@ impl Source {
         Self { slots, spans, parts }
     }
 
+    /// The parts in `CLASSES` classes of as many, in the order they are taken (from the end): the
+    /// class of the last part that reads each slice, and that of the first part to claim each of
+    /// the array's full slots; the last class for those that no part claims.
+    pub(super) fn classes<T: Copy>(
+        &self,
+        sp: &Space<'_, T>,
+        buckets: &[Bucket<T>],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let (k, full) = (sp.slot_keys(), sp.full());
+        let mut read = vec![0u8; self.slots.len()];
+        let mut claimed = vec![CLASSES as u8 - 1; full];
+        // The array's head and its end are in no full slot.
+        let slot = |i: usize| i.saturating_sub(sp.heads()).min(full);
+        for (i, part) in self.parts.iter().rev().enumerate() {
+            let class = (i * CLASSES / self.parts.len()) as u8;
+            part.from.iter().for_each(|(j, _)| read[*j as usize] = class);
+            // The gap of the keys counted apart is in the part's home.
+            let gap = part.bucket.map_or(0, |b| buckets[b].counted);
+            let end = part.home + part.len + gap;
+            let home = &mut claimed[slot(part.home / k)..slot(end.div_ceil(k))];
+            home.iter_mut().for_each(|c| *c = class.min(*c));
+        }
+        (read, claimed)
+    }
+
     /// The parts in the order they are taken: the home and the keys of each one's slices, and
     /// whether it is sorted, so read whole before it is written.
     #[cfg(test)]
@@ -417,6 +444,8 @@ struct Homes<'a, T> {
     held: Vec<AtomicU32>,
     locks: Vec<AtomicBool>,
     vacant: Vacant,
+    /// The class of the last part that reads each slice (`Source::classes`), or none.
+    read: Vec<u8>,
 }
 
 /// Sorts the parts of `source` with `work` and writes them home, on the
@@ -457,7 +486,7 @@ pub(crate) fn sort_home_again<T: Key>(
     // A part split again is read slot by slot, as one moved.
     let again = source.parts.iter().any(|p| p.again);
     let moved = most(false).unwrap_or(0).max(if again { sp.slot_keys() } else { 0 });
-    let homes = Homes::new(sp, &source, threads);
+    let homes = Homes::new(sp, &source, buckets, threads);
     #[cfg(any(test, feature = "ab"))]
     let whole_bytes = || whole_bytes() >> TRIAL_WHOLE_SHR.load(Relaxed);
     let whole = if below.split { whole_bytes() } else { usize::MAX };
@@ -600,7 +629,7 @@ pub(super) fn sort_pieces<T: Key>(
 }
 
 impl<'a, T: Key> Homes<'a, T> {
-    fn new(sp: Space<'a, T>, source: &Source, threads: usize) -> Self {
+    fn new(sp: Space<'a, T>, source: &Source, buckets: &[Bucket<T>], threads: usize) -> Self {
         let src = &source.slots;
         let unread: Vec<_> = src.iter().map(|_| AtomicU32::new(0)).collect();
         for (j, _) in source.parts.iter().flat_map(|p| &p.from) {
@@ -611,7 +640,11 @@ impl<'a, T: Key> Homes<'a, T> {
         let read = src.iter().enumerate().filter(|(j, _)| unread[*j].load(Relaxed) > 0);
         read.for_each(|(j, &s)| held[s as usize].store(j as u32, Relaxed));
         let vacant = (0..sp.total() as u32).filter(|&s| held[s as usize].load(Relaxed) == NONE);
-        let vacant = Vacant::new(vacant, sp.full(), threads);
+        let (read, claimed) = match by_class(sp.len() * size_of::<T>()) {
+            true => source.classes(&sp, buckets),
+            false => (Vec::new(), Vec::new()),
+        };
+        let vacant = Vacant::new(vacant, sp.full(), claimed, threads);
         Self {
             sp,
             at: src.iter().map(|&s| AtomicU32::new(s)).collect(),
@@ -620,6 +653,7 @@ impl<'a, T: Key> Homes<'a, T> {
             locks: held.iter().map(|_| AtomicBool::new(false)).collect(),
             held,
             vacant,
+            read,
         }
     }
 
@@ -937,9 +971,10 @@ impl<'a, T: Key> Homes<'a, T> {
     /// Makes slot `h` a home, the slice it holds moved to a vacant slot.
     fn claim(&self, stock: &mut Stock, h: u32) {
         loop {
-            let busy = !matches!(self.held[h as usize].load(Relaxed), NONE | HOME);
+            let j = self.held[h as usize].load(Relaxed);
+            let busy = !matches!(j, NONE | HOME);
             // Before the lock of h: waiting for a slot must hold up nobody.
-            let mut to = busy.then(|| self.lock_vacant(stock));
+            let mut to = busy.then(|| self.lock_vacant(stock, j));
             let done = self.try_lock(h) && {
                 let done = self.settle(h, &mut to);
                 self.unlock(h);
@@ -985,11 +1020,12 @@ impl<'a, T: Key> Homes<'a, T> {
         self.unlock(to);
     }
 
-    /// A vacant slot, locked. An entry found locked or taken is dropped: that
+    /// A vacant slot for slice `j`, locked. An entry found locked or taken is dropped: that
     /// slot is being claimed, or was. Called with no lock held.
-    fn lock_vacant(&self, stock: &mut Stock) -> u32 {
+    fn lock_vacant(&self, stock: &mut Stock, j: u32) -> u32 {
+        let read = self.read.get(j as usize).map_or(0, |&class| class as usize);
         loop {
-            let Some(s) = stock.take() else {
+            let Some(s) = stock.take(read) else {
                 // Those left are in the other threads' stocks.
                 std::thread::yield_now();
                 continue;

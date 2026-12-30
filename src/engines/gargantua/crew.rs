@@ -85,6 +85,9 @@ pub(crate) struct Desk {
     /// The first panic of a task of the job.
     panic: Mutex<Option<Box<dyn Any + Send>>>,
     over: AtomicBool,
+    /// The helpers that came, and those that have left (`linger`).
+    came: AtomicUsize,
+    gone: AtomicUsize,
     /// Where the helpers sleep between two jobs.
     bed: Mutex<()>,
     bell: Condvar,
@@ -97,10 +100,7 @@ pub(crate) struct Desk {
 struct End<'d>(&'d Desk);
 
 impl Drop for End<'_> {
-    fn drop(&mut self) {
-        self.0.over.store(true, Ordering::Release);
-        self.0.wake();
-    }
+    fn drop(&mut self) { self.0.end(); }
 }
 
 /// Runs `work` with a crew of `t` threads, the calling thread among them, the
@@ -155,9 +155,30 @@ pub(crate) fn halved(helpers: Range<usize>) -> impl Iterator<Item = (usize, Rang
 pub(crate) fn with_pool<R>(t: usize, work: impl FnOnce(&Crew) -> R) -> R {
     let desk = &Desk::new(t);
     rayon::in_place_scope(|s| {
-        let _end = End(desk);
-        work(&Crew::new(desk, &|helpers| helpers.for_each(|me| s.spawn(move |_| desk.helper(me)))))
+        let call = |helpers| spawn(s, desk, helpers);
+        let crew = Crew::new(desk, &call);
+        let done = {
+            let _end = End(desk);
+            work(&crew)
+        };
+        desk.linger();
+        done
     })
+}
+
+/// `start` on the threads of a rayon pool: the calling thread, which wakes a sleeping one at
+/// each start, has its own task to do. With `Desk::linger`, 70 000 to a million keys of four
+/// types, geometric means against each helper spawned by the calling thread: 0.92 to 0.98 of
+/// the time on an Apple M2, 0.97 to 1.00 on a Core Ultra 185H, 0.98 to 0.99 on a Ryzen 9
+/// 3950X, no case clearly longer.
+#[cfg(any(test, feature = "voracious_multithread"))]
+fn spawn<'s>(s: &rayon::Scope<'s>, desk: &'s Desk, helpers: Range<usize>) {
+    for (me, others) in halved(helpers) {
+        s.spawn(move |s| {
+            spawn(s, desk, others);
+            desk.helper(me);
+        });
+    }
 }
 
 /// `with_pool` if `pool`, else `with`: the user's sorts never create a thread.
@@ -313,6 +334,8 @@ impl Desk {
             done: AtomicUsize::new(0),
             panic: Mutex::new(None),
             over: AtomicBool::new(false),
+            came: AtomicUsize::new(0),
+            gone: AtomicUsize::new(0),
             bed: Mutex::new(()),
             bell: Condvar::new(),
             caller: std::thread::current(),
@@ -366,16 +389,39 @@ impl Desk {
     }
 
     /// The life of helper `me`: the jobs, until the crew is over.
-    fn helper(&self, me: usize) {
+    pub(crate) fn helper(&self, me: usize) {
         // The others do its tasks, the calling thread at least (`Task`).
         if IN_TASK.with(std::cell::Cell::get) {
             return;
         }
+        self.came.fetch_add(1, Ordering::Relaxed);
         let mut last = 0;
         while let Some(news) = self.wait_news(last) {
             self.help(news, me);
             last = news;
         }
+        self.gone.fetch_add(1, Ordering::Release);
+    }
+
+    /// Tells the helpers that the crew is over.
+    pub(crate) fn end(&self) {
+        self.over.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// Waits for the helpers that came to leave, for `SPINS` turns at most, and says whether
+    /// they have: they are awake, and the pool's scope would put the calling thread to sleep
+    /// until the last one has left. Those that have not started, in a busy pool, are left to
+    /// the scope.
+    #[cfg(any(test, feature = "voracious_multithread"))]
+    pub(crate) fn linger(&self) -> bool {
+        (0..SPINS).any(|_| {
+            let left = self.gone.load(Ordering::Acquire) >= self.came.load(Ordering::Relaxed);
+            if !left {
+                std::hint::spin_loop();
+            }
+            left
+        })
     }
 
     /// Waits for a job after `last`; `None` at the crew's end.
