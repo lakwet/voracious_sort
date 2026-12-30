@@ -73,7 +73,7 @@ pub(crate) fn sort_with(arr: &mut [f64], _: bool, engine: &dyn Fn(&mut [u64])) {
         engine(as_u64(piece));
         negatives_reversed(piece);
     };
-    let levels = crate::pipelines::devour::crowd_levels();
+    let levels = crate::pipelines::devour::crowd_levels(true);
     large_by(bits, |s| cf64::sort_merging(s, levels, &backwards))
 }
 

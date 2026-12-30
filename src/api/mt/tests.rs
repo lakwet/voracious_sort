@@ -480,7 +480,7 @@ fn mt_api_nested_keys_on_a_small_stack() {
             let mut nested = |bytes: usize| {
                 let mut key = vec![shared; bytes];
                 let mut depth = 0;
-                while depth < bytes - 1 && r.next() % 50 != 0 {
+                while depth < bytes - 1 && !r.next().is_multiple_of(50) {
                     depth += 1;
                 }
                 key[depth..].iter_mut().for_each(|b| *b = r.next() as u8 | 1);

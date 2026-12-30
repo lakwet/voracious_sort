@@ -69,8 +69,8 @@ pub(crate) fn sort_with(arr: &mut [f32], quick: bool, engine: &dyn Fn(&mut [u32]
         negatives_reversed(piece);
     };
     sort_by(f32_bits::bits(arr), |s| match quick {
-        true => cf32::sort_before_crowd(s, crowd_levels(), &backwards),
-        false => cf32::sort_merging(s, crowd_levels(), &backwards),
+        true => cf32::sort_before_crowd(s, crowd_levels(true), &backwards),
+        false => cf32::sort_merging(s, crowd_levels(true), &backwards),
     })
 }
 

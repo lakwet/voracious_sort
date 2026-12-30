@@ -282,6 +282,33 @@ impl Drop for Level {
     fn drop(&mut self) { LEVELS.with(|levels| levels.set(levels.get() - 1)) }
 }
 
+/// The keys of the largest group of `n` keys that one of `t` threads sorts alone
+/// (`light::sort_grouped`): `GROUP_SHARES` even shares of them, `LARGE_KEYS` at least;
+/// `uneven`: on cores of two kinds.
+#[cfg(feature = "voracious_multithread")]
+pub(super) fn largest_group(n: usize, t: usize, uneven: bool) -> usize {
+    let least = if uneven { UNEVEN * LARGE_KEYS } else { LARGE_KEYS };
+    (GROUP_SHARES * n.div_ceil(t)).max(least)
+}
+
+/// Even shares of the largest group that one thread sorts. Two groups that hold all the keys
+/// (values around two centres): 0.37 to 0.7 of the time that one thread for each takes, 300 000
+/// to 2 million keys (Ryzen 9 3950X, Core Ultra 185H), as much with 2 shares; no other of the
+/// ten shapes measured is slower.
+#[cfg(feature = "voracious_multithread")]
+const GROUP_SHARES: usize = 3;
+
+/// The keys from which a group is worth all the threads: two of them at least have what makes
+/// them worth calling (`pipelines::gargantua::THREAD_KEYS`).
+#[cfg(feature = "voracious_multithread")]
+const LARGE_KEYS: usize = 1 << 15;
+
+/// How many times `LARGE_KEYS` on cores of two kinds, whose threads wait for the slowest one:
+/// groups of 50 000 to 100 000 keys of 64 bits take 1.1 to 1.5 times as long on all of them as on
+/// one (Core Ultra 185H, 16 threads), those of 250 000 keys 0.7 to 0.95.
+#[cfg(feature = "voracious_multithread")]
+const UNEVEN: usize = 4;
+
 /// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(
@@ -351,18 +378,28 @@ fn run_crew<T: Key>(
         && (cfg.grouped || !T::MAGNITUDE)
         && size_of_val(keys) <= super::light::max_bytes()
     {
-        // A group of the digit's values per thread, sorted whole by `quick::group`; on
-        // trial, by the vectorised quicksort at both widths (`Q`), or by another sort of
-        // the type (`W`).
+        // A group of the digit's values per thread, sorted whole by `quick::group` unless it
+        // is too large; on trial, by the vectorised quicksort at both widths (`Q`), or by
+        // another sort of the type (`W`).
         if cfg.grouped {
-            #[cfg(any(test, feature = "ab"))]
-            if cfg.quick {
-                super::light::sort_grouped(keys, top, crew, &super::quick::sort::<T>);
-                return crew::mark("grouped");
-            }
-            match cfg.by_word {
-                0 => super::light::sort_grouped(keys, top, crew, &super::quick::group::<T>),
-                _ => super::light::sort_grouped(keys, top, crew, &trial_leaf::<T>(cfg)),
+            use super::light::sort_grouped;
+            let most = largest_group(n, t.min(BUCKETS), crate::engines::uneven_cores());
+            let large = match cfg.by_word {
+                #[cfg(any(test, feature = "ab"))]
+                0 if cfg.quick => sort_grouped(keys, top, crew, most, &super::quick::sort::<T>),
+                0 => sort_grouped(keys, top, crew, most, &super::quick::group::<T>),
+                _ => sort_grouped(keys, top, crew, most, &trial_leaf::<T>(cfg)),
+            };
+            crew::mark("groups sorted");
+            // The others by all the threads, a level down the key, since each is one bucket: its
+            // order is lost, what its values are is asked again.
+            for (part, digit) in large {
+                let bit = digit.map_or(bit, |d| match T::MAGNITUDE {
+                    true => T::equal_from(d, top.shift, BUCKETS),
+                    false => top.shift,
+                });
+                let known = Known { looked: true, ..Known::from(bit) };
+                run_crew(T::plain(&mut keys[part]), k, w, crew, cfg, par_un, audit, known);
             }
             return crew::mark("grouped");
         }

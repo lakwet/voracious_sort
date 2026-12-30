@@ -361,7 +361,7 @@ fn gargantua_window_far_keys() {
     let mut rng = Rng(11);
     let unit = |r: u64| (r >> 11) as f64 / (1u64 << 53) as f64;
     let key = |i: usize, r: u64| match i % 20 {
-        0 if i % 40 == 0 => f64::NAN,
+        0 if i.is_multiple_of(40) => f64::NAN,
         0 => f64::INFINITY,
         _ => unit(r),
     };
@@ -690,11 +690,14 @@ fn gargantua_dlsd_clusters() {
             (0..n)
                 .map(|_| {
                     let r = rng.next();
-                    Words([(r % 5) << 50 | (r >> 8) % 3, (r >> 20) % 4 << 33 | rng.next() % 1000])
+                    Words([
+                        ((r % 5) << 50) | ((r >> 8) % 3),
+                        (((r >> 20) % 4) << 33) | (rng.next() % 1000),
+                    ])
                 })
                 .collect(),
         );
-        shapes.push((0..n).map(|_| Words([1, rng.next() % 2 << 63])).collect());
+        shapes.push((0..n).map(|_| Words([1, (rng.next() % 2) << 63])).collect());
         for (shape, keys) in shapes.iter().enumerate() {
             let mut want = keys.clone();
             want.sort_unstable();
@@ -723,13 +726,13 @@ fn gargantua_dlsd_crowded() {
         (0..n).map(|i| Words([0, of(i)])).collect()
     };
     // Groups of 16 keys on the bits from 8 up (and from 4 up); alone on all their bits.
-    assert!(crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 8));
-    assert!(crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 4));
-    assert!(!crowded(&keys(2000, &|i| i / 16 << 8 | i % 16), 0));
+    assert!(crowded(&keys(2000, &|i| ((i / 16) << 8) | (i % 16)), 8));
+    assert!(crowded(&keys(2000, &|i| ((i / 16) << 8) | (i % 16)), 4));
+    assert!(!crowded(&keys(2000, &|i| ((i / 16) << 8) | (i % 16)), 0));
     assert!(!crowded(&keys(2000, &|i| i << 8), 8));
     assert!(!crowded(&keys(2000, &|_| 7 << 8), 8));
     // One key in five in a group of two.
-    assert!(!crowded(&keys(2000, &|i| i / 10 * 10 << 8 | u64::from(i % 10 == 1)), 8));
+    assert!(!crowded(&keys(2000, &|i| (i / 10 * 10) << 8 | u64::from(i % 10 == 1)), 8));
     assert!(!crowded(&keys(40, &|i| i % 16), 8));
     assert!(!crowded(&keys(0, &|i| i), 8));
 }
@@ -767,7 +770,7 @@ fn gargantua_roller_fine_heavy() {
         let shapes: [&dyn Fn(u64, u64) -> Words<2>; 4] = [
             &|r, s| if r % 10 > 0 { Words([5, 77]) } else { Words([r, s]) },
             &|r, s| if r % 10 > 0 { Words([5, s % 50]) } else { Words([r, s]) },
-            &|r, s| Words([3, if r % 20 > 0 { 1 << 40 | s % 4 } else { s }]),
+            &|r, s| Words([3, if r % 20 > 0 { (1 << 40) | (s % 4) } else { s }]),
             &|_, s| Words([0, s % 3]),
         ];
         for (shape, make) in shapes.iter().enumerate() {
@@ -780,7 +783,8 @@ fn gargantua_roller_fine_heavy() {
         }
     }
     // The rollercoaster: a dominant bucket over half the L2 of most CPUs (8 MiB of keys).
-    let heavy = |r: u64, s: u64| if r % 20 > 0 { Words([5, s % 2]) } else { Words([r, s]) };
+    let heavy =
+        |r: u64, s: u64| if !r.is_multiple_of(20) { Words([5, s % 2]) } else { Words([r, s]) };
     let keys: Vec<Words<2>> = (0..500_000).map(|_| heavy(rng.next(), rng.next())).collect();
     let mut want = keys.clone();
     want.sort_unstable();

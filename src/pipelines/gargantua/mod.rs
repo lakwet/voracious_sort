@@ -262,24 +262,15 @@ pub(crate) fn sort<T: Key>(keys: &mut [T], small: Small, threads: usize, low_mem
 #[cfg(feature = "voracious_multithread")]
 fn by_pieces<T: Key>(low_memory: bool) -> bool { !low_memory && vectorised::<T>() }
 
-/// Whether most of `keys` are copies of one another, on a sample: at least `COPIES` quarters of it.
-/// Their pieces are then sorted by the vectorised quicksort and merged value by value, which
-/// takes 0.15 to 0.5 of the time of the regions (one random key in 40 or in 20, 4 or 16 values;
-/// Ryzen 9 3950X, 100 000 to 300 000 keys of 32 bits, fresh pages). On other keys the pieces
-/// take twice the time of the regions: their buffers, twice the array, come fresh from the
-/// system. No bet: both sort any keys.
+/// Whether most of `keys` are copies of one another (`top::copies`). Their pieces are then sorted
+/// by the vectorised quicksort and merged value by value, which takes 0.15 to 0.5 of the time of
+/// the regions (one random key in 40 or in 20, 4 or 16 values; Ryzen 9 3950X, 100 000 to
+/// 300 000 keys of 32 bits, fresh pages). On other keys the pieces take twice the time of the
+/// regions: their buffers, twice the array, come fresh from the system. No bet: both sort any
+/// keys.
 #[cfg(feature = "voracious_multithread")]
-fn repeated<T: Key>(keys: &[T]) -> bool {
-    let mut sample = crate::detectors::multithread::top::sample(keys);
-    sample.sort_unstable();
-    let copies = sample.windows(2).filter(|pair| pair[0] == pair[1]).count();
-    4 * copies >= COPIES * sample.len()
-}
-
-/// Quarters of the sample of `repeated`: with half of the keys copies of a few values and the
-/// others random, the regions win again.
-#[cfg(feature = "voracious_multithread")]
-const COPIES: usize = 3;
+use crate::detectors::multithread::top::copies as repeated;
+#[cfg(feature = "voracious_multithread")] use crate::engines::uneven_cores;
 
 /// How many times `ALONE_KEYS` the sort by pieces keeps on one thread on a CPU with cores of two
 /// kinds: its threads wait for the slowest one. There (Core Ultra 185H, a pool of 16 threads,
@@ -306,15 +297,6 @@ fn piece_threads(keys: usize, threads: usize, uneven: bool) -> usize {
         true => 1,
         false => threads_for(keys, size_of::<u32>(), Way::Looks, 0, threads, threads),
     }
-}
-
-/// Whether the CPU has cores of two kinds.
-#[cfg(feature = "voracious_multithread")]
-fn uneven_cores() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return crate::engines::vendor::uneven_cores();
-    #[cfg(not(target_arch = "x86_64"))]
-    false // the sort by pieces is not taken there
 }
 
 /// Sorts a piece that the single-thread detectors leave in disorder, on fewer threads than

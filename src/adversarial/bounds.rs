@@ -124,6 +124,26 @@ pub fn both_ends(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128
     vec![("both ends", a), ("both ends and middle", b)]
 }
 
+/// Nearly all the keys in one bucket of their top byte, one in 100 at the bottom of the domain,
+/// and so again on each byte of the upper half of the key. Attacks the groups of buckets of the
+/// multithread sort (`light::groups_of`): the few low keys share the large bucket's group, which
+/// is then all the array, split again with nothing gained.
+pub fn low_outliers(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let mut key = || {
+        let (mut key, mut left) = (0u128, width);
+        while left > width / 2 {
+            if r.next().is_multiple_of(100) {
+                return key;
+            }
+            left -= 8.min(left);
+            key |= 0x17 << left;
+        }
+        key | (r.next() as u128 & ((1 << left) - 1))
+    };
+    (0..n).map(|_| key()).collect()
+}
+
 /// Keys that are multiples of 2^k (the low bits equal), then the same with
 /// one odd key at a position no sample reads. Attacks the shifted count
 /// (`shifted_count`: counts `key >> tz` when the sample's low bits agree).

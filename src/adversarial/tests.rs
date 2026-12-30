@@ -179,6 +179,21 @@ fn both_ends_hold_the_ends() {
     }
 }
 
+/// One key in 100 or so at the bottom, the others under one top byte, and so again on the next one.
+#[test]
+fn low_outliers_share_their_top_bytes() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let keys = low_outliers(100_000, width, 3);
+        let low = keys.iter().filter(|&&k| k == 0).count();
+        assert!((500..2000).contains(&low), "width {}: {}", width, low);
+        assert!(keys.iter().all(|&k| k == 0 || k >> (width - 8) == 0x17), "width {}", width);
+        if width >= 32 {
+            let next = keys.iter().filter(|&&k| k == 0x17 << (width - 8)).count();
+            assert!((500..2000).contains(&next), "width {}: {}", width, next);
+        }
+    }
+}
+
 /// Aligned keys share their low bits; one odd key in the second array.
 #[test]
 fn aligned_plus_odd_breaks_the_alignment_once() {

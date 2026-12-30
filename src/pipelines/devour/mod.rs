@@ -34,14 +34,17 @@ pub(crate) mod u32;
 pub(crate) mod u64;
 pub(crate) mod u8;
 
-/// The levels of sorted runs that one thread merges at most before a sort on several: 16 runs. On
-/// 2 to 64 runs of random keys of 32 and 64 bits, 100 000 to 500 000 of them (Apple M2, Snapdragon
-/// X, Core Ultra 185H): 2 % over the best choice of each case on average; 4 runs, 9 %; any number
-/// of runs, 5 %. With 8 runs, saws of floats took 1.8 times as long (M2).
+/// The levels of sorted runs that one thread merges at most before a sort on several: 8 runs of
+/// integers, 16 of `floats`, whose engine costs more a key. On 16 runs of random integers, 70 000
+/// to 200 000 of them, merged by one thread: 1.1 to 1.7 times as long as the engine on 16 threads
+/// (Ryzen 9 3950X), as long on 8 (Apple M2); saws of floats with 8: 1.8 times as long (M2).
 #[cfg(feature = "voracious_multithread")]
-pub(crate) fn crowd_levels() -> usize {
-    use crate::engines::gargantua::tuned::{get, Tuned};
-    get(Tuned::Levels, 5) - 1
+pub(crate) fn crowd_levels(floats: bool) -> usize {
+    if floats {
+        4
+    } else {
+        3
+    }
 }
 
 #[cfg(test)] mod tests;

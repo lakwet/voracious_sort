@@ -141,7 +141,7 @@ pub(super) mod window {
     /// widest split take 10 of them.
     pub(in super::super) fn wide(form: u32, buckets: usize) -> u32 {
         let more = (buckets / BUCKETS).trailing_zeros();
-        let largest = ((form >> 8) + 1 << more) - 1;
+        let largest = (((form >> 8) + 1) << more) - 1;
         (form % 64 - more) | form & 0xC0 | largest << 8
     }
 

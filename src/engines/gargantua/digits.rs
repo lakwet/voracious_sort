@@ -190,8 +190,8 @@ key_impl!(
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
             match quick {
-                true => chain32::cu32::sort_before_crowd(keys, crowd_levels(), engine),
-                false => chain32::cu32::sort_merging(keys, crowd_levels(), engine),
+                true => chain32::cu32::sort_before_crowd(keys, crowd_levels(false), engine),
+                false => chain32::cu32::sort_merging(keys, crowd_levels(false), engine),
             }
         };
     i32 as u32: i32_bits, i32_key, super::magnitude::signed, blocks_i32,
@@ -199,21 +199,21 @@ key_impl!(
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], quick: bool, engine: &dyn Fn(&mut [Self])) {
             match quick {
-                true => chain32::ci32::sort_before_crowd(keys, crowd_levels(), engine),
-                false => chain32::ci32::sort_merging(keys, crowd_levels(), engine),
+                true => chain32::ci32::sort_before_crowd(keys, crowd_levels(false), engine),
+                false => chain32::ci32::sort_merging(keys, crowd_levels(false), engine),
             }
         };
     u64 as u64: identity, identity, super::magnitude::unsigned, |_| 0,
         MERGE_MAX, devour_sort, chain64::cu64::sort_with,
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], _: bool, engine: &dyn Fn(&mut [Self])) {
-            chain64::cu64::sort_merging(keys, crowd_levels(), engine)
+            chain64::cu64::sort_merging(keys, crowd_levels(false), engine)
         };
     i64 as u64: i64_bits, i64_key, super::magnitude::signed, |_| 0,
         MERGE_MAX, devour_sort, chain64::ci64::sort_with,
         #[cfg(feature = "voracious_multithread")]
         fn looks_with(keys: &mut [Self], _: bool, engine: &dyn Fn(&mut [Self])) {
-            chain64::ci64::sort_merging(keys, crowd_levels(), engine)
+            chain64::ci64::sort_merging(keys, crowd_levels(false), engine)
         }
 );
 

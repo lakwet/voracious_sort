@@ -249,6 +249,22 @@ pub(crate) fn falls<T: Key>(keys: &[T]) -> bool {
 /// 40th key may be out of an even spread, however many keys there are.
 pub(crate) fn sample<T: Key>(keys: &[T]) -> Vec<T> { sample_of(keys, SAMPLE) }
 
+/// Whether most of `keys` are copies of one another: at most a quarter of them are `others`. With
+/// half of the keys copies of a few values and the others random, the sorts for other keys win
+/// again.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn copies<T: Key>(keys: &[T]) -> bool { others(keys) <= keys.len() / 4 }
+
+/// How many of `keys` are no copy of another one, estimated on a sample: the first key of each
+/// value there. A value too rare to be met twice in the sample counts for all its keys.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn others<T: Key>(keys: &[T]) -> usize {
+    let mut sample = sample(keys);
+    sample.sort_unstable();
+    let copies = sample.windows(2).filter(|pair| pair[0] == pair[1]).count();
+    keys.len() - (keys.len() as u128 * copies as u128 / sample.len().max(1) as u128) as usize
+}
+
 /// `count` keys spread over `keys` (not empty), or none, as `sample`.
 pub(crate) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
     let n = if keys.is_empty() { 0 } else { count };

@@ -27,7 +27,6 @@ use super::slots::Slots;
 use super::top::Span;
 use crate::detectors::records::spread;
 use crate::detectors::verge::{explore_forward_asc, explore_forward_desc, explore_forward_plateau};
-use crate::engines::gargantua::tuned::{self, Tuned};
 
 /// The most runs in one part of the search: more is disorder. A part is read
 /// by one thread, so this is also what random keys cost it: about twice as
@@ -43,15 +42,14 @@ const PART_RUNS: usize = 16;
 /// 11 % with 64 runs merged whatever the keys (8 on ARM).
 pub(crate) fn most_runs<T: Key>(in_place: bool) -> usize {
     let arm = cfg!(target_arch = "aarch64");
-    let most = match (T::BYTES, T::FLOATS) {
+    match (T::BYTES, T::FLOATS) {
         (4 | 8, true) if in_place && !arm => 8,
         (4 | 8, false) if in_place && !arm => 2,
         (_, true) => 64,
         (4 | 8, false) => 8,
         _ if arm => 8,
         _ => 64,
-    };
-    tuned::get(Tuned::Runs, most)
+    }
 }
 
 /// Swaps of a thread at least, in `reverse`: a few KiB, the price of calling

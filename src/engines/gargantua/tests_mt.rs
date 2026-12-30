@@ -276,7 +276,7 @@ fn gargantua_even_wide_sorted() {
     for n in [70_000usize, 700_000] {
         let word = |a: u64, b: u64, shape: usize| match (shape, u64::MAX / (a | 1)) {
             (0, _) => (0..8).map(|i| a.rotate_left(8 * i) >> 6).sum::<u64>(),
-            (_, rank) if b % 2 > 0 => rank.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            (_, rank) if !b.is_multiple_of(2) => rank.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             _ => b,
         };
         for shape in 0..2 {
@@ -1392,10 +1392,10 @@ fn gargantua_gather_split_home() {
             0 => r as u32 & 0xFF_FFFF,
             1 => 0x12_3400 | (r as u32 & 0xFF),
             2 => {
-                if r % 2 == 0 {
+                if r.is_multiple_of(2) {
                     7 + (r >> 8) as u32 % 3
                 } else {
-                    0xFF_0000 | (r >> 8) as u32 % 900
+                    0xFF_0000 | ((r >> 8) as u32 % 900)
                 }
             },
             3 => 0x55_5555,
@@ -1441,7 +1441,7 @@ fn gargantua_gather_split_home() {
                 })
                 .collect();
             // Every other large bucket in the rounds of 3 rows, all of them else.
-            let again = |len: usize| rows < 3 || len % 2 == 0;
+            let again = |len: usize| rows < 3 || len.is_multiple_of(2);
             let (given, split) = (AtomicUsize::new(0), AtomicUsize::new(0));
             {
                 let mut slots = Slots::new(&mut keys, head, 2, n + (t + 1) * BUCKETS + 8);
@@ -3356,7 +3356,8 @@ fn gargantua_light_flag() {
 }
 
 /// `light::groups_of`: groups of successive buckets, in order, none past the last, about
-/// as many keys each on even counts; one group; no key; a bucket that holds nearly all.
+/// as many keys each on even counts; one group; no key; a bucket that holds nearly all, or over
+/// two even shares, alone in its group; the others under three even shares.
 #[cfg(feature = "voracious_multithread")]
 #[test]
 fn gargantua_light_groups() {
@@ -3370,7 +3371,108 @@ fn gargantua_light_groups() {
     let mut heavy = [1usize; BUCKETS];
     heavy[7] = 1_000_000;
     let group = groups_of(&heavy, 8);
-    assert!(group.is_sorted() && group[7] == 0 && group[8] == 7 && group[255] == 7);
+    assert!(group.is_sorted() && (group[6], group[7], group[8], group[255]) == (0, 1, 7, 7));
+    let mut rng = Rng(650);
+    for groups in [1, 2, 3, 4, 5, 16, 255, 256] {
+        for _ in 0..200 {
+            let few = 1 + rng.next() % 40;
+            let mut count =
+                |b| if rng.next() % 40 < few { rng.next() % (1u64 << (b % 24)) } else { 0 };
+            let hist: Hist = std::array::from_fn(|b| count(b) as usize);
+            let (n, group) = (hist.iter().sum::<usize>(), groups_of(&hist, groups));
+            assert!(group.is_sorted() && (group[255] as usize) < groups);
+            for g in 0..groups {
+                let held = (0..BUCKETS).filter(|&b| group[b] as usize == g && hist[b] > 0);
+                let keys = held.clone().map(|b| hist[b]).sum::<usize>();
+                let small = held.count() < 2 || keys * groups < 3 * n;
+                assert!(small, "{} groups, {} keys of {}", groups, keys, n);
+            }
+        }
+    }
+}
+
+/// `mt::largest_group`: three even shares, 32 768 keys at least, four times as many on cores of
+/// two kinds.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_largest_group() {
+    use super::mt::largest_group;
+    assert_eq!(largest_group(1_600_000, 16, false), 300_000);
+    assert_eq!(largest_group(1_600_000, 16, true), 300_000);
+    assert_eq!(largest_group(160_000, 16, false), 1 << 15);
+    assert_eq!(largest_group(160_000, 16, true), 1 << 17);
+}
+
+/// `top::others` and `top::copies`: no copy among different keys, all of them but the first with one
+/// value, the random half of a half of copies (not enough for `copies`), nothing on no key.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_top_others() {
+    use super::top::{copies, others};
+    let n = 100_000u64;
+    let spread = |i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let different: Vec<u64> = (0..n).map(spread).collect();
+    assert_eq!(others(&different), n as usize);
+    assert!(!copies(&different));
+    let equal = vec![7u64; n as usize];
+    assert!(others(&equal) < n as usize / 100 && copies(&equal));
+    let part = |of: u64| -> Vec<u64> {
+        (0..n).map(|i| if spread(i) >> 32 & 1023 < of { 7 } else { spread(i) }).collect()
+    };
+    let half = others(&part(512));
+    assert!((40_000..60_000).contains(&half), "{}", half);
+    assert!(!copies(&part(512)) && copies(&part(920)));
+    assert_eq!(others::<u64>(&[]), 0);
+}
+
+/// `light::sort_grouped`: the groups of more than `most` keys returned, in their places, not
+/// sorted, but those of a few values; the others sorted. Then the whole sort of such arrays: two clusters at the ends of the
+/// span, one that holds nine keys in ten, a value for half of the keys, each on 2 to 9 threads.
+#[cfg(feature = "voracious_multithread")]
+#[test]
+fn gargantua_light_large_groups() {
+    use crate::detectors::multithread::top::Digit;
+    let mut rng = Rng(629);
+    let n = 200_000usize;
+    let mut make =
+        |f: &dyn Fn(u64, usize) -> u64| -> Vec<u64> { (0..n).map(|i| f(rng.next(), i)).collect() };
+    let ends = make(&|r, i| if i % 2 == 0 { r >> 40 } else { u64::MAX - (r >> 40) });
+    let most_low = make(&|r, i| if i % 10 > 0 { r >> 30 } else { r });
+    let half = make(&|r, i| if i % 2 == 0 { 77 << 50 } else { r });
+    // A few keys of another bucket under one that holds all the others.
+    let few_low = make(&|r, i| if i % 100 == 0 { 0 } else { (0x17 << 56) | (r >> 14) });
+    // The group of a value that holds most of it stays on one thread.
+    for (keys, left) in [(&ends, true), (&most_low, true), (&few_low, true), (&half, false)] {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        let (mut got, top) = (keys.clone(), Digit { shift: 56, first: 0 });
+        let large = with(4, |crew| {
+            super::light::sort_grouped(&mut got, top, crew, n / 4, &<u64 as Key>::leaf_sort)
+        });
+        assert!(large.is_empty() != left);
+        for (at, digit) in large {
+            assert!(at.len() > n / 4 && at.len() < n);
+            let part = &mut got[at];
+            assert!(digit.is_none_or(|d| part.iter().all(|&k| (k >> 56) as usize == d)));
+            assert!(digit.is_some() || part.len() < 3 * n.div_ceil(4));
+            part.sort_unstable();
+        }
+        assert!(got == want);
+        for t in [2, 4, 9] {
+            for low in [false, true] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got, t, Config::small(low), true);
+                assert!(got == want, "{} threads, low {}", t, low);
+                let floats = |keys: &[u64]| -> Vec<super::float::F64> {
+                    keys.iter().map(|&k| super::float::F64(k)).collect()
+                };
+                let (mut got, mut want) = (floats(keys), floats(keys));
+                sort_mt_cfg(&mut got, t, Config::small(low), true);
+                want.sort_unstable();
+                assert!(got == want, "floats, {} threads, low {}", t, low);
+            }
+        }
+    }
 }
 
 /// `light::swap_by`: the keys in their buckets, and no more buckets gone through than keys and
@@ -3452,7 +3554,9 @@ fn gargantua_light_sorted() {
         ];
         for (way, leaf) in ways.iter().enumerate() {
             let mut got = keys.to_vec();
-            super::crew::with(t, |crew| super::light::sort_grouped(&mut got, top, crew, leaf));
+            super::crew::with(t, |crew| {
+                super::light::sort_grouped(&mut got, top, crew, usize::MAX, leaf)
+            });
             assert!(got == want, "{:?}: groups", (what, keys.len(), t, way));
         }
     }
@@ -3510,7 +3614,9 @@ fn miri_gargantua_regions() {
         assert!(got == want, "split in place, least {}", least);
     }
     let mut got = keys.clone();
-    with(3, |crew| super::light::sort_grouped(&mut got, top, crew, &<u64 as Key>::leaf_sort));
+    with(3, |crew| {
+        super::light::sort_grouped(&mut got, top, crew, usize::MAX, &<u64 as Key>::leaf_sort)
+    });
     assert!(got == want, "groups");
     let pairs: Vec<Words<2>> = keys.iter().map(|&k| Words([k % 5, k])).collect();
     let (mut got, mut want) = (pairs.clone(), pairs);

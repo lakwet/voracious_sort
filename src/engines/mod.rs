@@ -42,6 +42,17 @@ pub(crate) mod small;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick64;
 
+/// Whether the CPU has cores of two kinds and equal shares of the work wait for the slow ones:
+/// asked on x86-64 (`vendor::uneven_cores`), taken for false elsewhere (Apple M2: the
+/// groups of `gargantua::mt::largest_group` shared from the same size on as on even cores).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn uneven_cores() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return vendor::uneven_cores();
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
 /// Bytes of a staging slot of the scatter passes (LSD, DLSD): one cache line,
 /// the unit the slots are flushed by. 64 bytes on x86 and the Snapdragon X;
 /// Apple M has 128-byte lines (`cache::line_bytes`): the slot sizes are

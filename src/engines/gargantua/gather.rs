@@ -491,7 +491,7 @@ pub(crate) fn sort_home_again<T: Key>(
     let place = TRIAL_PLACE.load(Relaxed);
     crew.run(threads, &|i| {
         let (mut own, mut lent);
-        let mut buf: &mut [T] = match together.get(i) {
+        let buf: &mut [T] = match together.get(i) {
             Some(part) => {
                 lent = part.lock().expect("gargantua: lock");
                 &mut lent
@@ -529,14 +529,14 @@ pub(crate) fn sort_home_again<T: Key>(
                 _ => Route::Split,
             };
             routes::on(route, part.len, || match bits(&part) {
-                _ if !part.sort => homes.move_part(&part, &mut buf, &mut hand.stock),
-                _ if part.again => homes.split_home(&part, &mut buf, &mut hand, below, work, alone),
+                _ if !part.sort => homes.move_part(&part, buf, &mut hand.stock),
+                _ if part.again => homes.split_home(&part, buf, &mut hand, below, work, alone),
                 #[cfg(any(test, feature = "ab"))]
                 _ if place && hand.bucket.is_none() => {
-                    homes.sort_in_place(&part, &mut buf, &mut hand.stock, work)
+                    homes.sort_in_place(&part, buf, &mut hand.stock, work)
                 },
                 0 => homes.sort_part(&part, &mut buf[..part.len], &mut hand, below, work),
-                bits => homes.sort_split(&part, &mut buf, bits, &mut hand, below, work),
+                bits => homes.sort_split(&part, buf, bits, &mut hand, below, work),
             });
         }
         stream::fence();

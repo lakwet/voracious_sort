@@ -231,7 +231,7 @@ fn mt_way_looks_before_pieces() {
         ("runs of equal keys", 0, make(&|_, i| (i as u32 / 500).wrapping_mul(0x9E37_79B9))),
         ("4 runs", 0, make(&|_, i| (i % (N / 4)) as u32 * 40_000 + i as u32)),
         ("8 runs", 0, make(&|_, i| (i % (N / 8)) as u32 * 40_000 + i as u32)),
-        ("16 runs", 0, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
+        ("16 runs", N, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
         ("32 runs", N, make(&|_, i| (i % (N / 32)) as u32 * 600_000 + i as u32)),
         ("16 far values", 0, make(&|r, _| (r % 16) << 27)),
         ("one value for most", 0, make(&|r, _| if r % 10 < 9 { 7 << 20 } else { r })),
@@ -252,14 +252,14 @@ fn mt_way_looks_before_pieces() {
     }
 }
 
-/// `Key::looks_with` of the 64-bit keys: 16 runs merged with no call of the engine, 64 left to it;
+/// `Key::looks_with` of the 64-bit keys: 8 runs merged with no call of the engine, 16 left to it;
 /// all merged by the sort on one thread, which has no such limit.
 #[test]
 fn mt_way_looks_wide_runs() {
     const N: usize = 100_000;
-    for (runs, left) in [(8, 0), (16, 0), (64, N)] {
+    for (runs, left) in [(4, 0), (8, 0), (16, N), (64, N)] {
         let input: Vec<u64> = (0..N as u64)
-            .map(|i| (i % (N as u64 / runs) * 9973 + i) << 20 | i * i % 9973)
+            .map(|i| ((i % (N as u64 / runs) * 9973 + i) << 20) | (i * i % 9973))
             .collect();
         let mut want = input.clone();
         want.sort_unstable();
