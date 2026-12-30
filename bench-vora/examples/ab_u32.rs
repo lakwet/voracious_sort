@@ -23,7 +23,11 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{ab_i32_engine, ab_i32_lsd, ab_u32_engine, ab_u32_lsd, devour_sort};
+use voracious_radix_sort::{ab_i32_engine, ab_i32_lsd, ab_u32_engine, ab_u32_lsd, Voracious};
+
+/// The library's sorts as functions, for the tables of the variants.
+fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
+
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
@@ -58,7 +62,7 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
 }
 
 impl Key for u32 {
-    fn v2(w: &mut [u32]) { devour_sort(w) }
+    fn v2(w: &mut [u32]) { ours(w) }
     fn glide(w: &mut [u32]) { glidesort::sort(w) }
     fn reference(w: &mut [u32]) { w.sort_unstable() }
     fn gens() -> Gens<u32> {
@@ -77,7 +81,7 @@ impl Key for u32 {
 }
 
 impl Key for i32 {
-    fn v2(w: &mut [i32]) { devour_sort(w) }
+    fn v2(w: &mut [i32]) { ours(w) }
     fn glide(w: &mut [i32]) { glidesort::sort(w) }
     fn reference(w: &mut [i32]) { w.sort_unstable() }
     fn gens() -> Gens<i32> {
@@ -115,7 +119,7 @@ fn char_gens() -> Gens<char> {
 }
 
 impl Key for char {
-    fn v2(w: &mut [char]) { devour_sort(w) }
+    fn v2(w: &mut [char]) { ours(w) }
     fn glide(w: &mut [char]) { glidesort::sort(w) }
     fn reference(w: &mut [char]) { w.sort_unstable() }
     fn gens() -> Gens<char> { char_gens() }
@@ -233,7 +237,7 @@ macro_rules! key8 {
     };
     ($t:ty, $gens:expr, $extra:expr, $small:expr) => {
         impl Key for $t {
-            fn v2(w: &mut [$t]) { devour_sort(w) }
+            fn v2(w: &mut [$t]) { ours(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
             fn glide(w: &mut [$t]) { glidesort::sort(w) }
             fn gens() -> Gens<$t> {
@@ -242,7 +246,7 @@ macro_rules! key8 {
                 g.extend(adversary8::<$t>(|v| v as $t));
                 g
             }
-            fn lsd(w: &mut [$t]) { devour_sort(w) }
+            fn lsd(w: &mut [$t]) { ours(w) }
             fn blz(w: &mut [$t]) { blazing_radix::radix_sort::<$t>(w) }
             fn v1(w: &mut [$t]) { voracious_v1::RadixSort::voracious_sort(w) }
             fn turbo(w: &mut [$t]) { turbosort::sort(w) }
@@ -282,7 +286,7 @@ key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extr
 macro_rules! key64 {
     ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {
         impl Key for $t {
-            fn v2(w: &mut [$t]) { devour_sort(w) }
+            fn v2(w: &mut [$t]) { ours(w) }
             fn reference(w: &mut [$t]) { w.sort_unstable() }
             fn glide(w: &mut [$t]) { glidesort::sort(w) }
             fn gens() -> Gens<$t> {
@@ -326,10 +330,10 @@ key64!(
 other_key!(
     u128,
     generators::unsigned_u128::generators_u128(),
-    devour_sort,
+    ours,
     <[u128]>::sort_unstable
 );
-other_key!(i128, generators::signed_i128::generators_i128(), devour_sort, <[i128]>::sort_unstable);
+other_key!(i128, generators::signed_i128::generators_i128(), ours, <[i128]>::sort_unstable);
 // f32: the library against its rivals (blazing sorts f32 natively; glidesort
 // with the total order), unlike the other keys of `other_key`.
 /// f32 keys encoded in place to u32 in the float total order, sorted by
@@ -344,7 +348,7 @@ fn f32_as_u32(w: &mut [f32], sort: impl Fn(&mut [u32])) {
 }
 
 impl Key for f32 {
-    fn v2(w: &mut [f32]) { voracious_radix_sort::ravenous_sort(w) }
+    fn v2(w: &mut [f32]) { ours(w) }
     // std as the official bench calls it (unstable, total_cmp); same
     // output as the stable sort (total_cmp is a total order on the bits).
     fn reference(w: &mut [f32]) { w.sort_unstable_by(f32::total_cmp) }
@@ -377,7 +381,7 @@ fn f64_as_u64(w: &mut [f64], sort: impl Fn(&mut [u64])) {
 }
 
 impl Key for f64 {
-    fn v2(w: &mut [f64]) { voracious_radix_sort::ravenous_sort(w) }
+    fn v2(w: &mut [f64]) { ours(w) }
     // The unstable std sort (the "std" column; the stable one is not std at
     // its best); the total order separates every bit pattern, so it is also
     // the reference of the checks.
@@ -394,7 +398,7 @@ impl Key for f64 {
     fn std_enc(w: &mut [f64]) { f64_as_u64(w, |u| u.sort_unstable()) }
     fn glide_enc(w: &mut [f64]) { f64_as_u64(w, glidesort::sort) }
     // Our u64 chain on the encoded keys (column `u64chain`).
-    fn std_pcmp(w: &mut [f64]) { f64_as_u64(w, voracious_radix_sort::devour_sort) }
+    fn std_pcmp(w: &mut [f64]) { f64_as_u64(w, ours) }
     // The encoding and decoding passes of `blz` alone (no sort): what a
     // blazing with f64 built in (the flip inside its passes) would save at
     // most.

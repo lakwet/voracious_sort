@@ -62,7 +62,7 @@ bench_api = []
 # Development only: the A/B copies of the chains and the trial switches, for
 # the measuring examples of bench-vora/ (ab_u16, ab_i16, ab_u32...).
 ab = ["argsort"]
-# Experimental, not part of the stable API yet: `voracious_argsort` (indices of
+# Experimental, not part of the stable API yet: `voracious_arg().sort()` (indices of
 # 16-byte keys, GUID / UUID columns). Its options (descending, nulls, limit,
 # stability) are still being designed.
 argsort = []

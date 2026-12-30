@@ -50,7 +50,7 @@ assert_eq!(events[0].id, 2);
 | [des nombres, sur plusieurs threads](03-multithread.md#nombres) | `v.voracious_mt().sort()` | oui (32 et 64 bits) |
 | [des tableaux, sur plusieurs threads](03-multithread.md#tableaux) | `v.voracious_mt().sort()` | en partie |
 | [des structures, sur plusieurs threads](03-multithread.md#structures) | `v.voracious_mt().sort_by_key(cle)` | pas encore |
-| [l'ordre seulement (les indices)](04-argsort.md) | `voracious_argsort(octets)` | expérimental |
+| [l'ordre seulement (les indices)](04-argsort.md) | `v.voracious_arg().sort()` | expérimental |
 
 **Optimisé** dit à quel point un tri a été travaillé : **oui**, mesuré face aux meilleurs
 autres tris ; **en partie**, un tri radix à nous, pas encore autant travaillé ; **pas encore**,
@@ -118,11 +118,14 @@ Il faut Rust 1.89 au moins. Changez l'import et les appels ; les résultats sont
 | `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
 | `v.voracious_sort_by_key(cle)` | `v.voracious().stable().sort_by_key(cle)` |
 | `v.voracious_sort_unstable_by_key(cle)` | `v.voracious().sort_by_key(cle)` |
+| `devour_sort(&mut v)`, `ravenous_sort(&mut v)` | `v.voracious().sort()` |
+| `famished_sort_by_key(&mut v, cle)` | `v.voracious().stable().sort_by_key(cle)` |
+| `famished_sort_unstable_by_key(&mut v, cle)` | `v.voracious().sort_by_key(cle)` |
+| `voracious_argsort(octets)` | `v.voracious_arg().sort()`, sur une slice de `[u8; 16]` |
 
 `low_memory(true)` garde la mémoire de l'ancien tri multithread, qui ne prenait aucun tampon
 qui grandit avec la slice ; sans lui, le nouveau est plus rapide sur les très grandes slices.
 `threads(n)` prend au plus les threads du [pool rayon](03-multithread.md#dans-mon-pool-rayon)
 où il est appelé.
 
-`devour_sort`, `ravenous_sort`, `famished_sort_by_key`, `SortKey` et `voracious_argsort` ne
-changent pas.
+`SortKey` ne change pas.

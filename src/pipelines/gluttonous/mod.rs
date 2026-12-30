@@ -767,16 +767,9 @@ pub(crate) fn argsort_words(bytes: &[u8], how: WordSort) -> Vec<u32> {
 ///
 /// `bytes.len()` must be a multiple of 16 and the number of keys must fit
 /// a `u32`.
-///
-/// ```
-/// use voracious_radix_sort::voracious_argsort;
-///
-/// let keys: [[u8; 16]; 3] = [[9; 16], [1; 16], [5; 16]];
-/// assert_eq!(voracious_argsort(keys.as_flattened()), vec![1, 2, 0]);
-/// ```
-pub fn voracious_argsort(bytes: &[u8]) -> Vec<u32> {
-    assert!(bytes.len().is_multiple_of(KEY_BYTES), "voracious_argsort: not a multiple of 16 bytes");
-    assert!(bytes.len() / KEY_BYTES <= u32::MAX as usize, "voracious_argsort: over 2^32 keys");
+pub(crate) fn argsort(bytes: &[u8]) -> Vec<u32> {
+    assert!(bytes.len().is_multiple_of(KEY_BYTES), "argsort: not a multiple of 16 bytes");
+    assert!(bytes.len() / KEY_BYTES <= u32::MAX as usize, "argsort: over 2^32 keys");
     argsort_words(bytes, WordSort::Runs)
 }
 
@@ -843,7 +836,7 @@ mod tests {
                 ] {
                     check(&bytes, &argsort_words(&bytes, how));
                 }
-                check(&bytes, &voracious_argsort(&bytes));
+                check(&bytes, &argsort(&bytes));
             }
         }
     }

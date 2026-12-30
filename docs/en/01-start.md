@@ -49,7 +49,7 @@ arrays.
 | [numbers, on several threads](03-multithread.md#numbers) | `v.voracious_mt().sort()` | yes (32 and 64 bits) |
 | [arrays, on several threads](03-multithread.md#arrays) | `v.voracious_mt().sort()` | in part |
 | [structs, on several threads](03-multithread.md#structs) | `v.voracious_mt().sort_by_key(key)` | not yet |
-| [the order only (indices)](04-argsort.md) | `voracious_argsort(bytes)` | experimental |
+| [the order only (indices)](04-argsort.md) | `v.voracious_arg().sort()` | experimental |
 
 **Optimised** says how much a sort was worked on: **yes**, measured against the best other
 sorts; **in part**, a radix sort of ours, not worked on as much yet; **not yet**, the result is
@@ -116,10 +116,13 @@ Rust 1.89 at least. Change the import and the calls; the results are the same:
 | `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
 | `v.voracious_sort_by_key(key)` | `v.voracious().stable().sort_by_key(key)` |
 | `v.voracious_sort_unstable_by_key(key)` | `v.voracious().sort_by_key(key)` |
+| `devour_sort(&mut v)`, `ravenous_sort(&mut v)` | `v.voracious().sort()` |
+| `famished_sort_by_key(&mut v, key)` | `v.voracious().stable().sort_by_key(key)` |
+| `famished_sort_unstable_by_key(&mut v, key)` | `v.voracious().sort_by_key(key)` |
+| `voracious_argsort(bytes)` | `v.voracious_arg().sort()`, on a slice of `[u8; 16]` |
 
 `low_memory(true)` keeps the memory of the old multithread sort, which took no buffer that grows
 with the slice; without it the new one is faster on very large slices. `threads(n)` takes at
 most the threads of the [rayon pool](03-multithread.md#in-my-rayon-pool) it is called in.
 
-`devour_sort`, `ravenous_sort`, `famished_sort_by_key`, `SortKey` and `voracious_argsort` do not
-change.
+`SortKey` does not change.

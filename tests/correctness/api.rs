@@ -1,7 +1,7 @@
 //! The public API called as a user calls it: the sorts set up by options (`Voracious`),
-//! on slices and `Vec`, the free functions, the edge sizes, a key type of the user (`SortKey`).
+//! on slices and `Vec`, the edge sizes, a key type of the user (`SortKey`).
 
-use voracious_radix_sort::{devour_sort, ravenous_sort, SortKey, Voracious};
+use voracious_radix_sort::{SortKey, Voracious};
 
 /// A small deterministic generator (xorshift).
 fn values(n: usize, seed: u64) -> Vec<u64> {
@@ -89,13 +89,13 @@ fn every_builder_on_vec_and_slice() {
 }
 
 #[test]
-fn devour_sort_on_vec() {
+fn sort_on_vec() {
     for n in [0usize, 1, 2, 3, 31, 32, 33, 64, 65, 1000, 100_000] {
         let mut v = values(n, 7);
         let mut expected = v.clone();
         expected.sort_unstable();
-        devour_sort(&mut v);
-        assert_eq!(v, expected, "devour_sort n={}", n);
+        v.voracious().sort();
+        assert_eq!(v, expected, "n={}", n);
     }
 }
 
@@ -130,12 +130,9 @@ fn every_primitive_type() {
     f.extend([f64::NAN, -f64::NAN, -0.0, 0.0, f64::INFINITY, f64::NEG_INFINITY]);
     let mut expected = f.clone();
     expected.sort_unstable_by(|a, b| a.total_cmp(b));
-    let mut g = f.clone();
     f.voracious().sort();
-    ravenous_sort(&mut g);
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(&f), bits(&expected), "f64 voracious");
-    assert_eq!(bits(&g), bits(&expected), "f64 ravenous_sort");
 
     let mut h: Vec<f32> = base.iter().map(|&x| (x as i32) as f32 / 3.0).collect();
     let mut expected = h.clone();

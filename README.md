@@ -96,7 +96,7 @@ keys.voracious_mt().threads(4).low_memory(true).sort();
 ```
 
 Since 3.0 a sort is set up by options, then started. The trait `Voracious`
-works on slices, `Vec` and arrays, and has two methods:
+works on slices, `Vec` and arrays:
 
 | call | sorts |
 |---|---|
@@ -106,21 +106,18 @@ works on slices, `Vec` and arrays, and has two methods:
 | `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
 | `voracious_mt().sort()` | the types of `voracious().sort()`, on several threads (feature `multithread`; `multithread_small` for `bool` and the integers of 8 and 16 bits, `multithread_128` for those of 128; *in development*) |
 | `voracious_mt().sort_by_key(key)` | any element by a key on several threads, equal keys in any order; with `stable()`, in theirs (*in development*: right, not yet as fast as it will be) |
+| `voracious_arg().sort()` | returns the order of the elements (their indices) without moving them: slices of `[u8; 16]` for now (feature `argsort`; *experimental*) |
 
 Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
 `with_pool(&pool)` (a rayon pool of yours; the sort never starts a thread),
 `low_memory(true)` (a memory beside the slice that does not grow with it).
 
 They replace the methods of 1.x and 2.x (trait `RadixSort`:
-`voracious_sort` and its variants), **removed in 3.0**. What replaces each
+`voracious_sort` and its variants) and the functions of 2.x (`devour_sort`,
+`ravenous_sort`, `famished_sort_by_key`, `famished_sort_unstable_by_key`,
+`voracious_argsort`), **removed in 3.0**. What replaces each
 one is in
 [the documentation](https://voracioussort.fr/docs.html?lang=en&page=01-start).
-
-Free functions do the same as the single-thread calls, one family of types
-each: `devour_sort` (`bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`,
-`usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`), `ravenous_sort` (`f32`,
-`f64`), and `famished_sort_by_key` / `famished_sort_unstable_by_key` (any
-element by a key).
 
 Floats are sorted in the order of [`f64::total_cmp`]: negative NaNs first,
 then the negative values, -0.0, +0.0, the positive values, positive NaNs.
@@ -145,11 +142,11 @@ the input. Each sort of the library, explicitly:
 
 | sort | stable | why |
 |---|---|---|
-| `voracious().sort()`, `devour_sort`, `ravenous_sort` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
+| `voracious().sort()` | yes | equal elements are identical, bit for bit (floats too: two floats equal in the `total_cmp` order have the same bits), so no order between them can be seen |
 | `voracious_mt().sort()` | yes | the same reason: identical equal elements |
-| `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)`, `famished_sort_by_key` | **yes, guaranteed** | elements with equal keys keep their input order |
-| `voracious().sort_by_key(key)` and `voracious_mt().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)`, `famished_sort_unstable_by_key` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
-| `voracious_argsort` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
+| `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)` | **yes, guaranteed** | elements with equal keys keep their input order |
+| `voracious().sort_by_key(key)` and `voracious_mt().sort_by_key(key)` without `stable()`, `voracious().in_place().sort_by_key(key)` | **no** | elements with equal keys may come out in any order (faster on some inputs) |
+| `voracious_arg().sort()` (feature `argsort`, experimental) | **not guaranteed yet** | the indices of equal keys may come out in any order; its options, stability included, are still being designed |
 
 ### Memory
 

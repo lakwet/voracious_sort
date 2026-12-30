@@ -14,30 +14,15 @@ mod order;
 
 use crate::engines::small::{merge_sort, MERGE_MAX};
 
-mod sealed {
-    pub trait Sealed {}
-    impl Sealed for f32 {}
-    impl Sealed for f64 {}
-}
-
 /// Float types sortable by [`ravenous_sort`].
-pub trait RavenousSort: sealed::Sealed + Copy + PartialOrd {
-    #[doc(hidden)]
+pub(crate) trait RavenousSort: Copy + PartialOrd {
     /// Sorts `arr` by the chain of the type.
     fn ravenous_sort_impl(arr: &mut [Self]);
 }
 
 /// Sorts `f32` or `f64` slices in [`f64::total_cmp`] order.
-///
-/// ```
-/// use voracious_radix_sort::ravenous_sort;
-///
-/// let mut v = vec![1.5f64, -0.5, 3.0, -2.25];
-/// ravenous_sort(&mut v);
-/// assert_eq!(v, vec![-2.25, -0.5, 1.5, 3.0]);
-/// ```
 #[inline]
-pub fn ravenous_sort<T: RavenousSort>(arr: &mut [T]) { T::ravenous_sort_impl(arr); }
+pub(crate) fn ravenous_sort<T: RavenousSort>(arr: &mut [T]) { T::ravenous_sort_impl(arr); }
 
 macro_rules! float_width {
     ($float:ty, $uint:ty, $sint:ty, $m:ident) => {

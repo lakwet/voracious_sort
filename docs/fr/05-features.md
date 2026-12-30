@@ -12,7 +12,7 @@ aucune dépendance. Ne prenez que celles dont vous vous servez, la crate compile
 | `voracious_mt()` sur des `u8`, `i16`, `bool`... aussi | `multithread_small` |
 | `voracious_mt()` sur des `u128` ou `i128` aussi | `multithread_128` |
 | `voracious_mt().sort_by_key(cle)`, quelle que soit la clé | `multithread` |
-| `voracious_argsort` | `argsort` |
+| `voracious_arg().sort()` | `argsort` |
 
 ```toml
 [dependencies]
@@ -30,7 +30,7 @@ S'il en manque une, le compilateur vous dit laquelle.
 | `multithread_small` | `multithread`, et `bool`, `u8`, `i8`, `u16`, `i16` | × 3 |
 | `multithread_128` | `multithread`, et `u128`, `i128` | × 2,5 |
 | `multithread_all` | tout ce qui précède | × 3,3 |
-| `argsort` | [`voracious_argsort`](04-argsort.md), expérimental | pas mesuré |
+| `argsort` | [`voracious_arg().sort()`](04-argsort.md), expérimental | pas mesuré |
 
 `voracious_multithread`, le nom des versions 1 et 2, marche encore : c'est `multithread`. Ajoutez
 `multithread_small` ou `multithread_128` si vous triiez ces types.

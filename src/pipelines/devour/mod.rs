@@ -49,33 +49,16 @@ pub(crate) fn crowd_levels(floats: bool) -> usize {
 
 #[cfg(test)] mod tests;
 
-mod sealed {
-    pub trait Sealed {}
-    macro_rules! sealed {
-        ($($t:ty),*) => { $(impl Sealed for $t {})* };
-    }
-    sealed!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, char, bool);
-}
-
 /// Integer types, `char` and `bool`, sortable by [`devour_sort`].
-pub trait DevourSort: sealed::Sealed + Copy + Ord {
-    #[doc(hidden)]
+pub(crate) trait DevourSort: Copy + Ord {
     /// Sorts `arr` by the chain of the type.
     fn devour_sort_impl(arr: &mut [Self]);
 }
 
 /// Sorts slices of `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`,
 /// `i32`, `i64`, `i128`, `isize`, `char` or `bool`.
-///
-/// ```
-/// use voracious_radix_sort::devour_sort;
-///
-/// let mut v = vec![5i64, -3, 12, 0, -40];
-/// devour_sort(&mut v);
-/// assert_eq!(v, vec![-40, -3, 0, 5, 12]);
-/// ```
 #[inline]
-pub fn devour_sort<T: DevourSort>(arr: &mut [T]) { T::devour_sort_impl(arr); }
+pub(crate) fn devour_sort<T: DevourSort>(arr: &mut [T]) { T::devour_sort_impl(arr); }
 
 /// Each type: its own chain (`types`).
 macro_rules! own_chain {

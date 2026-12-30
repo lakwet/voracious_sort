@@ -109,18 +109,18 @@ fn equal_but_one_key() {
                 a[i] = odd;
                 let mut want = a.clone();
                 want.sort_unstable();
-                crate::devour_sort(&mut a);
+                crate::pipelines::devour::devour_sort(&mut a);
                 assert!(a == want, "u32 n {} odd key at {}", n, i);
                 let mut b: Vec<i32> =
                     (0..n).map(|j| if j == i { odd as i32 - 6 } else { -1 }).collect();
                 let mut want = b.clone();
                 want.sort_unstable();
-                crate::devour_sort(&mut b);
+                crate::pipelines::devour::devour_sort(&mut b);
                 assert!(b == want, "i32 n {} odd key at {}", n, i);
                 let mut c: Vec<char> = (0..n).map(|j| if j == i { 'z' } else { 'm' }).collect();
                 let mut want = c.clone();
                 want.sort_unstable();
-                crate::devour_sort(&mut c);
+                crate::pipelines::devour::devour_sort(&mut c);
                 assert!(c == want, "char n {} odd key at {}", n, i);
             }
         }
@@ -447,19 +447,19 @@ fn short_bounds_outlier_far_above() {
             let mut e = u.clone();
             e.sort_unstable();
             let mut got = u.clone();
-            crate::devour_sort(&mut got);
+            crate::pipelines::devour::devour_sort(&mut got);
             assert!(got == e, "u32 n={} outlier at {}", n, at);
             let i: Vec<i32> = u.iter().map(|&x| (x ^ 0x8000_0000) as i32).collect();
             let mut e = i.clone();
             e.sort_unstable();
             let mut got = i.clone();
-            crate::devour_sort(&mut got);
+            crate::pipelines::devour::devour_sort(&mut got);
             assert!(got == e, "i32 n={} outlier at {}", n, at);
             let f: Vec<f32> = u.iter().map(|&x| x as f32 - 1e9).collect();
             let mut e = f.clone();
             e.sort_unstable_by(|a, b| a.total_cmp(b));
             let mut got = f.clone();
-            crate::ravenous_sort(&mut got);
+            crate::pipelines::ravenous::ravenous_sort(&mut got);
             assert!(
                 got.iter().zip(&e).all(|(a, b)| a.to_bits() == b.to_bits()),
                 "f32 n={} outlier at {}",
@@ -859,7 +859,7 @@ fn detect_and_light_called_directly() {
         let mut expected = floats.clone();
         expected.sort_unstable_by(|a, b| a.total_cmp(b));
         let mut got = floats.clone();
-        crate::ravenous_sort(&mut got);
+        crate::pipelines::ravenous::ravenous_sort(&mut got);
         assert!(got.iter().zip(&expected).all(|(a, b)| a.to_bits() == b.to_bits()), "f64 n={}", n);
         let text: Vec<char> =
             half.iter().map(|&x| std::char::from_u32((x % 0xD000) as u32).unwrap_or('a')).collect();

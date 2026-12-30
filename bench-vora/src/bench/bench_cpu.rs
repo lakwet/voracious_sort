@@ -76,8 +76,21 @@ use voracious_radix_sort::bench_api::{
     l2_bytes, page_bytes, reported_l2, reported_levels, Budget, BUDGETS, BUDGET_OVERRIDE,
     L2_OVERRIDE, VERSION,
 };
-use voracious_radix_sort::{devour_sort, ravenous_sort};
+use voracious_radix_sort::Voracious;
 use voracious_v1::RadixSort;
+
+/// The library's sorts as functions, for the tables of the variants.
+fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
+
+/// The library's stable sort by a key, as a function.
+fn ours_by_key<T, K: voracious_radix_sort::SortKey>(a: &mut [T], key: impl Fn(&T) -> K) {
+    a.voracious().stable().sort_by_key(key)
+}
+
+/// The library's sort by a key, equal keys in any order, as a function.
+fn ours_unstable_by_key<T, K: voracious_radix_sort::SortKey>(a: &mut [T], key: impl Fn(&T) -> K) {
+    a.voracious().sort_by_key(key)
+}
 
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
@@ -1259,8 +1272,8 @@ pub fn run() {
             "aa u64",
             &u64s,
             &[
-                variant("v2", |a: &mut [u64]| devour_sort(a)),
-                variant("v2 again", |a: &mut [u64]| devour_sort(a)),
+                variant("v2", |a: &mut [u64]| ours(a)),
+                variant("v2 again", |a: &mut [u64]| ours(a)),
             ],
             |a, b| a <= b,
             0,
@@ -1271,8 +1284,8 @@ pub fn run() {
             "aa f64",
             &g::float_64::generators_f64(),
             &[
-                variant("v2", |a: &mut [f64]| ravenous_sort(a)),
-                variant("v2 again", |a: &mut [f64]| ravenous_sort(a)),
+                variant("v2", |a: &mut [f64]| ours(a)),
+                variant("v2 again", |a: &mut [f64]| ours(a)),
             ],
             ord_total_f64,
             0,
@@ -1286,8 +1299,8 @@ pub fn run() {
             ($t:ty, $gens:expr, [$($extra:expr),*]) => {
                 if cfg.wants("int", stringify!($t)) {
                     let variants: Vec<Variant<$t>> = vec![
-                        variant("v2", |a: &mut [$t]| devour_sort(a)),
-                        variant("v2 new", |a: &mut [$t]| ab_new(|| devour_sort(a))),
+                        variant("v2", |a: &mut [$t]| ours(a)),
+                        variant("v2 new", |a: &mut [$t]| ab_new(|| ours(a))),
                         variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("glidesort", |a: &mut [$t]| glidesort::sort(a)),
@@ -1378,8 +1391,8 @@ pub fn run() {
     // Floats.
     if cfg.wants("float", "f32") {
         let variants: Vec<Variant<f32>> = vec![
-            variant("v2", |a: &mut [f32]| ravenous_sort(a)),
-            variant("v2 new", |a: &mut [f32]| ab_new(|| ravenous_sort(a))),
+            variant("v2", |a: &mut [f32]| ours(a)),
+            variant("v2 new", |a: &mut [f32]| ab_new(|| ours(a))),
             variant("std unstable", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f32]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f32]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
@@ -1399,8 +1412,8 @@ pub fn run() {
     }
     if cfg.wants("float", "f64") {
         let variants: Vec<Variant<f64>> = vec![
-            variant("v2", |a: &mut [f64]| ravenous_sort(a)),
-            variant("v2 new", |a: &mut [f64]| ab_new(|| ravenous_sort(a))),
+            variant("v2", |a: &mut [f64]| ours(a)),
+            variant("v2 new", |a: &mut [f64]| ab_new(|| ours(a))),
             variant("std unstable", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f64]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
@@ -1425,7 +1438,7 @@ pub fn run() {
             ($t:ty, $gens:expr) => {
                 if cfg.wants("wide", stringify!($t)) {
                     let variants: Vec<Variant<$t>> = vec![
-                        variant("v2", |a: &mut [$t]| devour_sort(a)),
+                        variant("v2", |a: &mut [$t]| ours(a)),
                         variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("radsort", |a: &mut [$t]| radsort::sort(a)),
@@ -1457,7 +1470,7 @@ pub fn run() {
     // The v2 boolean sort (`devour::bool`, a copy of the v1's) is the reference.
     if cfg.wants("int", "bool") {
         let variants: Vec<Variant<bool>> = vec![
-            variant("v2", |a: &mut [bool]| devour_sort(a)),
+            variant("v2", |a: &mut [bool]| ours(a)),
             variant("v1", |a: &mut [bool]| a.voracious_sort()),
             variant("std", |a: &mut [bool]| a.sort()),
             variant("std unstable", |a: &mut [bool]| a.sort_unstable()),
@@ -1484,7 +1497,7 @@ pub fn run() {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
                         variant("v2", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                            ours_by_key(a, |x| x.key)
                         }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
@@ -1496,7 +1509,7 @@ pub fn run() {
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         // Like for like: unstable against unstable, stable against stable.
                         variant("v2 unstable", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
+                            ours_unstable_by_key(a, |x| x.key)
                         }),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
@@ -1518,7 +1531,7 @@ pub fn run() {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
                         variant("v2", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                            ours_by_key(a, |x| x.key)
                         }),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
@@ -1526,7 +1539,7 @@ pub fn run() {
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         variant("v2 unstable", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
+                            ours_unstable_by_key(a, |x| x.key)
                         }),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
@@ -1554,10 +1567,10 @@ pub fn run() {
             ($label:expr, $ty:ty, $gens:expr, $ordered:expr, [$($extra:expr),* $(,)?]) => {
                 if cfg.wants("records", $label) {
                     let mut variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| ours_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
-                        variant("v2 unstable", |a: &mut [$ty]| voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)),
+                        variant("v2 unstable", |a: &mut [$ty]| ours_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     variants.extend(vec![$($extra),*]);
@@ -1675,21 +1688,21 @@ pub fn run() {
                     let variants: Vec<Variant<$ty>> = vec![
                         variant("4-way from 32B", move |a: &mut [$ty]| {
                             w32();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                         }),
                         variant("4-way from 16B", move |a: &mut [$ty]| {
                             w16();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("4-way from 64B", move |a: &mut [$ty]| {
                             w64();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("2-way only", move |a: &mut [$ty]| {
                             wnever();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                     ];
@@ -1739,11 +1752,11 @@ pub fn run() {
             let variants: Vec<Variant<R>> = vec![
                 variant("LSD 11 bits", |a: &mut [R]| {
                     LSD11.store(true, Relaxed);
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                 }),
                 variant("LSD 8 bits", |a: &mut [R]| {
                     LSD11.store(false, Relaxed);
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     LSD11.store(true, Relaxed);
                 }),
             ];
@@ -1807,7 +1820,7 @@ pub fn run() {
                         u32,
                         "u32",
                         u32s(),
-                        |a: &mut [u32]| devour_sort(a),
+                        |a: &mut [u32]| ours(a),
                         |a: &u32, b: &u32| a <= b
                     );
                 },
@@ -1816,7 +1829,7 @@ pub fn run() {
                         u64,
                         "u64",
                         u64s(),
-                        |a: &mut [u64]| devour_sort(a),
+                        |a: &mut [u64]| ours(a),
                         |a: &u64, b: &u64| a <= b
                     );
                 },
@@ -1825,14 +1838,14 @@ pub fn run() {
                         u32,
                         "u32",
                         u32s(),
-                        |a: &mut [u32]| devour_sort(a),
+                        |a: &mut [u32]| ours(a),
                         |a: &u32, b: &u32| a <= b
                     );
                     tune!(
                         u64,
                         "u64",
                         u64s(),
-                        |a: &mut [u64]| devour_sort(a),
+                        |a: &mut [u64]| ours(a),
                         |a: &u64, b: &u64| a <= b
                     );
                 },
@@ -1845,7 +1858,7 @@ pub fn run() {
                         u128,
                         "u128",
                         gens,
-                        |a: &mut [u128]| devour_sort(a),
+                        |a: &mut [u128]| ours(a),
                         |a: &u128, b: &u128| a <= b
                     );
                 },
@@ -1854,7 +1867,7 @@ pub fn run() {
                         u64,
                         "u64",
                         only_runs(u64s()),
-                        |a: &mut [u64]| devour_sort(a),
+                        |a: &mut [u64]| ours(a),
                         |a: &u64, b: &u64| a <= b
                     );
                 },
@@ -1864,7 +1877,7 @@ pub fn run() {
                         type R16 = Rec<u64, 2>;
                         type R32 = Rec<u64, 6>;
                         let v8: Vec<Variant<R8>> = tune_variants(b, |a: &mut [R8]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                            ours_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1876,7 +1889,7 @@ pub fn run() {
                             10_000,
                         );
                         let v16: Vec<Variant<R16>> = tune_variants(b, |a: &mut [R16]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                            ours_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1888,7 +1901,7 @@ pub fn run() {
                             10_000,
                         );
                         let v32: Vec<Variant<R32>> = tune_variants(b, |a: &mut [R32]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                            ours_by_key(a, |x| x.key)
                         });
                         bench(
                             r,
@@ -1981,18 +1994,18 @@ pub fn run() {
             u32,
             all(g::unsigned_u32::generators_u32(), g::int_extra::extra_u32::generators()),
             B::Roller32,
-            devour_sort,
+            ours,
             |a: &u32, b: &u32| a <= b
         );
         big!(
             u64,
             all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
             B::Roller64,
-            devour_sort,
+            ours,
             |a: &u64, b: &u64| a <= b
         );
-        big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
-        big!(f64, g::float_64::generators_f64(), B::Roller64, ravenous_sort, ord_total_f64);
+        big!(f32, g::float_32::generators_f32(), B::Roller32, ours, ord_total_f32);
+        big!(f64, g::float_64::generators_f64(), B::Roller64, ours, ord_total_f64);
     }
 
     // Thresholds derived from the L2: detected size against half and twice.
@@ -2042,42 +2055,42 @@ pub fn run() {
         l2!(
             u32,
             all(g::unsigned_u32::generators_u32(), g::int_extra::extra_u32::generators()),
-            devour_sort,
+            ours,
             |a: &u32, b: &u32| a <= b
         );
         l2!(
             u64,
             all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
-            devour_sort,
+            ours,
             |a: &u64, b: &u64| a <= b
         );
-        l2!(f64, g::float_64::generators_f64(), ravenous_sort, ord_total_f64);
+        l2!(f64, g::float_64::generators_f64(), ours, ord_total_f64);
         if cfg.types.as_ref().is_none_or(|t| t.iter().any(|x| x == "records")) {
             let (half, double, quad, arm) =
                 (with_l2(l2 / 2), with_l2(l2 * 2), with_l2(l2 * 4), with_l2(ARM_L2));
             type R = Rec<u64, 6>;
             let variants: Vec<Variant<R>> = vec![
                 variant("detected L2", |a: &mut [R]| {
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
+                    ours_by_key(a, |x| x.key)
                 }),
                 variant("L2 / 2", move |a: &mut [R]| {
                     half();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 2", move |a: &mut [R]| {
                     double();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 4", move |a: &mut [R]| {
                     quad();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 12 MiB", move |a: &mut [R]| {
                     arm();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
             ];

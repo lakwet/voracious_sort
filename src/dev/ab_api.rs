@@ -5,7 +5,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
-#[allow(unused_imports)] use crate::{devour_sort, ravenous_sort};
+#[allow(unused_imports)] use crate::pipelines::{devour::devour_sort, ravenous::ravenous_sort};
 
 /// Dev only (feature `ab`, the measuring examples): the cache sizes read on
 /// this machine (L2, largest level), in bytes.

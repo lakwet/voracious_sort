@@ -15,7 +15,11 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::{ab_i16_gen, devour_sort};
+use voracious_radix_sort::{ab_i16_gen, Voracious};
+
+/// The library's sorts as functions, for the tables of the variants.
+fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
+
 
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -224,7 +228,7 @@ fn run_i16(s: I16Sort, w: &mut [i16]) {
         I16Sort::Blzu => blazing_radix::radix_sort::<u16>(as_u16(w)),
         // The same work in the u16 instance (wrong order for i16: timing only).
         I16Sort::AsU16 => voracious_radix_sort::ab_u16_gen(as_u16(w)),
-        I16Sort::V2 => devour_sort(w),
+        I16Sort::V2 => ours(w),
     }
 }
 
