@@ -12,10 +12,14 @@ mod sealed {
         ($($t:ty),*) => { $(impl Sealed for $t {})* };
     }
     sealed!(bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, f32, f64);
+    impl<E: crate::engines::elements::InWords, const N: usize> Sealed for [E; N] {}
 }
 
 /// The element types [`Sort::sort`] sorts directly: `bool`, `char`, every
-/// integer type and `f32` / `f64` (floats in [`f64::total_cmp`] order).
+/// integer type, `f32` / `f64` (floats in [`f64::total_cmp`] order), and the arrays of a fixed
+/// length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+/// (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`, `[u8; 16]`...), in dictionary order: the first element
+/// first, each in its type's order. Those of more than 128 bits by the standard library's sort.
 /// Other types: [`Sort::sort_by_key`].
 pub trait Sortable: sealed::Sealed + Copy {
     #[doc(hidden)]
@@ -67,6 +71,19 @@ sortable!(
     f64
 );
 
+macro_rules! sortable_arrays {
+    ($($t:ty),*) => {$(
+        impl<const N: usize> Sortable for [$t; N] {
+            fn sort_impl(arr: &mut [Self]) { crate::pipelines::arrays::sort_arrays(arr) }
+
+            fn in_place_impl(arr: &mut [Self]) {
+                crate::pipelines::arrays::sort_arrays_in_place(arr)
+            }
+        }
+    )*};
+}
+sortable_arrays!(u8, u16, u32, u64, usize, i32, i64, isize, f32, f64);
+
 mod slices {
     pub trait Sealed {}
     impl<T> Sealed for [T] {}
@@ -74,7 +91,7 @@ mod slices {
 
 /// The sorts of a slice, each set up by options then started: [`Voracious::voracious`] on
 /// the calling thread, [`Voracious::voracious_mt`] on several threads (feature
-/// `voracious_multithread`).
+/// `multithread`).
 ///
 /// ```
 /// use voracious_radix_sort::Voracious;
@@ -96,7 +113,8 @@ mod slices {
 /// ```
 pub trait Voracious<T>: slices::Sealed {
     /// A sort of the slice on the calling thread, started by [`Sort::sort`] (`bool`,
-    /// `char`, integers, `f32`, `f64`) or [`Sort::sort_by_key`] (any element, by a key).
+    /// `char`, integers, `f32`, `f64`, arrays of a fixed length of some of them: [`Sortable`]) or
+    /// [`Sort::sort_by_key`] (any element, by a key).
     fn voracious(&mut self) -> Sort<'_, T>;
 
     /// A sort of the slice on several threads, started by [`MtSort::sort`] or
@@ -157,7 +175,7 @@ pub trait Voracious<T>: slices::Sealed {
 
 impl<T> Voracious<T> for [T] {
     #[inline]
-    fn voracious(&mut self) -> Sort<'_, T> { Sort { keys: self, stable: false } }
+    fn voracious(&mut self) -> Sort<'_, T> { Sort { keys: self } }
 
     #[cfg(feature = "voracious_multithread")]
     #[inline]
@@ -168,16 +186,22 @@ impl<T> Voracious<T> for [T] {
 #[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
 pub struct Sort<'a, T> {
     keys: &'a mut [T],
-    stable: bool,
 }
 
 impl<'a, T> Sort<'a, T> {
-    /// Elements with equal keys keep their order ([`Sort::sort_by_key`]; the elements
-    /// [`Sort::sort`] takes are indistinguishable when equal, so it is stable anyway).
-    pub fn stable(mut self) -> Self {
-        self.stable = true;
-        self
-    }
+    /// Elements with equal keys keep their order: see [`StableSort`]. Not with
+    /// [`Sort::in_place`], which would not keep it: the two do not compile together.
+    ///
+    /// ```compile_fail,E0599
+    /// use voracious_radix_sort::Voracious;
+    /// vec![3u32, 1, 2].voracious().stable().in_place().sort();
+    /// ```
+    ///
+    /// ```compile_fail,E0599
+    /// use voracious_radix_sort::Voracious;
+    /// vec![3u32, 1, 2].voracious().in_place().stable().sort();
+    /// ```
+    pub fn stable(self) -> StableSort<'a, T> { StableSort { keys: self.keys } }
 
     /// No buffer: the slice is sorted where it is, with a constant memory beside it.
     /// In development: for now the standard library's unstable sort, slower than the
@@ -185,8 +209,8 @@ impl<'a, T> Sort<'a, T> {
     /// change the order of elements with equal keys.
     pub fn in_place(self) -> InPlaceSort<'a, T> { InPlaceSort { keys: self.keys } }
 
-    /// Sorts the slice (`bool`, `char`, integers, `f32`, `f64`; floats in
-    /// [`f64::total_cmp`] order).
+    /// Sorts the slice (`bool`, `char`, integers, `f32`, `f64`, arrays of a fixed length:
+    /// [`Sortable`]; floats in [`f64::total_cmp`] order).
     pub fn sort(self)
     where
         T: Sortable,
@@ -211,10 +235,33 @@ impl<'a, T> Sort<'a, T> {
     /// still holds its elements), or the process aborts with a message.
     /// Never undefined behaviour.
     pub fn sort_by_key<K: SortKey, F: Fn(&T) -> K>(self, key: F) {
-        match self.stable {
-            true => famished_sort_by_key(self.keys, key),
-            false => famished_sort_unstable_by_key(self.keys, key),
-        }
+        famished_sort_unstable_by_key(self.keys, key)
+    }
+}
+
+// `StableSort` and `InPlaceSort` are types of their own so that both cannot be asked for, whatever
+// comes between: an option added to one of them returns that same type, never a `Sort`. If the
+// sorts on several threads get an `in_place()`, theirs go the same way.
+
+/// A stable sort on the calling thread being set up: see [`Sort::stable`].
+#[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
+pub struct StableSort<'a, T> {
+    keys: &'a mut [T],
+}
+
+impl<T> StableSort<'_, T> {
+    /// The same as [`Sort::sort`]: the elements it takes are identical when equal.
+    pub fn sort(self)
+    where
+        T: Sortable,
+    {
+        T::sort_impl(self.keys)
+    }
+
+    /// Sorts the elements by `key`; elements with equal keys keep their order. The keys and
+    /// the key function: as for [`Sort::sort_by_key`].
+    pub fn sort_by_key<K: SortKey, F: Fn(&T) -> K>(self, key: F) {
+        famished_sort_by_key(self.keys, key)
     }
 }
 
@@ -225,7 +272,7 @@ pub struct InPlaceSort<'a, T> {
 }
 
 impl<T> InPlaceSort<'_, T> {
-    /// Sorts the slice with no buffer (`bool`, `char`, integers, `f32`, `f64`; floats in
+    /// Sorts the slice with no buffer (the types of [`Sort::sort`]; floats in
     /// [`f64::total_cmp`] order).
     pub fn sort(self)
     where

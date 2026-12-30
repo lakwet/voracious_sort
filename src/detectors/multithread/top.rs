@@ -100,8 +100,9 @@ const HEAVY: usize = 16;
 
 /// The buckets of an evened digit, and the bit from which the keys of each one are equal.
 pub(crate) struct Evened {
-    pub(crate) even: Even,
-    pub(crate) bits: [u32; BUCKETS],
+    /// On the heap: 48 KiB, and the sort calls itself.
+    pub(crate) even: Box<Even>,
+    pub(crate) bits: Vec<u32>,
 }
 
 /// How many keys of the sample are in buckets (`counts` of the sample's keys each) that
@@ -164,14 +165,14 @@ pub(crate) fn even<T: Key>(
     let cells = CELLS.trailing_zeros();
     let mut shift = (u64::BITS - (hi - lo).leading_zeros()).saturating_sub(cells);
     shift += u32::from((hi >> shift) - (lo >> shift) >= CELLS as u64);
-    let mut even = Even { lo: lo >> shift << shift, shift, ..Even::WHOLE };
+    let mut even = Box::new(Even { lo: lo >> shift << shift, shift, ..Even::WHOLE });
     let mut count = [0usize; CELLS];
     sample.iter().for_each(|k| count[even.cell(k.high(0))] += 1);
     let bucket_at = |seen: usize| (seen * BUCKETS / EVEN_SAMPLE).min(BUCKETS - 1);
     let (mut seen, mut cuts) = (0, 1);
     for (cell, &c) in count.iter().enumerate() {
         // The bucket of the keys before this cell's.
-        even.cells[cell] = bucket_at(seen) as u8;
+        even.cells[cell].0 = bucket_at(seen) as u16;
         // The cell's keys of the sample (sorted, as the cells are): `seen..seen + c`; cut
         // between those of its own values (the first and the last cell also take the
         // sample's ends, far from the others).
@@ -184,14 +185,15 @@ pub(crate) fn even<T: Key>(
             cut_of(lo, inside.next_back().map_or(lo, |k| k.high(0)), last)
         });
         if let Some(Some(made)) = made {
-            (even.cuts[cuts], even.cut[cell]) = (made, cuts as u8);
+            (even.cuts[cuts], even.cells[cell].1) = (made, cuts as u16);
             cuts += 1;
         }
         seen += c;
     }
     let mut evened = [0; BUCKETS];
     sample.iter().for_each(|k| evened[even.bucket(k.high(0))] += 1);
-    (heavy(&evened, most, n) * 2 <= before).then(|| Evened { bits: bits_of(&even, bit), even })
+    (heavy(&evened, most, n) * 2 <= before)
+        .then(|| Evened { bits: bits_of(&even, bit, BUCKETS), even })
 }
 
 /// The cut of a cell whose keys of the sample go from `lo` to `hi` and are worth `last` + 1
@@ -202,18 +204,18 @@ pub(crate) fn cut_of(lo: u64, hi: u64, last: usize) -> Option<Cut> {
     (last > 0 && hi > lo).then_some(Cut { lo, shift: shift as u8, last: last as u8 })
 }
 
-/// The bit from which the keys of each bucket of `even` are equal: those of the first
+/// The bit from which the keys of each of the `buckets` of `even` are equal: those of the first
 /// value and of the last one of its cells, or of its parts of the cells that are cut; the
 /// first cell from 0 and the last one to the largest value, since they take the keys
 /// outside the cells; `bit`, that of all the keys, at most.
-fn bits_of(even: &Even, bit: u32) -> [u32; BUCKETS] {
-    let mut ends = [(u64::MAX, 0); BUCKETS];
-    for (cell, &bucket) in even.cells.iter().enumerate() {
+pub(crate) fn bits_of(even: &Even, bit: u32, buckets: usize) -> Vec<u32> {
+    let mut ends = vec![(u64::MAX, 0); buckets];
+    for (cell, &(bucket, cut)) in even.cells.iter().enumerate() {
         let first = even.lo.wrapping_add((cell as u64) << even.shift);
         let last = first.wrapping_add((1u64 << even.shift) - 1);
         let first = if cell == 0 { 0 } else { first };
         let last = if cell == CELLS - 1 { u64::MAX } else { last };
-        let Cut { lo: from, shift, last: parts } = even.cuts[even.cut[cell] as usize];
+        let Cut { lo: from, shift, last: parts } = even.cuts[cut as usize];
         for part in 0..=u64::from(parts) {
             // The part's values, the first part from the cell's first value, the last one
             // to its last; none when the cell ends before the part.
@@ -231,9 +233,9 @@ fn bits_of(even: &Even, bit: u32) -> [u32; BUCKETS] {
     }
     let apart = |(lo, hi): (u64, u64)| match lo > hi {
         true => 0,
-        false => u64::BITS - (lo ^ hi).leading_zeros(),
+        false => even.base + u64::BITS - (lo ^ hi).leading_zeros(),
     };
-    ends.map(|ends| apart(ends).min(bit))
+    ends.into_iter().map(|ends| apart(ends).min(bit)).collect()
 }
 
 /// Whether a key of the sample is over the next one of the array: keys in order,
@@ -246,6 +248,22 @@ pub(crate) fn falls<T: Key>(keys: &[T]) -> bool {
 /// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
 /// 40th key may be out of an even spread, however many keys there are.
 pub(crate) fn sample<T: Key>(keys: &[T]) -> Vec<T> { sample_of(keys, SAMPLE) }
+
+/// Whether most of `keys` are copies of one another: at most a quarter of them are `others`. With
+/// half of the keys copies of a few values and the others random, the sorts for other keys win
+/// again.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn copies<T: Key>(keys: &[T]) -> bool { others(keys) <= keys.len() / 4 }
+
+/// How many of `keys` are no copy of another one, estimated on a sample: the first key of each
+/// value there. A value too rare to be met twice in the sample counts for all its keys.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn others<T: Key>(keys: &[T]) -> usize {
+    let mut sample = sample(keys);
+    sample.sort_unstable();
+    let copies = sample.windows(2).filter(|pair| pair[0] == pair[1]).count();
+    keys.len() - (keys.len() as u128 * copies as u128 / sample.len().max(1) as u128) as usize
+}
 
 /// `count` keys spread over `keys` (not empty), or none, as `sample`.
 pub(crate) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {

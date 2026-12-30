@@ -75,7 +75,7 @@ fn api_voracious_sort() {
         got.voracious().sort();
         in_place.voracious().in_place().sort();
         assert!(got == want && in_place == want, "char n={}", n);
-        let mut bools: Vec<bool> = (0..n).map(|_| r.next() % 3 == 0).collect();
+        let mut bools: Vec<bool> = (0..n).map(|_| r.next().is_multiple_of(3)).collect();
         bools.voracious().in_place().sort();
         assert!(bools.is_sorted(), "bool n={}", n);
     }

@@ -32,12 +32,25 @@ use crate::detectors::verge::{explore_forward_asc, explore_forward_desc, explore
 /// by one thread, so this is also what random keys cost it: about twice as
 /// many keys as runs.
 const PART_RUNS: usize = 16;
-/// The most runs merged. Over them the split pass of the sort costs less than
-/// finding and reading that many places per part: from 16 runs of random 64-bit
-/// keys on (0.8 against 1.3 of the sort's time with 2 and 16 runs, M2); on
-/// x86-64, where a pass costs more, 64 runs are still as well merged (0.95 and
-/// 0.9, i5-4690K and Ryzen 3950X).
-const RUNS: usize = if cfg!(target_arch = "aarch64") { 8 } else { 64 };
+/// The most sorted runs of keys `T` merged rather than sorted. What a merge costs grows with the
+/// runs, to find and to read that many places per part; what it saves is the engine's split, dear
+/// on floats, cheap on integers. `in_place`: the engine is the split in place of the small arrays,
+/// which asks the system for no buffer when the merge needs its slots.
+///
+/// Measured on 2 to 64 runs of random keys of 32 and 64 bits, 600 000 to 30 million (Apple M2,
+/// Snapdragon X, Core Ultra 185H, Ryzen 9 3950X): 2 % over the best choice of each case on average,
+/// 11 % with 64 runs merged whatever the keys (8 on ARM).
+pub(crate) fn most_runs<T: Key>(in_place: bool) -> usize {
+    let arm = cfg!(target_arch = "aarch64");
+    match (T::BYTES, T::FLOATS) {
+        (4 | 8, true) if in_place && !arm => 8,
+        (4 | 8, false) if in_place && !arm => 2,
+        (_, true) => 64,
+        (4 | 8, false) => 8,
+        _ if arm => 8,
+        _ => 64,
+    }
+}
 
 /// Swaps of a thread at least, in `reverse`: a few KiB, the price of calling
 /// another one.
@@ -85,10 +98,11 @@ pub(crate) fn plain<T: Key>(keys: &mut [T], crew: &Crew) -> bool {
 
 /// Sorts `keys` if they are in order, nearly, or made of few runs, and says
 /// so; else leaves a permutation of them. `sort` sorts the stretches in disorder;
-/// `slot`: keys per slot.
+/// `slot`: keys per slot; `in_place`: see `most_runs`.
 pub(crate) fn settled<T: Key>(
     keys: &mut [T],
     slot: usize,
+    in_place: bool,
     crew: &Crew,
     sort: impl FnOnce(&mut [T], Vec<Range<usize>>),
 ) -> bool {
@@ -118,7 +132,7 @@ pub(crate) fn settled<T: Key>(
             return dense::count_sort(keys, window, tables, crew);
         }
     }
-    if runs.len() > RUNS {
+    if runs.len() > most_runs::<T>(in_place) {
         return false;
     }
     merge_runs(keys, runs, slot, crew, sort);

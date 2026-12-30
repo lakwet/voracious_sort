@@ -40,6 +40,23 @@ It is the order of [`f64::total_cmp`](06-guarantees.md#order-of-floats).
 
 **Optimised: yes.**
 
+## Arrays
+
+```rust
+use voracious_radix_sort::Voracious;
+
+let mut pairs = vec![[2u64, 1], [1, 9], [1, 3]];
+pairs.voracious().sort();
+assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
+```
+
+**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`,
+`i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal,
+and so on. Good for pairs of columns, hashes, or a value with its index.
+
+**Optimised: in part.** Arrays of up to 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...)
+go to our own sorts; the longer ones, and slices of fewer than 64 arrays, to the standard library's.
+
 ## Structs
 
 ```rust
@@ -82,8 +99,8 @@ assert_eq!(customers, [3, 2, 1]);
 **What it does.** With `stable()`, two orders of the same amount stay in the order they
 came in. It only matters for `sort_by_key`: equal numbers are identical.
 
-> **⚠ `stable()` and [`in_place()`](#in-place) do not work together:** the sort in place is
-> never stable, even after `stable()`.
+> **⚠ `stable()` and [`in_place()`](#in-place) do not go together:** the sort in place is not
+> stable, so asking for both does not compile.
 
 **Optimised: in part.**
 
@@ -101,8 +118,8 @@ assert_eq!(v, [4, 7, 9]);
 take a buffer as large as the slice. `in_place().sort_by_key(key)` works too,
 equal keys in any order.
 
-> **⚠ `in_place()` and [`stable()`](#stable) do not work together:** the sort in place is never
-> stable, even after `stable()`.
+> **⚠ `in_place()` and [`stable()`](#stable) do not go together:** the sort in place is not
+> stable, so asking for both does not compile.
 
 **Optimised: not yet.** For now it is the standard library's unstable sort,
 slower than `voracious().sort()` on most inputs. Take it only if you lack

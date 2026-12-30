@@ -14,7 +14,7 @@ use super::crew::Crew;
 use super::digits::{Hist, Key, BUCKETS};
 use super::gather::{sort_pieces, Below};
 use super::known::Scratch;
-use super::top::Digit;
+use super::top::{others, Digit};
 
 /// The bytes of the largest array sorted by these paths: the largest cache.
 pub(super) fn max_bytes() -> usize { crate::cache::largest_bytes() }
@@ -160,12 +160,17 @@ pub(super) fn swap_by<T: Key>(part: &mut [T], place: impl Fn(&T) -> usize, hist:
 
 /// The group of each bucket, for `groups` groups (256 at most) of successive buckets
 /// that hold about as many keys each: a bucket goes to the group its first key would
-/// have if the keys were shared evenly.
+/// have if the keys were shared evenly; one of over two even shares to the next group, for
+/// itself: it covers that one and the bucket after it starts a later one. A group of several
+/// buckets is then under three even shares: less than one for its first buckets, two at most
+/// for the last.
 pub(super) fn groups_of(hist: &Hist, groups: usize) -> [u8; BUCKETS] {
     let n = hist.iter().sum::<usize>().max(1) as u128;
     let (mut group, mut before) = ([0u8; BUCKETS], 0usize);
     for (g, &count) in group.iter_mut().zip(hist) {
-        *g = (before as u128 * groups as u128 / n).min(groups as u128 - 1) as u8;
+        let even = before as u128 * groups as u128 / n;
+        let alone = count as u128 * groups as u128 > 2 * n;
+        *g = (even + alone as u128).min(groups as u128 - 1) as u8;
         before += count;
     }
     group
@@ -221,14 +226,19 @@ fn exchange<T: Key>(
 /// every key); each part split in place into the groups; the regions exchanged: a
 /// part holds of a group what that group's place holds of the part's own, so nearly
 /// all go two by two, by all the threads (`exchange`); each group, then at home,
-/// sorted by `leaf`.
+/// sorted by `leaf`, but those of more than `most` keys, left as they are and returned: one
+/// thread each would keep the others waiting. The copies of a value are not counted
+/// (`top::others`): `leaf` sets them apart in a pass, in less time than another split takes.
+/// With each group returned, the digit that all its keys have, if it is a single bucket: always
+/// from three even shares on (`groups_of`).
 /// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
 pub(super) fn sort_grouped<T: Key>(
     keys: &mut [T],
     top: Digit,
     crew: &Crew,
+    most: usize,
     leaf: &(impl Fn(&mut [T]) + Sync),
-) {
+) -> Vec<(std::ops::Range<usize>, Option<usize>)> {
     use super::regions::RegionsGraph;
     let n = keys.len();
     let groups = crew.threads().min(n).clamp(1, BUCKETS);
@@ -267,11 +277,25 @@ pub(super) fn sort_grouped<T: Key>(
     let group_ends = exchange(keys, graph, &global, true, crew);
     // Each group sorted where it is.
     let home = Shared(keys.as_mut_ptr());
+    let place = |g: usize| if g == 0 { 0 } else { group_ends[g - 1] }..group_ends[g];
+    let left = Mutex::new(Vec::new());
     each(groups, crew, |g| {
-        let (start, end) = (if g == 0 { 0 } else { group_ends[g - 1] }, group_ends[g]);
+        let at = place(g);
         // SAFETY: the group's own places of the array; each task takes a group once.
-        leaf(unsafe { std::slice::from_raw_parts_mut(home.get().add(start), end - start) });
+        let group = unsafe { std::slice::from_raw_parts_mut(home.get().add(at.start), at.len()) };
+        if group.len() > most && others(group) > most {
+            left.lock().expect("gargantua: lock").push(at);
+        } else {
+            leaf(group);
+        }
     });
+    let digit = |at: &std::ops::Range<usize>| {
+        let g = group_ends.partition_point(|&end| end <= at.start);
+        let mut held = (0..BUCKETS).filter(|&b| group[b] as usize == g && all[b] > 0);
+        held.next().filter(|_| held.next().is_none()).map(|b| (first + b) % BUCKETS)
+    };
+    let left = left.into_inner().expect("gargantua: lock");
+    left.into_iter().map(|at| (at.clone(), digit(&at))).collect()
 }
 
 /// Sorts `keys`, equal from `bit` up and covered by `top`'s digit, in place on the

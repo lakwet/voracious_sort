@@ -72,7 +72,7 @@ releases are measured against. You can run the benchmarks on your own machine
 [dependencies]
 voracious_radix_sort = "2.1"
 # The multithread sort:
-# voracious_radix_sort = { version = "2.1", features = ["voracious_multithread"] }
+# voracious_radix_sort = { version = "2.1", features = ["multithread"] }
 ```
 
 ```rust
@@ -89,7 +89,7 @@ events.voracious().stable().sort_by_key(|e| e.time);
 // Or unstably (equal keys in any order, sometimes faster):
 events.voracious().sort_by_key(|e| e.time);
 
-// On several threads (feature `voracious_multithread`):
+// On several threads (feature `multithread`):
 let mut keys: Vec<u64> = (0..3_000_000u64).rev().collect();
 keys.voracious_mt().sort();
 keys.voracious_mt().threads(4).low_memory(true).sort();
@@ -100,11 +100,11 @@ works on slices, `Vec` and arrays, and has two methods:
 
 | call | sorts |
 |---|---|
-| `voracious().sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64` |
+| `voracious().sort()` | `bool`, `char`, `u8`, `u16`, `u32`, `u64`, `u128`, `usize`, `i8`, `i16`, `i32`, `i64`, `i128`, `isize`, `f32`, `f64`, and arrays of a fixed length (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...) in dictionary order |
 | `voracious().stable().sort_by_key(key)` | any element, by a key of one of the types above, or of a type implementing `SortKey`; equal keys keep their order |
 | `voracious().sort_by_key(key)` | the same, equal keys in any order |
 | `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
-| `voracious_mt().sort()` | the types of `voracious().sort()` and the arrays of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), on several threads (feature `voracious_multithread`, *in development*) |
+| `voracious_mt().sort()` | the types of `voracious().sort()`, on several threads (feature `multithread`; `multithread_small` for `bool` and the integers of 8 and 16 bits, `multithread_128` for those of 128; *in development*) |
 | `voracious_mt().sort_by_key(key)` | any element by a key on several threads, equal keys in any order; with `stable()`, in theirs (*in development*: right, not yet as fast as it will be) |
 
 Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
@@ -262,7 +262,7 @@ make test-miri    # memory checks under Miri
 make test-fuzzy   # random arrays, for a while
 ```
 
-- **`make test`** (or `cargo test --release --features voracious_multithread`):
+- **`make test`** (or `cargo test --release --features multithread_all`):
   every key type on many distributions of the keys (uniform, sorted, reversed,
   sawtooth, runs, few values, Zipf, clusters, timestamps, NaNs...), at every
   size where the sort changes its method and at the benchmark sizes, compared

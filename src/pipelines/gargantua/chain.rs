@@ -94,7 +94,8 @@ pub(crate) fn order<T: Key>(
             let looked = parts.iter().any(|part| part.len() == keys.len());
             sort(keys, parts, Known { looked, ..Known::from(bit) })
         };
-        if routes::tried(Route::Runs, n, || runs::settled(keys, slot, crew, sort)) {
+        let in_place = cfg.regions > 0;
+        if routes::tried(Route::Runs, n, || runs::settled(keys, slot, in_place, crew, sort)) {
             return None;
         }
     }

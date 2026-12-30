@@ -8,7 +8,7 @@
 //! (see `RELEASES.md`); version 1.2.2 stays available. Since 3.0 a sort is set up
 //! by options then started: [`Voracious::voracious`] on the calling thread,
 //! [`Voracious::voracious_mt`] on several threads (a new multithread sort, feature
-//! `voracious_multithread`). They replace the methods of 1.x and 2.x (`voracious_sort`
+//! `multithread`). They replace the methods of 1.x and 2.x (`voracious_sort`
 //! and its variants), removed in 3.0.
 //!
 //! # Primitive types
@@ -137,8 +137,9 @@ pub(crate) mod cache;
 pub(crate) mod engines;
 pub(crate) mod pipelines;
 #[cfg(test)] pub(crate) mod testing;
-// Proofs for the Kani model checker (`cargo kani`, see `kani.rs`).
-#[cfg(kani)] mod kani;
+// Proofs for the Kani model checker (`make kani`, see `kani.rs`): not in the published package,
+// hence the feature (`cfg(kani)` alone is on for every crate of a project that Kani checks).
+#[cfg(all(kani, feature = "kani_proofs"))] mod kani;
 
 // The examples of the user documentation, compiled and run by `make test-docs` (docs/ is not in
 // the published package, so only under this cfg).
@@ -167,7 +168,7 @@ mod docs {
 }
 
 #[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
-pub use crate::api::{InPlaceSort, Sort, Sortable, Voracious};
+pub use crate::api::{InPlaceSort, Sort, Sortable, StableSort, Voracious};
 pub use crate::pipelines::devour::{devour_sort, DevourSort};
 pub use crate::pipelines::famished::{
     famished_sort_by_key, famished_sort_unstable_by_key, SortKey,

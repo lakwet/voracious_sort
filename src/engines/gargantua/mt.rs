@@ -138,7 +138,7 @@ struct Shared<'a, T, const B: usize = BUCKETS> {
     /// The values the pass counts instead of moving them (`apart`).
     values: Option<Box<[T; B]>>,
     /// The buckets of the digit, if it is evened (`top::even`).
-    even: Option<Even>,
+    even: Option<Box<Even>>,
     /// The slot of each output slice (`NONE` until touched).
     out: Vec<AtomicU32>,
 }
@@ -282,6 +282,33 @@ impl Drop for Level {
     fn drop(&mut self) { LEVELS.with(|levels| levels.set(levels.get() - 1)) }
 }
 
+/// The keys of the largest group of `n` keys that one of `t` threads sorts alone
+/// (`light::sort_grouped`): `GROUP_SHARES` even shares of them, `LARGE_KEYS` at least;
+/// `uneven`: on cores of two kinds.
+#[cfg(feature = "voracious_multithread")]
+pub(super) fn largest_group(n: usize, t: usize, uneven: bool) -> usize {
+    let least = if uneven { UNEVEN * LARGE_KEYS } else { LARGE_KEYS };
+    (GROUP_SHARES * n.div_ceil(t)).max(least)
+}
+
+/// Even shares of the largest group that one thread sorts. Two groups that hold all the keys
+/// (values around two centres): 0.37 to 0.7 of the time that one thread for each takes, 300 000
+/// to 2 million keys (Ryzen 9 3950X, Core Ultra 185H), as much with 2 shares; no other of the
+/// ten shapes measured is slower.
+#[cfg(feature = "voracious_multithread")]
+const GROUP_SHARES: usize = 3;
+
+/// The keys from which a group is worth all the threads: two of them at least have what makes
+/// them worth calling (`pipelines::gargantua::THREAD_KEYS`).
+#[cfg(feature = "voracious_multithread")]
+const LARGE_KEYS: usize = 1 << 15;
+
+/// How many times `LARGE_KEYS` on cores of two kinds, whose threads wait for the slowest one:
+/// groups of 50 000 to 100 000 keys of 64 bits take 1.1 to 1.5 times as long on all of them as on
+/// one (Core Ultra 185H, 16 threads), those of 250 000 keys 0.7 to 0.95.
+#[cfg(feature = "voracious_multithread")]
+const UNEVEN: usize = 4;
+
 /// `run` for 2 keys or more, what is `known` of them, on the threads of `crew`.
 #[allow(clippy::too_many_arguments)]
 fn run_crew<T: Key>(
@@ -351,18 +378,28 @@ fn run_crew<T: Key>(
         && (cfg.grouped || !T::MAGNITUDE)
         && size_of_val(keys) <= super::light::max_bytes()
     {
-        // A group of the digit's values per thread, sorted whole by `quick::group`; on
-        // trial, by the vectorised quicksort at both widths (`Q`), or by another sort of
-        // the type (`W`).
+        // A group of the digit's values per thread, sorted whole by `quick::group` unless it
+        // is too large; on trial, by the vectorised quicksort at both widths (`Q`), or by
+        // another sort of the type (`W`).
         if cfg.grouped {
-            #[cfg(any(test, feature = "ab"))]
-            if cfg.quick {
-                super::light::sort_grouped(keys, top, crew, &super::quick::sort::<T>);
-                return crew::mark("grouped");
-            }
-            match cfg.by_word {
-                0 => super::light::sort_grouped(keys, top, crew, &super::quick::group::<T>),
-                _ => super::light::sort_grouped(keys, top, crew, &trial_leaf::<T>(cfg)),
+            use super::light::sort_grouped;
+            let most = largest_group(n, t.min(BUCKETS), crate::engines::uneven_cores());
+            let large = match cfg.by_word {
+                #[cfg(any(test, feature = "ab"))]
+                0 if cfg.quick => sort_grouped(keys, top, crew, most, &super::quick::sort::<T>),
+                0 => sort_grouped(keys, top, crew, most, &super::quick::group::<T>),
+                _ => sort_grouped(keys, top, crew, most, &trial_leaf::<T>(cfg)),
+            };
+            crew::mark("groups sorted");
+            // The others by all the threads, a level down the key, since each is one bucket: its
+            // order is lost, what its values are is asked again.
+            for (part, digit) in large {
+                let bit = digit.map_or(bit, |d| match T::MAGNITUDE {
+                    true => T::equal_from(d, top.shift, BUCKETS),
+                    false => top.shift,
+                });
+                let known = Known { looked: true, ..Known::from(bit) };
+                run_crew(T::plain(&mut keys[part]), k, w, crew, cfg, par_un, audit, known);
             }
             return crew::mark("grouped");
         }
@@ -499,6 +536,12 @@ fn slots_of<T: Key>(keys: &mut [T], k: usize, aux: usize, cfg: Config) -> Slots<
     slots
 }
 
+/// Whether the first split of keys `T` may be evened (`evened::even_wide`): wide keys, but those
+/// split on their magnitude.
+fn chained_wide<T: Key>(cfg: Config) -> bool {
+    cfg.again && T::BYTES > size_of::<u64>() && !T::MAGNITUDE
+}
+
 /// The keys split in `B` buckets (a power of two) on their top digit, each bucket then
 /// gathered from its chains, sorted and written home (`gather`); what is left to sort.
 /// Never inlined: one copy per number of buckets, each with its own tables, would add up
@@ -520,13 +563,21 @@ fn split_home<T: Key, const B: usize>(
     let mut top = wide.filter(|_| !whole).unwrap_or(first.top);
     let k = if whole { first.k } else { super::slot_keys_in::<T>(cfg, n, lots, B) };
     let k = k.min(first.k).max(w);
-    let values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
+    let mut values = super::apart::values::<T, B>(super::top::sample(keys), top.shift);
     // Buckets evened, when no value is counted apart: their order starts at 0.
     let capped = super::gather::gathered_max::<T>(cfg.capped, cfg.uneven, n, B);
     let most = super::gather::alone::<T>(n, k, t, capped, B);
     let evened = spanned.filter(|_| whole && cfg.even && values.is_none());
     let even = |_| super::top::even(keys, top, bit, most, cfg.cut, cfg.even_large);
     let evened = evened.and_then(even);
+    // Wide keys: evened before anything is counted apart, which later splits do.
+    let evened = evened.or_else(|| {
+        let span = spanned.filter(|_| chained_wide::<T>(cfg))?;
+        super::evened::even_wide(keys, top, span, bit, most, B)
+    });
+    if evened.is_some() {
+        values = None;
+    }
     if evened.is_some() {
         top.first = 0;
         crew::mark("evened");
@@ -542,7 +593,7 @@ fn split_home<T: Key, const B: usize>(
     crew::mark("shared");
     let cur = split_passes(&mut sh, crew, &[top.shift], &mut global, audit);
     crew::mark("split");
-    let bits = evened.as_ref().map(|e| &e.bits);
+    let bits = evened.as_ref().map(|e| &e.bits[..]);
     gather_split(&sh, cur, First { k, top, ..first }, crew, bits, most)
 }
 
@@ -553,7 +604,7 @@ fn gather_split<T: Key, const B: usize>(
     cur: usize,
     first: First,
     crew: &Crew,
-    bits: Option<&[u32; BUCKETS]>,
+    bits: Option<&[u32]>,
     most: usize,
 ) -> Left<T> {
     let First { k, w, cfg, par_un, top, .. } = first;

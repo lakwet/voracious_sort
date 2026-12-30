@@ -59,11 +59,12 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
 }
 
 /// The radix path (copy of `pipelines::path`); the first matching
-/// rule wins.
+/// rule wins. `most`: the levels of runs merged at most, the array sorted whole over them.
 fn path(
     arr: &mut [Key],
     known: Unsorted,
     detect: &dyn Fn(&mut [Key], usize) -> bool,
+    most: usize,
     sort: &dyn Fn(&mut [Key]),
 ) {
     let n = arr.len();
@@ -93,7 +94,7 @@ fn path(
             }
             let tail = &mut arr[p..];
             if tail.len() >= TAIL_PATH_MIN {
-                path(tail, Unsorted::default(), detect, sort);
+                path(tail, Unsorted::default(), detect, most, sort);
             } else if presorted(tail).is_err() {
                 sort(tail);
             }
@@ -140,7 +141,7 @@ fn path(
         }
     };
     chain! {
-        "verge_whole" if unpredictable && !simd_merge => do { sort(arr) };
+        "verge_whole" if levels > most || unpredictable && !simd_merge => do { sort(arr) };
         "verge_simd_merge" if unpredictable => do {
             sort_chunks(arr);
             merge::merge_runs_simd(arr, &mut separators);

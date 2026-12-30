@@ -141,6 +141,7 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.extend(engine_sample_repeats(n, width, seed ^ 24));
     out.extend(float_order_plant(n, width, seed ^ 25));
     out.extend(float_half_prefix(n, width, seed ^ 26));
+    out.push(("low outliers", low_outliers(n, width, seed ^ 27)));
     if width >= 64 {
         out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
         out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));

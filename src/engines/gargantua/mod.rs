@@ -70,7 +70,7 @@ pub(crate) mod words;
 
 // The detectors of the multithread sort (`detectors::multithread`), under the names
 // this folder's files know them by.
-use crate::detectors::multithread::{apart, dense, runs, top};
+use crate::detectors::multithread::{apart, dense, evened, runs, top};
 #[cfg(test)] use crate::detectors::multithread::{few, near, plateaus};
 #[cfg(feature = "ab")] pub(crate) use crate::pipelines::gargantua::chain::STEPS_OFF;
 use digits::Hist;
@@ -346,7 +346,8 @@ pub(crate) struct Config {
     /// many bytes at least.
     pub(crate) regions: usize,
     /// With `regions`: as many groups of the digit's values as threads, a group
-    /// sorted whole by a thread (`light::sort_grouped`).
+    /// sorted whole by a thread (`light::sort_grouped`), or by all of them if it is
+    /// too large (`mt::largest_group`).
     pub(crate) grouped: bool,
     /// Trial, with `grouped`: the groups (and the parts sorted alone) by the type's sort
     /// on trial, the one of this number (`Key::trial_leaf`: 128-bit integers and arrays

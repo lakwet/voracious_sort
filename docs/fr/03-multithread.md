@@ -1,7 +1,7 @@
 # Multithread
 
 `voracious_mt()` trie sur plusieurs threads. Activez d'abord la feature
-[`voracious_multithread`](05-features.md#voracious_multithread). Ses options (`threads`,
+[`multithread`](05-features.md#laquelle-choisir). Ses options (`threads`,
 `with_pool`, `low_memory`, `stable`) vont ensemble, dans n'importe quel ordre.
 
 **Optimisé** dit à quel point un tri a été travaillé : **oui**, mesuré face aux meilleurs
@@ -23,7 +23,8 @@ par cœur physique. Appelez-le à toutes les tailles : les slices courtes (moins
 de 65 536 clés de 32 ou 64 bits) sont d'elles-mêmes triées sur le thread
 appelant.
 
-**Optimisé : oui** pour les clés de 32 et 64 bits ; en partie pour les autres.
+**Optimisé : oui** pour les clés de 32 et 64 bits ; en partie pour celles de 8, 16 et 128 bits, qui
+demandent [leur propre feature](05-features.md#laquelle-choisir).
 *En développement* : la vitesse et les réglages par défaut peuvent changer
 d'une version à l'autre, pas les résultats.
 
@@ -60,7 +61,7 @@ assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
 ```
 
 **Ce que ça fait.** Trie des tableaux de longueur fixe de `u8`, `u16`, `u32`,
-`u64` ou `usize` : par le premier nombre, puis par le deuxième quand les
+`u64`, `usize`, `i32`, `i64`, `isize`, `f32` ou `f64` : par le premier élément, puis par le deuxième quand les
 premiers sont égaux, et ainsi de suite. Les tableaux de plus de 64 octets sont
 triés sur le thread appelant.
 

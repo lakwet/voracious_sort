@@ -31,7 +31,7 @@ fn separate(arr: &mut [Key], known: Unsorted) {
                 )));
     if half || (n >= path_from && !light_takes(arr, known) && global_trend(arr)) {
         trace!("separate_path");
-        path(arr, known, &detect, &engine);
+        path(arr, known, &detect, usize::MAX, &engine);
         return;
     }
     let light_from = match m {

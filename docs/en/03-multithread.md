@@ -1,7 +1,7 @@
 # Multithread
 
 `voracious_mt()` sorts on several threads. Turn the feature
-[`voracious_multithread`](05-features.md#voracious_multithread) on first. Its options
+[`multithread`](05-features.md#which-one-to-use) on first. Its options
 (`threads`, `with_pool`, `low_memory`, `stable`) go together, in any order.
 
 **Optimised** says how much a sort was worked on: **yes**, measured against the best other
@@ -22,7 +22,8 @@ assert!(v.is_sorted());
 physical core. Call it at any size: short slices (under 65 536 keys of 32 or
 64 bits) are sorted on the calling thread by themselves.
 
-**Optimised: yes** for the keys of 32 and 64 bits; in part for the others. *In
+**Optimised: yes** for the keys of 32 and 64 bits; in part for those of 8, 16 and 128 bits, which need
+[a feature of their own](05-features.md#which-one-to-use). *In
 development*: the speed and the defaults may change from one release to the
 next, not the results.
 
@@ -57,8 +58,8 @@ pairs.voracious_mt().sort();
 assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
 ```
 
-**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`
-or `usize`: by the first number, then the second when the first are equal, and
+**What it does.** Sorts arrays of a fixed length of `u8`, `u16`, `u32`, `u64`,
+`usize`, `i32`, `i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal, and
 so on. Arrays of more than 64 bytes are sorted on the calling thread.
 
 **Optimised: in part.**

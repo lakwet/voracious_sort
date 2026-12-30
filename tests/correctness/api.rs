@@ -53,7 +53,7 @@ fn every_builder_on_vec_and_slice() {
             assert_eq!(r, all, "sort_by_key elements n={} in place {}", n, in_place);
         }
 
-        #[cfg(feature = "voracious_multithread")]
+        #[cfg(feature = "multithread_all")]
         {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
             let mut v = base.clone();

@@ -40,6 +40,25 @@ de [`f64::total_cmp`](06-guarantees.md#ordre-des-flottants).
 
 **Optimisé : oui.**
 
+## Tableaux
+
+```rust
+use voracious_radix_sort::Voracious;
+
+let mut paires = vec![[2u64, 1], [1, 9], [1, 3]];
+paires.voracious().sort();
+assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
+```
+
+**Ce que ça fait.** Trie des tableaux de longueur fixe de `u8`, `u16`, `u32`, `u64`, `usize`,
+`i32`, `i64`, `isize`, `f32` ou `f64` : par le premier élément, puis par le deuxième quand les
+premiers sont égaux, et ainsi de suite. Pratique pour deux colonnes, des empreintes, ou une valeur
+avec son indice.
+
+**Optimisé : en partie.** Les tableaux de 128 bits au plus (`[u64; 2]`, `[u32; 4]`,
+`[u8; 16]`...) passent par nos tris ; les plus longs, et les slices de moins de 64 tableaux, par
+celui de la bibliothèque standard.
+
 ## Structures
 
 ```rust
@@ -82,8 +101,8 @@ assert_eq!(clients, [3, 2, 1]);
 **Ce que ça fait.** Avec `stable()`, deux commandes du même montant restent dans
 leur ordre d'arrivée. Ça ne compte que pour `sort_by_key` : des nombres égaux sont identiques.
 
-> **⚠ `stable()` et [`in_place()`](#in-place) ne marchent pas ensemble :** le tri in place n'est
-> jamais stable, même après `stable()`.
+> **⚠ `stable()` et [`in_place()`](#in-place) ne vont pas ensemble :** le tri in place n'est pas
+> stable, donc demander les deux ne compile pas.
 
 **Optimisé : en partie.**
 
@@ -101,8 +120,8 @@ assert_eq!(v, [4, 7, 9]);
 peuvent en prendre un aussi grand que la slice. `in_place().sort_by_key(cle)`
 marche aussi, clés égales dans n'importe quel ordre.
 
-> **⚠ `in_place()` et [`stable()`](#stable) ne marchent pas ensemble :** le tri in place n'est
-> jamais stable, même après `stable()`.
+> **⚠ `in_place()` et [`stable()`](#stable) ne vont pas ensemble :** le tri in place n'est pas
+> stable, donc demander les deux ne compile pas.
 
 **Optimisé : pas encore.** C'est pour l'instant le tri instable de la
 bibliothèque standard, plus lent que `voracious().sort()` sur la plupart des

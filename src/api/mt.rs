@@ -2,10 +2,8 @@
 //! and the types it sorts.
 
 use crate::api::Sortable;
-use crate::engines::gargantua::arrays::of_narrow;
 use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
-use crate::engines::gargantua::words::of_arrays;
 #[cfg(test)] use crate::engines::gargantua::Config;
 use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Cores, Small, Way};
 
@@ -15,8 +13,20 @@ mod sealed {
 
 /// The element types the multithread sort takes: `bool`, `char`, every integer
 /// type, `f32` / `f64` (in [`f64::total_cmp`] order), and the arrays of a fixed
-/// length of `u8`, `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`,
-/// `[usize; 2]`, `[u8; 16]`...), in the arrays' own order: the first word first.
+/// length of `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+/// (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`, `[u8; 16]`...), in dictionary order: the first
+/// element first, each in its type's order.
+///
+/// The Cargo feature `multithread` has the integers of 32 and 64 bits, `char`, `f32`, `f64` and
+/// the arrays; `multithread_small` adds `bool` and the integers of 8 and 16 bits,
+/// `multithread_128` adds `u128` and `i128`, `multithread_all` both.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be sorted on several threads with these Cargo features",
+    label = "not a type of `voracious_mt().sort()` here",
+    note = "`bool` and the integers of 8 and 16 bits need the feature `multithread_small`, `u128` \
+            and `i128` the feature `multithread_128`; `multithread_all` has both",
+    note = "any other type is sorted by a key: `voracious_mt().sort_by_key(key)`"
+)]
 pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
     /// Whether the type has the paths of the small arrays (`pipelines::gargantua::way`).
     #[doc(hidden)]
@@ -46,54 +56,17 @@ macro_rules! mt_sortable {
         }
     )*};
 }
-mt_sortable!(std::convert::identity, floats false: bool, char, u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
+mt_sortable!(std::convert::identity, floats false: char, u32, u64, i32, i64);
+#[cfg(any(test, feature = "multithread_small"))]
+mt_sortable!(std::convert::identity, floats false: bool, u8, u16, i8, i16);
+#[cfg(any(test, feature = "multithread_128"))]
+mt_sortable!(std::convert::identity, floats false: u128, i128);
 mt_sortable!(of_usize, floats false: usize);
 mt_sortable!(of_isize, floats false: isize);
 mt_sortable!(of_f32, floats true: f32);
 mt_sortable!(of_f64, floats true: f64);
 
-impl<const N: usize> sealed::Sealed for [u64; N] {}
-impl<const N: usize> MtSortable for [u64; N] {
-    fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-        pipeline::sort(of_arrays(keys), Self::SMALL, threads, low_memory)
-    }
-
-    fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
-}
-
-macro_rules! mt_sortable_arrays {
-    ($($w:ty),*) => {$(
-        impl<const N: usize> sealed::Sealed for [$w; N] {}
-        impl<const N: usize> MtSortable for [$w; N] {
-            fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-                pipeline::sort(of_narrow(keys), Self::SMALL, threads, low_memory)
-            }
-
-            fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
-        }
-    )*};
-}
-mt_sortable_arrays!(u8, u16, u32);
-
-/// The arrays of `usize` as arrays of the words of that width.
-#[cfg(target_pointer_width = "64")]
-type SizedWord = u64;
-#[cfg(target_pointer_width = "32")]
-type SizedWord = u32;
-#[cfg(target_pointer_width = "16")]
-type SizedWord = u16;
-
-impl<const N: usize> sealed::Sealed for [usize; N] {}
-impl<const N: usize> MtSortable for [usize; N] {
-    fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool) {
-        // SAFETY: `usize` has the size, the alignment and the values of `SizedWord` on
-        // this target, so the arrays have those of the arrays of it; same borrow.
-        let words = unsafe { &mut *(keys as *mut [Self] as *mut [[SizedWord; N]]) };
-        <[SizedWord; N]>::crew_sort(words, threads, low_memory)
-    }
-
-    fn alone_sort(keys: &mut [Self]) { keys.sort_unstable() }
-}
+mod arrays;
 
 /// A multithread sort being set up: see [`Voracious::voracious_mt`](crate::Voracious::voracious_mt).
 #[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
@@ -140,9 +113,9 @@ impl<'a, T> MtSort<'a, T> {
     }
 
     /// Sorts the slice: `bool`, `char`, integers, `f32` / `f64`, and the arrays of a fixed
-    /// length of words ([`MtSortable`]). Arrays under 1 MiB of keys (65 536 keys
-    /// for the 32-bit and 64-bit ones), and elements of more than 64 bytes, are sorted on the
-    /// calling thread, whatever was asked.
+    /// length of words ([`MtSortable`]). Slices under 1 MiB (or of fewer than
+    /// 65 536 keys, for those of 32 and 64 bits and the arrays of a fixed length), and elements
+    /// of more than 64 bytes, are sorted on the calling thread, whatever was asked.
     pub fn sort(self)
     where
         T: MtSortable,

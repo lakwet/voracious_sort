@@ -123,6 +123,14 @@ impl<const N: usize> Key for Words<N> {
         let first = *keys.first()?;
         Some(keys.iter().fold((first, first), |(lo, hi), &k| (lo.min(k), hi.max(k))))
     }
+    #[cfg(any(test, feature = "voracious_multithread"))]
+    fn leaf_sort(keys: &mut [Self]) {
+        // SAFETY: `Words` is a transparent array of `u64`; same borrow.
+        crate::pipelines::arrays::sort_bucket(unsafe {
+            &mut *(keys as *mut [Self] as *mut [[u64; N]])
+        })
+    }
+    #[cfg(not(any(test, feature = "voracious_multithread")))]
     fn leaf_sort(keys: &mut [Self]) { keys.sort_unstable() }
     #[cfg(feature = "voracious_multithread")]
     fn trial_leaf(keys: &mut [Self], which: usize) {

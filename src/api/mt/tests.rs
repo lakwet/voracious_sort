@@ -164,9 +164,58 @@ fn mt_api_arrays() {
         want.sort_unstable();
         check(&input, &want, "[u8; 16]");
     }
+    let mut none = [[0f64; 0]; 1000];
+    none.voracious_mt().threads(4).sort();
     let mut none = [[0u64; 0]; 1000];
     none.voracious_mt().threads(4).sort();
     assert_eq!(none.len(), 1000);
+}
+
+/// The arrays of signed integers and of floats: the first element first, each in its type's
+/// order (the floats': `total_cmp`, NaN and both zeros included).
+#[test]
+fn mt_api_arrays_signed() {
+    let mut r = Rng(229);
+    fn sorted<E: Copy, const N: usize>(input: &[[E; N]], bits: fn(E) -> u64, name: &str)
+    where
+        [E; N]: MtSortable,
+    {
+        // The standard sort on the elements' bits set in their order.
+        let as_bits =
+            |keys: &[[E; N]]| -> Vec<[u64; N]> { keys.iter().map(|k| k.map(bits)).collect() };
+        let mut want = as_bits(input);
+        want.sort_unstable();
+        for (threads, low) in [(0, false), (4, false), (4, true), (1, false)] {
+            let mut got = input.to_vec();
+            got.voracious_mt().threads(threads).low_memory(low).sort();
+            assert!(as_bits(&got) == want, "{} {} keys, t {}", name, input.len(), threads);
+        }
+    }
+    fn float(k: f64) -> u64 { k.to_bits() ^ ((k.to_bits() as i64 >> 63) as u64 | 1 << 63) }
+    fn single(k: f32) -> u64 {
+        u64::from(k.to_bits() ^ ((k.to_bits() as i32 >> 31) as u32 | 1 << 31))
+    }
+    for bytes in BYTES {
+        let input: Vec<[i32; 4]> =
+            keys(bytes, &mut r, |x| [(x % 3) as i32 - 1, -((x % 7) as i32), x as i32, 9]);
+        sorted(&input, |k| (i64::from(k) - i64::from(i32::MIN)) as u64, "[i32; 4]");
+        let input: Vec<[i64; 2]> = keys(bytes, &mut r, |x| [x as i64 >> 50, x as i64]);
+        sorted(&input, |k| (k as u64) ^ 1 << 63, "[i64; 2]");
+        let input: Vec<[isize; 2]> = keys(bytes, &mut r, |x| [x as isize % 9, x as isize]);
+        sorted(&input, |k| (k as i64 as u64) ^ 1 << 63, "[isize; 2]");
+        let input: Vec<[f64; 3]> = keys(bytes, &mut r, |x| {
+            let first = [0.0, -0.0, f64::NAN, -f64::NAN, -1.0][x as usize % 5];
+            [first, (x >> 32) as f64 - 2e9, f64::from_bits(x)]
+        });
+        sorted(&input, float, "[f64; 3]");
+        // Even between two bounds: split on their magnitude.
+        let input: Vec<[f64; 3]> =
+            keys(bytes, &mut r, |x| [x as f64 / 1e19 - 0.7, (x % 5) as f64, -(x as f64)]);
+        sorted(&input, float, "[f64; 3], even");
+        let input: Vec<[f32; 2]> =
+            keys(bytes, &mut r, |x| [f32::from_bits((x >> 32) as u32), x as i32 as f32]);
+        sorted(&input, single, "[f32; 2]");
+    }
 }
 
 /// `threads_for`, on each way: one thread under its least keys (bytes for the split) whatever
@@ -199,9 +248,13 @@ fn mt_api_threads_for() {
     // Keys of 64 bits: the groups stay under the buffers that come fresh from the system.
     let threads = |keys| threads_for(keys, 8, Way::Looks, 0, 22, 16);
     assert_eq!([threads(ALONE_KEYS), threads(8 * 12_288), threads(1 << 20)], [5, 8, 16]);
+    // Elements of 64 bytes: several threads from 1 MiB on.
+    let wide = |keys| threads_for(keys, 64, Way::Regions, 0, 22, 16);
+    assert_eq!([wide(16_383), wide(16_384)], [1, 10]);
 }
 
-/// The types with the paths of the small arrays: the primitive ones of 32 and 64 bits.
+/// The types with the paths of the small arrays: the primitive ones of 32 and 64 bits, the
+/// arrays of a fixed length.
 #[test]
 fn mt_api_small_types() {
     fn small<T: MtSortable>(_: T) -> Small { T::SMALL }
@@ -209,8 +262,9 @@ fn mt_api_small_types() {
     assert_eq!((integers, small(1isize)), ([Small::Integers; 6], Small::Integers));
     assert_eq!([small(1f32), small(1f64)], [Small::Floats; 2]);
     let narrow = [small(true), small(1u8), small(1i8), small(1u16), small(1i16)];
-    let wide = [small(1u128), small(1i128), small([1u64]), small([1u32; 2]), small([1u8; 4])];
-    assert_eq!((narrow, wide, small([1usize; 1])), ([Small::No; 5], [Small::No; 5], Small::No));
+    assert_eq!((narrow, small(1u128), small(1i128)), ([Small::No; 5], Small::No, Small::No));
+    let arrays = [small([1u64]), small([1i32; 2]), small([1f64; 4]), small([1usize; 1])];
+    assert_eq!(arrays, [Small::Arrays; 4]);
 }
 
 /// `Config::MT`, `Config::mt` and `Config::small`: the multithread variants by their letters,
@@ -426,7 +480,7 @@ fn mt_api_nested_keys_on_a_small_stack() {
             let mut nested = |bytes: usize| {
                 let mut key = vec![shared; bytes];
                 let mut depth = 0;
-                while depth < bytes - 1 && r.next() % 50 != 0 {
+                while depth < bytes - 1 && !r.next().is_multiple_of(50) {
                     depth += 1;
                 }
                 key[depth..].iter_mut().for_each(|b| *b = r.next() as u8 | 1);

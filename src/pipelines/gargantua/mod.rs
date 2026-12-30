@@ -113,14 +113,16 @@ pub(crate) enum Way {
     Split,
 }
 
-/// Whether a type has the paths of the small arrays: the 32-bit and 64-bit keys, the ones they
-/// are measured on, and whose single-thread sort has the detectors they rely on.
+/// Whether a type has the paths of the small arrays: the 32-bit and 64-bit keys, whose
+/// single-thread sort has the detectors that `Way::Looks` relies on; the arrays of a fixed length,
+/// whose has none: the regions alone.
 #[cfg(feature = "voracious_multithread")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Small {
     No,
     Integers,
     Floats,
+    Arrays,
 }
 
 #[cfg(feature = "voracious_multithread")]
@@ -152,7 +154,7 @@ pub(crate) fn way(bytes: usize, small: Small, low_memory: bool) -> Way {
     let sooner = clusters && small == Small::Integers && !low_memory;
     if !paths || bytes > regions_max(largest, l3s, sooner) {
         Way::Split
-    } else if bytes <= LOOKS_BYTES {
+    } else if bytes <= LOOKS_BYTES && small != Small::Arrays {
         Way::Looks
     } else {
         Way::Regions
@@ -186,7 +188,8 @@ pub(crate) fn cores_for(keys: usize, way: Way, cores: Cores) -> usize {
 }
 
 /// The threads for `keys` keys of `size` bytes sorted by `way` in a pool of `pool` threads on
-/// `cores` physical cores: one under `ALONE_KEYS`; else `asked`, no more than the pool has;
+/// `cores` physical cores: one under `ALONE_KEYS` (`SPLIT_ALONE_BYTES` of wider ones); else
+/// `asked`, no more than the pool has;
 /// with no number asked (0), one per core (the pool's threads at most), and no more than one
 /// per `thread_keys` (`SPLIT_ALONE_BYTES`, `SPLIT_THREAD_BYTES` for the split).
 #[cfg(feature = "voracious_multithread")]
@@ -200,7 +203,9 @@ pub(crate) fn threads_for(
 ) -> usize {
     let (amount, alone, each) = match way {
         Way::Split => (keys * size, SPLIT_ALONE_BYTES, SPLIT_THREAD_BYTES),
-        Way::Looks | Way::Regions => (keys, ALONE_KEYS, thread_keys(size)),
+        Way::Looks | Way::Regions => {
+            (keys, ALONE_KEYS.min(SPLIT_ALONE_BYTES / size.max(1)), thread_keys(size))
+        },
     };
     if amount < alone {
         return 1;
@@ -257,24 +262,15 @@ pub(crate) fn sort<T: Key>(keys: &mut [T], small: Small, threads: usize, low_mem
 #[cfg(feature = "voracious_multithread")]
 fn by_pieces<T: Key>(low_memory: bool) -> bool { !low_memory && vectorised::<T>() }
 
-/// Whether most of `keys` are copies of one another, on a sample: at least `COPIES` quarters of it.
-/// Their pieces are then sorted by the vectorised quicksort and merged value by value, which
-/// takes 0.15 to 0.5 of the time of the regions (one random key in 40 or in 20, 4 or 16 values;
-/// Ryzen 9 3950X, 100 000 to 300 000 keys of 32 bits, fresh pages). On other keys the pieces
-/// take twice the time of the regions: their buffers, twice the array, come fresh from the
-/// system. No bet: both sort any keys.
+/// Whether most of `keys` are copies of one another (`top::copies`). Their pieces are then sorted
+/// by the vectorised quicksort and merged value by value, which takes 0.15 to 0.5 of the time of
+/// the regions (one random key in 40 or in 20, 4 or 16 values; Ryzen 9 3950X, 100 000 to
+/// 300 000 keys of 32 bits, fresh pages). On other keys the pieces take twice the time of the
+/// regions: their buffers, twice the array, come fresh from the system. No bet: both sort any
+/// keys.
 #[cfg(feature = "voracious_multithread")]
-fn repeated<T: Key>(keys: &[T]) -> bool {
-    let mut sample = crate::detectors::multithread::top::sample(keys);
-    sample.sort_unstable();
-    let copies = sample.windows(2).filter(|pair| pair[0] == pair[1]).count();
-    4 * copies >= COPIES * sample.len()
-}
-
-/// Quarters of the sample of `repeated`: with half of the keys copies of a few values and the
-/// others random, the regions win again.
-#[cfg(feature = "voracious_multithread")]
-const COPIES: usize = 3;
+use crate::detectors::multithread::top::copies as repeated;
+#[cfg(feature = "voracious_multithread")] use crate::engines::uneven_cores;
 
 /// How many times `ALONE_KEYS` the sort by pieces keeps on one thread on a CPU with cores of two
 /// kinds: its threads wait for the slowest one. There (Core Ultra 185H, a pool of 16 threads,
@@ -301,15 +297,6 @@ fn piece_threads(keys: usize, threads: usize, uneven: bool) -> usize {
         true => 1,
         false => threads_for(keys, size_of::<u32>(), Way::Looks, 0, threads, threads),
     }
-}
-
-/// Whether the CPU has cores of two kinds.
-#[cfg(feature = "voracious_multithread")]
-fn uneven_cores() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return crate::engines::vendor::uneven_cores();
-    #[cfg(not(target_arch = "x86_64"))]
-    false // the sort by pieces is not taken there
 }
 
 /// Sorts a piece that the single-thread detectors leave in disorder, on fewer threads than

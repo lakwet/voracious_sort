@@ -18,6 +18,9 @@ fn mt_way_by_size() {
     assert_eq!(way(LOOKS_BYTES + 1, Small::Integers, false), Way::Regions);
     assert_eq!(way(8 << 20, Small::Integers, false), Way::Regions);
     assert_eq!(way((8 << 20) + 1, Small::Integers, false), Way::Split);
+    // The arrays of arrays: no looks by one thread.
+    assert_eq!(way(1 << 20, Small::Arrays, false), Way::Regions);
+    assert_eq!(way((8 << 20) + 1, Small::Arrays, false), Way::Split);
     // A small cache: no array takes the regions, those over its share are split.
     let _small = ForcedCache::new(3 << 20);
     assert_eq!(way(1 << 20, Small::Integers, false), Way::Looks);
@@ -229,6 +232,7 @@ fn mt_way_looks_before_pieces() {
         ("4 runs", 0, make(&|_, i| (i % (N / 4)) as u32 * 40_000 + i as u32)),
         ("8 runs", 0, make(&|_, i| (i % (N / 8)) as u32 * 40_000 + i as u32)),
         ("16 runs", N, make(&|_, i| (i % (N / 16)) as u32 * 600_000 + i as u32)),
+        ("32 runs", N, make(&|_, i| (i % (N / 32)) as u32 * 600_000 + i as u32)),
         ("16 far values", 0, make(&|r, _| (r % 16) << 27)),
         ("one value for most", 0, make(&|r, _| if r % 10 < 9 { 7 << 20 } else { r })),
         ("one value for half", N, make(&|r, _| if r % 2 < 1 { 7 << 20 } else { r })),
@@ -245,6 +249,26 @@ fn mt_way_looks_before_pieces() {
         });
         assert!(got == want, "{}", what);
         assert_eq!(given.get(), left, "{}: keys left to the engine", what);
+    }
+}
+
+/// `Key::looks_with` of the 64-bit keys: 8 runs merged with no call of the engine, 16 left to it;
+/// all merged by the sort on one thread, which has no such limit.
+#[test]
+fn mt_way_looks_wide_runs() {
+    const N: usize = 100_000;
+    for (runs, left) in [(4, 0), (8, 0), (16, N), (64, N)] {
+        let input: Vec<u64> = (0..N as u64)
+            .map(|i| ((i % (N as u64 / runs) * 9973 + i) << 20) | (i * i % 9973))
+            .collect();
+        let mut want = input.clone();
+        want.sort_unstable();
+        let (mut got, given) = (input.clone(), std::cell::Cell::new(0));
+        Key::looks_with(&mut got, true, &|piece: &mut [u64]| {
+            given.set(given.get() + piece.len());
+            piece.sort_unstable()
+        });
+        assert!(got == want && given.get() == left, "{} runs: {} left", runs, given.get());
     }
 }
 

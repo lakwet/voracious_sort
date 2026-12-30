@@ -17,30 +17,31 @@ pub(crate) fn sort(arr: &mut [Key]) {
 /// detectors, the runs merged.
 #[allow(dead_code)] // the 32-bit and 64-bit types that need it only
 pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
+    sort_merging(arr, usize::MAX, engine)
+}
+
+/// As `sort_with`, `engine` a sort on several threads: runs merged up to `most` levels only.
+#[allow(dead_code)] // as `sort_with`
+pub(crate) fn sort_merging(arr: &mut [Key], most: usize, engine: &dyn Fn(&mut [Key])) {
     let Some(known) = order_steps(arr) else { return };
     if !profile::hook(arr, false) {
-        path(arr, known, &detect, false, engine);
+        path(arr, known, &detect, (false, most), engine);
     }
 }
 
 /// As `sort_with`, `engine` a sort on several threads that repeated values do not slow down:
-/// only the steps that beat it on one thread are left (`detect_before_crowd`,
-/// `CROWD_LEVELS`).
+/// only the steps that beat it on one thread are left (`detect_before_crowd`, runs merged up to
+/// `most` levels).
 #[cfg(any(test, feature = "voracious_multithread"))]
 #[allow(dead_code)] // the 32-bit integers and floats only
-pub(crate) fn sort_before_crowd(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
+pub(crate) fn sort_before_crowd(arr: &mut [Key], most: usize, engine: &dyn Fn(&mut [Key])) {
     let Some(known) = order_steps(arr) else { return };
     // Before the repair of the nearly sorted arrays, which reads them for nothing when the
     // same value comes back often.
     if !few_quick(arr) && !profile::hook(arr, false) {
-        path(arr, known, &detect_before_crowd, true, engine);
+        path(arr, known, &detect_before_crowd, (true, most), engine);
     }
 }
-
-/// The levels of the runs that one thread merges before a sort on several: 8 runs. A level
-/// costs it about 0.5 ns per key and that whole sort 1.4 to 2, once the runs are found (Ryzen
-/// 9 3950X, 100k to 300k keys: 8 runs merged 1.7, sorted 2.1 to 2.7; 16 runs 2.5 and 2.1).
-const CROWD_LEVELS: usize = 3;
 
 /// Arrays beyond the sorting network.
 #[inline(never)]
@@ -93,7 +94,7 @@ fn sort_large(arr: &mut [Key]) {
     let buffer = std::cell::RefCell::new(Vec::new());
     let sort_chunk =
         |chunk: &mut [Key]| sort_chunk(bits_of(chunk), &mut buffer.borrow_mut());
-    path(arr, known, &detect, false, &sort_chunk);
+    path(arr, known, &detect, (false, usize::MAX), &sort_chunk);
 }
 
 /// The order steps of the head, in one place: constant (ARM),

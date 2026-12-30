@@ -1306,7 +1306,7 @@ fn gargantua_config_parse() {
     assert_eq!(a("a2M").capped, super::gather::GATHER_MAX);
     assert_eq!((a("a2U").uneven, a("a2M").uneven, a("a2U").capped), (true, false, 0));
     assert_eq!((a("a2Z").even_large, a("a2ZZ").even_large, a("a2ZZ").even), (false, true, true));
-    assert!(!Config::MT.even_large);
+    const { assert!(!Config::MT.even_large) };
     assert_eq!((a("a2S").resplit, a("a2").resplit, Config::MT.resplit), (true, false, false));
     assert_eq!((a("a2H").whole_shr, a("a2HH").whole_shr, Config::MT.whole_shr), (2, 4, 0));
     assert_eq!(

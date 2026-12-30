@@ -34,6 +34,19 @@ pub(crate) mod u32;
 pub(crate) mod u64;
 pub(crate) mod u8;
 
+/// The levels of sorted runs that one thread merges at most before a sort on several: 8 runs of
+/// integers, 16 of `floats`, whose engine costs more a key. On 16 runs of random integers, 70 000
+/// to 200 000 of them, merged by one thread: 1.1 to 1.7 times as long as the engine on 16 threads
+/// (Ryzen 9 3950X), as long on 8 (Apple M2); saws of floats with 8: 1.8 times as long (M2).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn crowd_levels(floats: bool) -> usize {
+    if floats {
+        4
+    } else {
+        3
+    }
+}
+
 #[cfg(test)] mod tests;
 
 mod sealed {

@@ -7,19 +7,24 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
 - **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
   with two methods: `voracious()`, the sort on the calling thread, and
   `voracious_mt()`, the sort on several threads (feature
-  `voracious_multithread`). Each returns a sort to set up, started by
+  `multithread`). Each returns a sort to set up, started by
   `sort()` or `sort_by_key(key)`:
   - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
     key), `in_place()` (no buffer);
   - `voracious_mt()`: `threads(n)` (default: one per physical core),
     `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (a memory
     beside the slice that does not grow with it).
+- **Arrays of arrays**: `sort()` takes slices of arrays of a fixed length of
+  `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+  (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...), in dictionary order, each element in
+  its type's order. On the calling thread, those of more than 128 bits go to
+  the standard library's sort.
 - **In development**, said so in the documentation: their results are
   right, their speed and their defaults may change from one release to the
   next.
   - `voracious().in_place()`: for now the standard library's unstable sort,
-    slower than the default on most inputs. It does not combine with
-    `stable()`.
+    slower than the default on most inputs. With `stable()` it does not
+    compile: it is not stable.
   - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
     right, not yet as fast as it will be.
 - **Removed**: the trait `RadixSort` and its methods.
@@ -35,6 +40,11 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   The multithread sort that `voracious_mt_sort` ran worked in place: with
   `low_memory(true)` the memory of the new one does not grow with the slice;
   without it, it is faster on many slices.
+- **Cargo features by use.** `multithread` (`voracious_multithread` still
+  works, as another name for it) has `voracious_mt()` for the integers of 32
+  and 64 bits, `char`, `f32`, `f64`, the arrays of a fixed length and the
+  sorts by key; `multithread_small` adds `bool` and the integers of 8 and 16
+  bits, `multithread_128` adds `u128` and `i128`, `multithread_all` both.
 - **A new multithread sort.** A radix sort on 8-bit digits whose buckets
   are chains of slots of the slice itself, put back in order at the end;
   the buckets too large for a thread's caches are split again by all the
@@ -43,10 +53,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   slices, long sorted runs, nearly sorted slices, plateaus, few values,
   dense values counted, keys far apart. It replaces the multithread sort of
   1.x.
-  - Types of `sort()`: `bool`, `char`, every integer type, `f32` and `f64`
-    (in the `total_cmp` order), and the arrays of a fixed length of `u8`,
-    `u16`, `u32`, `u64` or `usize` words (`[u64; 2]`, `[u8; 16]`...), in the
-    arrays' own order.
+  - Types of `sort()`: those of `voracious().sort()`, the arrays of a fixed
+    length included.
   - Threads: the calling thread and threads of the rayon pool it is called
     in (or of the pool given); it never starts a thread. The calling
     thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits
