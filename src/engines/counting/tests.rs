@@ -173,6 +173,8 @@ fn exact_count_stack_matches_exact_count() {
         (1000, 1000),
         (3000, 1500),
         (3000, budget / 4),
+        // Keys enough for four lanes, room for one alone.
+        (4 * budget, budget / 2),
         (3000, budget),
         (100, budget),
     ] {

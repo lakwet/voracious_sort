@@ -727,3 +727,54 @@ fn sort_tail_first_nested() {
         }
     }
 }
+
+/// Each float step alone is enough for `float_steps`: keys of both signs nearly in order (the
+/// flip), narrow on each side (the split); then the keys are in the floats' order.
+#[test]
+fn float_steps_one_is_enough() {
+    use super::hook::float_steps;
+    let mut r = Rng(53);
+    let mut across: Vec<f64> = (0..20_000).map(|i| f64::from(i) * 1.37 - 9000.5).collect();
+    across.swap(300, 17_000);
+    let split = narrow_both_signs(&mut r, 100_000);
+    for (name, v) in [("flip", across), ("split", split)] {
+        let (bits, want) = bits_and_sorted(&v);
+        let mut got = bits;
+        let s = as_i64(&mut got);
+        let scope = Scope::enter(Some(s));
+        assert!(float_steps(s, false), "{}", name);
+        drop(scope);
+        assert!(got == want, "{}", name);
+    }
+}
+
+/// `float_order`: positive keys alone going down are left to the chain (no negative after them).
+#[test]
+fn float_order_positives_down() {
+    let down: Vec<f64> = (0..100).rev().map(f64::from).collect();
+    assert_eq!(order_of(&down), FloatOrder::Unsorted);
+}
+
+/// `flip_step` at the chain's rollercoaster size: not one key under it; from it on, where the flip
+/// pays.
+#[test]
+fn flip_step_from_its_size() {
+    let mut r = Rng(59);
+    let from = cf64::roller_from();
+    let (mut under, _) = bits_and_sorted(&spread_floats(&mut r, from - 1));
+    assert!(!flip_step(as_i64(&mut under)));
+    let (mut at, want) = bits_and_sorted(&spread_floats(&mut r, from));
+    let done = flip_step(as_i64(&mut at));
+    assert_eq!((done, at == want), (flip_pays(), flip_pays()));
+}
+
+/// `ordered_across_zero` reads the positive keys as well: in disorder after negatives that go one
+/// way, they are not nearly in order.
+#[test]
+fn ordered_across_zero_reads_both_sides() {
+    let mut r = Rng(61);
+    let n = 6400;
+    let key = |i: usize| if i < n / 4 { -1.0 - i as f64 } else { (r.next() >> 40) as f64 };
+    let bits: Vec<u64> = (0..n).map(key).map(f64::to_bits).collect();
+    assert!(!ordered_across_zero(&bits));
+}

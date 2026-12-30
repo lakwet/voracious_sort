@@ -989,3 +989,15 @@ fn sort_tail_first_nested() {
         check_total(b, &format!("negative descending tail n={}", n));
     }
 }
+
+/// `ordered_flip`: a negative key at each end, the last one out of its place, is an order across
+/// zero as well.
+#[test]
+fn ordered_flip_negative_ends() {
+    let n = 20_000;
+    let mut v: Vec<f32> = (0..n).map(|i| i as f32 * 1.37 - 9000.5).collect();
+    v[n - 1] = -3.25;
+    let mut got = bits_of(v.iter().copied());
+    v.sort_unstable_by(f32::total_cmp);
+    assert!(ordered_flip(&mut got) && got == bits_of(v.into_iter()));
+}
