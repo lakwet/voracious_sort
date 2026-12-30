@@ -50,8 +50,9 @@ descendre le plus profond possible ; 128 Kio ne suffisent pas).
 
 **En bref.** En plus de la slice, le tri prend :
 
-- en mode mémoire basse (`low_memory(true)`) : 8 Mio par thread au plus, et
-  0,6 % de la slice, la liste de ses morceaux (pour des clés de peu de valeurs
+- en mode mémoire basse (`low_memory(true)`) : 8 Mio par thread au plus
+  (comme pour 4 threads s'il y en a moins : 32 Mio), et 0,6 % de la slice, la
+  liste de ses morceaux (pour des clés de peu de valeurs
   possibles, comptées, jusqu'à 1/64 des clés est aussi mis de côté) ;
 - par défaut : davantage, une part de la slice qui dépend du nombre de
   threads : environ 5 % à 8 threads et 9 % à 16 pour des slices de 4 à 8 Go
@@ -82,7 +83,7 @@ le tampon :
 | Mode | Groupes | Tampon d'un thread | Mémoire à côté de la slice, environ |
 |---|---|---|---|
 | `low_memory(false)` (défaut) | 256 à 4096 | un groupe | threads × (cases + slice / groupes) |
-| `low_memory(true)` | 256 | 4 Mio au plus | threads × 8 Mio au plus, + 0,6 % de la slice |
+| `low_memory(true)` | 256 | 4 Mio au plus | threads (4 au moins) × 8 Mio au plus, + 0,6 % de la slice |
 
 Sur un processeur Intel, les clés de 32 bits gardent 256 groupes par défaut
 aussi : elles n'y gagnent rien à en avoir plus.

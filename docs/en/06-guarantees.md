@@ -48,8 +48,9 @@ stack, on the calling thread and on the pool's: plan for 512 KiB per thread
 
 **In short.** Beside the slice, the sort takes:
 
-- in low memory mode (`low_memory(true)`): 8 MiB per thread at most, and 0.6 %
-  of the slice, the list of its parts (for keys of few possible values, which
+- in low memory mode (`low_memory(true)`): 8 MiB per thread at most (as
+  for 4 threads when there are fewer: 32 MiB), and 0.6 % of the slice, the
+  list of its parts (for keys of few possible values, which
   are counted, up to 1/64 of the keys is set aside too);
 - by default: more, a share of the slice that depends on the number of threads:
   about 5 % on 8 threads and 9 % on 16 for slices of 4 to 8 GB of evenly
@@ -77,7 +78,7 @@ The low memory mode keeps 256 groups whatever the slice, and caps the buffer:
 | Mode | Groups | Buffer of a thread | Memory beside the slice, about |
 |---|---|---|---|
 | `low_memory(false)` (default) | 256 to 4096 | one group | threads × (slots + slice / groups) |
-| `low_memory(true)` | 256 | 4 MiB at most | threads × 8 MiB at most, + 0.6 % of the slice |
+| `low_memory(true)` | 256 | 4 MiB at most | threads (4 at least) × 8 MiB at most, + 0.6 % of the slice |
 
 On an Intel processor, the 32-bit keys keep 256 groups by default too: more of
 them gain nothing there.
