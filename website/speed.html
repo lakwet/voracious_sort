@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>How fast is Voracious?</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='9' width='3' height='6' rx='1' fill='%232a78d6'/%3E%3Crect x='6.5' y='5' width='3' height='10' rx='1' fill='%232a78d6'/%3E%3Crect x='12' y='1' width='3' height='14' rx='1' fill='%232a78d6'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="site-page">
+  <header class="top site-top">
+    <div class="brand">
+      <a class="brand-name site-home" href="index.html">Voracious</a>
+      <nav class="site-nav">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a class="current" href="speed.html">Benchmarks</a>
+        <a id="nav-bench" href="viewer.html">Bench viewer</a>
+        <a id="nav-articles" href="publications.html">Publications</a>
+        <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main class="home">
+    <h1 class="speed-title">How fast is it?</h1>
+    <p class="lead">Pick what you sort. The bars are the time each sort takes: the shorter, the better.</p>
+    <section class="speed-card" data-speed></section>
+    <h2 class="home-sec">Read before you believe</h2>
+    <ul class="speed-notes">
+      <li>Real runs on real machines, one thread, the latest version of each sort, every result checked.</li>
+      <li>It does not win everywhere: some short arrays still go faster with another sort.</li>
+      <li>Your data and your processor decide: measure on them before you choose.</li>
+    </ul>
+    <div class="cards">
+      <a class="card" href="viewer.html"><h2>Every result</h2><p>The bench viewer: each type, size and kind of data, on each processor. Made for the curious.</p></a>
+      <a class="card" href="publications.html?article=generators"><h2>What we sort</h2><p>The kinds of data of the benchmarks, and why each one is there.</p></a>
+      <a class="card" href="https://github.com/lakwet/voracious_sort/blob/dev/BENCHMARKS.md" target="_blank" rel="noopener"><h2>How it is measured</h2><p>The machines, the rules, and how to run it yourself.</p></a>
+    </div>
+  </main>
+  <script src="js/speed-data.js"></script>
+  <script src="js/speed.js"></script>
+</body>
+</html>

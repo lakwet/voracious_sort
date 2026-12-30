@@ -21,6 +21,10 @@ host the folder as it is (any static hosting).
   publication has a fixed address, `publications.html?article=<file name
   without its order prefix and .md>` (reordering keeps the addresses); links between them stay in the page, links to other files
   of the repository open them on GitHub;
+- `speed.html`: how fast the sort is, for a reader in a hurry: one chart, four choices
+  (`js/speed.js`); the home page shows one of its charts. Its figures, `js/speed-data.js`, are
+  written from the published benchmark files, to do again at each release that has new ones:
+  `python tools/speed_data.py resultsbenchs/benchmark_<version> "<version>" > website/js/speed-data.js`;
 - `viewer.html`: the bench viewer, below.
 
 The site reads the repository: the docs from the tag of each version (online at the
@@ -75,5 +79,5 @@ Files of the other pages: `index.html`, `docs.html`, `publications.html`,
 `site.css` (the links between the pages, the docs, the home page),
 `js/markdown.js` (the Markdown formatter of the docs and the publications),
 `js/highlight.js` (the colours of the code blocks: Rust, TOML and shell),
-`js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
+`js/speed.js`, `js/speed-data.js`, `js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
 to `publications.html`, any other query to `viewer.html`), `img/mascot.svg`.

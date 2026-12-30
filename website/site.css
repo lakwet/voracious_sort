@@ -59,7 +59,7 @@ body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .
 
 .site-nav { display: flex; gap: 4px; align-items: center; }
 .site-nav a {
-  color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px;
+  color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px; white-space: nowrap;
 }
 .site-nav a:hover { background: var(--surface-2); color: var(--ink); }
 .site-nav a.current { color: var(--radish); font-weight: 600; background: var(--radish-soft); }
@@ -166,6 +166,29 @@ body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .
 .card h2 { font-size: 18px; margin: 0 0 6px; }
 .card p { margin: 0; color: var(--ink-2); line-height: 1.5; font-size: 14.5px; }
 
+/* Speed: a chart of bars, ours in the colour of the radish, the others grey. */
+.speed-title { font-size: 34px; }
+.speed-card { padding: 20px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.speed-choices { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.speed-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.speed-label { flex: 0 0 150px; font-size: 13px; color: var(--ink-2); }
+.speed-choice { border: 1px solid var(--border); border-radius: 999px; background: var(--surface); padding: 5px 12px; font-size: 13.5px; cursor: pointer; }
+.speed-choice:hover { border-color: var(--radish-2); }
+.speed-choice[aria-pressed="true"] { background: var(--radish-soft); border-color: var(--radish); color: var(--radish); font-weight: 600; }
+.speed-head { font-size: 18px; margin: 0 0 14px; }
+.speed-head strong { color: var(--radish); font-size: 24px; }
+.speed-bars { display: grid; gap: 8px; }
+.speed-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) 72px; gap: 10px; align-items: center; font-size: 14px; }
+.speed-track { height: 22px; }
+.speed-bar { height: 100%; min-width: 3px; border-radius: 4px; background: color-mix(in srgb, var(--ink-3) 45%, var(--surface)); transition: width .25s; }
+.speed-row.ours { font-weight: 650; }
+.speed-row.ours .speed-bar { background: linear-gradient(90deg, var(--radish), var(--radish-2)); }
+.speed-time { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed-note { margin: 14px 0 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.speed-more { margin: 12px 0 0; }
+.speed-more a { color: var(--radish); }
+.speed-notes { font-size: 15px; line-height: 1.6; padding-left: 22px; margin: 0; }
+
 /* Any width: a long word or a wide select never pushes the page sideways; tables and code
    scroll inside their own frame. */
 .site-page .art-body { overflow-wrap: anywhere; max-width: min(820px, 100%); }
@@ -174,7 +197,7 @@ body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .
 .articles > * { min-width: 0; max-width: 100%; }
 select.repo-select { min-width: min(340px, 100%); }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .top.site-top { height: auto; min-height: 64px; padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
 }
 @media (max-width: 760px) {
@@ -193,10 +216,15 @@ select.repo-select { min-width: min(340px, 100%); }
   .home h1 { font-size: 26px; }
   .mascot { width: 64px; height: 64px; }
   .hero { padding: 18px 16px; border-radius: 12px; }
+  .speed-card { padding: 16px 14px; }
+  .speed-label { flex-basis: 100%; }
+  .speed-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; }
+  .speed-track { grid-column: 1 / -1; grid-row: 2; height: 14px; }
   .home .lead { font-size: 16px; }
   .site-page .art-body h2, .home-sec { margin-top: 32px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .cards .card, .cards .card:hover { transition: none; transform: none; }
+  .speed-bar { transition: none; }
 }
