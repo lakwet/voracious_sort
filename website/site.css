@@ -59,7 +59,7 @@ body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .
 
 .site-nav { display: flex; gap: 4px; align-items: center; }
 .site-nav a {
-  color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px;
+  color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 6px; font-size: 14px; white-space: nowrap;
 }
 .site-nav a:hover { background: var(--surface-2); color: var(--ink); }
 .site-nav a.current { color: var(--radish); font-weight: 600; background: var(--radish-soft); }
@@ -197,7 +197,7 @@ body.articles-mode.art-light.site-page, body.articles-mode.art-light.site-page .
 .articles > * { min-width: 0; max-width: 100%; }
 select.repo-select { min-width: min(340px, 100%); }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .top.site-top { height: auto; min-height: 64px; padding-top: 10px; padding-bottom: 10px; flex-wrap: wrap; }
 }
 @media (max-width: 760px) {
