@@ -6,7 +6,8 @@
 
 use super::devour::{devour_sort, DevourSort};
 use super::famished::famished_sort_unstable_by_key;
-use crate::engines::elements::{ints, turn, InWords, Word};
+use crate::detectors::inspect::presorted::presorted;
+use crate::engines::elements::{ints, sort_compared, turn, InWords, Word};
 
 /// Arrays under which comparing costs less than two more passes over them.
 const SMALL: usize = 64;
@@ -67,7 +68,12 @@ fn as_integers<W: Word, const N: usize, U: Packed + DevourSort>(arr: &mut [[W; N
 /// Sorts the arrays.
 pub(crate) fn sort_arrays<E: InWords, const N: usize>(arr: &mut [[E; N]]) {
     match packs(arr) {
-        true => sort_packed(words(arr)),
+        // Arrays in order, or in the reverse one, need no integers made of them.
+        true => {
+            if presorted(words(arr)).is_err() {
+                sort_packed(words(arr))
+            }
+        },
         false => by_comparing(arr),
     }
 }
@@ -82,7 +88,7 @@ fn packs<A>(arr: &[A]) -> bool { arr.len() >= SMALL && size_of::<A>() <= size_of
 pub(crate) fn sort_bucket<W: Word, const N: usize>(arr: &mut [[W; N]]) {
     match packs(arr) {
         true => sort_packed(arr),
-        false => arr.sort_unstable(),
+        false => sort_compared(arr),
     }
 }
 
@@ -106,7 +112,7 @@ fn sort_packed<W: Word, const N: usize>(arr: &mut [[W; N]]) {
 /// more (Apple M2, `[f32; 3]` and `[f64; 2]` against the integers of their size).
 fn by_comparing<E: InWords, const N: usize>(arr: &mut [[E; N]]) {
     turn(arr);
-    ints(arr).sort_unstable();
+    sort_compared(words(ints(arr)));
     turn(arr);
 }
 

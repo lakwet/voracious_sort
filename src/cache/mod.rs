@@ -302,7 +302,7 @@ pub(crate) fn core_share() -> usize {
 
 /// The L3 caches of the machine: its cores over those that share one of them, 1 at least; 0
 /// where the largest cache is an L2. An L3 whose cores are not told is taken for the only one.
-#[cfg(any(test, feature = "voracious_multithread"))]
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
 pub(crate) fn l3_count() -> usize {
     match largest_bytes() > l2_bytes() {
         true => caches_of(core_threads(), l3_cores()),
@@ -311,7 +311,7 @@ pub(crate) fn l3_count() -> usize {
 }
 
 /// The caches of `cores` cores of which `sharing` share one: 1 at least, 1 if it is not told.
-#[cfg(any(test, feature = "voracious_multithread"))]
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
 pub(super) fn caches_of(cores: usize, sharing: Option<usize>) -> usize {
     (cores / sharing.unwrap_or(usize::MAX)).max(1)
 }

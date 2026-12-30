@@ -47,11 +47,14 @@ pub(crate) fn repair<T: Key>(
     crew: &Crew,
 ) -> bool {
     let Some(mut parts) = set_all_aside(keys, stretches, part, crew) else { return false };
+    super::crew::mark("set aside");
     if !in_line(keys, &mut parts, budget(part)) {
         parts.iter().for_each(|p| p.put_back(keys));
         return false;
     }
+    super::crew::mark("in line");
     write_places(keys, parts, crew);
+    super::crew::mark("written");
     true
 }
 
@@ -177,6 +180,7 @@ struct Place<'s, T> {
 fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
     let mut aside: Vec<T> = parts.iter().flat_map(|p| p.aside.iter().copied()).collect();
     aside.sort_unstable();
+    super::crew::mark("aside sorted");
     let kept: Vec<_> = parts.into_iter().map(|p| p.kept).filter(|k| !k.is_empty()).collect();
     if aside.is_empty() {
         return;

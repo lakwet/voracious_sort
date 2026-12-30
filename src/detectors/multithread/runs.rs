@@ -107,6 +107,7 @@ pub(crate) fn settled<T: Key>(
     sort: impl FnOnce(&mut [T], Vec<Range<usize>>),
 ) -> bool {
     let Some(mut runs) = look(keys, crew) else { return false };
+    super::crew::mark("runs found");
     if let [] | [(_, Way::Up)] = &runs[..] {
         return true;
     }
@@ -115,6 +116,7 @@ pub(crate) fn settled<T: Key>(
         if near::repair(keys, &stretches, near::part_keys::<T>(), crew) {
             return true;
         }
+        super::crew::mark("not repaired");
         // Too many in one place: the keys have moved, the runs with them.
         match look(keys, crew) {
             Some(again) => runs = again,
@@ -136,6 +138,7 @@ pub(crate) fn settled<T: Key>(
         return false;
     }
     merge_runs(keys, runs, slot, crew, sort);
+    super::crew::mark("runs merged");
     true
 }
 
@@ -220,6 +223,7 @@ fn merge_runs<T: Key>(
 ) {
     let rough = runs.iter().filter(|(_, way)| *way != Way::Up);
     sort(keys, rough.map(|(at, _)| at.clone()).collect());
+    super::crew::mark("stretches sorted");
     let ends = joined(keys, runs.into_iter().map(|(at, _)| at.end));
     if ends.len() > 1 {
         merge(keys, &ends, near::part_keys::<T>(), slot, crew);

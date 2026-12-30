@@ -46,6 +46,12 @@ fn miri_arrays_sorted() {
                     std::array::from_fn(|i| of(if i == 0 { k % 3 } else { k.rotate_left(i as u32 * 7) }))
                 }).collect();
                 check(&arr, $bits);
+                // In order, then in the reverse one: left as they are, or turned over.
+                let mut arr = arr;
+                sort_arrays(&mut arr);
+                check(&arr, $bits);
+                arr.reverse();
+                check(&arr, $bits);
             )*};
         }
         each!(u8, 1, u64::from, |k| k as u8; u8, 3, u64::from, |k| k as u8;

@@ -603,6 +603,8 @@ fn gargantua_crew_light() {
         assert_eq!([0, 1, 512, 2047].map(light), [1; 4]);
         assert_eq!([2048, 4607, 4608, 8 << 10].map(light), [2, 2, 3, 4]);
         assert_eq!([32 << 10, 1 << 20].map(light), [8, 8]);
+        let with = |own: usize| crew.light_with(32 << 20, own << 10);
+        assert_eq!([0, 512, 2048, 4608, 32 << 10, 33 << 10].map(with), [8, 8, 4, 2, 1, 1]);
         crew.run(5, &|_| ());
         assert_eq!([0, 2048, 32 << 10].map(|kib: usize| crew.light(kib << 10)), [5, 5, 8]);
     });
@@ -632,6 +634,83 @@ fn gargantua_crew_tasks_in_pool() {
     });
     let ended = end.recv_timeout(std::time::Duration::from_secs(60));
     assert!(ended.is_ok(), "a task waits for its own crew");
+}
+
+/// A helper without a job leaves after a while; the next job calls as many again.
+#[test]
+fn gargantua_crew_tired() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let run = |crew: &Crew| {
+        // Each task waits for the three others: four threads, or none ends.
+        let here = AtomicUsize::new(0);
+        crew.run(4, &|_| {
+            here.fetch_add(1, Relaxed);
+            while here.load(Relaxed) < 4 {
+                std::thread::yield_now();
+            }
+        });
+    };
+    with(4, |crew| {
+        run(crew);
+        assert_eq!(crew.there(), 4);
+        let start = std::time::Instant::now();
+        while crew.there() > 1 {
+            assert!(start.elapsed().as_secs() < 60, "{} threads still there", crew.there());
+            std::thread::yield_now();
+        }
+        run(crew);
+        assert!(crew.there() > 1);
+    });
+}
+
+/// A part of a task, taken by a thread of the pool that is not in a task: there it may take a
+/// helper of the very crew, asleep until the crew's end, which waits for that part. The helper
+/// leaves after a while (`PATIENCE`). Four threads: the calling one; two that take a helper each,
+/// one of them with the third helper left in its queue; one kept busy until the part is there to
+/// take, which takes it or that helper, by chance.
+#[test]
+fn gargantua_crew_parts_in_pool() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let until = |flag: &AtomicBool, ms: u128| {
+        let start = std::time::Instant::now();
+        while !flag.load(SeqCst) && start.elapsed().as_millis() < ms {
+            std::thread::yield_now();
+        }
+    };
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        for _ in 0..40 {
+            let [busy, there, taken] = [(); 3].map(|_| AtomicBool::new(false));
+            let part = || {
+                taken.store(true, SeqCst);
+                while rayon::yield_now() == Some(rayon::Yield::Executed) {}
+            };
+            let task = |i: usize| {
+                if i == 0 {
+                    // The time for the two others to come.
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    let wait = || {
+                        there.store(true, SeqCst);
+                        until(&taken, 5);
+                    };
+                    rayon::join(wait, part);
+                }
+            };
+            let sort = || {
+                until(&busy, 1000);
+                with_pool(4, |crew| crew.run(4, &task));
+            };
+            let keep = || {
+                busy.store(true, SeqCst);
+                until(&there, 1000);
+            };
+            pool.install(|| rayon::join(sort, keep));
+        }
+        done.send(()).unwrap();
+    });
+    let ended = end.recv_timeout(std::time::Duration::from_secs(60));
+    assert!(ended.is_ok(), "a part of a task waits for its own crew");
 }
 
 /// A panic while the helpers are called: it comes out once the job is done.
@@ -3025,9 +3104,11 @@ fn gargantua_few_values() {
         values[0] = [0, u64::MAX][of % 2];
         let mut sample = mostly(256, &values, 16, &mut rng);
         let found = Values::of(&mut sample).unwrap();
-        assert!(found.sorted.is_sorted() && found.sorted.len() <= of);
+        assert!(found.sorted.is_sorted());
         // Two in one place: the rarest are left out.
-        assert!(found.sorted.len() + of / 8 >= of, "{} of {}", found.sorted.len(), of);
+        let there = |value: &&u64| found.sorted.iter().any(|(known, _)| known == *value);
+        let met = values.iter().filter(there).count();
+        assert!(met + of / 8 >= of, "{} of {}", met, of);
         let keys: Vec<u64> = values.iter().copied().chain((0..1000).map(|_| rng.next())).collect();
         for key in keys {
             let mut counts = [[0; 4]; PLACES];
@@ -3044,6 +3125,24 @@ fn gargantua_few_values() {
     assert!(Values::of(&mut part(191).collect::<Vec<_>>()).is_none());
     assert!(Values::of(&mut part(0).collect::<Vec<_>>()).is_none());
     assert!(Values::<u64>::of(&mut []).is_none());
+}
+
+/// `few::Values::of`: the values met once are taken after the others, where there is a place, and
+/// count for nothing in what the values hold.
+#[test]
+fn gargantua_few_met_once() {
+    use super::few::Values;
+    // 64 values three times, 64 once: all but a few in the table.
+    let key = |i: u64| crate::testing::Rng(i + 1).next();
+    let thrice = (0..192).map(|i| key(i % 64));
+    let mut sample: Vec<u64> = thrice.chain((64..128).map(key)).collect();
+    let found = Values::of(&mut sample).unwrap();
+    let there = |i: &u64| found.sorted.iter().any(|&(value, _)| value == key(*i));
+    let (often, once) = ((0..64).filter(there).count(), (64..128).filter(there).count());
+    assert!(often >= 60 && once >= 48, "{} and {}", often, once);
+    // One more met once in the place of a repeated key: too few of these.
+    let mut sample: Vec<u64> = (0..191).map(|i| key(i % 64)).chain((64..129).map(key)).collect();
+    assert!(Values::of(&mut sample).is_none());
 }
 
 /// Values that share a place of the first hash: another one is taken, or the
@@ -3111,6 +3210,27 @@ fn gargantua_sample_falls() {
         assert!(n < 300 || falls(&mostly(n, &[0], 1, &mut rng)));
     }
     assert!(falls(&[2u32, 1]));
+}
+
+/// `top::shuffled`: keys in disorder, whatever their number; not in order, in the reverse one,
+/// nearly in order, equal, in long runs, nor when there are none.
+#[test]
+#[cfg(feature = "voracious_multithread")]
+fn gargantua_sample_shuffled() {
+    use super::top::shuffled;
+    let mut rng = Rng(194);
+    for n in [300usize, 5000, 100_000] {
+        let keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
+        assert!(shuffled(&keys), "{} keys", n);
+        let up: Vec<u64> = (0..n as u64).collect();
+        let down: Vec<u64> = up.iter().rev().copied().collect();
+        let nearly: Vec<u64> = up.iter().map(|&i| if i % 20 == 3 { 0 } else { i }).collect();
+        let runs: Vec<u64> = up.iter().map(|&i| i % 50).collect();
+        for (shape, keys) in [up, down, nearly, runs, vec![4; n]].iter().enumerate() {
+            assert!(!shuffled(keys), "{} keys, shape {}", n, shape);
+        }
+    }
+    assert!(!shuffled::<u64>(&[]) && !shuffled(&[1u64]));
 }
 
 /// Whole sorts of a few values, alone or among others, and of arrays whose sample
@@ -4725,6 +4845,60 @@ fn gargantua_parts_over_caches() {
             let mut got = keys.clone();
             sort_mt_cfg(&mut got, t, Config::parse("a24slmgbonewA").unwrap(), true);
             assert!(got == want, "input {} t {}", i, t);
+        }
+    }
+}
+
+/// `chain::tables`: the threads of a count, one table each: more than those of one read of the
+/// 32-bit keys (`count_bytes`); none where the window has too many values for the keys.
+#[test]
+fn gargantua_count_threads() {
+    use super::dense::Window;
+    use crate::pipelines::gargantua::chain::{count_bytes, table_bytes, tables};
+    let keys = vec![1u32; 1 << 20];
+    let bytes = size_of_val(&keys[..]);
+    with(8, |crew| {
+        let (read, most) = (crew.light(bytes), crew.light(keys.len() * count_bytes::<u32>()));
+        assert!(read == 2 && most > read);
+        // As many, or as many tables as this machine's caches hold.
+        let (l2, cores) = (crate::cache::l2_bytes(), crate::cache::core_threads());
+        let fit = super::dense::fitting(100 * 4, l2, crate::cache::l2_cores(), cores);
+        let near = cores.div_ceil(crate::cache::l3_count().max(1));
+        assert_eq!(tables(&keys, Window::exact(0, 99), crew), most.min(near).max(read).min(fit));
+        // A table of 65 536 counters costs more than a thread's start, but on ARM.
+        let many = crew.light_with(keys.len() * count_bytes::<u32>(), table_bytes(1 << 16));
+        assert_eq!(many < most, !cfg!(target_arch = "aarch64"));
+        assert!(tables(&keys, Window::exact(0, (1 << 16) - 1), crew) <= many.max(read));
+        assert_eq!(tables(&keys, Window::exact(0, u32::MAX as u64), crew), 0);
+        assert_eq!(tables(&keys[..1000], Window::exact(0, 99), crew), 1);
+    });
+}
+
+/// `mt::settled_by_order`: arrays in order, in the reverse one, nearly so or in a few runs are
+/// sorted, whatever the threads; keys in disorder are left, all there.
+#[test]
+#[cfg(feature = "voracious_multithread")]
+fn gargantua_settled_by_order() {
+    use super::arrays::of_narrow;
+    use super::settled_by_order;
+    let mut rng = Rng(353);
+    let n = 40_000u32;
+    let up: Vec<[u32; 3]> = (0..n).map(|i| [i / 100, i % 100, 7]).collect();
+    let down = up.iter().rev().copied().collect::<Vec<_>>();
+    let mut nearly = up.clone();
+    (0..20).for_each(|_| nearly.swap(rng.next() as usize % 40_000, rng.next() as usize % 40_000));
+    let runs = [&up[20_000..], &up[..20_000]].concat();
+    let random: Vec<[u32; 3]> = (0..n).map(|_| [(); 3].map(|_| rng.next() as u32)).collect();
+    let cases = [(&up, true), (&down, true), (&nearly, true), (&runs, true), (&random, false)];
+    for (i, &(keys, ordered)) in cases.iter().enumerate() {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for (t, low) in [(1, false), (2, true), (4, false)] {
+            let mut got = keys.clone();
+            let settled = settled_by_order(of_narrow(&mut got), t, Config::small(low));
+            assert_eq!((settled, got.is_sorted()), (ordered, ordered), "case {} t {}", i, t);
+            got.sort_unstable();
+            assert!(got == want, "case {} t {}", i, t);
         }
     }
 }

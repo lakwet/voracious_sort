@@ -15,8 +15,9 @@ use super::digits::{boxed, Key};
 use super::share::{share_with, PARTS_PER_THREAD};
 
 /// The places of the values looked for: one byte of their hash. The table lies
-/// in the L1 (2 KiB of 64-bit keys, 4 KiB of counters).
-pub(crate) const PLACES: usize = 1 << 8;
+/// in the L1 (4 KiB of 64-bit keys, 8 KiB of counters). Twice the keys of the sample: a hundred
+/// values, one in twelve is left out by the best of the hashes, one in seven with half the places.
+pub(crate) const PLACES: usize = 1 << 9;
 
 /// The hashes tried, of which the one that keeps the most keys is taken: two
 /// values in one place, the rarest is left with the other keys. 16 values fall
@@ -47,16 +48,16 @@ fn place<T: Key>(key: T, factor: u64) -> usize {
 }
 
 impl<T: Key> Values<T> {
-    /// The values repeated in `sample` (sorted here), if they hold `HELD` quarters.
+    /// The values of `sample` (sorted here), if those repeated there hold `HELD` quarters of it.
+    /// Those met once are taken too, the last ones, where there is a place: when most values come
+    /// back, they do as well (100 values as frequent: a quarter of the keys had one met once).
     pub(crate) fn of(sample: &mut [T]) -> Option<Self> {
         sample.sort_unstable();
-        let mut often: Vec<_> = sample
-            .chunk_by(|a, b| a == b)
-            .filter(|same| same.len() > 1)
-            .map(|same| (same.len(), same[0]))
-            .collect();
+        let values = sample.chunk_by(|a, b| a == b).map(|same| (same.len(), same[0]));
+        let mut often: Vec<_> = values.collect();
         let enough = |held: usize| 4 * held >= HELD * sample.len();
-        if often.is_empty() || !enough(often.iter().map(|(times, _)| times).sum()) {
+        let repeated = often.iter().map(|&(times, _)| times).filter(|&times| times > 1).sum();
+        if often.is_empty() || !enough(repeated) {
             return None;
         }
         often.sort_unstable_by(|a, b| b.cmp(a));
@@ -67,7 +68,8 @@ impl<T: Key> Values<T> {
         enough(held).then_some(values)
     }
 
-    /// The values of `often`, first come first placed, and the sampled keys they hold.
+    /// The values of `often`, first come first placed, and the sampled keys that those repeated
+    /// hold.
     fn placed(often: &[(usize, T)], factor: u64) -> (usize, Self) {
         let (mut taken, mut held) = ([false; PLACES], 0);
         let (mut at, mut sorted) = (boxed::<T, PLACES>(often[0].1), Vec::new());
@@ -76,7 +78,7 @@ impl<T: Key> Values<T> {
             if !std::mem::replace(&mut taken[p], true) {
                 at[p] = value;
                 sorted.push((value, p));
-                held += times;
+                held += if times > 1 { times } else { 0 };
             }
         }
         sorted.sort_unstable();
@@ -111,7 +113,9 @@ pub(crate) fn sort<T: Key>(
 ) {
     let n = keys.len();
     let (others, counts) = split(keys, values, crew);
+    super::crew::mark("values set apart");
     sort(&mut keys[..others], others <= n - n / 4);
+    super::crew::mark("others sorted");
     // From the largest value down: the keys over it go to the end, then its plateau.
     let (mut end, mut to, mut gaps) = (others, n, Vec::new());
     for &(value, p) in values.sorted.iter().rev() {

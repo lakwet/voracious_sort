@@ -37,6 +37,11 @@ pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
     #[doc(hidden)]
     fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool);
 
+    /// Sorts by comparing, on every thread of the pool, the arrays that are sorted faster so
+    /// (`pipelines::gargantua::comparing`); false, nothing done, for the others.
+    #[doc(hidden)]
+    fn compared(_keys: &mut [Self], _threads: usize, _low_memory: bool) -> bool { false }
+
     /// Sorts on the calling thread.
     #[doc(hidden)]
     fn alone_sort(keys: &mut [Self]);
@@ -104,9 +109,9 @@ impl<'a, T> MtSort<'a, T> {
     pub fn stable(self) -> Self { self }
 
     /// Whether to keep the memory used beside the slice low (`false` by default: the
-    /// fastest sort). With `true`, no buffer grows with the slice: see the memory of
-    /// both modes in [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). Not a
-    /// sort in place: the memory still grows with the number of threads.
+    /// fastest sort). With `true`, 8 MiB per thread at most and 0.6 % of the slice: see the
+    /// memory of both modes in [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). Not a
+    /// sort in place.
     pub fn low_memory(mut self, low_memory: bool) -> Self {
         self.low_memory = low_memory;
         self
@@ -128,7 +133,11 @@ impl<'a, T> MtSort<'a, T> {
         let (pooled, cores) = (pool_threads(pool), Cores::here());
         match threads_of(keys, T::SMALL, low_memory, threads, pooled, cores) {
             1 => T::alone_sort(keys),
-            threads => in_pool(pool, || T::crew_sort(keys, threads, low_memory)),
+            crew => in_pool(pool, || {
+                if !(whole_pool(threads, pooled) && T::compared(keys, crew, low_memory)) {
+                    T::crew_sort(keys, crew, low_memory)
+                }
+            }),
         }
     }
 
@@ -176,6 +185,10 @@ impl<'a, T> MtSort<'a, T> {
 fn pool_threads(pool: Option<&rayon::ThreadPool>) -> usize {
     pool.map_or_else(rayon::current_num_threads, |pool| pool.current_num_threads())
 }
+
+/// Whether a caller who asks for `threads` threads (0: no number) leaves the sort the whole pool, of
+/// `pooled` threads: the sort by comparing takes every one of them.
+fn whole_pool(threads: usize, pooled: usize) -> bool { threads == 0 || threads >= pooled }
 
 /// Runs `sort` in `pool`, or where it is called.
 fn in_pool<R: Send>(pool: Option<&rayon::ThreadPool>, sort: impl FnOnce() -> R + Send) -> R {

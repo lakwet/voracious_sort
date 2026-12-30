@@ -240,9 +240,22 @@ pub(crate) fn bits_of(even: &Even, bit: u32, buckets: usize) -> Vec<u32> {
 
 /// Whether a key of the sample is over the next one of the array: keys in order,
 /// or in a few runs, are not (the same cache lines as the sample).
-pub(crate) fn falls<T: Key>(keys: &[T]) -> bool {
-    let over = |i| keys[i + 1..].first().is_some_and(|next| *next < keys[i]);
-    !keys.is_empty() && (0..SAMPLE).any(|i| over(spread_at(i, keys.len())))
+pub(crate) fn falls<T: Key>(keys: &[T]) -> bool { over_next(keys).any(|over| over) }
+
+/// Whether the keys of the sample are over the next one of the array about as often as not, a
+/// quarter to three quarters of them: as in disorder, not in order, in the reverse one, nearly so
+/// or in long runs.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn shuffled<T: Key>(keys: &[T]) -> bool {
+    let over = over_next(keys).filter(|&over| over).count();
+    (SAMPLE / 4..=SAMPLE / 4 * 3).contains(&over)
+}
+
+/// Whether each key of the sample is over the next one of the array; none without keys.
+fn over_next<T: Key>(keys: &[T]) -> impl Iterator<Item = bool> + '_ {
+    let over = move |i: usize| keys[i + 1..].first().is_some_and(|next| *next < keys[i]);
+    let count = if keys.is_empty() { 0 } else { SAMPLE };
+    (0..count).map(move |i| over(spread_at(i, keys.len())))
 }
 
 /// `SAMPLE` keys spread over `keys` (not empty), or none; not evenly: every
