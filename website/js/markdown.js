@@ -2,7 +2,8 @@
 // paragraphs, emphasis, inline code, links, images, lists (nested by
 // indentation), ordered lists, block quotes, fenced code, tables, rules.
 // HTML in the text is escaped, except <sup>, <sub> and <br>; quotes too, so
-// that a link or image address cannot close its attribute.
+// that a link or image address cannot close its attribute. The code is coloured
+// by highlight.js, loaded before.
 // `link(url)` rewrites each link or image address (relative paths).
 
 function mdEscape(s) {
@@ -100,7 +101,7 @@ function mdRender(src, link) {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
       i++;
-      out.push(`<pre><code>${mdEscape(body.join('\n'))}</code></pre>`);
+      out.push(hlBlock(body.join('\n'), fence[2]));
       continue;
     }
     const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);

@@ -74,5 +74,6 @@ Files: `viewer.html`, `style.css`, `js/parse.js` (the file format),
 Files of the other pages: `index.html`, `docs.html`, `publications.html`,
 `site.css` (the links between the pages, the docs, the home page),
 `js/markdown.js` (the Markdown formatter of the docs and the publications),
+`js/highlight.js` (the colours of the code blocks: Rust, TOML and shell),
 `js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
 to `publications.html`, any other query to `viewer.html`), `img/mascot.svg`.
