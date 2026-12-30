@@ -229,7 +229,7 @@ fn run_digits() {
             let mut c: Vec<i32> = keys.iter().map(|&k| k as i32).collect();
             let mut want = c.clone();
             want.sort_unstable();
-            crate::devour_sort(&mut c);
+            crate::pipelines::devour::devour_sort(&mut c);
             assert!(c == want, "i32 {} n={}", shape, n);
         }
     }
@@ -268,7 +268,7 @@ fn top_digit_shortcut() {
             let mut c: Vec<i32> = keys.iter().map(|&k| (k >> 32) as i32).collect();
             let mut want = c.clone();
             want.sort_unstable();
-            crate::devour_sort(&mut c);
+            crate::pipelines::devour::devour_sort(&mut c);
             assert!(c == want, "i32 {} n={}", shape, n);
             let mut f: Vec<f32> = keys
                 .iter()
@@ -277,7 +277,7 @@ fn top_digit_shortcut() {
                 .collect();
             let mut want = f.clone();
             want.sort_unstable_by(|x, y| x.total_cmp(y));
-            crate::ravenous_sort(&mut f);
+            crate::pipelines::ravenous::ravenous_sort(&mut f);
             let same = f.iter().zip(&want).all(|(x, y)| x.to_bits() == y.to_bits());
             assert!(same && f.len() == want.len(), "f32 {} n={}", shape, n);
         }

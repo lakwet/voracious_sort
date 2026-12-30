@@ -171,6 +171,11 @@ pub trait Voracious<T>: slices::Sealed {
     /// ```
     #[cfg(feature = "voracious_multithread")]
     fn voracious_mt(&mut self) -> MtSort<'_, T>;
+
+    /// The order of the elements, without moving them: an argsort, started by [`ArgSort::sort`],
+    /// which returns the indices to read them in. Experimental: keys of 16 bytes for now.
+    #[cfg(feature = "argsort")]
+    fn voracious_arg(&self) -> ArgSort<'_, T>;
 }
 
 impl<T> Voracious<T> for [T] {
@@ -180,6 +185,33 @@ impl<T> Voracious<T> for [T] {
     #[cfg(feature = "voracious_multithread")]
     #[inline]
     fn voracious_mt(&mut self) -> MtSort<'_, T> { MtSort::new(self) }
+
+    #[cfg(feature = "argsort")]
+    #[inline]
+    fn voracious_arg(&self) -> ArgSort<'_, T> { ArgSort { keys: self } }
+}
+
+/// An argsort on the calling thread being set up: see [`Voracious::voracious_arg`].
+#[cfg(feature = "argsort")]
+#[must_use = "nothing is sorted before `sort()` is called"]
+pub struct ArgSort<'a, T> {
+    keys: &'a [T],
+}
+
+#[cfg(feature = "argsort")]
+impl ArgSort<'_, [u8; 16]> {
+    /// The indices that put the keys (GUID / UUID columns) in order, compared as bytes.
+    /// `u32::MAX` keys at most, else it panics. Equal keys may come out in any order.
+    ///
+    /// ```
+    /// use voracious_radix_sort::Voracious;
+    ///
+    /// let keys: [[u8; 16]; 3] = [[9; 16], [1; 16], [5; 16]];
+    /// assert_eq!(keys.voracious_arg().sort(), [1, 2, 0]);
+    /// ```
+    pub fn sort(self) -> Vec<u32> {
+        crate::pipelines::gluttonous::argsort(self.keys.as_flattened())
+    }
 }
 
 /// A sort on the calling thread being set up: see [`Voracious::voracious`].

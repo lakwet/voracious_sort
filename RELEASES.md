@@ -5,15 +5,18 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
 (what to call instead is below). The minimum Rust version becomes 1.89.
 
 - **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
-  with two methods: `voracious()`, the sort on the calling thread, and
-  `voracious_mt()`, the sort on several threads (feature
-  `multithread`). Each returns a sort to set up, started by
-  `sort()` or `sort_by_key(key)`:
+  with three methods: `voracious()`, the sort on the calling thread,
+  `voracious_mt()`, the sort on several threads (feature `multithread`), and
+  `voracious_arg()`, the order of the elements without moving them (feature
+  `argsort`). The first two return a sort to set up, started by `sort()` or
+  `sort_by_key(key)`:
   - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
     key), `in_place()` (no buffer);
   - `voracious_mt()`: `threads(n)` (default: one per physical core),
     `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (a memory
     beside the slice that does not grow with it).
+  - `voracious_arg()`, experimental: `sort()` returns the indices; slices of
+    `[u8; 16]` for now.
 - **Arrays of arrays**: `sort()` takes slices of arrays of a fixed length of
   `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
   (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...), in dictionary order, each element in
@@ -27,15 +30,20 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
     compile: it is not stable.
   - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
     right, not yet as fast as it will be.
-- **Removed**: the trait `RadixSort` and its methods.
+- **Removed**: the trait `RadixSort` and its methods, and the functions of 2.x
+  that did the same.
 
-  | Method | Call instead |
+  | Method or function | Call instead |
   |---|---|
   | `voracious_sort()` | `voracious().sort()` |
   | `voracious_stable_sort()` | `voracious().sort()` |
   | `voracious_sort_by_key(key)` | `voracious().stable().sort_by_key(key)` |
   | `voracious_sort_unstable_by_key(key)` | `voracious().sort_by_key(key)` |
   | `voracious_mt_sort(threads)` | `voracious_mt().threads(threads).low_memory(true).sort()` |
+  | `devour_sort(&mut v)`, `ravenous_sort(&mut v)` | `v.voracious().sort()` |
+  | `famished_sort_by_key(&mut v, key)` | `v.voracious().stable().sort_by_key(key)` |
+  | `famished_sort_unstable_by_key(&mut v, key)` | `v.voracious().sort_by_key(key)` |
+  | `voracious_argsort(bytes)` | `v.voracious_arg().sort()`, on a slice of `[u8; 16]` |
 
   The multithread sort that `voracious_mt_sort` ran worked in place: with
   `low_memory(true)` the memory of the new one does not grow with the slice;

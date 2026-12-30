@@ -11,7 +11,7 @@ Un tri est stable quand les éléments égaux gardent leur ordre d'entrée.
 | `voracious().sort()`, `voracious_mt().sort()` | oui : les éléments égaux sont identiques bit à bit, aucun ordre entre eux ne peut se voir |
 | `voracious().stable().sort_by_key(key)`, `voracious_mt().stable().sort_by_key(key)` | **oui, garanti** |
 | `voracious().sort_by_key(key)`, `voracious_mt().sort_by_key(key)` : sans `stable()` ;  `voracious().in_place().sort_by_key(key)` | **non** |
-| `voracious_argsort` (expérimental) | pas encore garanti |
+| `voracious_arg().sort()` (expérimental) | pas encore garanti |
 
 ## Ordre des flottants
 

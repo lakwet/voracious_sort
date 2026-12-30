@@ -12,7 +12,7 @@ Take a feature only for what you use, the crate compiles faster without it.
 | `voracious_mt()` on `u8`, `i16`, `bool`... too | `multithread_small` |
 | `voracious_mt()` on `u128` or `i128` too | `multithread_128` |
 | `voracious_mt().sort_by_key(key)`, whatever the key | `multithread` |
-| `voracious_argsort` | `argsort` |
+| `voracious_arg().sort()` | `argsort` |
 
 ```toml
 [dependencies]
@@ -30,7 +30,7 @@ If one is missing, the compiler says which.
 | `multithread_small` | `multithread`, and `bool`, `u8`, `i8`, `u16`, `i16` | × 3 |
 | `multithread_128` | `multithread`, and `u128`, `i128` | × 2.5 |
 | `multithread_all` | all of the above | × 3.3 |
-| `argsort` | [`voracious_argsort`](04-argsort.md), experimental | not measured |
+| `argsort` | [`voracious_arg().sort()`](04-argsort.md), experimental | not measured |
 
 `voracious_multithread`, the name of versions 1 and 2, still works: it is `multithread`. Add
 `multithread_small` or `multithread_128` if you sorted those types.

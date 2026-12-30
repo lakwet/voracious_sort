@@ -86,9 +86,8 @@ mod generators;
 mod tests;
 // How the code is laid out.
 //
-// How a sort goes: `api` (the `Voracious` trait) or the free functions
-// (`devour_sort`, `ravenous_sort`, `famished_sort_by_key`) call the
-// pipeline of the key type. The code is laid out in three roles, one
+// How a sort goes: `api` (the `Voracious` trait) calls the pipeline of
+// the key type. The code is laid out in three roles, one
 // folder each (`detectors/`, `engines/`, `pipelines/`), beside the support:
 //
 // 1. `detectors`: what reads the keys to find a shape: already sorted or
@@ -168,13 +167,9 @@ mod docs {
 }
 
 #[cfg(feature = "voracious_multithread")] pub use crate::api::mt::{MtSort, MtSortable};
+#[cfg(feature = "argsort")] pub use crate::api::ArgSort;
 pub use crate::api::{InPlaceSort, Sort, Sortable, StableSort, Voracious};
-pub use crate::pipelines::devour::{devour_sort, DevourSort};
-pub use crate::pipelines::famished::{
-    famished_sort_by_key, famished_sort_unstable_by_key, SortKey,
-};
-#[cfg(feature = "argsort")] pub use crate::pipelines::gluttonous::voracious_argsort;
-pub use crate::pipelines::ravenous::{ravenous_sort, RavenousSort};
+pub use crate::pipelines::famished::SortKey;
 
 /// Dev only (feature `bench_api`, no dependency): what the benchmarks of
 /// `bench-vora/` read and override, as the unit tests see it: the cache sizes

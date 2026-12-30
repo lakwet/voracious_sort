@@ -18,7 +18,11 @@ mod generators;
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
 use std::time::Instant;
-use voracious_radix_sort::devour_sort;
+use voracious_radix_sort::Voracious;
+
+/// The library's sorts as functions, for the tables of the variants.
+fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
+
 
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -68,7 +72,7 @@ fn run_sort(s: Sort, w: &mut [u16]) {
             std::hint::black_box(&c);
         },
         Sort::Turbo => turbosort::sort(w),
-        Sort::V2 => devour_sort(w),
+        Sort::V2 => ours(w),
     }
 }
 

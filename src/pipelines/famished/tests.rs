@@ -964,10 +964,10 @@ fn few_keys_refuses_keys_foreseen_by_the_singletons() {
         let mut expected = small.clone();
         expected.sort();
         let mut got = small.clone();
-        crate::famished_sort_by_key(&mut got, |x| x.0);
+        crate::pipelines::famished::famished_sort_by_key(&mut got, |x| x.0);
         assert!(got == expected, "n={}: stable sort of small records", n);
         let mut got = small.clone();
-        crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+        crate::pipelines::famished::famished_sort_unstable_by_key(&mut got, |x| x.0);
         got.sort();
         assert!(got == expected, "n={}: unstable sort of small records", n);
     }
@@ -987,10 +987,10 @@ fn small_records_few_keys_first() {
             let mut expected = a.clone();
             expected.sort();
             let mut got = a.clone();
-            crate::famished_sort_by_key(&mut got, |x| x.0);
+            crate::pipelines::famished::famished_sort_by_key(&mut got, |x| x.0);
             assert!(got == expected, "n={} d={}: stable", n, d);
             let mut got = a.clone();
-            crate::famished_sort_unstable_by_key(&mut got, |x| x.0);
+            crate::pipelines::famished::famished_sort_unstable_by_key(&mut got, |x| x.0);
             got.sort();
             assert!(got == expected, "n={} d={}: unstable", n, d);
         }
@@ -1025,7 +1025,7 @@ fn few_keys_leaves_a_dominant_key_to_the_heavy_step() {
             let mut expected = small.clone();
             expected.sort();
             let mut got = small.clone();
-            crate::famished_sort_by_key(&mut got, |x| x.0);
+            crate::pipelines::famished::famished_sort_by_key(&mut got, |x| x.0);
             assert!(got == expected, "n={} share={}: small records", n, share);
         }
     }

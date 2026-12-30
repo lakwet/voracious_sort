@@ -31,30 +31,9 @@ use packed::sort_into;
 #[cfg(feature = "bench_api")]
 pub(crate) static LSD11: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Sorts `arr` by `key`, stably (structs and any type with a [`SortKey`]).
-///
-/// ```
-/// use voracious_radix_sort::famished_sort_by_key;
-///
-/// let mut v = vec![(3u32, 'c'), (1, 'a'), (2, 'b'), (1, 'z')];
-/// famished_sort_by_key(&mut v, |x| x.0);
-/// assert_eq!(v, vec![(1, 'a'), (1, 'z'), (2, 'b'), (3, 'c')]);
-/// ```
-///
-/// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
-/// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
-/// standard library's `sort_by_key`, not by a radix sort.**
-///
-/// **Key function**: called several times per record. It should return the
-/// same key for the same record on every call and not panic. If it panics,
-/// the panic propagates and `arr` holds its records in some order, unless
-/// the records were being moved at that moment: then the process aborts
-/// (unwinding would leave some records duplicated). If it returns different
-/// keys for the same record (a counter, a random draw), the order is
-/// unspecified (`arr` holds its records), or the sort panics (a bound
-/// check; `arr` holds its records), or the process aborts with a message.
-/// Never undefined behaviour.
-pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+/// Sorts `arr` by `key`, stably (structs and any type with a [`SortKey`]). What the key function
+/// may do and the keys too wide for a radix sort: the documentation of `Sort::sort_by_key`.
+pub(crate) fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     if zero_sized::<T>() {
         return;
     }
@@ -65,13 +44,7 @@ pub fn famished_sort_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F
 /// The stable sort's path, where the freedom pays: the run merges by
 /// vector blocks (`simd`), large records in disorder by the in-place MSD
 /// (`unstable`: no buffer).
-///
-/// **⚠ Keys whose range (largest − smallest) needs more than 128 − log2(n)
-/// bits, such as random `u128` / `i128` (UUIDs, hashes), are sorted by the
-/// standard library's `sort_by_key`, not by a radix sort.**
-///
-/// **Key function**: as [`famished_sort_by_key`].
-pub fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
+pub(crate) fn famished_sort_unstable_by_key<T, K: SortKey, F: Fn(&T) -> K>(arr: &mut [T], key: F) {
     if zero_sized::<T>() {
         return;
     }

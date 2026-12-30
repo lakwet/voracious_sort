@@ -4,7 +4,7 @@
 //! key moved to the end), and the planted values that made the heavy and
 //! dominant steps recurse, on a 1 MiB stack. Against the standard sort.
 
-use voracious_radix_sort::{devour_sort, ravenous_sort, Voracious};
+use voracious_radix_sort::Voracious;
 
 use crate::adversarial::{
     adversarialize, cases, char_block_outliers, char_far, dlsd_ladder, heavy_per_level, planted,
@@ -33,7 +33,7 @@ macro_rules! integers {
                     let mut a: Vec<$t> = raw.iter().map(|&x| from(x)).collect();
                     let mut e = a.clone();
                     e.sort_unstable();
-                    devour_sort(&mut a);
+                    a.voracious().sort();
                     assert!(a == e, "{} {} n={}", stringify!($t), name, n);
                 }
             }
@@ -61,7 +61,7 @@ macro_rules! integers {
                     let mut e = a.clone();
                     e.sort_unstable();
                     let mut a = a;
-                    devour_sort(&mut a);
+                    a.voracious().sort();
                     assert!(a == e, "{} planted k={}", stringify!($t), k);
                 });
             }
@@ -78,7 +78,7 @@ macro_rules! integers {
                     let mut e = a.clone();
                     e.sort_unstable();
                     let mut a = a;
-                    devour_sort(&mut a);
+                    a.voracious().sort();
                     assert!(a == e, "{} heavy per level k={}", stringify!($t), k);
                 });
             }
@@ -91,7 +91,7 @@ macro_rules! integers {
                         let mut e = a.clone();
                         e.sort_unstable();
                         let mut a = a;
-                        devour_sort(&mut a);
+                        a.voracious().sort();
                         assert!(a == e, "{} dlsd ladder n={}", stringify!($t), n);
                     });
                 }
@@ -106,7 +106,7 @@ macro_rules! integers {
                     let mut a: Vec<$t> = raw.iter().map(|&x| from(x)).collect();
                     let mut e = a.clone();
                     e.sort_unstable();
-                    devour_sort(&mut a);
+                    a.voracious().sort();
                     assert!(a == e, "{} {} n={}", stringify!($t), name, n);
                 }
             }
@@ -144,7 +144,7 @@ fn adversarial_floats() {
             let mut a: Vec<f32> = raw.iter().map(|&x| f32::from_bits(x as u32)).collect();
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
-            ravenous_sort(&mut a);
+            a.voracious().sort();
             assert!(
                 a.iter().zip(&e).all(|(x, y)| x.to_bits() == y.to_bits()),
                 "f32 {} n={}",
@@ -401,12 +401,11 @@ fn adversarial_multithread() {
 #[cfg(feature = "argsort")]
 #[test]
 fn adversarial_argsort() {
-    use voracious_radix_sort::voracious_argsort;
     let max = quick_max().min(1 << 18);
     for n in sizes(max) {
         for (name, raw) in cases(n, 128, n as u64) {
-            let bytes: Vec<u8> = raw.iter().flat_map(|&x| x.to_be_bytes()).collect();
-            let idx = voracious_argsort(&bytes);
+            let keys: Vec<[u8; 16]> = raw.iter().map(|&x| x.to_be_bytes()).collect();
+            let idx = keys.voracious_arg().sort();
             assert_eq!(idx.len(), n, "{} n={}", name, n);
             let got: Vec<u128> = idx.iter().map(|&i| raw[i as usize]).collect();
             let mut e = raw.clone();
