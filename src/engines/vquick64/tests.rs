@@ -93,13 +93,8 @@ fn vquick64_sorts() {
 /// partitions peel a few keys each; still sorted (the fallback takes over).
 #[test]
 fn vquick64_against_the_pivot() {
-    let n = 200_000usize;
-    let mut keys: Vec<u64> = (0..n as u64).map(|i| i + 1000).collect();
-    let step = n / 9;
-    for i in 0..9 {
-        keys[i * step + step / 2] = i as u64;
-    }
-    check("sampled smallest", &keys);
+    let keys = crate::adversarial::pivots_smallest(200_000, u64::BITS);
+    check("sampled smallest", &keys.iter().map(|&k| k as u64).collect::<Vec<_>>());
 }
 
 /// A few registers and the tail, for Miri (x86-64 with AVX2).

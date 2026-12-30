@@ -1260,9 +1260,41 @@ fn miri_gargantua_stream() {
     assert_eq!(got, want);
 }
 
+/// A space told to stream (`set_stream`) writes the same keys at the same places as a plain
+/// one, in the array and in the auxiliary slots, by `write` and by `put_run`; the other keys
+/// stay.
+#[test]
+fn gargantua_slots_write_streaming() {
+    const K: usize = 64;
+    for (at, len) in [(0, 0), (0, K), (1, 7), (3, 45), (16, 33), (K - 1, 1)] {
+        let run: Vec<u32> = (0..len as u32).map(|i| 1000 + i).collect();
+        let written = |stream: bool| {
+            let mut keys: Vec<u32> = (0..2 * K as u32).collect();
+            let mut slots = Slots::new(&mut keys, 0, 6, 2);
+            slots.set_stream(stream);
+            // SAFETY: one thread; slots 0 and 1 (the array) and 2 (auxiliary, all of it
+            // written first) hold K keys, `at + len <= K`, `run` is its own allocation.
+            let aux = unsafe {
+                slots.write(2, 0, &[7; K]);
+                slots.write(0, at, &run);
+                slots.put_run(slots.key_ptr(1, at.min(K - 1)), &run);
+                slots.write(2, at, &run);
+                slots.fence();
+                slots.input(2, K).to_vec()
+            };
+            drop(slots);
+            (keys, aux)
+        };
+        let plain = written(false);
+        assert_eq!(plain.0[at..at + len], run[..], "from {}, {} keys", at, len);
+        assert!(written(true) == plain, "from {}, {} keys", at, len);
+    }
+}
+
 /// `stream::copy` against a plain copy: every destination misalignment (0 to 31 bytes, so
 /// every head length), lengths 0 to 300 bytes (no 16-byte block, one, the 64-byte loop and
-/// every tail), the bytes around the range untouched; then `fence` (no effect to check, it must not fault).
+/// every tail), the bytes around the range untouched; then `fence` (no effect to check, it must
+/// not fault).
 #[test]
 fn gargantua_stream_copy() {
     let src: Vec<u8> = (0..400u32).map(|i| (i * 7 + 3) as u8).collect();

@@ -87,13 +87,16 @@ use slots::Slots;
 /// Bytes of a slot: a multiple of every page size (4 KiB x86 / Windows ARM,
 /// 16 KiB Apple) so the remapping version can move slots as whole pages; 16
 /// KiB spreads the jump to the next slot (a hardware prefetch stream broken)
-/// and the free stack's work over 4096 u32 keys. To measure from 4 to 64 KiB.
+/// and the free stack's work over 4096 u32 keys. Slots of 4 and 8 KiB make a faster pass
+/// but a slower gather: slower in all on a Ryzen 9 3950X and a Snapdragon X, not on a Core
+/// Ultra 185H (`WIDE_SLOT_BYTES`: where 8 KiB do as well). Larger ones were not measured.
 const SLOT_BYTES: usize = 16 << 10;
 
 /// Bytes of a bucket's write-combining buffer: four staging lines (256
 /// bytes), a burst of whole lines per flush. The 256 buffers take 64 KiB: within
-/// the L1 of the Snapdragon X and Apple M, the L2 elsewhere. To measure
-/// against one or two lines.
+/// the L1 of the Snapdragon X and Apple M, the L2 elsewhere. Buffers of two lines or
+/// one flush more often, and cost more: 6.5, 7.1 and 8.3 ns per 32-bit key with four, two
+/// and one on a Ryzen 9 3950X, 5.0, 6.2 and 7.9 on a Core Ultra 185H.
 const WC_BYTES: usize = 4 * super::STAGING_LINE;
 
 /// Auxiliary slots needed by any pass. At the moment a bucket pops a slot,

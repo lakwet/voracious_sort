@@ -3,13 +3,13 @@
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
 //! Env: T=u32|i32|char (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
-//! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
-//! ends in the LSD is what the chain's failed questions cost);
+//! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a
+//! cell whose path ends in the LSD is what the chain's failed questions cost);
 //! `copy` (f32 only) the u32 chain on the encoded keys;
 //! DOM_SIZES="300,1000,..."; TOTAL (keys per measure, default 4M);
-//! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as printed); CHECK=1 (every sort
-//! against `sort_unstable` first); FRESH=1 (new pages for every allocation
-//! of 128 KiB or more: `common/fresh_pages.rs`).
+//! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as
+//! printed); CHECK=1 (every sort against `sort_unstable` first); FRESH=1 (new pages for every
+//! allocation of 128 KiB or more: `common/fresh_pages.rs`).
 //! TRACE build (feature `v2_trace`): the decision labels of v2 per cell.
 //! Output: ns per key, each sort timed alone (its fresh copy outside the
 //! timer), median of REPS (7), random order; the last column: the copy alone.

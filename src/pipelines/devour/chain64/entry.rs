@@ -1,4 +1,5 @@
-// Part of the `chain64` macro body (`mod.rs`), included there: The entry: sort and the large arrays.
+// Part of the `chain64` macro body (`mod.rs`), included there: The entry: sort and the large
+// arrays.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

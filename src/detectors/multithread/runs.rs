@@ -519,3 +519,5 @@ fn mirrored_parts<T: Key>(
         }
     });
 }
+
+#[cfg(test)] mod tests;

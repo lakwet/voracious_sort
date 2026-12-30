@@ -100,10 +100,17 @@ macro_rules! chain32 {
             /// 26-30 from 500).
             pub(crate) const SHORT_MAX: usize = 400;
 
-            /// Below this many keys a chunk goes to the DLSD. No provenance
-            /// on record (inventory of 2026-12-09): to derive or document at
-            /// the integer types' rework.
+            /// Below this many keys a chunk goes to the DLSD. Between two measures of the
+            /// DLSD against the engines of then, on a Ryzen 9 3950X (the Snapdragon X alike):
+            /// ahead on 13 to 28 cells from 300 to 500 000 keys (behind on 4 to 9), behind
+            /// at a million (uniform keys 5.0 ns each against 4.0). Any limit from 200 000 to
+            /// 500 000 keys fits these; this one is the power of two there (1 MiB of keys).
             const DLSD_MAX: usize = 262_144;
+
+            /// Up to this many keys a chunk's DLSD is that of the small arrays (`small_dlsd`):
+            /// the same engine, after the type's own one if it has one. `TWO_DIGITS` starts
+            /// over it.
+            const SMALL_DLSD_MAX: usize = 2048;
 
             /// The reduced-buffer LSD in this size range (cold, two code
             /// placements, against the best rival, spans of 17-22 bits:
@@ -115,11 +122,12 @@ macro_rules! chain32 {
 
             /// The keys that a radix sort of two passes (`two_digits`) takes less time on than the
             /// vectorised quicksort, which partitions them once per doubling of their number: over
-            /// what `small_dlsd` takes, and as long as the radix sort's buffer does not come fresh
-            /// from the system. Keys of 16 to 20 bits against the quicksort, 5000 to 20 000 of
-            /// them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core Ultra 185H; 1000 and
-            /// 40 000: x1.1 to x1.6.
-            const TWO_DIGITS: std::ops::Range<usize> = 2049..crate::cache::FRESH_BUFFER / size_of::<u32>();
+            /// what `small_dlsd` takes (`SMALL_DLSD_MAX`), and as long as the radix sort's buffer
+            /// does not come fresh from the system. Keys of 16 to 20 bits against the quicksort,
+            /// 5000 to 20 000 of them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core
+            /// Ultra 185H; 1000 and 40 000: x1.1 to x1.6.
+            const TWO_DIGITS: std::ops::Range<usize> =
+                SMALL_DLSD_MAX + 1..crate::cache::FRESH_BUFFER / size_of::<u32>();
 
             /// Spans the reduced-buffer LSD takes, in bits: two balanced
             /// digits of at most 11 bits (12 + 12 lost on uniform 24-bit keys:

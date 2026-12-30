@@ -1,4 +1,5 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the dev steps, the order steps of the head, the light chain and its gate of `few`.
+// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays,
+// the dev steps, the order steps of the head, the light chain and its gate of `few`.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

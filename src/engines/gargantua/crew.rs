@@ -22,10 +22,10 @@ use std::thread::{Scope, Thread};
 /// (a few us), of the order of a wake-up by the system.
 const SPINS: u32 = 1 << 10;
 
-/// How long a helper sleeps without a job before it leaves (`Desk::wait_news`), called again by the
-/// next job that wants it (`Crew::call`). Not for speed: a helper taken by a thread that waits for a
-/// job of its own (a part of a task that runs in parallel, as the key function of a sort by key may)
-/// keeps that thread from going on, and the crew may be waiting for it. Long against the
+/// How long a helper sleeps without a job before it leaves (`Desk::wait_news`), called again by
+/// the next job that wants it (`Crew::call`). Not for speed: a helper taken by a thread that waits
+/// for a job of its own (a part of a task that runs in parallel, as the key function of a sort by
+/// key may) keeps that thread from going on, and the crew may be waiting for it. Long against the
 /// steps that the calling thread does alone, a few ms at most.
 const PATIENCE: std::time::Duration = std::time::Duration::from_millis(100);
 

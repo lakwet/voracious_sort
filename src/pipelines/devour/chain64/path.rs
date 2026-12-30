@@ -1,4 +1,5 @@
-// Part of the `chain64` macro body (`mod.rs`), included there: The engine of a chunk (its choice) and the path of ordered arrays.
+// Part of the `chain64` macro body (`mod.rs`), included there: The engine of a chunk (its choice)
+// and the path of ordered arrays.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

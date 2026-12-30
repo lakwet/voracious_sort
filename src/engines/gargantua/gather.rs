@@ -223,8 +223,8 @@ impl Source {
     /// sorted, but written home by several threads: in parts of an even share of
     /// the array, so at most as many more parts as there are buckets.
     /// The first of `buckets` is that of the value `first` of the `digit`, the next
-    /// ones follow modulo their number. `bits`: the bit from which the keys of each bucket are equal,
-    /// when the buckets are not those of a digit (`evened::even_wide`).
+    /// ones follow modulo their number. `bits`: the bit from which the keys of each bucket are
+    /// equal, when the buckets are not those of a digit (`evened::even_wide`).
     pub(crate) fn chained<T: Key>(
         sp: &Space<'_, T>,
         rows: &[(&[Vec<u32>], &[usize])],
@@ -805,3 +805,5 @@ impl<'a, T: Key> Homes<'a, T> {
         }
     }
 }
+
+#[cfg(test)] mod tests;

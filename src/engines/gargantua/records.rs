@@ -33,7 +33,9 @@ macro_rules! packed {
             #[cfg(test)]
             const BITS: u32 = <$t>::BITS;
             #[inline(always)]
-            fn pack(key: u128, bits: u32, index: usize) -> Self { (key << bits) as $t | index as $t }
+            fn pack(key: u128, bits: u32, index: usize) -> Self {
+                (key << bits) as $t | index as $t
+            }
             #[inline(always)]
             fn index(self, bits: u32) -> usize { (self & !(<$t>::MAX << bits)) as usize }
         }

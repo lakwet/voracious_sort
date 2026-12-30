@@ -362,26 +362,10 @@ fn run_crew<T: Key>(
     }
     crew::mark("form");
     let Some(top) = top else { return };
-    // Small arrays, in place by regions.
+    let split = First { k, w, lots, cfg, bit, top, spanned };
     #[cfg(feature = "voracious_multithread")]
     if cfg.regions && chained && cfg.again && size_of_val(keys) <= super::light::max_bytes() {
-        // A group of the digit's values per thread, sorted whole by `quick::group` unless it
-        // is too large.
-        let most = largest_group(n, t.min(BUCKETS), crate::engines::uneven_cores());
-        let group = &super::quick::group::<T>;
-        let large = super::light::sort_grouped(keys, top, crew, most, group);
-        crew::mark("groups sorted");
-        // The others by all the threads, a level down the key, since each is one bucket: its
-        // order is lost, what its values are is asked again.
-        for (part, digit) in large {
-            let bit = digit.map_or(bit, |d| match T::MAGNITUDE {
-                true => T::equal_from(d, top.shift, BUCKETS),
-                false => top.shift,
-            });
-            let known = Known { looked: true, ..Known::from(bit) };
-            run_crew(T::plain(&mut keys[part]), k, w, crew, cfg, audit, known);
-        }
-        return crew::mark("grouped");
+        return sort_by_regions(keys, split, crew, audit);
     }
     // Trial `KKK`: pieces sorted by a thread each, then merged, for the arrays that fit the
     // largest cache with their buffer.
@@ -391,24 +375,7 @@ fn run_crew<T: Key>(
         return crew::mark("pieces");
     }
     if const { T::BYTES > 1 } && chained && cfg.again {
-        let first = First { k, w, lots, cfg, bit, top, spanned };
-        // A wider digit: drawn from the span if it was read, or from the magnitude's form.
-        let wider = match T::MAGNITUDE {
-            true => T::wide_form(top.shift, BUCKETS).is_some(),
-            false => spanned.is_some(),
-        };
-        // Keys of two bytes never come here (`narrow::sort`): one width compiled for them.
-        if const { T::BYTES < 3 } {
-            let left = split_home::<T, BUCKETS>(keys, first, crew, audit);
-            return sort_left(keys, left, k, w, crew, cfg, audit);
-        }
-        let left = match super::packets::buckets(cfg, keys, top.shift, wider) {
-            512 => split_home::<T, 512>(keys, first, crew, audit),
-            1024 => split_home::<T, 1024>(keys, first, crew, audit),
-            2048 => split_home::<T, 2048>(keys, first, crew, audit),
-            4096 => split_home::<T, 4096>(keys, first, crew, audit),
-            _ => split_home::<T, BUCKETS>(keys, first, crew, audit),
-        };
+        let left = split_widest(keys, split, crew, audit);
         return sort_left(keys, left, k, w, crew, cfg, audit);
     }
     // No published variant (`Config::mt`, `Config::small`) comes here: what follows is compiled
@@ -417,19 +384,83 @@ fn run_crew<T: Key>(
     if const { T::BYTES > 1 } {
         return T::leaf_sort(keys);
     }
+    let at = if chained { Some(top.shift) } else { buckets_at };
+    sort_by_passes(keys, split, chained, splits, at, crew, audit)
+}
+
+/// Small arrays, in place by regions, on the digit `top` of `split`: a group of its values per
+/// thread, sorted whole by `quick::group` unless it is too large (`largest_group`); the others
+/// by all the threads, a level down the key, since each is one bucket: its order is lost, what
+/// its values are is asked again.
+#[cfg(feature = "voracious_multithread")]
+fn sort_by_regions<T: Key>(keys: &mut [T], split: First, crew: &Crew, audit: &mut Option<Audit>) {
+    let First { k, w, cfg, bit, top, .. } = split;
+    let threads = crew.threads().min(BUCKETS);
+    let most = largest_group(keys.len(), threads, crate::engines::uneven_cores());
+    let group = &super::quick::group::<T>;
+    let large = super::light::sort_grouped(keys, top, crew, most, group);
+    crew::mark("groups sorted");
+    for (part, digit) in large {
+        let bit = digit.map_or(bit, |d| match T::MAGNITUDE {
+            true => T::equal_from(d, top.shift, BUCKETS),
+            false => top.shift,
+        });
+        let known = Known { looked: true, ..Known::from(bit) };
+        run_crew(T::plain(&mut keys[part]), k, w, crew, cfg, audit, known);
+    }
+    crew::mark("grouped");
+}
+
+/// `split_home` in as many buckets as the caches ask for (`packets`).
+fn split_widest<T: Key>(
+    keys: &mut [T],
+    first: First,
+    crew: &Crew,
+    audit: &mut Option<Audit>,
+) -> Left<T> {
+    // A wider digit: drawn from the span if it was read, or from the magnitude's form.
+    let wider = match T::MAGNITUDE {
+        true => T::wide_form(first.top.shift, BUCKETS).is_some(),
+        false => first.spanned.is_some(),
+    };
+    // Keys of two bytes never come here (`narrow::sort`): one width compiled for them.
+    if const { T::BYTES < 3 } {
+        return split_home::<T, BUCKETS>(keys, first, crew, audit);
+    }
+    match super::packets::buckets(first.cfg, keys, first.top.shift, wider) {
+        512 => split_home::<T, 512>(keys, first, crew, audit),
+        1024 => split_home::<T, 1024>(keys, first, crew, audit),
+        2048 => split_home::<T, 2048>(keys, first, crew, audit),
+        4096 => split_home::<T, 4096>(keys, first, crew, audit),
+        _ => split_home::<T, BUCKETS>(keys, first, crew, audit),
+    }
+}
+
+/// The variants that no published sort takes, but for keys of one digit: the split passes on
+/// the digits `splits` (bytes), or on the digit `top` of `split` alone if `chained`, gathered
+/// from its chains if its buckets fit; else a last pass that places the keys, and the buckets
+/// of the digit at `buckets_at`, if any, sorted.
+fn sort_by_passes<T: Key>(
+    keys: &mut [T],
+    split: First,
+    chained: bool,
+    splits: &[usize],
+    buckets_at: Option<u32>,
+    crew: &Crew,
+    audit: &mut Option<Audit>,
+) {
+    let First { k, w, lots, cfg, top, .. } = split;
     let last = top.shift;
-    let buckets_at = if chained { Some(last) } else { buckets_at };
     let splits = splits.iter().map(|&b| 8 * b as u32);
     let splits: Vec<u32> = if chained { vec![last] } else { splits.collect() };
-    let mut slots = slots_of(keys, k, aux_mt(n, lots), cfg);
+    let mut slots = slots_of(keys, k, aux_mt(keys.len(), lots), cfg);
     let (mut sh, mut global) = Shared::<T>::new(&mut slots, lots, cfg, w, last);
-    sh.ahead = cfg.early && !chained && t == 1 && !splits.is_empty();
+    sh.ahead = cfg.early && !chained && crew.threads() == 1 && !splits.is_empty();
     sh.taken = chained.then(Default::default);
     let cur = split_passes(&mut sh, crew, &splits, &mut global, audit);
     crew::mark("split");
     if chained && gather_fits(&sh, cur) {
-        let first = First { k, w, lots, cfg, bit, top, spanned };
-        let left = gather_split(&sh, cur, first, crew, None, usize::MAX);
+        let left = gather_split(&sh, cur, split, crew, None, usize::MAX);
         drop(sh);
         drop(slots);
         return sort_left(keys, left, k, w, crew, cfg, audit);
@@ -982,3 +1013,5 @@ fn find_error<T: Copy, const B: usize>(
         None => Ok(()),
     }
 }
+
+#[cfg(test)] mod tests;

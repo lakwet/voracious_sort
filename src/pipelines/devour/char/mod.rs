@@ -81,9 +81,9 @@ macro_rules! chain_char {
             #[inline(always)]
             fn half_up_to(n: usize) -> bool { n <= crate::cache::largest_bytes() }
 
-            /// Below this many keys a chunk goes to the DLSD. No provenance
-            /// on record (inventory of 2026-12-09): to derive or document at
-            /// the integer types' rework.
+            /// Below this many keys a chunk goes to the DLSD: the limit of the 32-bit integers
+            /// (`chain32`), whose chain this one comes from. Beyond it
+            /// the DLSD of the large arrays (`big_dlsd`) is ahead of the LSD (code points, x86).
             const DLSD_MAX: usize = 262_144;
 
             use crate::pipelines::devour::big_bits;

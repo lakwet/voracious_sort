@@ -1,4 +1,5 @@
-// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the order steps of the head and the light chain.
+// Part of the `char` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the
+// order steps of the head and the light chain.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

@@ -36,7 +36,14 @@ fn raw(shape: &str, n: usize, r: &mut Rng) -> Vec<u64> {
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or(d.into()) }
 
-trait Key: Copy + Send + Sync + voracious_radix_sort::Sortable + voracious_radix_sort::MtSortable + PartialOrd {
+trait Key:
+    Copy
+    + Send
+    + Sync
+    + voracious_radix_sort::Sortable
+    + voracious_radix_sort::MtSortable
+    + PartialOrd
+{
     fn v1mt(a: &mut [Self], threads: usize);
     fn of(x: u64) -> Self;
     fn want(a: &mut Vec<Self>);
@@ -49,18 +56,30 @@ macro_rules! key {
             fn of(x: u64) -> Self { ($of)(x) }
             fn want(a: &mut Vec<Self>) { a.sort_unstable_by(|x, y| x.partial_cmp(y).unwrap()) }
             fn same(a: &[Self], b: &[Self]) -> bool { a.iter().zip(b).all(|(x, y)| x == y) }
-            fn rdst(a: &mut Vec<Self>) { use rdst::RadixSort as _; a.radix_sort_unstable(); }
-            fn v1mt(a: &mut [Self], threads: usize) { voracious_v1::RadixSort::voracious_mt_sort(a, threads); }
+            fn rdst(a: &mut Vec<Self>) {
+                use rdst::RadixSort as _;
+                a.radix_sort_unstable();
+            }
+            fn v1mt(a: &mut [Self], threads: usize) {
+                voracious_v1::RadixSort::voracious_mt_sort(a, threads);
+            }
         }
     };
 }
 key!(u32, |x: u64| (x >> 32) as u32);
 key!(u64, |x: u64| x);
 key!(i64, |x: u64| x as i64);
-key!(f64, |x: u64| f64::from_bits((x >> 2) | 0x3000_0000_0000_0000) * if x & 1 == 1 { -1.0 } else { 1.0 });
-key!(f32, |x: u64| f32::from_bits(((x >> 34) as u32) | 0x3000_0000) * if x & 1 == 1 { -1.0 } else { 1.0 });
+key!(f64, |x: u64| f64::from_bits((x >> 2) | 0x3000_0000_0000_0000)
+    * if x & 1 == 1 { -1.0 } else { 1.0 });
+key!(f32, |x: u64| f32::from_bits(((x >> 34) as u32) | 0x3000_0000)
+    * if x & 1 == 1 { -1.0 } else { 1.0 });
 
-fn time<T: Copy>(src: &[T], reps: usize, f: &dyn Fn(&mut Vec<T>), check: &dyn Fn(&[T]) -> bool) -> f64 {
+fn time<T: Copy>(
+    src: &[T],
+    reps: usize,
+    f: &dyn Fn(&mut Vec<T>),
+    check: &dyn Fn(&[T]) -> bool,
+) -> f64 {
     let mut ts = Vec::new();
     for _ in 0..reps {
         let mut a = src.to_vec();
@@ -76,11 +95,16 @@ fn time<T: Copy>(src: &[T], reps: usize, f: &dyn Fn(&mut Vec<T>), check: &dyn Fn
 fn run<T: Key>() {
     let threads: usize = env("THREADS", "0").parse().unwrap();
     let reps: usize = env("REPS", "5").parse().unwrap();
-    let sizes: Vec<usize> = env("SIZES", "1000000,10000000,100000000").split(',').map(|s| s.parse().unwrap()).collect();
-    let shapes: Vec<String> = env("SHAPES", "random,normal,few,sorted").split(',').map(String::from).collect();
+    let sizes: Vec<usize> =
+        env("SIZES", "1000000,10000000,100000000").split(',').map(|s| s.parse().unwrap()).collect();
+    let shapes: Vec<String> =
+        env("SHAPES", "random,normal,few,sorted").split(',').map(String::from).collect();
     let n_threads = if threads == 0 { rayon::current_num_threads() } else { threads };
     println!("type {} threads {} (ms, median of {})", std::any::type_name::<T>(), n_threads, reps);
-    println!("{:>10} {:8} {:>9} {:>9} {:>9} {:>9} {:>9}", "size", "shape", "v2mt", "v1mt", "rayon", "rdst", "v2");
+    println!(
+        "{:>10} {:8} {:>9} {:>9} {:>9} {:>9} {:>9}",
+        "size", "shape", "v2mt", "v1mt", "rayon", "rdst", "v2"
+    );
     let mut r = Rng(7);
     for &n in &sizes {
         for shape in &shapes {
@@ -92,10 +116,19 @@ fn run<T: Key>() {
             let v2mt = ms(&|a| a.voracious_mt().threads(threads).low_memory(true).sort());
             let v1mt = ms(&|a| T::v1mt(a.as_mut_slice(), n_threads));
             let pool = rayon::ThreadPoolBuilder::new().num_threads(n_threads).build().unwrap();
-            let ray = ms(&|a| pool.install(|| a.par_sort_unstable_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal))));
+            let ray = ms(&|a| {
+                pool.install(|| {
+                    a.par_sort_unstable_by(|x, y| {
+                        x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                })
+            });
             let rd = ms(&|a| pool.install(|| T::rdst(a)));
             let st = ms(&|a| a.voracious().sort());
-            println!("{:>10} {:8} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>9.2}", n, shape, v2mt, v1mt, ray, rd, st);
+            println!(
+                "{:>10} {:8} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>9.2}",
+                n, shape, v2mt, v1mt, ray, rd, st
+            );
         }
     }
 }

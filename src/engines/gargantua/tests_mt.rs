@@ -213,6 +213,23 @@ fn gargantua_even_wide_sorted() {
     }
 }
 
+/// Arrays whose sample tells another story than the others (`misled_words`), with the sample of
+/// the split in 256 buckets and that of `evened`: sorted whatever was decided on it.
+#[test]
+fn gargantua_misled_words() {
+    for sampled in [BUCKETS, 16 * BUCKETS] {
+        for (name, arrays) in crate::adversarial::misled_words(150_000, sampled, 17) {
+            let mut want = arrays.clone();
+            want.sort_unstable();
+            for (t, low) in [(1, false), (4, false), (4, true)] {
+                let mut got = arrays.clone();
+                sort_mt_cfg(super::words::of_arrays(&mut got), t, Config::mt(low));
+                assert!(got == want, "{}, {} sampled, {} threads", name, sampled, t);
+            }
+        }
+    }
+}
+
 /// Keys that no digit splits evenly, against the standard sort: a bell, keys dense
 /// in a small part of their span with a few on both sides; the adversaries of the sample:
 /// every sampled place dense and all the other keys far under or far over, in one cell or
@@ -3386,8 +3403,8 @@ fn gargantua_largest_group() {
     assert_eq!(largest_group(160_000, 16, true), 1 << 17);
 }
 
-/// `top::others` and `top::copies`: no copy among different keys, all of them but the first with one
-/// value, the random half of a half of copies (not enough for `copies`), nothing on no key.
+/// `top::others` and `top::copies`: no copy among different keys, all of them but the first with
+/// one value, the random half of a half of copies (not enough for `copies`), nothing on no key.
 #[cfg(feature = "voracious_multithread")]
 #[test]
 fn gargantua_top_others() {
@@ -3409,8 +3426,9 @@ fn gargantua_top_others() {
 }
 
 /// `light::sort_grouped`: the groups of more than `most` keys returned, in their places, not
-/// sorted, but those of a few values; the others sorted. Then the whole sort of such arrays: two clusters at the ends of the
-/// span, one that holds nine keys in ten, a value for half of the keys, each on 2 to 9 threads.
+/// sorted, but those of a few values; the others sorted. Then the whole sort of such arrays: two
+/// clusters at the ends of the span, one that holds nine keys in ten, a value for half of the keys,
+/// each on 2 to 9 threads.
 #[cfg(feature = "voracious_multithread")]
 #[test]
 fn gargantua_light_large_groups() {

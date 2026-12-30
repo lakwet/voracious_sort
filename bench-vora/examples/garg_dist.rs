@@ -3,9 +3,9 @@
 //! sort (`one`).
 //!
 //! Env: T=a primitive type, pair ([u64; 2]), three or four words (default u32); RIVALS=1:
-//! rayon's sort (`rayon`), rdst's (`rdst`) and tessera-order's (`tessera`) too, each in a pool of THREADS threads made
-//! before the timer starts, as gargantua's variants with `R` (the caller's pool) (always for
-//! the arrays, which have no `mt`; their `one`: std's);
+//! rayon's sort (`rayon`), rdst's (`rdst`) and tessera-order's (`tessera`) too, each in a pool of
+//! THREADS threads made before the timer starts, as gargantua's variants with `R` (the caller's
+//! pool) (always for the arrays, which have no `mt`; their `one`: std's);
 //! SIZES (keys, comma-separated); THREADS;
 //! LIBS=name+name=library,...: sorts of shared libraries too, a C function
 //! `<name>_<T>(keys, n, threads)` each (left out for the types it has not);
@@ -15,9 +15,9 @@
 //! under 1 MiB of keys, then the split through slots, a thread per 512 KiB); ASK=2,4,...: the
 //! same with so many threads asked for (`ask2`, `ask4`...); REPS (5); GENS=a,b (only these,
 //! names as printed); ONE=0 (no single-thread column); CHECK=full (each result against
-//! `sort_unstable`; default: the order of successive keys and their sum, mixed). Each sort on a fresh copy made
-//! outside the timer, the columns in a new random order every round. Output: one line per cell,
-//! `column=ns` per key (median).
+//! `sort_unstable`; default: the order of successive keys and their sum, mixed). Each sort on a
+//! fresh copy made outside the timer, the columns in a new random order every round. Output: one
+//! line per cell, `column=ns` per key (median).
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -303,9 +303,12 @@ fn steps<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
     // The routes first (`ROUTES=1` alone: only them): the share of the keys on each and
     // the thread nanoseconds per key there.
     let share = |keys: u64| 100.0 * keys as f64 / input.len().max(1) as f64;
-    let routes: String = voracious_radix_sort::ab_gargantua_routes().iter().map(|&(name, keys, ns)| {
-        format!(" {name}={:.0}%@{:.2}", share(keys), ns as f64 / keys.max(1) as f64)
-    }).collect();
+    let routes: String = voracious_radix_sort::ab_gargantua_routes()
+        .iter()
+        .map(|&(name, keys, ns)| {
+            format!(" {name}={:.0}%@{:.2}", share(keys), ns as f64 / keys.max(1) as f64)
+        })
+        .collect();
     let steps = voracious_radix_sort::ab_gargantua_steps();
     if env("ROUTES", "0") == "1" {
         return format!(" routes:{routes}");
@@ -463,7 +466,8 @@ fn main() {
     for given in env("TUNE", "").split(',').filter(|given| !given.is_empty()) {
         let (name, value) = given.split_once('=').expect("TUNE: name=value");
         let value = value.parse().expect("TUNE: a number");
-        assert!(voracious_radix_sort::ab_gargantua_tune(name, value), "TUNE: no size named {}", name);
+        let known = voracious_radix_sort::ab_gargantua_tune(name, value);
+        assert!(known, "TUNE: no size named {}", name);
     }
     use generators::*;
     use voracious_radix_sort as v;
@@ -471,7 +475,8 @@ fn main() {
         ($name:expr, $garg:ident, $first:expr, [$($more:expr),*], $key:expr, $int:expr) => {{
             let gens = $first;
             $(let gens: Vec<_> = gens.into_iter().chain($more).collect();)*
-            run($name, with_own(gens, $key, $int), v::$garg, Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
+            run($name, with_own(gens, $key, $int), v::$garg,
+                Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
                 Some(|a, t| a.voracious_mt().threads(t).sort()), |a| a.voracious().sort());
         }};
     }
@@ -488,10 +493,12 @@ fn main() {
     }
     match env("T", "u32").as_str() {
         "u128" => run("u128", wide_gens(), v::ab_gargantua_mt_u128,
-            Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()), Some(|a, t| a.voracious_mt().threads(t).sort()),
+            Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
+            Some(|a, t| a.voracious_mt().threads(t).sort()),
             |a| a.voracious().sort()),
         "i128" => run("i128", made_of(wide_gens(), |x| x as i128),
-            v::ab_gargantua_mt_i128, Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
+            v::ab_gargantua_mt_i128,
+            Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
             Some(|a, t| a.voracious_mt().threads(t).sort()), |a| a.voracious().sort()),
         "pair" => arrays!("pair", ab_gargantua_mt_pair, |x| [(x >> 64) as u64, x as u64]),
         // The 64 high bits of the 128-bit keys in 2 or 4 words; all of them in 4 or 16.

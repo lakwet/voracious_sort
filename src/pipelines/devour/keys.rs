@@ -40,7 +40,8 @@ macro_rules! bits_of {
         })*
     };
 }
-bits_of!(u8 => u8, i8 => u8, u16 => u16, i16 => u16, u32 => u32, i32 => u32, u64 => u64, i64 => u64);
+bits_of!(u8 => u8, i8 => u8, u16 => u16, i16 => u16);
+bits_of!(u32 => u32, i32 => u32, u64 => u64, i64 => u64);
 
 /// The integers as their unsigned bits.
 #[inline(always)]

@@ -1,4 +1,5 @@
-// Part of the `narrow16!` macro body (`mod.rs`), included there: The path of ordered arrays: the engine of a chunk, Verge, the tail-first decision.
+// Part of the `narrow16!` macro body (`mod.rs`), included there: The path of ordered arrays: the
+// engine of a chunk, Verge, the tail-first decision.
 // Not a module of its own: it sees the header of the macro (imports, `K`,
 // `F`, `enc16`) and the other parts.
 
@@ -94,7 +95,9 @@ fn path(
     // 0.24-0.45 to 0.14-0.39 ns per key on the Surface, = blazing; neutral
     // on Zen 2).
     let mostly_descending = known.probes.is_some_and(|p| {
-        p.ascending <= 8 && (p.descending > p.ascending || (p.descending == p.ascending && ord(arr[0]) > ord(arr[n - 1])))
+        p.ascending <= 8
+            && (p.descending > p.ascending
+                || (p.descending == p.ascending && ord(arr[0]) > ord(arr[n - 1])))
     });
     let (sorted, equal_pairs) = if random_runs || mostly_descending {
         (false, known.probes.map_or(0, |p| p.equal()))

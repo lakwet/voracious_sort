@@ -1,4 +1,5 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The engine of a chunk (its choice) and the path of ordered arrays (tails, Verge, merges).
+// Part of the `chain32` macro body (`mod.rs`), included there: The engine of a chunk (its choice)
+// and the path of ordered arrays (tails, Verge, merges).
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -36,7 +37,7 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         ls_eng::lsd(bits);
     } else if n < DLSD_MAX {
         trace!("dlsd");
-        if n <= 2048 {
+        if n <= SMALL_DLSD_MAX {
             small_dlsd(bits);
         } else {
             st_eng::dlsd(bits);

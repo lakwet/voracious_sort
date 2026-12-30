@@ -845,3 +845,36 @@ fn far_words_hide_in_the_last_ones() {
     }
     assert!(far_words(0, 5).iter().all(|(_, a)| a.is_empty()));
 }
+
+/// `pivots_smallest`: nine keys under all the others, in the middle of the ninths; no array too
+/// short for them.
+#[test]
+fn pivots_are_the_smallest() {
+    for n in [0usize, 8, 9, 10, 1000, 20_000] {
+        let keys = pivots_smallest(n, 32);
+        let low: Vec<usize> = (0..n).filter(|&i| keys[i] < 9).collect();
+        let step = n / 9;
+        let want: Vec<usize> = (0..9 * step.min(1)).map(|i| i * step + step / 2).collect();
+        assert_eq!((keys.len(), low), (n, want));
+    }
+    assert!(pivots_smallest(5000, 8).iter().all(|&k| k < 256));
+}
+
+/// `misled_words`: the sampled places and the others hold what each case says.
+#[test]
+fn misled_words_mislead() {
+    let (n, sampled) = (30_000, 256);
+    let cases = misled_words(n, sampled, 3);
+    let seen: Vec<usize> = (0..sampled).map(|i| spread_position(i, n)).collect();
+    let first = |case: usize| {
+        let arrays = &cases[case].1;
+        let there = seen.iter().filter(|&&i| arrays[i][0] == 7).count();
+        let all = arrays.iter().filter(|a| a[0] == 7).count();
+        (there == sampled, there == 0, all > n / 2)
+    };
+    assert!(cases.iter().all(|(_, arrays)| arrays.len() == n));
+    let (alike, apart) = ((true, false, false), (false, true, true));
+    assert_eq!([0, 1, 2, 3, 4].map(first), [alike, apart, alike, alike, apart]);
+    assert!(seen.iter().all(|&i| cases[2].1[i][2] >> 32 == 0 && cases[3].1[i] == [7; 3]));
+    assert!(misled_words(0, 9, 1).iter().all(|(_, arrays)| arrays.is_empty()));
+}

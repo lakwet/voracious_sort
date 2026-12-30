@@ -198,7 +198,15 @@ macro_rules! narrow_extra {
             // Bytes of English text: letters, spaces and punctuation at
             // their frequencies in running text (about 30 values, skewed)
             pub fn text_bytes(size: usize) -> Vec<$t> {
-                const TEXT: &[u8] = b"It was the best of times, it was the worst of times, it                     was the age of wisdom, it was the age of foolishness, it was the epoch                     of belief, it was the epoch of incredulity. The quick brown fox jumps                     over the lazy dog; sorting bytes is counting them, and nothing more.";
+                const TEXT: &[u8] = concat!(
+                    "It was the best of times, it was the worst of times, it         ",
+                    "            was the age of wisdom, it was the age of foolishness",
+                    ", it was the epoch                     of belief, it was the epo",
+                    "ch of incredulity. The quick brown fox jumps                    ",
+                    " over the lazy dog; sorting bytes is counting them, and nothing ",
+                    "more.",
+                )
+                .as_bytes();
                 let mut rng = crate::generators::rng();
                 (0..size).map(|_| TEXT[rng.random_range(0..TEXT.len())] as $t).collect()
             }
@@ -273,7 +281,10 @@ pub mod extra_char {
     fn chr(c: u32) -> char { std::char::from_u32(c).unwrap() }
 
     // Letters weighted roughly like English text, with spaces and punctuation
-    const TEXT: &str = "eeeeeeeeeeeettttttttttaaaaaaaaoooooooiiiiiiinnnnnnnsssssshhhhhhrrrrrrdddddllllcccuuummwwffggyyppbbvkjxqzETAOINSHRDL0123456789                  ,,,..'-";
+    const TEXT: &str = concat!(
+        "eeeeeeeeeeeettttttttttaaaaaaaaoooooooiiiiiiinnnnnnnsssssshhhhhhrrrrrrdddddll",
+        "llcccuuummwwffggyyppbbvkjxqzETAOINSHRDL0123456789                  ,,,..'-",
+    );
 
     fn text_from(alphabet: &[char], size: usize) -> Vec<char> {
         (0..size)

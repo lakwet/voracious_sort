@@ -114,7 +114,9 @@ fn distinct<const S: usize, const M: usize>(s: &[u64; S], flip: u64) -> Option<(
 
 /// Distinct values up to which a piece larger than the L2 is sorted by counting them: a
 /// cut of such a piece is paid in memory traffic, and its values take two cuts or more
-/// before the pieces are counted; one count reads it once. As the 32-bit
+/// before the pieces are counted; one count reads it once. 8 and 16 are the two
+/// numbers the counting loop is compiled for (each register compared with all the values);
+/// more values were not measured. As the 32-bit
 /// form (`vquick`), where 16 was measured; here inputs of 16 values take x0.54 to x0.92 of
 /// the time from 300k keys to 10M, other inputs the same (Core Ultra 185H, cold, two rounds).
 #[cfg(target_arch = "x86_64")]

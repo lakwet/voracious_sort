@@ -16,7 +16,8 @@ macro_rules! trace {
 
 #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
 thread_local! {
-    static STEPS: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+    static STEPS: std::cell::RefCell<Vec<&'static str>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Records one decision step of the current sort.
