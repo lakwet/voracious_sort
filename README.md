@@ -79,18 +79,18 @@ and `low_memory(true)`. A type of your own as a key: implement `SortKey`
 
 ## How fast
 
-One thread, version 2.1.13, median of 30 648 comparisons: every primitive type,
+One thread, December 2026, median of 30 648 comparisons: every primitive type,
 27 to 62 distributions of the keys, 500 to 30 million of them, on four
 processors.
 
-| Against | Voracious is faster by |
-|---|---|
-| `slice::sort_unstable` | 4.2 times |
-| radsort | 5.1 times |
-| glidesort | 4.7 times |
-| rdst (`u64`) | 6.7 times |
-| turbosort | 2.5 times |
-| blazing-radix | 1.3 times |
+| Against | Version | Voracious 2.1.13 is faster by |
+|---|---|---|
+| `slice::sort_unstable` | Rust 1.100 | 4.2 times |
+| radsort | 0.1.1 | 5.1 times |
+| glidesort | 0.1.2 | 4.7 times |
+| rdst (`u64`) | 0.20.14 | 6.7 times |
+| turbosort | 0.2.2 | 2.5 times |
+| blazing-radix | 0.1.0 | 1.3 times |
 
 It wins or ties against the best of them in 9 cases out of 10. It still loses
 on some short arrays (1 000 keys or fewer). Where, by how much, and how it is
