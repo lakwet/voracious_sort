@@ -319,7 +319,7 @@ bench-big-type: ## one key type, 30M keys up to what the RAM holds: make bench-b
 
 # ---------------------------------------------------------------------------
 # Development: a change goes trace-ab (which cells it moves) -> sentinel
-# (time those cells and controls) -> tests -> trace-write (see README).
+# (time those cells and controls) -> tests -> trace-write (see CONTRIBUTING.md).
 
 TRACE_RUN = cargo test --release --lib --features "multithread_all v2_trace" tests::tools::trace -- --ignored --nocapture --test-threads=1
 

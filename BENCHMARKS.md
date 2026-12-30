@@ -1,0 +1,248 @@
+# Benchmarks
+
+The results can be explored online, with nothing to install, in the
+**[bench viewer](https://voracioussort.fr/viewer.html)**: curves per size,
+heatmaps, losses, one type across machines.
+
+## Running them
+
+```sh
+make bench                  # every key type, 1 000 to 10 000 000 elements
+make bench-type T=u64       # one key type (u8 ... i128, f32, f64, char), 500 to 30 000 000, cold
+make bench-16               # u16 and i16, generic then native build (4 runs)
+make bench-records          # structs sorted by key (T=u64: keys of one type)
+make bench-big              # 30 million elements and more, as far as the RAM allows
+make bench-big-type T=u64
+NATIVE=1 make bench         # any of them, compiled for this CPU (see below)
+```
+
+**Your results are welcome.** If you run a benchmark on your machine, please
+send us the files it writes: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The benchmarks live in their own crate, `bench-vora/` (not published), with
+the rival sorts as its dependencies: the library itself depends on nothing but
+`rayon` (optional), and `make test` and the CI do not build them. By hand:
+`cargo run --release --manifest-path bench-vora/Cargo.toml --bin bench_cpu`
+(with the `BENCH_*` variables the `make` targets set).
+
+## How they are built
+
+- **The inputs**: for each key type, dozens of distributions of the keys
+  (about fifty for the integers, `src/generators/`): uniform over the whole
+  range or a narrower one, sorted, reversed, nearly sorted, sawtooth, pipe
+  organ, sorted runs, few distinct values, all equal, Zipf, normal laws,
+  clusters, timestamps, aligned addresses, common prefixes, sparse data, heavy
+  duplicates, composite keys, and the distributions of other benchmarks
+  (binary keys; the exponential of PBBS, the RootDup, TwoDup and EightDup of
+  BlockQuicksort, as in IPS4o's benchmarks), plus
+  the worst cases of our own detectors (a late outlier, a late extra value, a
+  random tail). Floats add NaNs, infinities and signed zeros; records add
+  sizes from 8 to 128 bytes. Each family and why it is there:
+  [The data we sort](articles/03-generators.md).
+- **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
+  30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
+  10 000 000 for the records, and from 30 million up to what the memory
+  holds for the large benchmarks
+  (the array, its copy and a buffer within half the RAM; a size that does
+  not fit is written as skipped).
+- **Very small arrays are not my focus**, even though there is code for
+  them: below a few hundred elements, the sort is mostly no longer a radix
+  sort but other techniques, another kind of engineering, and the results
+  at these sizes say little about the radix sort. Even a ratio of 2
+  between two sorts is, at these sizes, a gap of a few microseconds, and
+  sometimes only nanoseconds: a single interrupt, a context switch, a page
+  fault or a burst of cache misses elsewhere in the program costs as much or
+  more. In real use, such a gap is lost in the noise, which is of another
+  order of magnitude. By key type:
+  - integers up to 64 bits, `char` and floats: sorting networks up to 32
+    elements; integers and `char`: then small blocks merged together up to
+    64;
+  - 32-, 64- and 128-bit integers, `char` and floats: then a check for
+    sorted or reversed input and the standard library's `sort_unstable`, up
+    to 96 elements for 32-bit keys, 150 for 64-bit keys, 64 for 128-bit
+    keys, 200 for `char`, 350 for `f32` and 700 for `f64`;
+  - `u8` / `i8`: one counting pass (256 counters) right after the merge;
+    `u16` / `i16`: a short byte LSD with its buffer on the stack; `bool`: one
+    counting pass and two fills;
+  - records: their own path at every size, except large records sorted
+    unstably, which take the standard library's quicksort below 32 768.
+- **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
+  (stable or unstable, as the case) and the best other crates of each type:
+  the two fastest on that type, and a third one where it beats voracious on
+  cases the two others do not (chosen on an earlier full benchmark over three
+  machines).
+- **The measure**, to be close to real use: every sort sorts the same arrays
+  (fresh copies, made outside the timer); each sort is called once per array, as a
+  program would, and pays for its own memory (no buffer kept from one call
+  to the next; freed memory is given back to the system between sorts, so
+  that page faults are paid as in an isolated call); small arrays are sorted
+  several per measurement so that it lasts long enough; the order of the
+  sorts changes at each measurement; one thread, pinned to a fast core;
+  results are checked to be in order (in the cold measure, the first array
+  of each cell).
+- **Cold, for one type** (`make bench-type`): an array is rarely sorted
+  again while it still sits in the caches, so each measurement sorts arrays
+  of 12 million keys in all, more than the caches hold (generated once per
+  cell), each array once, on a fresh copy made outside the timer; nothing is
+  subtracted. The time of one array is the measured time divided by the
+  number of arrays (the clock adds some tens of ns per sort, the same for
+  every sort); the median of 11 measurements is kept.
+  `BENCH_COLD=0` gives the warm measure below.
+- **The time of one array** (the other benchmarks): a measurement times each sort on a batch of
+  new arrays of the same size, many for small sizes (4 000 arrays of 1 000
+  keys, for example) and one for the largest. The time of one array in that
+  measurement is the time of the whole batch divided by the number of
+  arrays. This is repeated (3 measurements, more for the large sizes, each
+  on new arrays) and the median of these times is kept: it is the duration
+  shown in the report; the time per element is that duration divided by the
+  size. One clock around the whole batch, rather than one per array, keeps
+  the cost and the resolution of the clock out of the result for small
+  arrays, which take a few microseconds each; these arrays are sorted one
+  after the other, as in a program that sorts often.
+
+**Real life first.** By default the benchmarks compile every sort the way
+a user of the crate gets it: a release build with no CPU-specific flags
+(cargo never adds `-C target-cpu=native` by itself). That is what most
+programs run, so that is what we measure, for voracious and for every other
+sort alike. `NATIVE=1` compiles all of them for the CPU of the machine
+instead, to see how far each sort goes when it may use every instruction of
+that CPU; the report lists the target features used.
+
+## What you get
+
+Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no machine name), named `bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>`:
+
+- a **report** to read (`.txt`, also printed while it runs): the machine
+  (CPU, caches, memory, OS, compiler, commit), how the report reads, then
+  for every type and size a table with one line per distribution and, for
+  each sort, the duration of one sort, the time per element and the ratio
+  to voracious 2.1.x (above 1: voracious is faster); the title of each table
+  gives the array size, the arrays per measurement and the number of
+  measurements; summary lines give the geometric mean and median of each
+  column and how many distributions voracious wins;
+- the **raw data** (`.csv`), for the tools.
+
+## Tooling
+
+- **The bench viewer** (online at
+  [voracioussort.fr/viewer.html](https://voracioussort.fr/viewer.html), or
+  offline: open `website/viewer.html` in a browser): drop one or more `.csv`
+  files on it. No server, no build, no dependency. It draws an overview of every type and size, the curves (time
+  per element, duration or ratio per size), a heatmap of the distributions
+  and sizes, the detail of one size, the losses, and one type across several
+  machines. A ratio within a noise band (± 3 %) or a gap below a floor
+  (2 ns per sort) counts as equal; sizes and distributions can be left out.
+  See [website/README.md](website/README.md).
+- `python tools/bench_report.py <files or folders>`: summarises any number of
+  raw files, from several machines: where voracious loses, by how much,
+  against which sort, the geometric mean and median of the ratios per sort,
+  size, type and distribution. Options pick the reference column (`--ref`),
+  the sorts compared (`--vs`, for an A/B of two variants), types, sizes,
+  distributions, a loss threshold, a CSV of the losses (`--help`).
+- `python tools/gen_networks.py`: generates the sorting networks of the small
+  arrays (`src/engines/small/networks.rs`).
+
+## Results of 2.1.13
+
+**In short:** on the median cell (30 648 cells on four processors),
+voracious 2.1.13 sorts **4.2 times faster than `slice::sort_unstable`**, 4.7
+times faster than glidesort, 5.1 times faster than radsort, 6.7 times faster
+than rdst (`u64`), 2.5 times faster than turbosort and 1.3 times faster than
+blazing-radix, the fastest other radix sort; it beats the standard sort in
+99 % of the cells, and its own 1.x by 2.7 times.
+
+The baseline of the next releases: every primitive type but `bool` and the
+128-bit integers, on four processors. Each cell is one distribution of the
+keys at one array size; voracious 2.1.13 is compared with the fastest other
+sort of that cell. **The counts are cells won / tied / lost,** with their
+share of the cells on the line below; a cell is a tie when the gap is within
+3 % or under 2 ns per sort (the bench viewer's rule).
+
+- Sizes: 500 to 30 million keys (15 sizes), plus 32, 48 and 64 keys for `u8`
+  and `i8`.
+- Distributions per type: `u8` / `i8` 27, `u16` / `i16` 34, `u32` / `i32` 49,
+  `u64` 62, `i64` 61, `f32` 48, `f64` 59, `char` 32. Nine (`f32`) or ten more,
+  keys of both signs mostly, were added while the benchmarks ran: `f32`, `i16`
+  and `i8` have them on the Ryzen 9 3950X and the Snapdragon X Elite, `i32` on
+  the Snapdragon X Elite only. So the counts of these four types do not cover
+  the same distributions on every processor.
+- The other sorts, the ones the official bench keeps for each type:
+  `slice::sort_unstable` of Rust 1.100 (every type), blazing-radix 0.1.0 (all
+  but `f64`), glidesort 0.1.2 (all but `u8`, `i8`, `u16`), turbosort 0.2.2 (`u8`,
+  `u16`, `u32`, `i32`, `i64`, `f32`, `f64`), radsort 0.1.1 (`i8`, `i16`, `f64`,
+  `char`), rdst (`u64`); voracious 1.2.2 is measured too but left out of the
+  counts.
+- Cold calls, as a program makes them: a fresh copy of the arrays for each
+  sort, no buffer kept from one call to the next, pinned to one fast core
+  (macOS chooses the core itself), single thread, median of the measurements.
+- Compiled as a user compiles the crate (release, no CPU flag). The native
+  build was not measured again: its last results are those of 2.1.9.
+- The files were measured while 2.1.13 was being finished: their header still
+  says 2.1.12, the version number was raised after. The commits after the first
+  files are fixes, tests and the order checks of keys of both signs; for those
+  checks, the decision trace shows that only the distributions added with them
+  take another path.
+
+| Type | Ryzen 9 3950X | Core Ultra 9 185H | Apple M2 | Snapdragon X Elite |
+|---|---|---|---|---|
+| `u8` | 442/38/6<br>91 / 8 / 1 % | 314/109/63<br>65 / 22 / 13 % | 342/130/14<br>70 / 27 / 3 % | 291/181/14<br>60 / 37 / 3 % |
+| `i8` | 626/29/11<br>94 / 4 / 2 % | 352/94/40<br>72 / 19 / 8 % | 370/111/5<br>76 / 23 / 1 % | 509/143/14<br>76 / 21 / 2 % |
+| `u16` | 452/24/34<br>89 / 5 / 7 % | 365/72/73<br>72 / 14 / 14 % | 395/70/45<br>77 / 14 / 9 % | 396/68/46<br>78 / 13 / 9 % |
+| `i16` | 538/79/43<br>82 / 12 / 7 % | 364/65/81<br>71 / 13 / 16 % | 384/68/58<br>75 / 13 / 11 % | 480/107/73<br>73 / 16 / 11 % |
+| `u32` | 588/57/90<br>80 / 8 / 12 % | 513/111/111<br>70 / 15 / 15 % | 570/101/64<br>78 / 14 / 9 % | 608/81/46<br>83 / 11 / 6 % |
+| `i32` | 586/60/89<br>80 / 8 / 12 % | 554/93/88<br>75 / 13 / 12 % | 555/103/77<br>76 / 14 / 10 % | 685/131/69<br>77 / 15 / 8 % |
+| `u64` | 692/154/84<br>74 / 17 / 9 % | 684/131/115<br>74 / 14 / 12 % | 712/87/131<br>77 / 9 / 14 % | 720/127/83<br>77 / 14 / 9 % |
+| `i64` | 692/127/96<br>76 / 14 / 10 % | 683/108/124<br>75 / 12 / 14 % | 704/74/137<br>77 / 8 / 15 % | 713/90/112<br>78 / 10 / 12 % |
+| `f32` | 706/73/76<br>83 / 9 / 9 % | 614/55/51<br>85 / 8 / 7 % | 624/53/43<br>87 / 7 / 6 % | 779/33/43<br>91 / 4 / 5 % |
+| `f64` | 879/2/4<br>99 / 0 / 0 % | 871/10/4<br>98 / 1 / 0 % | 877/4/4<br>99 / 0 / 0 % | 876/4/5<br>99 / 0 / 1 % |
+| `char` | 449/21/10<br>94 / 4 / 2 % | 422/25/33<br>88 / 5 / 7 % | 426/39/15<br>89 / 8 / 3 % | 444/19/17<br>92 / 4 / 4 % |
+
+The four processors summed, by array size:
+
+| Type | 32 - 1 000 | 5 000 - 100 000 | 200 000 - 2 000 000 | 5 000 000 - 30 000 000 |
+|---|---|---|---|---|
+| `u8` | 439/82/19<br>81 / 15 / 4 % | 458/153/37<br>71 / 24 / 6 % | 285/121/26<br>66 / 28 / 6 % | 207/102/15<br>64 / 31 / 5 % |
+| `i8` | 542/69/29<br>85 / 11 / 5 % | 634/114/20<br>83 / 15 / 3 % | 400/97/15<br>78 / 19 / 3 % | 281/97/6<br>73 / 25 / 2 % |
+| `u16` | 163/58/51<br>60 / 21 / 19 % | 639/88/89<br>78 / 11 / 11 % | 476/37/31<br>88 / 7 / 6 % | 330/51/27<br>81 / 12 / 7 % |
+| `i16` | 184/67/61<br>59 / 21 / 20 % | 691/140/105<br>74 / 15 / 11 % | 527/58/39<br>84 / 9 / 6 % | 364/54/50<br>78 / 12 / 11 % |
+| `u32` | 264/55/73<br>67 / 14 / 19 % | 924/146/106<br>79 / 12 / 9 % | 607/85/92<br>77 / 11 / 12 % | 484/64/40<br>82 / 11 / 7 % |
+| `i32` | 267/60/85<br>65 / 15 / 21 % | 971/161/104<br>79 / 13 / 8 % | 632/103/89<br>77 / 12 / 11 % | 510/63/45<br>83 / 10 / 7 % |
+| `u64` | 218/143/135<br>44 / 29 / 27 % | 1121/194/173<br>75 / 13 / 12 % | 821/97/74<br>83 / 10 / 7 % | 648/65/31<br>87 / 9 / 4 % |
+| `i64` | 260/97/131<br>53 / 20 / 27 % | 1081/174/209<br>74 / 12 / 14 % | 812/73/91<br>83 / 7 / 9 % | 639/55/38<br>87 / 8 / 5 % |
+| `f32` | 258/78/84<br>61 / 19 / 20 % | 1152/61/47<br>91 / 5 / 4 % | 729/58/53<br>87 / 7 / 6 % | 584/17/29<br>93 / 3 / 5 % |
+| `f64` | 460/7/5<br>97 / 1 / 1 % | 1408/2/6<br>99 / 0 / 0 % | 937/7/0<br>99 / 1 / 0 % | 698/4/6<br>99 / 1 / 1 % |
+| `char` | 206/18/32<br>80 / 7 / 12 % | 686/56/26<br>89 / 7 / 3 % | 487/18/7<br>95 / 4 / 1 % | 362/12/10<br>94 / 3 / 3 % |
+
+`bool`: its sort has not changed since 2.1.3, so its latest results stand
+(13 distributions × 15 sizes, 500 to 30 million keys, against
+`slice::sort`, `slice::sort_unstable`, glidesort and radsort):
+
+| Processor | Generic | Native |
+|---|---|---|
+| Ryzen 9 3950X (2.1.3) | 195/0/0<br>100 / 0 / 0 % | 195/0/0<br>100 / 0 / 0 % |
+| Snapdragon X Elite (2.1.3) | 195/0/0<br>100 / 0 / 0 % | 195/0/0<br>100 / 0 / 0 % |
+| Ryzen AI 9 HX 370 (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
+| Apple M4 Pro (2.1.4) | 195/0/0<br>100 / 0 / 0 % | — |
+
+Where it still loses:
+
+- short arrays (500 and 1 000 keys): 16 to 35 % of the cells for the 32 and
+  64-bit integers, the most on `u64` and `i64`; 28 to 32 % for `f32` on x86;
+  up to 26 % for the 16-bit integers (the Ryzen 9 3950X apart);
+- the 32-bit integers from 200 000 to 2 million keys on x86: 10 to 17 % of the
+  cells;
+- the 64-bit integers from 5 000 to 100 000 keys: 11 to 17 % of the cells, and
+  up to 2 million keys on the Apple M2: 14 to 17 %;
+- `u8` from 5 000 keys and the 16-bit integers from 5 000 to 100 000 keys on
+  the Core Ultra 9 185H: 14 to 17 % of the cells; `i16` from 5 million keys
+  there: 18 %.
+
+Each file says, cell by cell, which sort was faster; the bench viewer shows
+them as heatmaps.
+
+The files are in [`resultsbenchs/benchmark_2_1_13/`](resultsbenchs/benchmark_2_1_13/),
+one folder per processor; those of `bool` in
+[`benchmark_2_1_3/`](resultsbenchs/benchmark_2_1_3/) and
+[`benchmark_2_1_4/`](resultsbenchs/benchmark_2_1_4/), the native build in
+[`benchmark_2_1_9/`](resultsbenchs/benchmark_2_1_9/); the bench viewer above
+reads them all. The results of 1.x stay in their own folders.
