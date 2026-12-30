@@ -87,51 +87,10 @@ macro_rules! chain32_engines {
             }
             // Short runs by blocks of 16 (the extra copies overwritten by
             // the next runs), as `exact_count`.
-            let mut at = 0;
-            #[cfg(feature = "ab")]
-            let n = bits.len();
-            // Dev only (feature `ab`, `AB_COUNT4`): blocks of 4 keys (one
-            // 16-byte store), at least one per value (no test on the
-            // count), while 4 keys fit before the end (Small1 / Pipe
-            // Organ at 500: ~2 keys per value, 64-byte blocks wrote 8x).
-            #[cfg(feature = "ab")]
-            // At most 2 keys per value on average (Small1, Pipe Organ;
-            // Int 0..100 at 500, 5 per value: 1.08-1.13).
-            if crate::pipelines::devour::AB_COUNT4.load(std::sync::atomic::Ordering::Relaxed)
-                && n <= 2 * width
-            {
-                let mut d = 0;
-                while d < width {
-                    let c = (a[d] + b[d]) as usize;
-                    let v = codec(lo + d as u32);
-                    let end = at + c;
-                    if end + 16 > n || at + 8 > n {
-                        break;
-                    }
-                    // 8 keys always (two 16-byte stores, no test: a loop
-                    // of 1 or 2 rounds mispredicted per value, Int 0..100
-                    // at 500 1.75x), blocks of 16 past 8 keys (a test
-                    // predictable per shape).
-                    bits[at..at + 8].copy_from_slice(&[v; 8]);
-                    if c > 8 {
-                        let block = [v; 16];
-                        let mut p = at + 8;
-                        while p < end {
-                            bits[p..p + 16].copy_from_slice(&block);
-                            p += 16;
-                        }
-                    }
-                    at = end;
-                    d += 1;
-                }
-                while d < width {
-                    let c = (a[d] + b[d]) as usize;
-                    bits[at..at + c].fill(codec(lo + d as u32));
-                    at += c;
-                    d += 1;
-                }
-                return;
+            if bits.len() >= SHORT_RUNS_MIN && bits.len() <= 2 * width {
+                return write_short_runs(bits, lo, width, &a, &b);
             }
+            let mut at = 0;
             for d in 0..width {
                 let c = (a[d] + b[d]) as usize;
                 if c != 0 {
@@ -140,6 +99,53 @@ macro_rules! chain32_engines {
                     crate::engines::counting::fill_run(bits, at, c, v);
                     at = end;
                 }
+            }
+        }
+
+        /// Fewest keys for `write_short_runs`. Below, the processor learns which values are
+        /// absent, and the writes made for them cost more than the tests saved (96 to 150
+        /// keys, half the values absent: 1.15 to 1.41 of the time, on ARM and on x86; from
+        /// 300 keys it is faster on both).
+        const SHORT_RUNS_MIN: usize = 257;
+
+        /// The write-back of `count_stack` when a value holds 2 keys at most on average (Small1,
+        /// Pipe Organ): 8 keys written per value, without a test on its count (a test per value
+        /// is mispredicted), then blocks of 16 beyond 8 keys; the next values overwrite the
+        /// surplus. The last keys, where a block would not fit, value by value. 300 and 500
+        /// keys: 0.54 to 0.79 of the time of the blocks of 16 keys for every value.
+        pub(crate) fn write_short_runs(
+            bits: &mut [u32],
+            lo: u32,
+            width: usize,
+            a: &[u32],
+            b: &[u32],
+        ) {
+            let n = bits.len();
+            let run = |d: usize| ((a[d] + b[d]) as usize, codec(lo + d as u32));
+            let (mut at, mut d) = (0, 0);
+            while d < width {
+                let (count, v) = run(d);
+                let end = at + count;
+                // Room for the last block of this value, which starts before `end`.
+                if end + 16 > n {
+                    break;
+                }
+                bits[at..at + 8].copy_from_slice(&[v; 8]);
+                if count > 8 {
+                    let block = [v; 16];
+                    let mut p = at + 8;
+                    while p < end {
+                        bits[p..p + 16].copy_from_slice(&block);
+                        p += 16;
+                    }
+                }
+                at = end;
+                d += 1;
+            }
+            for d in d..width {
+                let (count, v) = run(d);
+                bits[at..at + count].fill(v);
+                at += count;
             }
         }
 

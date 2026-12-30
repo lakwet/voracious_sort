@@ -151,10 +151,11 @@ macro_rules! chain64 {
         }
     };
 }
+
 /// The separate small sort's prefix refusal (6 digits and more sent to
-/// `sort_unstable`, on x86) stops at
-/// `PREFIX_REFUSAL_X86_MAX` keys, except on small-L2 cores (Intel Haswell to
-/// Comet Lake, `cache::small_l2`), which refuse in the whole band as ARM.
+/// `sort_unstable`) stops, on x86, at `PREFIX_REFUSAL_X86_MAX` keys, except
+/// on small-L2 cores (Intel Haswell to Comet Lake, `cache::small_l2`), which
+/// refuse in the whole band as ARM.
 /// Cold, 2 or 3 rounds, u64 / i64, refused against the engine from 1500 to
 /// 3000 keys: Ryzen 9 3950X Clusters 1.12-1.43, Bimodal 1.03-1.31 slower
 /// when refused; Core Ultra 9 185H Clusters / Bimodal 1.06-1.22 slower;

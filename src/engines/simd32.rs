@@ -4,13 +4,13 @@
 //! signed keys); the lanes past the keys of an incomplete register hold `u32::MAX`.
 //!
 //! Two forms:
-//! - by blocks (`sort_or_range`, the NEON `sort`, the AVX2 `sort` past 256 keys): the lane
-//!   columns of each group of 8 registers (4 on NEON) sorted by a small network, the group
-//!   transposed, then bitonic merges of 2, 4, 8, 16 registers; blocks merged pairwise
-//!   through buffers, a register at a time;
-//! - on columns (`columns`: the AVX2 `sort` up to 256 keys; on NEON for the dev builds
-//!   only, for now): all the registers loaded at once (8, 16 or 32), each lane sorted down
-//!   them by one network, the lanes then merged with each other, one transpose at the end.
+//! - by blocks (the AVX2 `sort_or_range`, the NEON `sort`, the AVX2 `sort` past 256 keys):
+//!   the lane columns of each group of 8 registers (4 on NEON) sorted by a small network,
+//!   the group transposed, then bitonic merges of 2, 4, 8, 16 registers; blocks merged
+//!   pairwise through buffers, a register at a time;
+//! - on columns (the AVX2 `sort` up to 256 keys, the NEON `sort_or_range`): all the
+//!   registers loaded at once (8, 16 or 32), each lane sorted down them by one network, the
+//!   lanes then merged with each other, one transpose at the end.
 //!
 //! Idea: networks on the register columns, a transpose, then bitonic merges (Chhugani et
 //! al., VLDB 2008); the columns of all the registers sorted first, then merged
@@ -76,18 +76,6 @@ pub(crate) fn sort_columns_wide(bits: &mut [u32], flip: u32) -> bool {
     let _ = flip;
     false
 }
-
-/// Dev only (feature `ab`), trial: the NEON `sort_or_range` sorts by the networks on
-/// columns (8 registers up to 32 keys, 16 up to 64, 32 up to 128).
-#[cfg(feature = "ab")]
-pub(crate) static TRIAL_COLUMNS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Whether the trial `TRIAL_COLUMNS` is on (1; 2: the 32-bit integer chain also sends its
-/// arrays of 128 keys or fewer there, before its merge sort and its order steps).
-#[cfg(feature = "ab")]
-#[inline]
-#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
-fn trial_columns() -> bool { TRIAL_COLUMNS.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 
 /// The compare-exchanges of a network: the two registers of each.
 #[cfg(test)]
@@ -1030,7 +1018,7 @@ mod avx512 {
 #[cfg(target_arch = "aarch64")]
 mod neon {
     use super::BUF;
-    #[cfg(any(test, feature = "ab"))] use crate::engines::nets::{net16, net32, net8};
+    use crate::engines::nets::{net16, net32, net8};
     use std::arch::aarch64::*;
 
     type V = uint32x4_t;
@@ -1180,7 +1168,6 @@ mod neon {
 
     /// The compare-exchanges listed by a written network: the smaller register of each pair
     /// first.
-    #[cfg(any(test, feature = "ab"))]
     macro_rules! exchange {
         ($r:ident: $($a:literal $b:literal,)*) => {{
             $(
@@ -1190,12 +1177,10 @@ mod neon {
     }
 
     /// Lane by lane, the smaller key of `x` and `y`, then the larger.
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     fn sorted(x: V, y: V) -> (V, V) { unsafe { (vminq_u32(x, y), vmaxq_u32(x, y)) } }
 
     /// The lanes of `v` reversed within each group of `2 * W` lanes (`W` = 1 or 2).
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     fn mirror<const W: usize>(v: V) -> V {
         if W == 1 {
@@ -1206,7 +1191,6 @@ mod neon {
     }
 
     /// In each group of `2 * W` lanes: the first `W` lanes of `low`, the last `W` of `high`.
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     fn halves<const W: usize>(low: V, high: V) -> V {
         unsafe {
@@ -1223,7 +1207,6 @@ mod neon {
     /// The registers of `r` hold sorted runs down the lanes, each run `W` lanes side by
     /// side; every two neighbour runs are merged into one of `2 * W` lanes (as the AVX2
     /// form: a bitonic merge, by groups of 4 and 8 registers).
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     fn merge_lanes<const R: usize, const W: usize>(r: &mut [V; R]) {
         let (low, high) = r.split_at_mut(R / 2);
@@ -1266,7 +1249,6 @@ mod neon {
     }
 
     /// Lane by lane, the smaller key of `a[i]` and `b[i]` to `a`, the larger to `b`.
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     fn order<const N: usize>(a: &mut [V; N], b: &mut [V; N]) {
         for i in 0..N {
@@ -1291,7 +1273,6 @@ mod neon {
     }
 
     /// `sort_columns` from the registers already loaded: sorted, then written at `p`.
-    #[cfg(any(test, feature = "ab"))]
     #[inline(always)]
     unsafe fn sorted_columns<const R: usize>(r: &mut [V; R], p: *mut u32, n: usize, f: V) {
         const { assert!(R == 8 || R == 16 || R == 32) };
@@ -1343,7 +1324,7 @@ mod neon {
         }
     }
 
-    /// The `n` keys at `p` (at most `8 * R`) sorted in `R` registers, with the range check of
+    /// The `n` keys at `p` (at most `4 * R`) sorted in `R` registers, with the range check of
     /// `sort_or_range`.
     #[inline(always)]
     unsafe fn direct_or_range<const R: usize>(
@@ -1373,18 +1354,8 @@ mod neon {
         if ((hi - lo) as usize) < narrow {
             return Some((lo, hi));
         }
-        #[cfg(feature = "ab")]
-        if super::trial_columns() {
-            // SAFETY: `n` keys at `p`, loaded in the `R` registers.
-            unsafe { sorted_columns(&mut r, p, n, f) };
-            return None;
-        }
-        sort_regs::<R>(&mut r);
-        for (i, &v) in r.iter().enumerate() {
-            if 4 * i < n {
-                unsafe { store(p.add(4 * i), n - 4 * i, v, f) };
-            }
-        }
+        // SAFETY: `n` keys at `p`, loaded in the `R` registers.
+        unsafe { sorted_columns(&mut r, p, n, f) };
         None
     }
 
@@ -1396,14 +1367,10 @@ mod neon {
         let n = bits.len();
         let f = unsafe { vdupq_n_u32(flip) };
         let p = bits.as_mut_ptr();
-        #[cfg(feature = "ab")]
-        if n <= 32 && super::trial_columns() {
-            return unsafe { direct_or_range::<8>(p, n, f, narrow) };
-        }
-        if n <= 64 {
-            unsafe { direct_or_range::<16>(p, n, f, narrow) }
-        } else {
-            unsafe { direct_or_range::<32>(p, n, f, narrow) }
+        match n {
+            0..=32 => unsafe { direct_or_range::<8>(p, n, f, narrow) },
+            33..=64 => unsafe { direct_or_range::<16>(p, n, f, narrow) },
+            _ => unsafe { direct_or_range::<32>(p, n, f, narrow) },
         }
     }
 

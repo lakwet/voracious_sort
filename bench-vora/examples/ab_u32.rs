@@ -103,11 +103,8 @@ impl Key for i32 {
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
 
-/// f32 engines on the encoded keys (`ab_f32_engine`), by name prefix and
-/// by name.
-const F32_PREFIXES: [&str; 3] =
-    ["u_", "raw_e_", "step_"];
-const F32_NAMES: [&str; 5] = ["v2onn", "v2onv", "v2onf", "v2onc", "v2best"];
+/// f32 engines on the encoded keys (`ab_f32_engine`), by name prefix.
+const F32_PREFIXES: [&str; 3] = ["u_", "raw_e_", "step_"];
 
 /// The `char` as its code points (`u32`, same order).
 fn codes(w: &mut [char]) -> &mut [u32] {
@@ -471,13 +468,11 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
         "dlsd" | "dlsdr" | "dlsds" | "sm" | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32"
-        | "dlsd32n" | "pack" | "rdst" => T::engine(name, w),
-        "panta" | "v2col" | "v2col2" | "garg" | "gargl" => T::engine(name, w),
+        | "pack" | "rdst" => T::engine(name, w),
+        "panta" | "garg" | "gargl" => T::engine(name, w),
         d if d.starts_with("nw_") || d.starts_with("lsdw") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) || F32_NAMES.contains(&d) => {
-            T::engine(name, w)
-        },
+        d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) => T::engine(name, w),
         "f32t" | "nop_first" | "nop_last" | "raw_i32b" => T::engine(name, w),
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new

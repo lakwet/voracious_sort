@@ -1,7 +1,7 @@
 //! The u32 / i32 decision chain (`chain32!`, instances `cu32` and `ci32`).
 //!
 //! 1. at most `NETWORK_MAX` keys: a sorting network; up to `MERGE_MAX`:
-//!    blocks and a merge;
+//!    blocks and a merge, except on AArch64;
 //! 2. already sorted, reversed or constant arrays (one scan);
 //! 3. up to `DIRECT_MAX` keys: comparison networks in SIMD registers
 //!    (`simd32`), the range checked in the registers (a narrow one counted);
@@ -15,7 +15,7 @@
 //!    (`engines::vquick`, x86 with AVX2), a radix sort elsewhere.
 //!
 //! Choices per architecture (`cfg!`): the direct networks up to 512 keys on
-//! x86, from 80 to 256 keys on ARM; the networks in `short32` and its short
+//! x86, up to 256 keys on ARM; the networks in `short32` and its short
 //! radix sort on x86 only.
 //!
 //! The module orders the steps; its detectors are in `detectors/chain32.rs` and its own
@@ -84,9 +84,10 @@ macro_rules! chain32 {
             const DIRECT_MAX: usize =
                 if cfg!(target_arch = "aarch64") { 256 } else { simd::SIMD_MAX };
 
-            /// ARM: the direct networks from this many keys only (below, the
-            /// half-empty 128-key network loses to `sort_unstable`).
-            const DIRECT_MIN: usize = if cfg!(target_arch = "aarch64") { 80 } else { 0 };
+            /// The merge sort of small blocks up to `MERGE_MAX` keys, before the order steps.
+            /// Not on ARM, where the networks on the registers' columns are faster from
+            /// `NETWORK_MAX` keys on (Surface, 40 to 64 keys: 0.53-0.76 of the time).
+            const MERGED_FIRST: bool = cfg!(not(target_arch = "aarch64"));
 
             /// `short32` up to this many keys (Surface and Ryzen: it wins
             /// 150-500 keys, the light chain from 700: 25-35 cells).

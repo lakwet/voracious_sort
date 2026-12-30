@@ -501,7 +501,11 @@ fn counted_keys(n: usize, lo: u32, width: usize, r: &mut Rng) -> Vec<(&'static s
         let v = lo + (r.next() % width as u64) as u32;
         runs.extend(std::iter::repeat_n(v, 4.min(n - runs.len())));
     }
-    vec![("random", random), ("runs", runs)]
+    // One value on half the keys, the others beside it.
+    let heavy = (0..n)
+        .map(|i| lo + if i % 2 == 0 { width / 2 } else { r.next() as usize % width } as u32)
+        .collect();
+    vec![("random", random), ("runs", runs), ("heavy", heavy)]
 }
 
 /// The counting sorts on the stack meeting their contract (every key in
@@ -517,7 +521,7 @@ fn count_stack_sorts_within_its_width() {
     let mut r = Rng(83);
     for width in [1usize, 2, 4, 5, 17, 255, 256] {
         for lo in [0u32, 1000, u32::MAX - 255] {
-            for n in [1usize, 2, 3, 4, 5, 31, 100, 600] {
+            for n in [1usize, 2, 3, 4, 5, 31, 34, 35, 100, 510, 511, 512, 513, 600] {
                 for (shape, keys) in counted_keys(n, lo, width, &mut r) {
                     let mut want = keys.clone();
                     want.sort_unstable();
@@ -1072,6 +1076,42 @@ fn global_trend_rule() {
     assert!(!global_trend(&eleven));
     eleven[at(12)] = 500;
     assert!(global_trend(&eleven), "12 pairs up");
+}
+
+/// `few4_k` (32-bit chain), called directly: 1 to 4 values around its blocks of 8 keys,
+/// every order; another value anywhere, `false` and nothing written.
+#[test]
+fn few4_k32_counts_or_leaves_the_keys() {
+    use crate::pipelines::devour::chain32::{ci32, cu32};
+    let mut r = Rng(97);
+    let values = [3u32, 1 << 20, 0x7FFF_FFFF, u32::MAX];
+    let run = |k: usize, keys: &mut [u32]| match k {
+        1 => cu32::few4_k::<1>(keys, &values),
+        2 => cu32::few4_k::<2>(keys, &values),
+        3 => cu32::few4_k::<3>(keys, &values),
+        _ => cu32::few4_k::<4>(keys, &values),
+    };
+    for n in (0..=40usize).chain([255, 256, 257, 1000]) {
+        for k in 1..=4usize {
+            let keys: Vec<u32> = (0..n).map(|_| values[r.next() as usize % k]).collect();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            assert!(run(k, &mut got) && got == want, "{} keys of {} values", n, k);
+            for at in [0, n / 2, n.saturating_sub(1)] {
+                if at < n {
+                    let mut other = keys.clone();
+                    other[at] = 4;
+                    let before = other.clone();
+                    assert!(!run(k, &mut other) && other == before, "{} keys, {} at {}", n, k, at);
+                }
+            }
+        }
+    }
+    let signed = [i32::MIN, -1, 0, 7];
+    let mut keys: Vec<i32> = (0..100).map(|_| signed[r.next() as usize % 4]).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    assert!(ci32::few4_k::<4>(&mut keys, &signed) && keys == want);
 }
 
 /// `few4_k` (64-bit chain): the keys of 4 values counted; keys of other

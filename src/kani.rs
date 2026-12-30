@@ -32,6 +32,29 @@ fn fill_run_writes_every_run_in_order() {
     }
 }
 
+/// `write_short_runs` writes 8 keys per run without looking at its length, the next runs
+/// overwriting the surplus: for 4 runs of any lengths filling 40 keys, every run in order, and
+/// no write leaves the slice (the lengths split in any way between the two tables).
+#[kani::proof]
+#[kani::unwind(42)]
+fn write_short_runs_writes_every_run_in_order() {
+    use crate::pipelines::devour::chain32::cu32::write_short_runs;
+    const N: usize = 40;
+    let counts: [[u8; 4]; 2] = kani::any();
+    let run = |i: usize| counts[0][i] as usize + counts[1][i] as usize;
+    kani::assume((0..4).map(run).sum::<usize>() == N);
+    let [a, b] = counts.map(|t| t.map(|c| c as u32));
+    let mut keys = [0u32; N];
+    write_short_runs(&mut keys, 7, 4, &a, &b);
+    let mut p = 0;
+    for i in 0..4 {
+        for _ in 0..run(i) {
+            assert!(keys[p] == 7 + i as u32);
+            p += 1;
+        }
+    }
+}
+
 /// The DLSD's digit layout (`Layout::new`, 64-bit keys; the 32-bit modules
 /// run the same code) for every key width `top`, prefix and size: digits of
 /// 1 to 12 bits that cover the top bit, the lowest digit inside the key

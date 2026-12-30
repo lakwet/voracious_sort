@@ -472,10 +472,10 @@ fn all_equal_contract() {
 }
 
 /// The whole f32 sort on the same cases and the chain's routing sizes: the
-/// total order, same values.
+/// total order, same values; every size of the networks on the registers too.
 #[test]
 fn sort_bits_cases() {
-    for &n in SORT_SIZES {
+    for n in SORT_SIZES.iter().copied().chain(33..=130) {
         let built = if n < 64 { cases(64, n as u64) } else { cases(n, n as u64) };
         for (shape, a) in built {
             let a: Vec<u32> = a.into_iter().take(n).collect();

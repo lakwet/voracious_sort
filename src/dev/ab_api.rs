@@ -290,14 +290,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             assert!(simd32::available() && keys.len() <= simd32::SIMD_MAX, "nw_simd");
             simd32::sort(keys, 0);
         },
-        // The library with the NEON networks on columns in `sort_or_range` (trial).
-        // `v2col`: inside `sort_or_range` only; `v2col2`: every array of 128 keys or fewer.
-        c @ ("v2col" | "v2col2") => {
-            use std::sync::atomic::Ordering::Relaxed;
-            crate::engines::simd32::TRIAL_COLUMNS.store(1 + u8::from(c == "v2col2"), Relaxed);
-            devour_sort(keys);
-            crate::engines::simd32::TRIAL_COLUMNS.store(0, Relaxed);
-        },
         // pantagruel alone.
         "panta" => crate::engines::pantagruel::sort(keys, 0),
         // The multithread engine's passes on one thread (buckets as chains of slots, no
@@ -332,23 +324,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             crate::engines::lsd::wu32::lsd(keys);
             crate::engines::lsd::FORCE_BYTES.store(false, Relaxed);
         },
-        // The library with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`), the lengthened prefix (`v2onv`), few4 in 32-bit lanes
-        // (`v2onf`), the count's write-back by blocks (`v2onc`), or all four
-        // (`v2best`).
-        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
-            let all = m == "v2best";
-            use std::sync::atomic::Ordering::Relaxed;
-            crate::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            crate::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
-            crate::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
-            crate::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
-            devour_sort(keys);
-            crate::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            crate::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
-            crate::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
-            crate::pipelines::devour::AB_COUNT4.store(false, Relaxed);
-        },
         // One test of the chain alone (`step_<test>`, `chain32::ab_step`).
         st if st.starts_with("step_") => {
             crate::pipelines::devour::chain32::cu32::ab_step(&st[5..], keys)
@@ -359,12 +334,6 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
         "dlsdr" => SCRATCH32.with(|s| du32::dlsd_with(keys, &mut s.borrow_mut())),
         // The stack DLSD of the chain alone, interleaved prefix sums or not.
         "dlsd32" => crate::engines::dlsd::s32u::dlsd(keys),
-        "dlsd32n" => {
-            use std::sync::atomic::Ordering::Relaxed;
-            crate::pipelines::devour::AB_NET_SAMPLE.store(true, Relaxed);
-            crate::engines::dlsd::s32u::dlsd(keys);
-            crate::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-        },
         // The byte LSD with its buffer on the stack (up to 1024 keys).
         "lsd8s" => {
             use std::sync::atomic::Ordering::Relaxed;
@@ -450,21 +419,6 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
     use crate::engines::{dlsd::di32, roller::ri32};
     let bits = crate::pipelines::devour::keys::bits_of(keys);
     match name {
-        // v2on with the DLSD's 32-bit sample sorted by the network
-        // (`v2onn`) and the other pending switches (as u32).
-        m @ ("v2onn" | "v2onv" | "v2onf" | "v2onc" | "v2best") => {
-            let all = m == "v2best";
-            use std::sync::atomic::Ordering::Relaxed;
-            crate::pipelines::devour::AB_NET_SAMPLE.store(all || m == "v2onn", Relaxed);
-            crate::pipelines::devour::AB_PREFIX_VAR.store(all || m == "v2onv", Relaxed);
-            crate::pipelines::devour::AB_FEW4_FAST.store(all || m == "v2onf", Relaxed);
-            crate::pipelines::devour::AB_COUNT4.store(all || m == "v2onc", Relaxed);
-            devour_sort(keys);
-            crate::pipelines::devour::AB_NET_SAMPLE.store(false, Relaxed);
-            crate::pipelines::devour::AB_PREFIX_VAR.store(false, Relaxed);
-            crate::pipelines::devour::AB_FEW4_FAST.store(false, Relaxed);
-            crate::pipelines::devour::AB_COUNT4.store(false, Relaxed);
-        },
         "lsd8s" => {
             use std::sync::atomic::Ordering::Relaxed;
             crate::engines::lsd::FORCE_BYTES.store(true, Relaxed);

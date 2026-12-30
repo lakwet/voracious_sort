@@ -25,66 +25,38 @@ macro_rules! chain32_detectors {
             v
         }
 
-        fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
-            #[cfg(feature = "ab")]
-            if crate::pipelines::devour::AB_FEW4_FAST.load(std::sync::atomic::Ordering::Relaxed) {
-                return few4_k32::<KN>(arr, reps);
-            }
-            let mut c = [0usize; KN];
-            for &x in arr.iter() {
-                for j in 0..KN {
-                    c[j] += (x == reps[j]) as usize;
-                }
-            }
-            if c.iter().sum::<usize>() != arr.len() {
-                return false;
-            }
-            let mut at = 0;
-            for j in 0..KN {
-                arr[at..at + c[j]].fill(reps[j]);
-                at += c[j];
-            }
-            true
-        }
-
-        /// Dev only (feature `ab`): the key's bits as an unsigned value
-        /// (`few4_k32`).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        fn bits_of_one(v: Key) -> u32 { v as u32 }
-
-        /// Dev only (feature `ab`): `few4_k` with 32-bit counters on the
-        /// keys' bits, 4 lanes per value (the 64-bit counters halve the
-        /// vector lanes; one counter per value chains its adds).
-        #[cfg(feature = "ab")]
+        /// The keys of the `KN` values `reps` (in order) counted, then written back; `false`,
+        /// nothing written, when the array holds another value.
+        ///
+        /// 32-bit counters, as wide as the keys, on 8 lanes per value: the compiler compares a
+        /// whole register at a time (64-bit counters halve its lanes, and a single counter per
+        /// value makes each addition wait for the last one). Few 4, 2 000 to 50 000 keys: 0.51
+        /// to 0.84 of the time on ARM and on x86. A counter that wrapped (over 2^32 times 8 keys)
+        /// makes the sum differ from the length: `false`, the array sorted otherwise.
         #[inline(never)]
-        fn few4_k32<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
-            let r: [u32; KN] = std::array::from_fn(|j| bits_of_one(reps[j]));
-            let tot = {
-                let bits: &[u32] = bits_of(arr);
-                let mut c = [[0u32; 8]; KN];
-                let (blocks, rest) = bits.as_chunks::<8>();
-                for b in blocks {
-                    for j in 0..KN {
-                        for l in 0..8 {
-                            c[j][l] += (b[l] == r[j]) as u32;
-                        }
+        pub(crate) fn few4_k<const KN: usize>(arr: &mut [Key], reps: &[Key; 4]) -> bool {
+            const LANES: usize = 8;
+            let r: [Key; KN] = std::array::from_fn(|j| reps[j]);
+            let mut lanes = [[0u32; LANES]; KN];
+            let (blocks, rest) = arr.as_chunks::<LANES>();
+            for b in blocks {
+                for j in 0..KN {
+                    for l in 0..LANES {
+                        lanes[j][l] = lanes[j][l].wrapping_add((b[l] == r[j]) as u32);
                     }
                 }
-                let mut tot = [0usize; KN];
-                for j in 0..KN {
-                    tot[j] = c[j].iter().map(|&x| x as usize).sum::<usize>()
-                        + rest.iter().filter(|&&x| x == r[j]).count();
-                }
-                tot
-            };
-            if tot.iter().sum::<usize>() != arr.len() {
+            }
+            let count: [usize; KN] = std::array::from_fn(|j| {
+                lanes[j].iter().map(|&c| c as usize).sum::<usize>()
+                    + rest.iter().filter(|&&x| x == r[j]).count()
+            });
+            if count.iter().sum::<usize>() != arr.len() {
                 return false;
             }
             let mut at = 0;
             for j in 0..KN {
-                arr[at..at + tot[j]].fill(reps[j]);
-                at += tot[j];
+                arr[at..at + count[j]].fill(r[j]);
+                at += count[j];
             }
             true
         }
