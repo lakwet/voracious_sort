@@ -50,6 +50,26 @@ pub(crate) struct Crew<'s> {
     started: AtomicUsize,
 }
 
+thread_local! {
+    /// Whether this thread is in a task of a crew (`Task`).
+    static IN_TASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This thread in a task of a crew, until dropped (by a panic too). A task may use the rayon
+/// pool its crew comes from (the key function of a sort by key is the caller's): while it waits
+/// for a job of its own, its thread takes any job of the pool, among them a helper of this
+/// crew that has not started. That one leaves at once (`Desk::helper`): it would wait for the
+/// crew's end, and the crew for the task under it.
+struct Task(bool);
+
+impl Task {
+    fn enter() -> Self { Self(IN_TASK.with(|task| task.replace(true))) }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) { IN_TASK.with(|task| task.set(self.0)) }
+}
+
 /// Where the threads of a crew find their work.
 pub(crate) struct Desk {
     t: usize,
@@ -347,6 +367,10 @@ impl Desk {
 
     /// The life of helper `me`: the jobs, until the crew is over.
     fn helper(&self, me: usize) {
+        // The others do its tasks, the calling thread at least (`Task`).
+        if IN_TASK.with(std::cell::Cell::get) {
+            return;
+        }
         let mut last = 0;
         while let Some(news) = self.wait_news(last) {
             self.help(news, me);
@@ -385,7 +409,11 @@ impl Desk {
             // not returned, so the function is alive, and no other job was
             // written since.
             let work = unsafe { &*job.work };
-            if let Err(p) = catch_unwind(AssertUnwindSafe(|| work(i))) {
+            let task = || {
+                let _task = Task::enter();
+                work(i)
+            };
+            if let Err(p) = catch_unwind(AssertUnwindSafe(task)) {
                 self.panic.lock().expect("gargantua: lock").get_or_insert(p);
             }
             if self.done.fetch_add(1, Ordering::AcqRel) + 1 == job.tasks {

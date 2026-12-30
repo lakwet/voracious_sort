@@ -609,6 +609,31 @@ fn gargantua_crew_light() {
     with(1, |crew| assert_eq!(crew.light(usize::MAX), 1));
 }
 
+/// Tasks that use the pool themselves, as the key function of a sort by key may: while one waits
+/// for a job of its own, its thread takes others of the pool, the helpers of this very crew that
+/// have not started among them. They must not wait there for the crew's end, which waits for the
+/// task under them.
+#[test]
+fn gargantua_crew_tasks_in_pool() {
+    let (done, end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for threads in [1, 2, 4] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            for t in [2, 3, 9] {
+                let task = |_: usize| while rayon::yield_now() == Some(rayon::Yield::Executed) {};
+                pool.install(|| with_pool(t, |crew| (0..20).for_each(|_| crew.run(t, &task))));
+                let split = |_: usize| {
+                    rayon::join(std::thread::yield_now, std::thread::yield_now);
+                };
+                pool.install(|| with_pool(t, |crew| (0..20).for_each(|_| crew.run(t, &split))));
+            }
+        }
+        done.send(()).unwrap();
+    });
+    let ended = end.recv_timeout(std::time::Duration::from_secs(60));
+    assert!(ended.is_ok(), "a task waits for its own crew");
+}
+
 /// A panic while the helpers are called: it comes out once the job is done.
 #[test]
 fn gargantua_crew_call_panics() {
