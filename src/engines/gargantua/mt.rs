@@ -204,6 +204,23 @@ pub(crate) fn sort_mt_looked<T: Key>(keys: &mut [T], t: usize, cfg: Config) {
     run(keys, k, super::wc_keys_cfg::<T>(cfg), t, cfg, true, None, known);
 }
 
+/// The detectors on the order of `keys` alone, on `t` threads of the caller's pool: whether they
+/// sorted them. Otherwise the keys are all there, in some other order.
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn settled_by_order<T: Key>(keys: &mut [T], t: usize, cfg: Config) -> bool {
+    let lots = super::lots::<T>(cfg, keys.len(), t);
+    let k = super::slot_keys_mt::<T>(cfg, keys.len(), lots);
+    let (w, slot) = (super::wc_keys_cfg::<T>(cfg), super::slot_keys_cfg::<T>(cfg));
+    crew::team(t, true, |crew| {
+        let mut sort = |keys: &mut [T], parts, known| {
+            let parts = Vec::into_iter(parts).map(|part| (part, known)).collect();
+            sort_parts(keys, parts, k, w, crew, cfg, true, &mut None)
+        };
+        let known = Known::from(8 * T::BYTES as u32);
+        chain::order(keys, crew, cfg, known, slot, &mut sort).is_none()
+    })
+}
+
 /// Sorts `keys` on `t` threads of the caller's pool: a piece each, by the sort of the groups
 /// (`quick::group`), then the pieces merged (`pieces::sort_one_round`). Nothing of the keys
 /// is guessed. Memory: twice the array.

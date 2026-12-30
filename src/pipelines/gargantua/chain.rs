@@ -215,10 +215,44 @@ pub(crate) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bo
     tables > 0 && dense::count_sort(keys, window, tables, crew)
 }
 
-/// The threads that count `keys` in `window`, 0 when it is not worth it.
-fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
-    // A narrow key costs a counter as a 32-bit one does.
-    let threads = crew.light(keys.len().saturating_mul(size_of::<T>().max(size_of::<u32>())));
+/// What it costs to count a key in a table, in bytes read once (`Crew::light`). On x86, four reads
+/// of the key, of 32 bits at least: a million `f32` of a few tens of thousands of values took 2.2 ns
+/// each with the threads of one read, 1.2 with these, and 0.8 by one thread's own sort (Core Ultra
+/// 185H, 16 threads). On ARM, one read of 8 bytes at least: with four, the slow cores of an Apple
+/// M2 were called from a million 64-bit keys on, and took 1.1 to 1.3 times as long as without them.
+pub(crate) fn count_bytes<T>() -> usize {
+    match cfg!(target_arch = "aarch64") {
+        true => size_of::<T>().max(size_of::<u64>()),
+        false => 4 * size_of::<T>().max(size_of::<u32>()),
+    }
+}
+
+/// What a table of `values` counters costs its thread, in bytes read once (`Crew::light_with`). On
+/// x86 eight times its size: new pages, zeros written, counters of its own L2, added to the
+/// others' after. With 65 536 values, a million to 10 million keys took 1.2 to 1.5 times as long
+/// with the threads chosen on the keys alone (Ryzen 9 3950X, Core Ultra 185H); not on ARM (Apple
+/// M2, whose cores share a large L2).
+pub(crate) fn table_bytes(values: u64) -> usize {
+    let size = (values as usize).saturating_mul(size_of::<u32>());
+    match cfg!(target_arch = "aarch64") {
+        true => 0,
+        false => size.saturating_mul(8),
+    }
+}
+
+/// The threads that count `keys` in `window`, 0 when it is not worth it: as many as read them once,
+/// more when the tables cost less than the counting, but within the cores that share an L3: the
+/// tables are added from one core to the other (3 million `u32` of 100 values, Ryzen 9 3950X, 4
+/// cores per L3: 0.25 ns per key on 9 threads, 0.18 on 4).
+pub(crate) fn tables<T: Key>(keys: &[T], window: Window, crew: &Crew) -> usize {
+    let bytes = |key: usize| keys.len().saturating_mul(key);
+    let table = table_bytes(window.last.saturating_add(1));
+    let more = crew.light_with(bytes(count_bytes::<T>()), table);
+    let near = match crate::cache::l3_count() {
+        0 => usize::MAX,
+        l3s => crate::cache::core_threads().div_ceil(l3s),
+    };
+    let threads = more.min(near).max(crew.light(bytes(size_of::<T>().max(size_of::<u32>()))));
     let least = dense::least(crew.threads(), size_of::<T>());
     dense::tables(window.last, keys.len(), threads, least, crew.beside())
 }

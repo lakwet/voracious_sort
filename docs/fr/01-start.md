@@ -69,8 +69,9 @@ Il faut Rust 1.89 au moins.
 | `v.voracious_stable_sort()` | `v.voracious().sort()` |
 | `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
 
-`low_memory(true)` garde la mémoire de l'ancien tri multithread, qui ne prenait aucun tampon
-qui grandit avec la slice ; sans lui, le nouveau est plus rapide sur les très grandes slices.
+`low_memory(true)` est le plus proche de l'ancien tri multithread, qui ne prenait presque pas de
+mémoire à côté de la slice (moins de 1 % d'une grande ici) ; sans lui, le nouveau est souvent plus
+rapide.
 `threads(n)` prend au plus les threads du [pool rayon](03-multithread.md#dans-mon-pool-rayon)
 où il est appelé.
 
@@ -123,8 +124,9 @@ Il faut Rust 1.89 au moins. Changez l'import et les appels ; les résultats sont
 | `famished_sort_unstable_by_key(&mut v, cle)` | `v.voracious().sort_by_key(cle)` |
 | `voracious_argsort(octets)` | `v.voracious_arg().sort()`, sur une slice de `[u8; 16]` |
 
-`low_memory(true)` garde la mémoire de l'ancien tri multithread, qui ne prenait aucun tampon
-qui grandit avec la slice ; sans lui, le nouveau est plus rapide sur les très grandes slices.
+`low_memory(true)` est le plus proche de l'ancien tri multithread, qui ne prenait presque pas de
+mémoire à côté de la slice (moins de 1 % d'une grande ici) ; sans lui, le nouveau est souvent plus
+rapide.
 `threads(n)` prend au plus les threads du [pool rayon](03-multithread.md#dans-mon-pool-rayon)
 où il est appelé.
 

@@ -26,18 +26,6 @@ pub(crate) fn sides(key: u64, bits: u32) -> (bool, u64) {
     (negative, (if negative { !key } else { key }) & (sign - 1))
 }
 
-/// `sides` with no branch on the sign, for a pass over keys of both signs: there the sign
-/// is a coin toss per key, and the split pass, which reads it twice a key, paid the wrong
-/// guesses three times its own work (floats around 0, 30 million: 22 ms against 8). Not
-/// for `Squeeze::place`: its own tests of the sign fold with the branch of `sides`, and
-/// the keys it serves are mostly of one sign (20 % slower with this form).
-#[inline(always)]
-pub(crate) fn sides_masked(key: u64, bits: u32) -> (bool, u64) {
-    let sign = 1u64 << (bits - 1);
-    let negative = key & sign == 0;
-    (negative, (key ^ (negative as u64).wrapping_neg()) & (sign - 1))
-}
-
 impl Squeeze {
     /// What a sample of floats of `bits` bits lets be taken out, with a margin for the smaller
     /// magnitudes it missed; nothing if the magnitudes have no low bits in common.

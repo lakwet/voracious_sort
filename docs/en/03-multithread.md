@@ -62,7 +62,10 @@ assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
 `usize`, `i32`, `i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal, and
 so on. Arrays of more than 64 bytes are sorted on the calling thread.
 
-**Optimised: in part.**
+**Optimised: in part.** Up to a million arrays of more than 8 or 16 bytes (it
+depends on the processor), and those that mostly start alike, are sorted by
+comparing them, on every thread of the pool, unless `threads(n)` asks for
+fewer; the others by digits, as the numbers.
 
 ## Number of threads
 
@@ -76,7 +79,8 @@ assert!(v.is_sorted());
 
 **What it does.** Uses at most 4 threads, and at most those of the rayon pool
 it is called in. Without `threads`, or with
-`threads(0)`: one per physical core. More threads than cores is rarely faster.
+`threads(0)`: one per physical core, or the whole pool for the
+[arrays](#arrays) sorted by comparing. More threads than cores is rarely faster.
 
 **Optimised: yes**, as without it.
 
@@ -107,9 +111,8 @@ v.voracious_mt().low_memory(true).sort();
 assert!(v.is_sorted());
 ```
 
-**What it does.** Takes about 8 MiB per thread beside the slice, however large
-the slice is. Without it the memory grows with the slice (5 to 10 % of a large
-one), and the sort is faster on very large slices of random keys. The figures:
+**What it does.** Takes 8 MiB per thread at most beside the slice, and 0.6 % of
+the slice. Without it the sort takes more (2 to 10 % of a large slice), and the sort is faster on very large slices of random keys. The figures:
 [Memory of the multithread sort](06-guarantees.md#memory-of-the-multithread-sort).
 
 **Optimised: yes**, for memory first.

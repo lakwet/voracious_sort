@@ -280,33 +280,37 @@ struct Variant<'a, T> {
 /// (in brackets its strongest case, time over
 /// v2's). char: blazing on the code points, then the two rivals that sort
 /// it. Records without measures:
-/// as the measured record of their size class.
+/// as the measured record of their size class. And tessera (30/12/2026: one thread, a Core
+/// i5-4690K, an Apple M2, a Snapdragon X): faster than the v2 on uniform integers from 100 000
+/// keys on an old CPU, and on most stable sorts of records. Not measured on 8 and 16 bits.
 fn best_rivals(label: &str) -> &'static [&'static str] {
     match label {
         // glidesort: Runs 8 10M 0.63, Sparse 90 % 1k 0.63-0.66.
-        "u32" | "i32" => &["blazing", "turbosort", "glidesort"],
+        "u32" | "i32" => &["blazing", "turbosort", "glidesort", "tessera"],
         // glidesort: Sparse 90 % / Zeros +- 1k 0.73-0.76.
-        "f32" => &["blazing", "turbosort", "glidesort"],
+        "f32" => &["blazing", "turbosort", "glidesort", "tessera"],
         "u16" | "u8" => &["blazing", "turbosort"],
         // rdst: Clusters 10M 0.84.
-        "u64" => &["blazing", "glidesort", "rdst"],
+        "u64" => &["blazing", "glidesort", "rdst", "tessera"],
         // turbosort: Asc / Desc 0.89-0.91.
-        "i64" => &["blazing", "glidesort", "turbosort"],
+        "i64" => &["blazing", "glidesort", "turbosort", "tessera"],
         // glidesort: Asc Saw 100k 0.79.
         "i16" => &["blazing", "radsort", "glidesort"],
         "i8" => &["blazing", "radsort"],
         // radsort: Timestamps 50k 0.71.
-        "f64" => &["turbosort", "glidesort", "radsort"],
-        "u128" | "i128" => &["radsort", "rdst"],
+        "f64" => &["turbosort", "glidesort", "radsort", "tessera"],
+        "u128" | "i128" => &["radsort", "rdst", "tessera"],
         // blazing on the code points (u32).
         "char" => &["blazing", "radsort", "glidesort"],
         // The only rivals taking bool.
         "bool" => &["glidesort", "radsort"],
         l if l.starts_with("records bool") => &["glidesort", "radsort"],
         // glidesort: Asc / Desc Saw 5M 0.35-0.38 (139 cases).
-        l if l.starts_with("records") && l.ends_with(" 8B") => &["radsort", "rdst", "glidesort"],
+        l if l.starts_with("records") && l.ends_with(" 8B") => {
+            &["radsort", "rdst", "glidesort", "tessera"]
+        },
         // rdst: Unif / Composite 1M-10M 0.59-0.61 (54 cases).
-        l if l.starts_with("records") => &["glidesort", "radsort", "rdst"],
+        l if l.starts_with("records") => &["glidesort", "radsort", "rdst", "tessera"],
         _ => &[],
     }
 }
@@ -874,7 +878,7 @@ fn sort_versions() -> String {
         "voracious 1.2.2 (crates.io)".to_string(),
         format!("std ({})", rustc.split(" (").next().unwrap_or(&rustc)),
     ];
-    for name in ["blazing-radix", "glidesort", "radsort", "rdst", "turbosort"] {
+    for name in ["blazing-radix", "glidesort", "radsort", "rdst", "tessera-order", "turbosort"] {
         if let Some(v) = locked(name) {
             parts.push(format!("{} {}", name, v));
         }
@@ -1304,6 +1308,7 @@ pub fn run() {
                         variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("glidesort", |a: &mut [$t]| glidesort::sort(a)),
+                        variant("tessera", |a: &mut [$t]| tessera_order::sort(a)),
                         $($extra),*
                     ];
                     bench(r, &cfg, stringify!($t), &$gens, &keep_sorts(stringify!($t), variants), |a, b| a <= b, 0);
@@ -1399,6 +1404,7 @@ pub fn run() {
             variant("blazing", |a: &mut [f32]| blazing_radix::radix_sort::<f32>(a)),
             variant("radsort", |a: &mut [f32]| radsort::sort(a)),
             variant("turbosort", |a: &mut [f32]| turbosort::sort(a)),
+            variant("tessera", |a: &mut [f32]| tessera_order::sort(a)),
         ];
         bench(
             r,
@@ -1419,6 +1425,7 @@ pub fn run() {
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
             variant("radsort", |a: &mut [f64]| radsort::sort(a)),
             variant("turbosort", |a: &mut [f64]| turbosort::sort(a)),
+            variant("tessera", |a: &mut [f64]| tessera_order::sort(a)),
         ];
         bench(
             r,
@@ -1443,6 +1450,7 @@ pub fn run() {
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("radsort", |a: &mut [$t]| radsort::sort(a)),
                         variant("rdst", |a: &mut [$t]| a.radix_sort_unstable()),
+                        variant("tessera", |a: &mut [$t]| tessera_order::sort(a)),
                     ];
                     bench(
                         r,
@@ -1506,6 +1514,9 @@ pub fn run() {
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("rdst", |a: &mut [$ty]| a.radix_sort_unstable()),
                         variant("turbosort", |a: &mut [$ty]| turbosort::sort_by_key(a, |x| x.key)),
+                        variant("tessera", |a: &mut [$ty]| {
+                            tessera_order::sort_by_key(a, |x| x.key)
+                        }),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         // Like for like: unstable against unstable, stable against stable.
                         variant("v2 unstable", |a: &mut [$ty]| {
@@ -1569,6 +1580,9 @@ pub fn run() {
                     let mut variants: Vec<Variant<$ty>> = vec![
                         variant("v2", |a: &mut [$ty]| ours_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
+                        variant("tessera", |a: &mut [$ty]| {
+                            tessera_order::sort_by_key(a, |x| x.key)
+                        }),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         variant("v2 unstable", |a: &mut [$ty]| ours_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),

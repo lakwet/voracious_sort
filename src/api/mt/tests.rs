@@ -592,3 +592,48 @@ fn mt_api_small_slices_on_the_calling_thread() {
     assert_eq!(seen, HashSet::from([std::thread::current().id()]));
     assert!(input.is_sorted_by_key(|row| row.key));
 }
+
+/// `MtSortable::compared`: the numbers and the arrays that digits sort faster are left alone, the
+/// wider ones sorted, the arrays of `usize` as those of its words; sorted as well when fewer
+/// threads are asked for than the pool has (then without it).
+#[test]
+fn mt_api_arrays_compared() {
+    let mut r = Rng(359);
+    let numbers: Vec<u32> = (0..70_000).map(|_| r.next() as u32).collect();
+    let mut kept = numbers.clone();
+    assert!(!u32::compared(&mut kept, 4, false) && kept == numbers);
+    let mut pairs: Vec<[u32; 2]> = numbers.as_chunks::<2>().0.to_vec();
+    let want = pairs.clone();
+    assert!(!<[u32; 2]>::compared(&mut pairs, 4, false) && pairs == want);
+    let sized: Vec<[usize; 3]> =
+        (0..70_000).map(|_| [(); 3].map(|_| r.next() as usize % 50)).collect();
+    let words: Vec<[SizedWords; 3]> = sized.iter().map(|a| a.map(|x| x as SizedWords)).collect();
+    for low in [false, true] {
+        let (mut a, mut b) = (sized.clone(), words.clone());
+        let done = [<[usize; 3]>::compared(&mut a, 4, low), <[_; 3]>::compared(&mut b, 4, low)];
+        // 12 bytes with 32-bit words: as the machine's largest cache says.
+        assert!(done[0] == done[1] && (done[0] || size_of::<usize>() < 8));
+        assert!(!done[0] || a.is_sorted() && b.is_sorted());
+    }
+    let mut want = sized.clone();
+    want.sort_unstable();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    for threads in [0, 2, 4] {
+        let mut got = sized.clone();
+        got.voracious_mt().with_pool(&pool).threads(threads).sort();
+        assert!(got == want, "{} threads", threads);
+    }
+}
+
+/// `whole_pool`: no number asked for, as many threads as the pool has or more; not fewer.
+#[test]
+fn mt_api_whole_pool() {
+    assert!([0, 8, 9].iter().all(|&threads| whole_pool(threads, 8)));
+    assert!(!whole_pool(7, 8) && !whole_pool(1, 2) && whole_pool(1, 1));
+}
+
+/// The words of `usize` on this target.
+#[cfg(target_pointer_width = "64")]
+type SizedWords = u64;
+#[cfg(not(target_pointer_width = "64"))]
+type SizedWords = u32;

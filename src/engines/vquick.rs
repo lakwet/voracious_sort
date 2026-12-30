@@ -74,6 +74,7 @@ pub(crate) fn sort(keys: &mut [u32], flip: u32) {
 /// each sign are together, the negative ones first but in the reverse order (a larger
 /// magnitude is a larger integer), so they are sorted as signed integers (no bias, see
 /// `avx2::cut`) and the negative ones are then reversed. No conversion of a key.
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
 pub(crate) fn sort_floats(bits: &mut [u32]) {
     sort(bits, 1 << 31);
     let negative = bits.partition_point(|b| b >> 31 == 1);

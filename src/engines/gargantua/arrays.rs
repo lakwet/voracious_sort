@@ -7,7 +7,7 @@
 use super::digits::{Key, BUCKETS};
 use super::float::window;
 use super::magnitude::{self, float_equal_from};
-use crate::engines::elements::{InWords, Word};
+use crate::engines::elements::{before, InWords, Word};
 use crate::engines::small::MERGE_MAX;
 use crate::pipelines::arrays::sort_bucket;
 
@@ -41,7 +41,7 @@ impl<W: Word, const N: usize> Narrow<W, N> {
         if Self::WIDE <= 64 {
             self.whole() < o.whole()
         } else {
-            self.0 < o.0
+            before(&self.0, &o.0)
         }
     }
 

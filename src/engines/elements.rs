@@ -154,3 +154,107 @@ pub(crate) fn turn<E: InWords, const N: usize>(arr: &mut [[E; N]]) {
         ints(arr).iter_mut().for_each(|array| *array = array.map(E::turn));
     }
 }
+
+/// The most words of 32 bits compared as one integer (`before`). Four took 1.2 to 1.7 times as long
+/// as one after the other in random arrays (Ryzen 9 3950X, Core Ultra 185H), 1.05 on an Apple M2.
+const PACKED: usize = 3;
+
+/// Whether more than 16 bytes, or 8, are compared by their first 16, or 8, as one integer before
+/// all of them are (`memcmp`, a call: with it alone, arrays of 32 bytes took up to twice as long on
+/// x86; on an Apple M2, 0.93 of the time).
+const FIRST_BYTES: bool = !cfg!(target_arch = "aarch64");
+
+/// Whether the array `a` comes before `b`. Up to `PACKED` words of 32 or 64 bits that 128 bits
+/// hold, or 16 bytes: compared as one integer, with no branch on each word. The other bytes: all at
+/// once (`FIRST_BYTES`). The other words: one after the other up to the first ones that differ.
+#[inline(always)]
+pub(crate) fn before<W: Word, const N: usize>(a: &[W; N], b: &[W; N]) -> bool {
+    const WIDE: usize = size_of::<u128>();
+    let bytes = |words: &[W; N]| -> u128 {
+        u128::from_be_bytes(std::array::from_fn(|i| words[i].wide() as u8))
+    };
+    let half = |words: &[W; N]| -> u64 {
+        u64::from_be_bytes(std::array::from_fn(|i| words[i].wide() as u8))
+    };
+    let whole = |words: &[W; N]| -> u128 {
+        words.iter().fold(0, |all, word| all.unbounded_shl(W::BITS) | u128::from(word.wide()))
+    };
+    match W::BITS {
+        8 if N == WIDE => bytes(a) < bytes(b),
+        8 if FIRST_BYTES && N > WIDE => match (bytes(a), bytes(b)) {
+            (x, y) if x != y => x < y,
+            _ => a < b,
+        },
+        8 if FIRST_BYTES && N > WIDE / 2 && N < WIDE => match (half(a), half(b)) {
+            (x, y) if x != y => x < y,
+            _ => a < b,
+        },
+        32 | 64 if N <= PACKED && size_of::<[W; N]>() <= WIDE => whole(a) < whole(b),
+        _ => a < b,
+    }
+}
+
+/// Sorts the arrays by comparing them (`before`), where they are.
+pub(crate) fn sort_compared<W: Word, const N: usize>(arr: &mut [[W; N]]) {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    // The sort asks for `Less` alone.
+    arr.sort_unstable_by(|a, b| match (before(a, b), before(b, a)) {
+        (true, _) => Less,
+        (_, true) => Greater,
+        _ => Equal,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Rng;
+
+    /// `before` and `sort_compared` against the arrays' own order: arrays of every width up to 32
+    /// bytes, which differ from one word on, the first, the last or none; every element type.
+    #[test]
+    fn miri_arrays_compared() {
+        fn check<W: Word, const N: usize>() {
+            let mut rng = Rng(91);
+            let mut arrays: Vec<[W; N]> = vec![[W::low(5); N]; 4];
+            for at in 0..N {
+                for bits in [0, 1, u64::MAX, rng.next(), rng.next() >> 40] {
+                    let mut array = [W::low(5); N];
+                    array[at] = W::low(bits);
+                    array[N - 1 - at / 2] = W::low(rng.next());
+                    arrays.push(array);
+                }
+            }
+            for a in &arrays {
+                for b in &arrays {
+                    assert_eq!(before(a, b), a < b, "{:?} {:?}", a, b);
+                }
+            }
+            let mut want = arrays.clone();
+            want.sort();
+            sort_compared(&mut arrays);
+            assert_eq!(arrays, want);
+        }
+        check::<u8, 1>();
+        check::<u8, 5>();
+        check::<u8, 8>();
+        check::<u8, 9>();
+        check::<u8, 16>();
+        check::<u8, 17>();
+        check::<u8, 32>();
+        check::<u16, 3>();
+        check::<u16, 8>();
+        check::<u16, 9>();
+        check::<u32, 1>();
+        check::<u32, 3>();
+        check::<u32, 4>();
+        check::<i32, 5>();
+        check::<F32Word, 3>();
+        check::<u64, 1>();
+        check::<u64, 2>();
+        check::<i64, 3>();
+        check::<F64Word, 2>();
+        check::<F64Word, 4>();
+        sort_compared::<u32, 0>(&mut [[]; 9]);
+    }
+}

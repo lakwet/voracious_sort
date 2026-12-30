@@ -11,9 +11,11 @@
 //!    calls the chain again for each part it sorts with several threads.
 //!
 //! The types without the paths of the small arrays go from 1 (up to `SPLIT_ALONE_BYTES`)
-//! to 4.
+//! to 4. The arrays of a fixed length that are sorted faster by comparing (`comparing`): the
+//! detectors on the order of 3, then a quicksort.
 
 pub(crate) mod chain;
+#[cfg(feature = "voracious_multithread")] pub(crate) mod comparing;
 
 #[cfg(feature = "voracious_multithread")] use crate::engines::gargantua::tuned::{self, Tuned};
 #[cfg(feature = "voracious_multithread")]

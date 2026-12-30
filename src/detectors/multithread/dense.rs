@@ -230,7 +230,9 @@ pub(crate) fn count_sort<T: Key>(
     let Some((tables, mut aside)) = tally(keys, window, threads, lanes, crew) else {
         return false;
     };
+    super::crew::mark("counted");
     T::leaf_sort(&mut aside);
+    super::crew::mark("outside sorted");
     let Some(gaps) = window.gaps(&aside, like) else { return false };
     let counts = Counts::new(tables, values, crew);
     let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);

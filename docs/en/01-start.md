@@ -68,8 +68,8 @@ Rust 1.89 at least.
 | `v.voracious_stable_sort()` | `v.voracious().sort()` |
 | `v.voracious_mt_sort(threads)` | `v.voracious_mt().threads(threads).low_memory(true).sort()` |
 
-`low_memory(true)` keeps the memory of the old multithread sort, which took no buffer that grows
-with the slice; without it the new one is faster on very large slices. `threads(n)` takes at
+`low_memory(true)` is the closest to the old multithread sort, which took almost no memory beside
+the slice (under 1 % of a large one now); without it the new one is faster on many slices. `threads(n)` takes at
 most the threads of the [rayon pool](03-multithread.md#in-my-rayon-pool) it is called in.
 
 **Structs.** Remove `Radixable`, and `PartialOrd` / `PartialEq` if only the sort used them. Give
@@ -121,8 +121,8 @@ Rust 1.89 at least. Change the import and the calls; the results are the same:
 | `famished_sort_unstable_by_key(&mut v, key)` | `v.voracious().sort_by_key(key)` |
 | `voracious_argsort(bytes)` | `v.voracious_arg().sort()`, on a slice of `[u8; 16]` |
 
-`low_memory(true)` keeps the memory of the old multithread sort, which took no buffer that grows
-with the slice; without it the new one is faster on very large slices. `threads(n)` takes at
+`low_memory(true)` is the closest to the old multithread sort, which took almost no memory beside
+the slice (under 1 % of a large one now); without it the new one is faster on many slices. `threads(n)` takes at
 most the threads of the [rayon pool](03-multithread.md#in-my-rayon-pool) it is called in.
 
 `SortKey` does not change.

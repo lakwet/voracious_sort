@@ -102,11 +102,11 @@ float!(F64, f64, u64, f64_bits, of_f64, leaf_f64, chain_f64, looks_f64, chain64:
 /// then the largest value.
 pub(super) mod window {
     use super::super::digits::{Key, BUCKETS};
-    use super::super::squeeze::{sides, sides_masked};
+    use super::super::squeeze::sides;
 
     /// The values next to 0 of the negative then the positive keys, for each of the sample's
     /// signs, in a window whose last value is `last`: a key of the sign not sampled gets that
-    /// value.
+    /// value, or, where the window goes past 0, one that its high bits have for themselves.
     const fn next_to_zero(last: u32) -> [(u32, u32); 3] {
         [(last / 2, last / 2 + 1), (0, 0), (last, last)]
     }
@@ -115,15 +115,29 @@ pub(super) mod window {
     /// both, in the window.
     const TRIED: std::ops::Range<u32> = 2..7;
 
+    /// The value of a key's float (`key`, its `bits` bits in the floats' order). They follow
+    /// the keys' order whatever the keys: a window of successive values of their high bits, the
+    /// keys on each side of it in its first and last ones; one window for keys of one sign, else
+    /// one on each side of 0. No branch on a key, and few steps: each one is read twice.
     #[inline(always)]
     pub(in super::super) fn digit<const B: usize>(key: u64, bits: u32, form: u32) -> usize {
+        let (shift, signs, largest) = (form % 64, (form >> 6) % 4, form >> 8);
         let last = B as u32 - 1;
-        let (negative, far) = sides_masked(key, bits);
-        let (under, over) = next_to_zero(last)[(form >> 6) as usize % 4 % 3];
-        let down = (form >> 8).saturating_sub((far >> (form % 64)) as u32).min(last);
-        // Both sides computed, one kept by a mask: no branch on the sign (`sides_masked`).
-        let (below, above) = (down.min(under), (last - down).max(over));
-        (above ^ ((below ^ above) & (negative as u32).wrapping_neg())) as usize
+        if signs != 0 {
+            // The high bits of the float 0, then those of the window's first value.
+            let zero = 1u32 << (bits - 1 - shift);
+            let first = if signs == 1 { zero + largest - last } else { zero - 1 - largest };
+            return ((key >> shift) as u32).saturating_sub(first).min(last) as usize;
+        }
+        // The high bits as a signed number: 0 and up for the positive keys, -1 and down; turned
+        // over for these ones, and the value with them. Nothing is chosen on the sign: a form with
+        // a clamp for each took up to 40 % more time (keys in a bell, Core Ultra 185H).
+        let top = u64::BITS - bits;
+        let high = ((key << top ^ 1 << 63) as i64 >> (top + shift)) as i32;
+        let negative = high >> (i32::BITS - 1);
+        let half = last / 2;
+        let far = ((high ^ negative) as u32).saturating_sub(largest.saturating_sub(half));
+        ((far.min(half) + half + 1) ^ (negative as u32 & last)) as usize
     }
 
     pub(in super::super) fn equal_from(d: usize, bits: u32, form: u32, buckets: usize) -> u32 {

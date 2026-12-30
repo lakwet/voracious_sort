@@ -5,6 +5,7 @@
 
 use super::digits::{key_impl, Key, BUCKETS};
 use super::magnitude::{self, float_equal_from, signed_wide, unsigned_wide};
+use crate::engines::elements::before;
 use crate::engines::small::MERGE_MAX;
 use crate::pipelines::devour::devour_sort;
 
@@ -22,14 +23,9 @@ impl<const N: usize> Words<N> {
     /// every digit under 256, or only the last one is not (four words).
     const UNDER_FIRST: u32 = 2u32.saturating_sub(N.next_power_of_two().trailing_zeros());
 
-    /// Whether it is under `o`; two words without a branch.
+    /// Whether it is under `o`.
     #[inline(always)]
-    fn under(&self, o: &Self) -> bool {
-        match (&self.0[..], &o.0[..]) {
-            ([a, b], [c, d]) => pair(*a, *b) < pair(*c, *d),
-            (a, b) => a < b,
-        }
-    }
+    fn under(&self, o: &Self) -> bool { before(&self.0, &o.0) }
 }
 
 /// Two words as one integer.

@@ -23,7 +23,7 @@ pub(crate) const SIMD_MAX: usize = 512;
 const BUF: usize = 4096;
 
 /// The largest array the networks on columns sort: 32 registers.
-#[cfg(any(test, feature = "ab", all(feature = "voracious_multithread", target_arch = "x86_64")))]
+#[cfg(any(test, feature = "ab", target_arch = "x86_64"))]
 pub(crate) const COLUMNS_MAX: usize = if cfg!(target_arch = "aarch64") { 128 } else { 256 };
 
 /// The keys of the largest networks on columns of the AVX2 sort: 32 registers of 8.
@@ -59,12 +59,12 @@ pub(crate) fn sort_columns(bits: &mut [u32], flip: u32) -> bool {
 }
 
 /// The largest array the AVX-512 networks on columns sort: 32 registers of 16 keys.
-#[cfg(any(test, feature = "ab", all(feature = "voracious_multithread", target_arch = "x86_64")))]
+#[cfg(any(test, feature = "ab", target_arch = "x86_64"))]
 pub(crate) const WIDE_MAX: usize = 512;
 
 /// `bits` (`WIDE_MAX` keys at most) sorted by the AVX-512 networks on columns; false, nothing
 /// done, without AVX-512.
-#[cfg(any(test, feature = "ab", all(feature = "voracious_multithread", target_arch = "x86_64")))]
+#[cfg(any(test, feature = "ab", target_arch = "x86_64"))]
 pub(crate) fn sort_columns_wide(bits: &mut [u32], flip: u32) -> bool {
     assert!(bits.len() <= WIDE_MAX, "simd32::sort_columns_wide: {} keys", bits.len());
     #[cfg(target_arch = "x86_64")]
@@ -777,8 +777,8 @@ mod avx2 {
 }
 
 /// The networks on columns in AVX-512 registers (16 keys each, 32 real registers): 16
-/// registers up to 256 keys, 32 up to 512: those of `vquick`, in the multithread sort.
-#[cfg(all(target_arch = "x86_64", any(test, feature = "ab", feature = "voracious_multithread")))]
+/// registers up to 256 keys, 32 up to 512: those of `vquick`.
+#[cfg(target_arch = "x86_64")]
 mod avx512 {
     use crate::engines::nets::{net16, net32};
     use std::arch::x86_64::*;

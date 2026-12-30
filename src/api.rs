@@ -120,7 +120,8 @@ pub trait Voracious<T>: slices::Sealed {
     /// A sort of the slice on several threads, started by [`MtSort::sort`] or
     /// [`MtSort::sort_by_key`]: on the calling thread and threads of the rayon pool it
     /// is called in (the global one outside of any pool), one per physical core (fewer
-    /// for arrays of a few MiB); if the pool's threads are busy, the calling thread sorts
+    /// for slices of a few MiB; every thread of the pool for arrays of a fixed length sorted
+    /// by comparing); if the pool's threads are busy, the calling thread sorts
     /// alone. [`MtSort::threads`] names their number, [`MtSort::with_pool`] another
     /// pool. No thread is ever started by the sort. In development: its speed and its
     /// defaults may change from one release to the next, not its results.
@@ -134,11 +135,12 @@ pub trait Voracious<T>: slices::Sealed {
     /// the slice, and the memory beside a slice under about 1 GiB can near
     /// its size; in larger slices the groups over twice an even one are
     /// sorted where they are. With [`MtSort::low_memory`]`(true)` a buffer is
-    /// 4 MiB at most, whatever the slice and its keys: about 90 MiB more for
+    /// 4 MiB at most, whatever the slice and its keys; what grows with it is the list
+    /// of its slots, 0.6 % of the slice: about 90 MiB more for
     /// the same 4 GiB on 16 threads; the sort is then slower on evenly spread
     /// keys from a few hundred million of them (6 to 19 % measured from 300
     /// million to a billion keys), and as fast or faster elsewhere. Neither mode is a
-    /// sort in place: the memory grows with the number of threads.
+    /// sort in place: the memory grows with the number of threads and the slice.
     ///
     /// ```
     /// use voracious_radix_sort::Voracious;
@@ -159,7 +161,7 @@ pub trait Voracious<T>: slices::Sealed {
     /// keys.voracious_mt().with_pool(&pool).sort();
     /// assert!(keys.is_sorted());
     ///
-    /// // With a memory beside the slice that does not grow with it.
+    /// // With less memory beside the slice.
     /// keys.reverse();
     /// keys.voracious_mt().low_memory(true).sort();
     /// assert!(keys.is_sorted());

@@ -53,6 +53,8 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
     /// std unstable by `partial_cmp` (the float comparison itself; panics
     /// on NaN, generators without NaN only; f32 only).
     fn std_pcmp(_w: &mut [Self]) { unimplemented!("std_pcmp column: f32 only") }
+    /// tessera-order (u32, i32 and f32).
+    fn tess(_w: &mut [Self]) { unimplemented!("tess column: u32, i32 and f32 only") }
     fn engine(name: &str, w: &mut [Self]);
     /// An A/B copy of the chain (none at the moment: one is regenerated from
     /// the library's chain when a trial needs it; f32: the u32 chain on the
@@ -62,6 +64,7 @@ trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
 }
 
 impl Key for u32 {
+    fn tess(w: &mut [u32]) { tessera_order::sort(w) }
     fn v2(w: &mut [u32]) { ours(w) }
     fn glide(w: &mut [u32]) { glidesort::sort(w) }
     fn reference(w: &mut [u32]) { w.sort_unstable() }
@@ -81,6 +84,7 @@ impl Key for u32 {
 }
 
 impl Key for i32 {
+    fn tess(w: &mut [i32]) { tessera_order::sort(w) }
     fn v2(w: &mut [i32]) { ours(w) }
     fn glide(w: &mut [i32]) { glidesort::sort(w) }
     fn reference(w: &mut [i32]) { w.sort_unstable() }
@@ -348,6 +352,7 @@ fn f32_as_u32(w: &mut [f32], sort: impl Fn(&mut [u32])) {
 }
 
 impl Key for f32 {
+    fn tess(w: &mut [f32]) { tessera_order::sort(w) }
     fn v2(w: &mut [f32]) { ours(w) }
     // std as the official bench calls it (unstable, total_cmp); same
     // output as the stable sort (total_cmp is a total order on the bits).
@@ -432,6 +437,7 @@ fn resolve<T: Key>(name: &str) -> SortFn<T> {
         "std_pcmp" => Box::new(T::std_pcmp),
         "v1" => Box::new(T::v1),
         "turbo" => Box::new(T::turbo),
+        "tess" => Box::new(T::tess),
         "glide" => Box::new(T::glide),
         "lsd" => Box::new(T::lsd),
         "copy" => Box::new(T::copy),

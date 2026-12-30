@@ -79,7 +79,8 @@ pub(crate) use digits::BUCKETS;
 #[cfg(any(test, feature = "ab"))] use digits::{active_digits, histograms};
 #[cfg(any(all(test, feature = "voracious_multithread"), feature = "ab"))]
 pub(crate) use mt::sort_leaf;
-#[cfg(feature = "voracious_multithread")] pub(crate) use mt::{sort_by_pieces, sort_mt_looked};
+#[cfg(feature = "voracious_multithread")]
+pub(crate) use mt::{settled_by_order, sort_by_pieces, sort_mt_looked};
 pub(crate) use mt::{sort_mt_cfg, Known};
 #[cfg(feature = "voracious_multithread")] pub(crate) use quick::vectorised;
 #[cfg(any(feature = "ab", feature = "voracious_multithread"))]
@@ -437,8 +438,8 @@ impl Config {
 
     /// The multithread sort's variant for a caller who asks for a low memory or not: `MT`,
     /// or, for a low memory, the same with every gathered bucket capped at
-    /// `gather::GATHER_MAX` (`a24slmgbonewARM`), so that the memory beside the array does
-    /// not grow with it.
+    /// `gather::GATHER_MAX` (`a24slmgbonewARM`), so that the threads' buffers do not
+    /// grow with the array.
     #[cfg(any(test, feature = "voracious_multithread"))]
     pub(crate) const fn mt(low_memory: bool) -> Self {
         match low_memory {

@@ -1454,18 +1454,13 @@ fn gargantua_arrays_sorted() {
     check::<i64, 2>();
 }
 
-/// `squeeze::sides` and `sides_masked` on keys in the floats' order (sign bit set:
-/// positive): the sign, and the bits without it, those of a negative key turned over so
-/// that they grow with its magnitude; for both widths, at the ends of each side.
+/// `squeeze::sides` on keys in the floats' order (sign bit set: positive): the sign, and the bits
+/// without it, those of a negative key turned over so that they grow with its magnitude; for both
+/// widths, at the ends of each side.
 #[test]
 fn gargantua_float_sides() {
-    use super::squeeze::{sides as branched, sides_masked};
-    for (sides, bits) in [
-        (branched as fn(u64, u32) -> (bool, u64), 32u32),
-        (branched, 64),
-        (sides_masked, 32),
-        (sides_masked, 64),
-    ] {
+    use super::squeeze::sides;
+    for bits in [32u32, 64] {
         let sign = 1u64 << (bits - 1);
         let low = sign - 1;
         assert_eq!(sides(sign, bits), (false, 0));
@@ -1474,5 +1469,37 @@ fn gargantua_float_sides() {
         assert_eq!(sides(low, bits), (true, 0));
         assert_eq!(sides(low - 5, bits), (true, 5));
         assert_eq!(sides(0, bits), (true, low));
+    }
+}
+
+/// The floats' window on every value of the keys' high bits: it goes up by one at most from one
+/// to the next, takes all its values, its last one from the largest exponent of the sample on;
+/// 127 and 128 on each side of 0 for keys of both signs; the first values of their side for keys
+/// of one sign.
+#[test]
+fn gargantua_window_values() {
+    for (bits, mantissa) in [(32u32, 23u32), (64, 52)] {
+        let shift = mantissa - 4;
+        let zero = 1u64 << (bits - 1 - shift);
+        for (signs, largest) in [(0u32, 2000u64), (1, 2000), (2, 2000), (0, 40), (1, 40), (2, 40)] {
+            let form = shift | signs << 6 | (largest as u32) << 8;
+            let digit = |high: u64| window::digit::<BUCKETS>(high << shift, bits, form);
+            let digits: Vec<usize> = (0..2 * zero).map(digit).collect();
+            assert!(digits.windows(2).all(|d| d[1] == d[0] || d[1] == d[0] + 1), "{:x}", form);
+            assert_eq!((digits[0], digits.last()), (0, Some(&(BUCKETS - 1))), "{:x}", form);
+            let (below, above) = (digit(zero - 1), digit(zero));
+            match signs {
+                0 => assert_eq!((below, above), (127, 128)),
+                1 if largest > 255 => assert_eq!((below, above), (0, 0)),
+                2 if largest > 255 => assert_eq!((below, above), (255, 255)),
+                _ => {},
+            }
+            let most = [(1, zero + largest, 255), (2, zero - 1 - largest, 0)];
+            for &(_, high, end) in most.iter().filter(|(of, ..)| *of == signs) {
+                assert_eq!(digit(high), end, "{:x}", form);
+                let inside = if end == 0 { digit(high + 1) } else { digit(high - 1) };
+                assert_eq!(inside.abs_diff(end), 1, "{:x}", form);
+            }
+        }
     }
 }

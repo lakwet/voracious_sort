@@ -1518,3 +1518,47 @@ fn chains_with_another_engine() {
         assert!(got == want && given.get().abs_diff(*left) < 10, "u32 {}: {:?}", i, given);
     }
 }
+
+/// `two_digits`: 22 bits that differ, together or apart, or a span of 2^22 across any limit of
+/// the keys' bits; more of them are too many.
+#[test]
+fn chain32_two_digits() {
+    use crate::pipelines::devour::chain32::{ci32, cu32};
+    // Enough keys for the sample to meet every bit both ways.
+    let mut rng = crate::testing::Rng(347);
+    let random: Vec<u32> = (0..5000).map(|_| rng.next() as u32).collect();
+    let keys = |key: &dyn Fn(u32) -> u32| random.iter().map(|&r| key(r)).collect::<Vec<u32>>();
+    let low = (1 << 22) - 1;
+    assert!(cu32::two_digits(&[]) && cu32::two_digits(&[7]) && !cu32::two_digits(&[0, u32::MAX]));
+    assert!(cu32::two_digits(&keys(&|r| r & low)) && cu32::two_digits(&keys(&|r| r << 10 | 5)));
+    assert!(cu32::two_digits(&keys(&|r| r & 0xFFE0_07FF)));
+    // Around 2^31: a narrow span, whatever the bits; the signed keys around 0 as well.
+    assert!(cu32::two_digits(&keys(&|r| (1 << 31) - (1 << 21) + (r & low))));
+    let around = keys(&|r| (r & low).wrapping_sub(1 << 21));
+    assert!(ci32::two_digits(&around) && !cu32::two_digits(&around));
+    assert!(!cu32::two_digits(&random) && !ci32::two_digits(&random));
+    assert!(!cu32::two_digits(&keys(&|r| r & ((1 << 25) - 1))));
+}
+
+/// The engine of the chunks on both sides of the limits of its rule: keys that two digits tell
+/// apart and others, in disorder.
+#[test]
+fn chain32_two_digits_sorted() {
+    let mut rng = crate::testing::Rng(331);
+    for n in [2048usize, 2049, 5000, 32_767, 32_768, 50_000] {
+        for shift in [0, 16, 10] {
+            let mask = if shift == 10 { u32::MAX } else { 0xFFFF << shift };
+            let keys: Vec<u32> = (0..n).map(|_| rng.next() as u32 & mask).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut got = keys.clone();
+            crate::pipelines::devour::chain32::cu32::sort(&mut got);
+            assert!(got == want, "u32 n {} mask {:x}", n, mask);
+            let mut signed: Vec<i32> = keys.iter().map(|&k| k as i32).collect();
+            let mut want = signed.clone();
+            want.sort_unstable();
+            crate::pipelines::devour::chain32::ci32::sort(&mut signed);
+            assert!(signed == want, "i32 n {} mask {:x}", n, mask);
+        }
+    }
+}

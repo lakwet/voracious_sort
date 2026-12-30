@@ -9,8 +9,8 @@ Algorithms of voracious itself (1.x, reworked in 2.0). Many parts of the
 run detection, the merges, the codecs of the keys):
 
 - **DLSD**, diverting LSD radix sort: a simpler variant of
-  [DFR sort](https://github.com/ramou/dfr), with a different diversion and a
-  variable radix.
+  [DFR sort](https://github.com/ramou/dfr) (Stuart Thiel, Concordia
+  University), with a different diversion and a variable radix.
 - **Rollercoaster sort**: an MSD radix sort that switches to an LSD radix
   sort on its buckets.
 - **Peeka sort** (the multithread sort of 1.x to 2.1, replaced in 3.0): an
@@ -43,6 +43,14 @@ Algorithms and ideas from others:
 - **Sorting networks in SIMD registers** (Chhugani et al., VLDB 2008):
   networks on the register columns, a transpose, then bitonic merges, for
   small `u32` / `i32` arrays.
+- **The quicksort in SIMD registers** (Bramas, 2017; vqsort, Blacher et al.,
+  2022; x86-simd-sort, Intel, 2022): the partition of whole registers around
+  a pivot, for the 32-bit keys and the groups of the multithread sort.
+- **Regions sort** (Obeya, Kahssay, Fan & Shun, SPAA 2019): the exchanges
+  between the regions of the array, by which the multithread sort of 3.0
+  splits the small arrays in place.
+- **Equality buckets** (super scalar sample sort, Sanders & Winkel, ESA 2004):
+  the frequent keys of the multithread sort apart from the others.
 - **Vectorized bitonic merges** of sorted blocks: AA-sort (Inoue et al.,
   2007), Chhugani et al. (VLDB 2008), and for NEON arXiv 2409.03970.
 - **Batcher's odd-even merge networks** (Batcher, 1968), pruned: the sorting
@@ -59,7 +67,7 @@ Algorithms and ideas from others:
   and **Ska sort**: kept from 1.x as references.
 
 The other crates in the benchmarks (glidesort, blazing-radix, rdst,
-radsort, turbosort) are compared as they are published, untouched.
+radsort, turbosort, tessera-order) are compared as they are published, untouched.
 
 ## References
 
@@ -72,7 +80,7 @@ radsort, turbosort) are compared as they are published, untouched.
 - [Regions sort](https://github.com/omarobeya/parallel-inplace-radixsort):
   [Theoretically-Efficient and Practical Parallel In-Place Radix Sorting](https://people.csail.mit.edu/jshun/RegionsSort.pdf)
 - Slice-scrambled LSD radix sort (Liu, Arman, Loguinov, IEEE BigData 2025)
-- [DFR sort](https://github.com/ramou/dfr)
+- [DFR sort](https://github.com/ramou/dfr) (Stuart Thiel)
 - [Fast radix sort](https://github.com/AwardOfSky/Fast-Radix-Sort):
   [Relaxing the Counting Requirement for Least Significant Digit Radix Sorts](https://users.encs.concordia.ca/~sthiel/DS/SEA2015_FastRadix.pdf)
 - [Powersort](https://www.wild-inter.net/publications/munro-wild-2018) (Munro, Wild)

@@ -227,3 +227,11 @@ fn merge_in_total_order() {
         }
     }
 }
+
+/// Zeros are of the positive keys' sign: with negatives alone beside them, both signs are there.
+#[test]
+fn zeros_are_not_negative() {
+    let up: [i64; ORDER_SAMPLE] =
+        std::array::from_fn(|i| if i < 40 { (i as f64 - 50.0).to_bits() as i64 } else { 0 });
+    assert!(ordered_across(&up, &up.map(flip)));
+}

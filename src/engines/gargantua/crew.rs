@@ -22,6 +22,13 @@ use std::thread::{Scope, Thread};
 /// (a few us), of the order of a wake-up by the system.
 const SPINS: u32 = 1 << 10;
 
+/// How long a helper sleeps without a job before it leaves (`Desk::wait_news`), called again by the
+/// next job that wants it (`Crew::call`). Not for speed: a helper taken by a thread that waits for a
+/// job of its own (a part of a task that runs in parallel, as the key function of a sort by key may)
+/// keeps that thread from going on, and the crew may be waiting for it. Long against the
+/// steps that the calling thread does alone, a few ms at most.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Bytes read once, or written, for a second thread to be worth starting
 /// (`Crew::light`): with k threads the calling one waits for a k-th of the time of
 /// one, after k - 1 starts one by one, the least when k^2 is that time over the
@@ -66,6 +73,11 @@ impl Task {
     fn enter() -> Self { Self(IN_TASK.with(|task| task.replace(true))) }
 }
 
+/// Whether the calling thread is in a task of a crew: a job of the pool that it would wait for
+/// there may end up under a helper of that crew, which waits for the task (`Task`).
+#[cfg(feature = "voracious_multithread")]
+pub(crate) fn in_task() -> bool { IN_TASK.with(std::cell::Cell::get) }
+
 impl Drop for Task {
     fn drop(&mut self) { IN_TASK.with(|task| task.set(self.0)) }
 }
@@ -88,6 +100,8 @@ pub(crate) struct Desk {
     /// The helpers that came, and those that have left (`linger`).
     came: AtomicUsize,
     gone: AtomicUsize,
+    /// The helpers that have left before the end (`PATIENCE`) since the last call.
+    tired: AtomicUsize,
     /// Where the helpers sleep between two jobs.
     bed: Mutex<()>,
     bell: Condvar,
@@ -276,13 +290,19 @@ impl<'s> Crew<'s> {
 
     /// The threads worth calling to read or write `bytes` once: those there already,
     /// or more if the work is worth starting them.
-    pub(crate) fn light(&self, bytes: usize) -> usize {
-        let worth = (bytes / START_BYTES).isqrt();
+    pub(crate) fn light(&self, bytes: usize) -> usize { self.light_with(bytes, 0) }
+
+    /// `light`, when each thread costs more than its start: what `own` bytes read once cost, if
+    /// that is more.
+    pub(crate) fn light_with(&self, bytes: usize, own: usize) -> usize {
+        let worth = (bytes / START_BYTES.max(own)).isqrt();
         worth.max(self.there()).min(self.desk.t)
     }
 
     /// The threads there, the calling one among them.
-    pub(crate) fn there(&self) -> usize { self.started.load(Ordering::Relaxed) }
+    pub(crate) fn there(&self) -> usize {
+        self.started.load(Ordering::Relaxed) - self.desk.tired.load(Ordering::Relaxed)
+    }
 
     /// Calls `work` once with each number below `tasks` (the threads at
     /// most), on the threads that come; returns when every call has returned.
@@ -319,6 +339,7 @@ impl<'s> Crew<'s> {
     /// Starts the helpers that are not there yet, up to `threads` threads: ahead of a
     /// job, while the calling one prepares it.
     pub(crate) fn call(&self, threads: usize) {
+        self.started.fetch_sub(self.desk.tired.swap(0, Ordering::Relaxed), Ordering::Relaxed);
         let there = self.started.fetch_max(threads, Ordering::Relaxed);
         (self.start)(there..threads.max(there));
     }
@@ -336,6 +357,7 @@ impl Desk {
             over: AtomicBool::new(false),
             came: AtomicUsize::new(0),
             gone: AtomicUsize::new(0),
+            tired: AtomicUsize::new(0),
             bed: Mutex::new(()),
             bell: Condvar::new(),
             caller: std::thread::current(),
@@ -424,7 +446,7 @@ impl Desk {
         })
     }
 
-    /// Waits for a job after `last`; `None` at the crew's end.
+    /// Waits for a job after `last`; `None` at the crew's end, or after `PATIENCE`.
     fn wait_news(&self, last: u64) -> Option<u64> {
         let look = || {
             let news = self.news.load(Ordering::Acquire);
@@ -442,7 +464,14 @@ impl Desk {
             if let Some(news) = look() {
                 return news;
             }
-            bed = self.bell.wait(bed).expect("gargantua: lock");
+            let (woken, wait) = self.bell.wait_timeout(bed, PATIENCE).expect("gargantua: lock");
+            // Said with the lock held: the next job, whose news come before the lock is taken
+            // (`wake`), counts this helper among those to call.
+            if wait.timed_out() && look().is_none() {
+                self.tired.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+            bed = woken;
         }
     }
 

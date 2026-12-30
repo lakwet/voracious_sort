@@ -247,3 +247,33 @@ fn repair_only_with_a_clear_direction() {
     assert_eq!(repair_nearly_sorted_clear(&mut short, Unsorted::default()), (false, 0));
     assert!(short == copy);
 }
+
+/// `repair_nearly_sorted_clear` at its limits: 64 keys are repaired, 63 are not even looked at; a
+/// third of the majority against it is clear enough; the probes it is given are those it goes by.
+#[test]
+fn repair_clear_limits() {
+    let swapped = |n: u64| {
+        let mut a: Vec<u64> = (0..n).collect();
+        a.swap(10, 40);
+        a
+    };
+    let probed = |ascending, descending| Unsorted {
+        probes: Some(Probes { ascending, descending }),
+        ..Unsorted::default()
+    };
+    let mut a = swapped(64);
+    assert!(repair_nearly_sorted_clear(&mut a, Unsorted::default()).0 && a.is_sorted());
+    // As many up as down: refused, by the number of keys before anything else.
+    let mut a = swapped(63);
+    assert_eq!(repair_nearly_sorted_clear(&mut a, probed(5, 5)), (false, 0));
+    assert_eq!(repair_nearly_sorted_clear(&mut swapped(1000), probed(5, 5)), (false, 22));
+    // 3 against 1; 5 against 2 is not clear.
+    let mut a = swapped(1000);
+    assert!(repair_nearly_sorted_clear(&mut a, probed(3, 1)).0 && a.is_sorted());
+    assert!(!repair_nearly_sorted_clear(&mut swapped(1000), probed(5, 2)).0);
+    // Nothing to repair: the equal pairs of the probes given, not of the array's.
+    let mut r = Rng(43);
+    let mut random: Vec<u64> = (0..1000).map(|_| r.next()).collect();
+    let (sorted, equal) = repair_nearly_sorted_clear(&mut random, probed(7, 0));
+    assert_eq!((sorted, equal), (false, 25));
+}
