@@ -6,6 +6,11 @@
 #[inline(always)]
 fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
     let n = bits.len();
+    if crate::engines::vquick::available() && !(TWO_DIGITS.contains(&n) && two_digits(bits)) {
+        trace!("vquick");
+        crate::engines::vquick::sort(bits, codec(0));
+        return;
+    }
     if REDUCED_KEYS.contains(&n) && reduced_lsd(bits) {
         trace!("reduced_lsd");
         return;
@@ -47,6 +52,24 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         trace!("lsd");
         ls_eng::lsd(bits);
     }
+}
+
+/// Whether two digits seem to hold all that tells `bits` apart, on a sample of them: at most
+/// `REDUCED_BITS` of the bits differ from one key to another, or the keys lie within as many. A
+/// key that the sample misses costs passes of the radix sort, nothing else.
+#[inline(never)]
+pub(crate) fn two_digits(bits: &[u32]) -> bool {
+    const SAMPLE: usize = 64;
+    if bits.is_empty() {
+        return true;
+    }
+    let keys = (0..SAMPLE).map(|i| bits[spread_at(i, bits.len())]);
+    let (mut or, mut and, mut lo, mut hi) = (0, u32::MAX, u32::MAX, 0);
+    for b in keys {
+        let key = b ^ codec(0);
+        (or, and, lo, hi) = (or | b, and & b, key.min(lo), key.max(hi));
+    }
+    (or & !and).count_ones() <= REDUCED_BITS || hi - lo < 1 << REDUCED_BITS
 }
 
 /// The radix path (as `pipelines::path`); the first matching rule wins. `crowd`: whether

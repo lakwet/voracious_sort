@@ -39,7 +39,7 @@ pub(crate) mod simd32;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod simd64;
 pub(crate) mod small;
 #[cfg(target_arch = "x86_64")] pub(crate) mod vendor;
-#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick;
+pub(crate) mod vquick;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick64;
 
 /// Whether the CPU has cores of two kinds and equal shares of the work wait for the slow ones:

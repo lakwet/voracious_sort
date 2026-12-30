@@ -11,7 +11,8 @@
 //! 6. up to `LIGHT_MAX` keys: the light chain (range and few on the spread
 //!    sample, then the engine);
 //! 7. beyond: the radix path (`path`), with the detectors (`detect`) and the
-//!    engine of each chunk (`sort_chunk`).
+//!    engine of each chunk (`sort_chunk`): the vectorised quicksort where the CPU runs it
+//!    (`engines::vquick`, x86 with AVX2), a radix sort elsewhere.
 //!
 //! Choices per architecture (`cfg!`): the direct networks up to 512 keys on
 //! x86, from 80 to 256 keys on ARM; the networks in `short32` and its short
@@ -45,7 +46,7 @@ macro_rules! chain32 {
                 dominant, heavy_sorted_inline, HEAVY_MIN,
             };
             use crate::detectors::special::plateaus::plateaus;
-            use crate::detectors::special::{spread, DENSE_MIN};
+            use crate::detectors::special::{spread, spread_at, DENSE_MIN};
             use crate::pipelines::devour::keys::*;
             use crate::engines::simd32 as simd;
             use crate::pipelines::devour::DevourSort;
@@ -111,6 +112,14 @@ macro_rules! chain32 {
             /// library; from 100k Timestamps loses on every x86 measured,
             /// 1.06-1.5).
             const REDUCED_KEYS: std::ops::Range<usize> = 50_000..65_536;
+
+            /// The keys that a radix sort of two passes (`two_digits`) takes less time on than the
+            /// vectorised quicksort, which partitions them once per doubling of their number: over
+            /// what `small_dlsd` takes, and as long as the radix sort's buffer does not come fresh
+            /// from the system. Keys of 16 to 20 bits against the quicksort, 5000 to 20 000 of
+            /// them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core Ultra 185H; 1000 and
+            /// 40 000: x1.1 to x1.6.
+            const TWO_DIGITS: std::ops::Range<usize> = 2049..crate::cache::FRESH_BUFFER / size_of::<u32>();
 
             /// Spans the reduced-buffer LSD takes, in bits: two balanced
             /// digits of at most 11 bits (12 + 12 lost on uniform 24-bit keys:
