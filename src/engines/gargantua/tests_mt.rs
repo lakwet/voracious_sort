@@ -649,6 +649,24 @@ fn gargantua_crew_call_panics() {
     assert_eq!(done.into_inner(), 4);
 }
 
+/// `Desk::linger`: no helper came, nothing to wait for; one that came and does not leave is
+/// waited for a while only; one that left, no more.
+#[test]
+fn gargantua_crew_linger() {
+    let desk = &super::crew::Desk::new(4);
+    assert!(desk.linger());
+    std::thread::scope(|scope| {
+        scope.spawn(|| desk.helper(1));
+        while desk.linger() {
+            std::thread::yield_now();
+        }
+        desk.end();
+        while !desk.linger() {
+            std::thread::yield_now();
+        }
+    });
+}
+
 /// More tasks than threads: refused.
 #[test]
 #[should_panic(expected = "3 tasks for 2 threads")]
@@ -1613,19 +1631,29 @@ fn gargantua_gather_fits() {
 /// whatever the batch; an empty list; the slots put come back.
 #[test]
 fn gargantua_vacant_stock() {
-    use super::vacant::Vacant;
+    use super::vacant::{Vacant, CLASSES};
     for (array, total, threads) in [(0, 0, 1), (5, 5, 2), (0, 7, 1), (3, 10, 4), (400, 1000, 3)] {
-        let all = Vacant::new((0..total).rev(), array as usize, threads);
+        // The class of slot s: s modulo their number. For a slice read in class 2: classes 3 and
+        // up, the auxiliary slots in use, classes 2 to 0, the new auxiliary slots.
+        let class = (0..array).map(|s| (s as usize % CLASSES) as u8).collect();
+        let all = Vacant::new((0..total).rev(), array as usize, class, threads);
         let mut stock = all.stock();
-        let mut out: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
-        let (own, aux) = out.split_at(array as usize);
-        assert!(own.iter().all(|&s| s < array) && aux.iter().all(|&s| s >= array));
+        let mut out: Vec<u32> = std::iter::from_fn(|| stock.take(2)).collect();
+        let rank = |s: u32, aux: usize| match s as usize % CLASSES {
+            _ if s >= array => aux,
+            c if c > 2 => c,
+            c => 2 * CLASSES - c,
+        };
+        assert!(out.iter().map(|&s| rank(s, 3 * CLASSES)).is_sorted());
+        out.iter().for_each(|&s| stock.put(s));
+        out = std::iter::from_fn(|| stock.take(2)).collect();
+        assert!(out.iter().map(|&s| rank(s, CLASSES)).is_sorted());
         for &s in &out {
             stock.put(s);
         }
         drop(stock);
         let mut stock = all.stock();
-        let mut again: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
+        let mut again: Vec<u32> = std::iter::from_fn(|| stock.take(0)).collect();
         out.sort_unstable();
         again.sort_unstable();
         assert!(out == again && out == (0..total).collect::<Vec<_>>(), "{} of {}", array, total);
@@ -1633,24 +1661,110 @@ fn gargantua_vacant_stock() {
 }
 
 /// A thread's stock keeps less than two batches of a kind (here a batch of
-/// 1000 / (8 x 5) = 25, cut to 16): the rest is there for the others, and all
+/// 1000 / (4 x 10 x 5) = 5): the rest is there for the others, and all
 /// of it once the stock is dropped, by a panic too.
 #[test]
 fn gargantua_vacant_shared() {
     use super::vacant::Vacant;
-    let all = Vacant::new(0..1000, 1000, 5);
+    let all = Vacant::new(0..1000, 1000, vec![0; 1000], 5);
     let mut mine = all.stock();
-    let taken: Vec<u32> = std::iter::from_fn(|| mine.take()).collect();
+    let taken: Vec<u32> = std::iter::from_fn(|| mine.take(0)).collect();
     taken.iter().for_each(|&s| mine.put(s));
     let mut other = all.stock();
-    let left = std::iter::from_fn(|| other.take()).count();
-    assert!(left > 1000 - 32 && left < 1000, "{} for the others", left);
+    let left = std::iter::from_fn(|| other.take(0)).count();
+    assert!(left > 1000 - 10 && left < 1000, "{} for the others", left);
     let panic = std::panic::AssertUnwindSafe(|| {
         let _mine = mine;
         panic!("a sort's panic");
     });
     assert!(std::panic::catch_unwind(panic).is_err());
-    assert_eq!(left + std::iter::from_fn(|| other.take()).count(), 1000);
+    assert_eq!(left + std::iter::from_fn(|| other.take(0)).count(), 1000);
+}
+
+/// Without classes: the array's slots first, the last one left before the others, then the
+/// auxiliary ones in use, then the new ones.
+#[test]
+fn gargantua_vacant_last_left() {
+    use super::vacant::Vacant;
+    let all = Vacant::new(0..30, 10, Vec::new(), 1);
+    let mut stock = all.stock();
+    let mut out: Vec<u32> = std::iter::from_fn(|| stock.take(5)).collect();
+    assert!(out[..10].iter().all(|&s| s < 10) && out[10..].iter().all(|&s| s >= 10));
+    assert_eq!(out.len(), 30);
+    [25, 3, 12, 7].iter().for_each(|&s| stock.put(s));
+    out = std::iter::from_fn(|| stock.take(5)).collect();
+    assert_eq!(out, [7, 3, 12, 25]);
+}
+
+/// Whole sorts of arrays large for a small cache, whose evicted slices go by classes: even keys,
+/// keys gathered on some values, nested ones (parts split again), few values; doubles.
+#[test]
+fn gargantua_gather_by_class() {
+    let _cache = crate::testing::ForcedCache::new(64 << 10);
+    let mut rng = Rng(665);
+    let n = 400_003;
+    assert!(super::vacant::by_class(n * size_of::<u64>()));
+    let mut make = |f: &dyn Fn(u64) -> u64| -> Vec<u64> { (0..n).map(|_| f(rng.next())).collect() };
+    let shapes = [
+        make(&|r| r),
+        make(&|r| r >> (r % 40)),
+        make(&|r| if r % 5 > 0 { (0x55 << 56) | (r >> 9) } else { r }),
+        make(&|r| (r % 300) << 50),
+    ];
+    for (i, keys) in shapes.iter().enumerate() {
+        let mut want = keys.clone();
+        want.sort_unstable();
+        for t in [2, 5, 16] {
+            for low in [false, true] {
+                let mut got = keys.clone();
+                sort_mt_cfg(&mut got, t, Config::mt(low), true);
+                assert!(got == want, "shape {}, {} threads, low {}", i, t, low);
+            }
+            let floats = |keys: &[u64]| -> Vec<super::float::F64> {
+                keys.iter().map(|&k| super::float::F64(k)).collect()
+            };
+            let (mut got, mut want) = (floats(keys), floats(keys));
+            sort_mt_cfg(&mut got, t, Config::mt(false), true);
+            want.sort_unstable();
+            assert!(got == want, "doubles, shape {}, {} threads", i, t);
+        }
+    }
+}
+
+/// `vacant::by_class`: from 16 times the largest cache on.
+#[test]
+fn gargantua_vacant_by_class() {
+    use super::vacant::by_class;
+    let large = 16 * crate::cache::largest_bytes();
+    assert!(by_class(large) && by_class(2 * large) && !by_class(large - 1) && !by_class(0));
+}
+
+/// `Source::classes`: sixteen buckets of 5 slots of 16 keys (the last one ends in no full slot),
+/// taken the last first, two a class; a slot shared by two of them is claimed by the first
+/// taken; with keys before the first slot, and without.
+#[test]
+fn gargantua_vacant_classes() {
+    use super::gather::Source;
+    for head in [0, 3] {
+        let mut keys: Vec<u64> = (0..16 * 80 - 3).collect();
+        let slots = Slots::new(&mut keys, head, 4, 4);
+        let (sp, heads) = (slots.space(), slots.space().heads());
+        let ends: Vec<usize> = (1..=16).map(|i| (80 * i + i % 3).min(sp.len())).collect();
+        // Any slots: the classes are those of the slices, whatever slots they lie in.
+        let source = Source::placed(&sp, &vec![0; sp.out_slots()], &ends);
+        let taken: Vec<usize> = source.taken().iter().map(|&(home, ..)| home).collect();
+        let (read, claimed) = source.classes(&sp, &[]);
+        assert_eq!((read.len(), claimed.len()), (sp.out_slots(), sp.full()));
+        let end = |home: usize| ends.iter().map(|&e| e + sp.first()).find(|&e| e > home).unwrap();
+        for (s, &class) in claimed.iter().enumerate() {
+            let at = 16 * (s + heads);
+            let of = |&home: &usize| home < at + 16 && end(home) > at;
+            let (first, last) = (taken.iter().position(of), taken.iter().rposition(of));
+            assert_eq!(class as usize, first.unwrap() / 2, "slot {}, head {}", s, head);
+            // Slice s of the output ends in full slot s, but for the head's.
+            assert_eq!(read[s + heads] as usize, last.unwrap() / 2, "slice {}, head {}", s, head);
+        }
+    }
 }
 
 /// Threads taking and putting at once: no slot lost, none held twice.
@@ -1661,9 +1775,14 @@ fn gargantua_vacant_threads() { check_vacant_threads(20_000) }
 fn miri_gargantua_vacant() { check_vacant_threads(60) }
 
 fn check_vacant_threads(turns: usize) {
+    check_vacant_threads_of(turns, Vec::new());
+    check_vacant_threads_of(turns, (0..20).map(|s| s % 8).collect());
+}
+
+fn check_vacant_threads_of(turns: usize, class: Vec<u8>) {
     use super::vacant::Vacant;
     use std::sync::atomic::{AtomicBool, Ordering::*};
-    let all = Vacant::new(0..64, 20, 4);
+    let all = Vacant::new(0..64, 20, class, 4);
     let held: Vec<_> = (0..64).map(|_| AtomicBool::new(false)).collect();
     std::thread::scope(|scope| {
         for me in 0..4 {
@@ -1672,7 +1791,7 @@ fn check_vacant_threads(turns: usize) {
                 let (mut stock, mut mine) = (all.stock(), Vec::new());
                 for i in 0..turns {
                     if (i / 7 + me) % 2 == 0 {
-                        let Some(s) = stock.take() else { continue };
+                        let Some(s) = stock.take(i % 8) else { continue };
                         assert!(!held[s as usize].swap(true, AcqRel), "slot {} twice", s);
                         mine.push(s);
                     } else if let Some(s) = mine.pop() {
@@ -1688,7 +1807,7 @@ fn check_vacant_threads(turns: usize) {
         }
     });
     let mut stock = all.stock();
-    let mut left: Vec<u32> = std::iter::from_fn(|| stock.take()).collect();
+    let mut left: Vec<u32> = std::iter::from_fn(|| stock.take(7)).collect();
     left.sort_unstable();
     assert_eq!(left, (0..64).collect::<Vec<_>>());
 }
