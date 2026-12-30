@@ -3,7 +3,7 @@
 //! sort (`one`).
 //!
 //! Env: T=a primitive type, pair ([u64; 2]), three or four words (default u32); RIVALS=1:
-//! rayon's sort (`rayon`) and rdst's (`rdst`) too, each in a pool of THREADS threads made
+//! rayon's sort (`rayon`), rdst's (`rdst`) and tessera-order's (`tessera`) too, each in a pool of THREADS threads made
 //! before the timer starts, as gargantua's variants with `R` (the caller's pool) (always for
 //! the arrays, which have no `mt`; their `one`: std's);
 //! SIZES (keys, comma-separated); THREADS;
@@ -65,21 +65,26 @@ trait Rivals: Ordered + Send + Sync {
     fn rayon(keys: &mut [Self]) { keys.par_sort_unstable_by(Self::order) }
     /// `rdst`'s sort, `None` if it has no such keys.
     const RDST: Option<fn(&mut [Self])>;
+    /// `tessera-order`'s sort, the same.
+    const TESSERA: Option<fn(&mut [Self])> = None;
 }
 macro_rules! rivals {
     ($($t:ty),*) => {$(
         impl Rivals for $t {
             fn rayon(keys: &mut [Self]) { keys.par_sort_unstable() }
             const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+            const TESSERA: Option<fn(&mut [Self])> = Some(|keys| tessera_order::par_sort(keys));
         }
     )*};
 }
 rivals!(u8, i8, u16, i16, u32, i32, u64, i64, u128, i128);
 impl Rivals for f32 {
     const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+    const TESSERA: Option<fn(&mut [Self])> = Some(|keys| tessera_order::par_sort(keys));
 }
 impl Rivals for f64 {
     const RDST: Option<fn(&mut [Self])> = Some(|keys| keys.radix_sort_unstable());
+    const TESSERA: Option<fn(&mut [Self])> = Some(|keys| tessera_order::par_sort(keys));
 }
 impl Rivals for bool {
     const RDST: Option<fn(&mut [Self])> = None;
@@ -407,6 +412,7 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                     };
                     cols.push(("rayon".into(), of(T::rayon)));
                     cols.extend(T::RDST.map(|sort| ("rdst".into(), of(sort))));
+                    cols.extend(T::TESSERA.map(|sort| ("tessera".into(), of(sort))));
                 }
                 cols.extend(external(name, t));
                 if env("ONE", "1") == "1" {

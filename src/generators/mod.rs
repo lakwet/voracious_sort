@@ -1,3 +1,4 @@
+#[allow(dead_code)] pub mod arrays;
 #[allow(dead_code)] pub mod boolean;
 #[allow(dead_code)] pub mod char;
 #[allow(dead_code)] pub mod float_32;

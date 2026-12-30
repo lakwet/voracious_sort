@@ -190,3 +190,63 @@ fn signed_cross_generators() {
         assert_eq!(c::cross_i16::asc_tail(n).len(), n);
     }
 }
+
+/// The arrays of a fixed length: what each shape promises, on integers and floats; the same
+/// arrays at each call.
+#[test]
+fn arrays_shapes() {
+    use crate::generators::arrays::{made, order, Element, SHAPES};
+    let n = 20_000;
+    fn all<E: Element>(shape: &str, n: usize) -> Vec<[E; 3]> {
+        (0..n).map(|i| made(shape, i, n)).collect()
+    }
+    let falls = |v: &[[u64; 3]]| v.windows(2).filter(|w| w[0] > w[1]).count();
+    let firsts = |v: &[[u64; 3]]| {
+        let mut firsts: Vec<u64> = v.iter().map(|a| a[0]).collect();
+        firsts.sort_unstable();
+        // How many there are, and how many arrays the most frequent one is in.
+        let runs = firsts.chunk_by(|a, b| a == b).map(<[u64]>::len);
+        (runs.clone().count(), runs.max().unwrap())
+    };
+    for shape in SHAPES {
+        let v = all::<u64>(shape, n);
+        assert_eq!(v, all::<u64>(shape, n), "{}", shape);
+        let (values, most) = firsts(&v);
+        let right = match shape {
+            "Unif" => values == n,
+            "First_100" | "Small_100" => values == 100 && most < n / 50,
+            "Last" => values == 1 && v.iter().all(|a| a[1] == 7),
+            "Almost" => (1..n / 40).contains(&falls(&v)),
+            "Equal" => v.iter().all(|a| *a == v[0]),
+            "Sorted" => v.is_sorted() && values > 100,
+            "Reversed" => v.iter().rev().is_sorted() && values > 100,
+            "Events" => most > n / 20 && v.windows(2).all(|w| w[0][1] < w[1][1]),
+            "Edges" => most > n / 20 && values > n / 40,
+            "Log" => values > n / 10 && v.windows(2).all(|w| w[0][0] <= w[1][0] + 8),
+            "Points" | "Normal" => values > n / 4,
+            "Dates" => values == 26 && v.iter().all(|a| a[1] <= 12 && a[2] <= 28),
+            "Linked" => v.iter().all(|a| a[1] - a[0] < 16 && a[2] - a[0] < 16),
+            "Prefix" => values > 100 && most > n / 20,
+            "Counts" => v.iter().filter(|a| a[0] == 0 && a[1] == 0).count() > n * 9 / 10,
+            _ => false,
+        };
+        assert!(
+            right,
+            "{}: {} first values, one of them in {}, {} falls",
+            shape,
+            values,
+            most,
+            falls(&v)
+        );
+    }
+    // Both signs, and an order that agrees with the floats'.
+    for shape in ["Points", "Normal"] {
+        let (v, w) = (all::<f64>(shape, n), all::<i64>(shape, n));
+        let below = v.iter().filter(|a| a[0] < 0.0).count();
+        assert!((n / 5..n * 4 / 5).contains(&below), "{}: {} below 0", shape, below);
+        assert!(w.iter().zip(&v).all(|(a, b)| (a[0] as f64 / 1000.0 - b[0]).abs() < 0.01));
+        let narrow = all::<u8>(shape, n);
+        assert!(narrow.iter().any(|a| a[0] < 128) && narrow.iter().any(|a| a[0] >= 128));
+    }
+    assert!(order(&[0.0f32, -0.0], &[0.0, 0.0]).is_lt() && order(&[1u8, 2], &[1, 2]).is_eq());
+}
