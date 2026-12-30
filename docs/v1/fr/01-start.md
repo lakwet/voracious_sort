@@ -2,7 +2,7 @@
 
 *voracious_radix_sort 1.2.2, la dernière version 1.* Elle marche toujours, mais ne reçoit plus
 de nouveauté : un nouveau projet devrait prendre la dernière version. Pour faire évoluer un
-projet existant, voir [Passer à la version 2](03-upgrade.md). La référence de chaque élément
+projet existant, voir [Venir de la version 1](https://voracioussort.fr/docs.html?lang=fr&page=01-start&version=dev#venir-de-la-version-1), qui passe directement à la version 3. La référence de chaque élément
 est sur [docs.rs](https://docs.rs/voracious_radix_sort/1.2.2/).
 
 ## Installation

@@ -2514,6 +2514,8 @@ fn gargantua_runs_too_many() {
             let sort = |_: &mut [u32], parts: Vec<_>| assert!(parts.is_empty());
             let did = with(4, |crew| settled(&mut keys, 64, crew, sort));
             assert_eq!((did, keys == want), (done, done), "{} keys in {} runs", n, runs);
+            keys.sort_unstable();
+            assert!(keys == want, "{} keys in {} runs: the same keys", n, runs);
         }
     }
 }

@@ -32,7 +32,7 @@ test-miri-be: ## test-miri on s390x, a big-endian target (interpreted on any hos
 	@cargo +nightly miri test --target s390x-unknown-linux-gnu --lib $(FEATURES) miri_
 
 kani: ## Kani model-checker proofs (src/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
-	@cargo kani --lib
+	@cargo kani --lib --features kani_proofs
 
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)

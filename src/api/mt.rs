@@ -113,9 +113,9 @@ impl<'a, T> MtSort<'a, T> {
     }
 
     /// Sorts the slice: `bool`, `char`, integers, `f32` / `f64`, and the arrays of a fixed
-    /// length of words ([`MtSortable`]). Arrays under 1 MiB of keys (65 536 keys
-    /// for the 32-bit and 64-bit ones), and elements of more than 64 bytes, are sorted on the
-    /// calling thread, whatever was asked.
+    /// length of words ([`MtSortable`]). Slices under 1 MiB (or of fewer than
+    /// 65 536 keys, for those of 32 and 64 bits and the arrays of a fixed length), and elements
+    /// of more than 64 bytes, are sorted on the calling thread, whatever was asked.
     pub fn sort(self)
     where
         T: MtSortable,

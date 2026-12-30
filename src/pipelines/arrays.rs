@@ -78,7 +78,7 @@ fn packs<A>(arr: &[A]) -> bool { arr.len() >= SMALL && size_of::<A>() <= size_of
 /// Sorts a bucket of the multithread sort on the calling thread, as `sort_arrays` but for the
 /// longer arrays of floats, compared in their own order. By comparing, without the buffer that
 /// the integers take, the buckets of 128 KiB and more: up to three times slower (Apple M2).
-#[cfg(any(test, feature = "voracious_multithread"))]
+#[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
 pub(crate) fn sort_bucket<W: Word, const N: usize>(arr: &mut [[W; N]]) {
     match packs(arr) {
         true => sort_packed(arr),

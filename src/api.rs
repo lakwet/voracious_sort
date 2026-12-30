@@ -113,7 +113,7 @@ mod slices {
 /// ```
 pub trait Voracious<T>: slices::Sealed {
     /// A sort of the slice on the calling thread, started by [`Sort::sort`] (`bool`,
-    /// `char`, integers, `f32`, `f64`, arrays of a fixed length of them: [`Sortable`]) or
+    /// `char`, integers, `f32`, `f64`, arrays of a fixed length of some of them: [`Sortable`]) or
     /// [`Sort::sort_by_key`] (any element, by a key).
     fn voracious(&mut self) -> Sort<'_, T>;
 

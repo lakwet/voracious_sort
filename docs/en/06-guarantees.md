@@ -26,7 +26,9 @@ payloads, the sign of zero).
 Some paths use a buffer as large as the array or half of it, allocated and
 freed by each call: plan for a buffer as large as the array. Small arrays
 and many large ones are sorted in place. `voracious().in_place()` sorts
-with no buffer at all (in development: slower for now).
+with no buffer at all (in development: slower for now). Arrays of a fixed length
+of up to 16 bytes, but of 4, 8 or 16 (`[u8; 3]`, `[f32; 3]`...), take more: 8 or
+16 bytes beside each one.
 
 Some paths use the stack: up to about 260 KiB for `u16` / `i16` arrays of
 65 536 keys or more, at most about 50 KiB for 32-bit keys, 60 KiB for 64-bit

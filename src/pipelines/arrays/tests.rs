@@ -20,13 +20,13 @@ fn check<E: InWords, const N: usize>(arr: &[[E; N]], bits: fn(E) -> u64) {
         let mut got = arr.to_vec();
         sort(&mut got);
         assert!(of(&got) == want, "{:?}", name);
-        if arr.len() > 1 {
-            // All but the first: one element further, off the boundary of a larger integer.
-            let mut got = arr.to_vec();
-            let mut want = of(&arr[1..]);
-            want.sort_unstable();
-            sort(&mut got[1..]);
-            assert!(of(&got[1..]) == want && of(&got[..1]) == of(&arr[..1]), "{:?} off", name);
+        if !arr.is_empty() {
+            // One element further, off the boundary of a larger integer.
+            let mut moved: Vec<E> = vec![arr[0][0]];
+            moved.extend(arr.as_flattened());
+            sort(moved[1..].as_chunks_mut::<N>().0);
+            assert!(of(moved[1..].as_chunks::<N>().0) == want, "{:?} off", name);
+            assert_eq!(bits(moved[0]), bits(arr[0][0]), "{:?} off, before", name);
         }
     }
 }

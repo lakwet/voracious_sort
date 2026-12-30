@@ -55,8 +55,9 @@ assert_eq!(paires, [[1, 3], [1, 9], [2, 1]]);
 premiers sont égaux, et ainsi de suite. Pratique pour deux colonnes, des empreintes, ou une valeur
 avec son indice.
 
-**Optimisé : en partie.** Jusqu'à 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...) par un tri radix
-à nous ; les plus longs par le tri de la bibliothèque standard.
+**Optimisé : en partie.** Les tableaux de 128 bits au plus (`[u64; 2]`, `[u32; 4]`,
+`[u8; 16]`...) passent par nos tris ; les plus longs, et les slices de moins de 64 tableaux, par
+celui de la bibliothèque standard.
 
 ## Structures
 

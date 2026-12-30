@@ -10,10 +10,10 @@ pub(crate) trait Word:
     const BITS: u32;
     /// Whether the small words are those of small bits: the keys may then be split on their
     /// magnitude.
-    #[cfg(any(test, feature = "voracious_multithread"))]
+    #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
     const UNSIGNED: bool;
     /// Whether it is a float: its high bits are its exponent, which most keys share.
-    #[cfg(any(test, feature = "voracious_multithread"))]
+    #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
     const FLOAT: bool = false;
     /// Bits in the words' order.
     fn wide(self) -> u64;
@@ -25,7 +25,7 @@ macro_rules! word {
     ($($t:ty),*) => {$(
         impl Word for $t {
             const BITS: u32 = <$t>::BITS;
-            #[cfg(any(test, feature = "voracious_multithread"))]
+            #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
             const UNSIGNED: bool = true;
             #[inline(always)]
             fn wide(self) -> u64 { u64::from(self) }
@@ -40,7 +40,7 @@ macro_rules! signed_word {
     ($($t:ty: $u:ty),*) => {$(
         impl Word for $t {
             const BITS: u32 = <$t>::BITS;
-            #[cfg(any(test, feature = "voracious_multithread"))]
+            #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
             const UNSIGNED: bool = false;
             #[inline(always)]
             fn wide(self) -> u64 { (self ^ <$t>::MIN) as $u as u64 }
@@ -64,9 +64,9 @@ macro_rules! float_word {
 
         impl Word for $word {
             const BITS: u32 = <$u>::BITS;
-            #[cfg(any(test, feature = "voracious_multithread"))]
+            #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
             const UNSIGNED: bool = false;
-            #[cfg(any(test, feature = "voracious_multithread"))]
+            #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))]
             const FLOAT: bool = true;
             /// The sign turned over, and with it every bit of a negative float.
             #[inline(always)]

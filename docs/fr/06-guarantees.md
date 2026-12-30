@@ -27,7 +27,9 @@ Certaines voies utilisent un tampon aussi grand que le tableau ou que sa
 moitié, alloué et libéré à chaque appel : prévoyez un tampon aussi grand que
 le tableau. Les petits tableaux et beaucoup de grands sont triés sur place.
 `voracious().in_place()` trie sans aucun tampon (en développement : plus
-lent pour l'instant).
+lent pour l'instant). Les tableaux de longueur fixe jusqu'à 16 octets, sauf de
+4, 8 ou 16 (`[u8; 3]`, `[f32; 3]`...), prennent plus : 8 ou 16 octets à côté de
+chacun.
 
 Certaines voies utilisent la pile : jusqu'à environ 260 Kio pour des
 tableaux `u16` / `i16` de 65 536 clés ou plus, au plus environ 50 Kio pour

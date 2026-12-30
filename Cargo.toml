@@ -26,10 +26,10 @@ include = [
     "src/detectors/**/*.rs",
     "src/dev/**/*.rs",
     "src/engines/**/*.rs",
-    "src/kani.rs",
     "src/pipelines/**/*.rs",
     "!src/**/tests.rs",
     "!src/**/tests_*.rs",
+    "!src/**/*_tests.rs",
     # Dev only (feature `ab`, declared under it): the A/B copies, the trials'
     # switches and the entry points of bench-vora's examples.
     "!src/**/ab_copy*.rs",
@@ -66,10 +66,13 @@ ab = ["argsort"]
 # 16-byte keys, GUID / UUID columns). Its options (descending, nulls, limit,
 # stability) are still being designed.
 argsort = []
+# Development only: the proofs for the Kani model checker (`make kani`), which are not in the
+# published package.
+kani_proofs = []
 
 [lints.rust]
 # The v1 also covers 8- and 128-bit pointer widths (no such target yet).
-# `kani`: set by the Kani model checker (`cargo kani`, proofs in src/kani.rs).
+# `kani`: set by the Kani model checker (`make kani`, proofs in src/kani.rs).
 # `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/cpu.rs).
 # `voracious_docs`: the examples of docs/ compiled and run (`make test-docs`, src/lib.rs).
 unexpected_cfgs = { level = "warn", check-cfg = [

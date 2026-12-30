@@ -54,8 +54,8 @@ assert_eq!(pairs, [[1, 3], [1, 9], [2, 1]]);
 `i64`, `isize`, `f32` or `f64`: by the first element, then the second when the first are equal,
 and so on. Good for pairs of columns, hashes, or a value with its index.
 
-**Optimised: in part.** Up to 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...) by a radix sort of
-ours; the longer ones by the standard library's sort.
+**Optimised: in part.** Arrays of up to 128 bits (`[u64; 2]`, `[u32; 4]`, `[u8; 16]`...)
+go to our own sorts; the longer ones, and slices of fewer than 64 arrays, to the standard library's.
 
 ## Structs
 

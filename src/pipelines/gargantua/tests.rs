@@ -252,6 +252,26 @@ fn mt_way_looks_before_pieces() {
     }
 }
 
+/// `Key::looks_with` of the 64-bit keys: 16 runs merged with no call of the engine, 64 left to it;
+/// all merged by the sort on one thread, which has no such limit.
+#[test]
+fn mt_way_looks_wide_runs() {
+    const N: usize = 100_000;
+    for (runs, left) in [(8, 0), (16, 0), (64, N)] {
+        let input: Vec<u64> = (0..N as u64)
+            .map(|i| (i % (N as u64 / runs) * 9973 + i) << 20 | i * i % 9973)
+            .collect();
+        let mut want = input.clone();
+        want.sort_unstable();
+        let (mut got, given) = (input.clone(), std::cell::Cell::new(0));
+        Key::looks_with(&mut got, true, &|piece: &mut [u64]| {
+            given.set(given.get() + piece.len());
+            piece.sort_unstable()
+        });
+        assert!(got == want && given.get() == left, "{} runs: {} left", runs, given.get());
+    }
+}
+
 /// `Key::looks_with` of the floats before several threads: keys of both signs whose sides are
 /// narrow (halves of small integers), which the floats' own split by sign would sort on one
 /// thread, are left to the engine, whole.

@@ -104,7 +104,7 @@ works on slices, `Vec` and arrays, and has two methods:
 | `voracious().stable().sort_by_key(key)` | any element, by a key of one of the types above, or of a type implementing `SortKey`; equal keys keep their order |
 | `voracious().sort_by_key(key)` | the same, equal keys in any order |
 | `voracious().in_place().sort()` / `.sort_by_key(key)` | with no buffer (*in development*: the standard library's unstable sort for now, slower) |
-| `voracious_mt().sort()` | the types of `voracious().sort()`, on several threads (feature `multithread`, *in development*) |
+| `voracious_mt().sort()` | the types of `voracious().sort()`, on several threads (feature `multithread`; `multithread_small` for `bool` and the integers of 8 and 16 bits, `multithread_128` for those of 128; *in development*) |
 | `voracious_mt().sort_by_key(key)` | any element by a key on several threads, equal keys in any order; with `stable()`, in theirs (*in development*: right, not yet as fast as it will be) |
 
 Options of `voracious_mt()`: `threads(n)` (default: one per physical core),
