@@ -84,7 +84,7 @@ fn peak<T: Copy + Ord>(input: &[T], sort: impl Fn(&mut [T])) -> f64 {
 fn all_bytes<T>(input: &[T]) -> f64 { size_of_val(input) as f64 }
 
 fn run<T: Copy + Ord>(name: &str, gens: Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>,
-    garg: fn(&str, &mut [T], usize, bool) -> bool, one: fn(&mut [T])) {
+    garg: fn(&str, &mut [T], usize) -> bool, one: fn(&mut [T])) {
     let only = env("GENS", "");
     for n in numbers("SIZES", "5000000") {
         for (gen, title) in &gens {
@@ -97,7 +97,7 @@ fn run<T: Copy + Ord>(name: &str, gens: Vec<(&'static dyn Fn(usize) -> Vec<T>, &
             for t in numbers("THREADS", "8") {
                 print!("{name} {n} t{t} {title}");
                 for (i, v) in env("VARIANTS", "a24slmgbonewA").split(',').enumerate() {
-                    print!(" garg{i}={:.3}", peak(&input, |a| assert!(garg(v, a, t, true))));
+                    print!(" garg{i}={:.3}", peak(&input, |a| assert!(garg(v, a, t))));
                 }
                 println!(" one={:.3}", peak(&input, one));
             }

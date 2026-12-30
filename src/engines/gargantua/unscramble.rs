@@ -1,5 +1,6 @@
 //! The un-scramble, by copies: output slice j moves to array slot j, the
-//! head's and the tail's slices to the array's head and tail. The version with page remapping will
+//! head's and the tail's slices to the array's head and tail; on one thread (tests, dev
+//! builds), `unscramble_mt` on several. The version with page remapping will
 //! replace this file.
 //!
 //! `src[j]` is the slot holding slice j: a permutation's worth of array
@@ -8,9 +9,10 @@
 //! and so on) ends at an auxiliary slot. The slices left then form pure
 //! cycles among array slots, rotated through a free auxiliary slot.
 
-use super::slots::Slots;
+#[cfg(any(test, feature = "ab"))] use super::slots::Slots;
 
 /// Moves every output slice home (`src`: the slot of each).
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn unscramble<T: Copy>(slots: &mut Slots<'_, T>, src: &[u32]) {
     let src = &mut slots.store_ends(src).to_vec();
     place_chains(slots, src);
@@ -27,6 +29,7 @@ pub(super) fn sources(src: &[u32]) -> Vec<bool> {
 }
 
 /// Fills every free array slot, following each chain to its auxiliary end.
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn place_chains<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32]) {
     let used = sources(src);
     for p in (0..src.len()).filter(|&p| !used[p]) {
@@ -35,6 +38,7 @@ pub(super) fn place_chains<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32]) {
 }
 
 /// The chain from the free array slot `first`.
+#[cfg(any(test, feature = "ab"))]
 fn follow<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32], first: usize) {
     let mut dst = first;
     loop {
@@ -50,6 +54,7 @@ fn follow<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32], first: usize) {
 
 /// Rotates the cycles left (all auxiliary slots are free by then: the
 /// first one is the temporary).
+#[cfg(any(test, feature = "ab"))]
 pub(super) fn place_cycles<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32]) {
     let temp = src.len() as u32;
     for j in 0..src.len() {
@@ -60,6 +65,7 @@ pub(super) fn place_cycles<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32]) {
 }
 
 /// The cycle through array slot `first`.
+#[cfg(any(test, feature = "ab"))]
 fn rotate<T: Copy>(slots: &mut Slots<'_, T>, src: &mut [u32], first: usize, temp: u32) {
     slots.copy_slot(first as u32, temp);
     let mut dst = first;

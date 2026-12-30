@@ -1,8 +1,8 @@
 //! The packed digits on the library's LSD.
 //! Each digit is made of the bits that vary only (up to two pieces), gathered
 //! when its bucket is computed; the keys are never rewritten. Histograms,
-//! passes, staging and the 11-bit / byte choice are the library's (`wu32`,
-//! `wu64`), called with this digit instead of a plain window.
+//! passes, staging and the 11-bit / byte choice are the library's (`wu32`),
+//! called with this digit instead of a plain window.
 
 use super::digit::Digit;
 use super::{wide_max_32, MaybeUninit, LSD_MIN, SHORT_MAX, WIDE_MIN};
@@ -405,5 +405,3 @@ macro_rules! packed_lsd {
 }
 
 packed_lsd!(p32, u32, wu32);
-#[cfg(feature = "ab")]
-packed_lsd!(p64, u64, wu64);

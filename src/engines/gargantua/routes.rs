@@ -1,6 +1,6 @@
 //! Dev builds: where the keys of a sort go and what it costs them. Each key is counted
 //! on the route that sorts it (in order, counted by its values, gathered whole or split,
-//! split again on its way home, sent back to all the threads or to one), with the
+//! sent back to all the threads or to one), with the
 //! nanoseconds the threads spent there: the multithread sort's decision trace. Nothing
 //! in the other builds, and nothing in a dev build until `watch(true)`: the clock and
 //! the counters every thread writes would cost the sorts whose parts are many and small.
@@ -20,8 +20,6 @@ pub(crate) enum Route {
     Whole,
     /// Gathered, split in groups and sorted group by group (`Homes::sort_split`).
     Split,
-    /// Split again on their way home (`Homes::split_home`).
-    Again,
     /// Written home as they came (`Homes::move_part`), to be sorted after.
     Moved,
     /// A part sorted again by all the threads (`sort_parts`: its whole sort, the routes
@@ -35,9 +33,8 @@ pub(crate) enum Route {
 
 /// The routes' names, in the order of `Route`.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [&str; 11] = [
-    "order", "runs", "values", "span", "whole", "split", "again", "moved", "crew", "leaf", "alone",
-];
+const NAMES: [&str; 10] =
+    ["order", "runs", "values", "span", "whole", "split", "moved", "crew", "leaf", "alone"];
 
 #[cfg(any(test, feature = "ab"))]
 mod counted {
@@ -47,8 +44,8 @@ mod counted {
     pub(crate) static WATCHED: AtomicBool = AtomicBool::new(false);
 
     /// Keys and nanoseconds per route since the last `super::taken`.
-    pub(crate) static KEYS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
-    pub(crate) static NANOS: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+    pub(crate) static KEYS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+    pub(crate) static NANOS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
     pub(crate) fn add(route: usize, keys: usize, nanos: u64) {
         KEYS[route].fetch_add(keys as u64, Relaxed);

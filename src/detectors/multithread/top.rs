@@ -14,8 +14,7 @@ use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::{Key, BUCKETS};
-use super::gather::whole_bytes;
-use super::scatter::{Cut, Even, CELLS, CUTS};
+use super::scatter::{Cut, Even, CELLS};
 use super::share::each_part;
 use crate::detectors::special::spread_at;
 
@@ -88,120 +87,11 @@ pub(crate) fn span<T: Key>(keys: &[T], bit: u32, crew: &Crew) -> Option<Span> {
     Some(Span::of(lo, hi))
 }
 
-/// Keys of the sample an evened digit is drawn from: 16 per bucket on even keys, so that
-/// a bucket's share of the keys is known to a quarter or so; a few thousand cache misses,
-/// for arrays of millions of keys.
-const EVEN_SAMPLE: usize = 16 * BUCKETS;
-
-/// The share of the sample (one key in `HEAVY`) in buckets too large for the gather from
-/// which the digit is evened: those keys cost a sort of their own, several times what the
-/// gathered ones do.
-const HEAVY: usize = 16;
-
 /// The buckets of an evened digit, and the bit from which the keys of each one are equal.
 pub(crate) struct Evened {
     /// On the heap: 48 KiB, and the sort calls itself.
     pub(crate) even: Box<Even>,
     pub(crate) bits: Vec<u32>,
-}
-
-/// How many keys of the sample are in buckets (`counts` of the sample's keys each) that
-/// would hold more than `most` of the `n` keys.
-fn heavy(counts: &[usize], most: usize, n: usize) -> usize {
-    let sample: usize = counts.iter().sum();
-    counts.iter().filter(|&&c| c as u128 * n as u128 > most as u128 * sample as u128).sum()
-}
-
-/// Keys of the sample left under the cells, and over them: half of what a bucket may hold
-/// (`gather::MAX_SHARES` even shares), so that the first and the last bucket, which take
-/// the keys outside, stay under it on keys like the sample.
-const OUTSIDE: usize = EVEN_SAMPLE / BUCKETS * 2;
-
-/// Buckets that hold about as many keys each, when the digit `top` over the keys' span
-/// leaves much of a sample in buckets of more than `most` keys (keys in a bell, in
-/// clusters, a few far from the others): `CELLS` cells cover the sample but its ends
-/// (`OUTSIDE`), the cells are given to the buckets in order, a bucket closed once it has
-/// its share of the sample; the keys outside the cells go to the first and the last
-/// bucket. The order of the buckets is that of the keys whatever the sample: one far from
-/// the keys only leaves large buckets, as the digit does. `bit`: the bit from which the
-/// keys are equal. `None` when the digit does as well (half as many such keys at least
-/// are asked for), on few keys, on keys wider than 64 bits, or when an even share of the
-/// keys is more than a bucket sorted whole (`gather::whole_bytes`): the buckets then go
-/// out of the cache evened or not, and the table only costs (100M 32-bit keys of a small
-/// range, a billion keys: 15 to 24 % slower evened, Core Ultra 185H).
-///
-/// With `cut` (trial), a cell whose keys of the sample are worth several buckets is cut in
-/// as many (`Cut`), from its smallest key of the sample to its largest: keys in narrow
-/// clusters far apart, or made of fields, whose cells else hold a cluster each. The buckets
-/// still follow the keys' order whatever the sample: a key of the cell outside these goes
-/// to the first or the last bucket of its cut.
-///
-/// With `large` (trial), also when an even share is over a bucket sorted whole.
-pub(crate) fn even<T: Key>(
-    keys: &[T],
-    top: Digit,
-    bit: u32,
-    most: usize,
-    cut: bool,
-    large: bool,
-) -> Option<Evened> {
-    let n = keys.len();
-    let share = n.div_ceil(BUCKETS) * size_of::<T>();
-    let fits = large || share <= whole_bytes();
-    if T::BYTES > size_of::<u64>() || n < HEAVY * EVEN_SAMPLE || !fits {
-        return None;
-    }
-    let mut sample: Vec<T> = (0..EVEN_SAMPLE).map(|i| keys[spread_at(i, n)]).collect();
-    let mut plain = [0; BUCKETS];
-    sample.iter().for_each(|k| plain[k.digit(top.shift)] += 1);
-    let before = heavy(&plain, most, n);
-    if before * HEAVY < EVEN_SAMPLE {
-        return None;
-    }
-    sample.sort_unstable();
-    let (lo, hi) = (sample[OUTSIDE].high(0), sample[EVEN_SAMPLE - 1 - OUTSIDE].high(0));
-    // Cells of 2^shift values, the first one on a multiple of that: the keys of a cell
-    // share their bits from `shift` up.
-    let cells = CELLS.trailing_zeros();
-    let mut shift = (u64::BITS - (hi - lo).leading_zeros()).saturating_sub(cells);
-    shift += u32::from((hi >> shift) - (lo >> shift) >= CELLS as u64);
-    let mut even = Box::new(Even { lo: lo >> shift << shift, shift, ..Even::WHOLE });
-    let mut count = [0usize; CELLS];
-    sample.iter().for_each(|k| count[even.cell(k.high(0))] += 1);
-    let bucket_at = |seen: usize| (seen * BUCKETS / EVEN_SAMPLE).min(BUCKETS - 1);
-    let (mut seen, mut cuts) = (0, 1);
-    for (cell, &c) in count.iter().enumerate() {
-        // The bucket of the keys before this cell's.
-        even.cells[cell].0 = bucket_at(seen) as u16;
-        // The cell's keys of the sample (sorted, as the cells are): `seen..seen + c`; cut
-        // between those of its own values (the first and the last cell also take the
-        // sample's ends, far from the others).
-        let made = (cut && c > 0 && cuts < CUTS).then(|| {
-            let last = bucket_at(seen + c - 1) - bucket_at(seen);
-            let first = even.lo.saturating_add((cell as u64) << shift);
-            let inside = |k: &&T| k.high(0) >= first && (k.high(0) - first) >> shift == 0;
-            let mut inside = sample[seen..seen + c].iter().filter(inside);
-            let lo = inside.next()?.high(0);
-            cut_of(lo, inside.next_back().map_or(lo, |k| k.high(0)), last)
-        });
-        if let Some(Some(made)) = made {
-            (even.cuts[cuts], even.cells[cell].1) = (made, cuts as u16);
-            cuts += 1;
-        }
-        seen += c;
-    }
-    let mut evened = [0; BUCKETS];
-    sample.iter().for_each(|k| evened[even.bucket(k.high(0))] += 1);
-    (heavy(&evened, most, n) * 2 <= before)
-        .then(|| Evened { bits: bits_of(&even, bit, BUCKETS), even })
-}
-
-/// The cut of a cell whose keys of the sample go from `lo` to `hi` and are worth `last` + 1
-/// buckets: the narrowest parts that put `hi` in the last one at most. `None` for one
-/// bucket, or one value (nothing to cut).
-pub(crate) fn cut_of(lo: u64, hi: u64, last: usize) -> Option<Cut> {
-    let shift = (0..u64::BITS).find(|&s| (hi - lo) >> s <= last as u64)?;
-    (last > 0 && hi > lo).then_some(Cut { lo, shift: shift as u8, last: last as u8 })
 }
 
 /// The bit from which the keys of each of the `buckets` of `even` are equal: those of the first
@@ -285,16 +175,21 @@ pub(crate) fn sample_of<T: Key>(keys: &[T], count: usize) -> Vec<T> {
 }
 
 /// Keys of the sample that chooses the digit of the magnitude (`Key::form`) among `n`: one
-/// key in `SAMPLED_IN`, from `SAMPLE` (one per bucket) to `EVEN_SAMPLE` (16 per bucket),
+/// key in `SAMPLED_IN`, from `SAMPLE` (one per bucket) to `FORM_SAMPLE` (16 per bucket),
 /// never more however large the array. One per bucket left the choice to chance on keys in
 /// a bell: 30 million f32 keys took 0.86 to 1.20 ns per key from one sort to the next,
 /// 0.86 to 0.91 with 16 per bucket (Apple M2, 10 sorts of each array).
-pub(crate) fn form_sample(n: usize) -> usize { (n / SAMPLED_IN).clamp(SAMPLE, EVEN_SAMPLE) }
+pub(crate) fn form_sample(n: usize) -> usize { (n / SAMPLED_IN).clamp(SAMPLE, FORM_SAMPLE) }
+
+/// The largest sample of `form_sample`: 16 keys per bucket on even keys, so that a bucket's
+/// share of the keys is known to a quarter or so; a few thousand cache misses, for arrays of
+/// millions of keys.
+const FORM_SAMPLE: usize = 16 * BUCKETS;
 
 /// Keys of the array per key of the sample that grows with it (`form_sample`): a sampled
 /// key costs a cache miss and its share of the sample's sort, about what sorting 50 keys
 /// of the array costs a thread, so that one in 4096 keeps the sample near 1 % of the
-/// sort. Measured, 8 sorts of each of 16 to 18 float distributions: `EVEN_SAMPLE` keys
+/// sort. Measured, 8 sorts of each of 16 to 18 float distributions: `FORM_SAMPLE` keys
 /// whatever the array cost 8 to 11 % at 1 million keys, 3 to 5 % at 3 million, 0 to 2 %
 /// from 10 million (Apple M2, Snapdragon X); one key in 1024 with no upper bound, 8 % at 30
 /// million; this rule, 0 to 2 % from 1 to 100 million (Snapdragon X), nothing at 100 and

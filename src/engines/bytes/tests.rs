@@ -112,20 +112,18 @@ fn size_limits() {
 
 /// The few-values count against the tables, exact counts: around its floor
 /// (the sample's `SAMPLE` cache lines), the counters' flush (255 blocks of 16
-/// keys per copy), the resume and a tail shorter than a block; few values
+/// keys), the resume and a tail shorter than a block; few values
 /// (the sample's guess right), five values (more than `FEW_VALUES`: the
 /// tables), the first lines on few values and the rest on all (the resume),
 /// rare keys outside the values (one per two blocks: no resume) and a key
-/// outside them in the last block only; every number of copies, u8 and i8.
+/// outside them in the last block only; u8 and i8.
 #[test]
 fn few_values_count() {
     let floor = crate::detectors::special::SAMPLE * crate::cache::line_bytes();
     let flush = 255 * 16;
     let mut sizes = vec![floor - 1, floor, floor + 1, floor + 15, floor + 17];
-    for copies in [1, 2, 4] {
-        let at = floor.max(flush * copies);
-        sizes.extend([at - 1, at, at + 1, at + 16 * copies + 3, 3 * at + 5]);
-    }
+    let at = floor.max(flush);
+    sizes.extend([at - 1, at, at + 1, at + 19, 3 * at + 5]);
     sizes.push(u16::MAX as usize);
     sizes.push(u16::MAX as usize + 1);
     for &n in &sizes {
@@ -152,19 +150,17 @@ fn few_values_count() {
         ];
         for (shape, keys) in cases {
             macro_rules! check {
-                ($flip:expr, $sets:expr) => {
+                ($flip:expr) => {
                     let want = histogram::<$flip, u32, TABLES, false>(&keys);
-                    let got = histogram_few::<$flip, u32, $sets>(&keys);
-                    assert!(got == want, "{} n={} flip={} copies={}", shape, n, $flip, $sets);
+                    let got = histogram_few::<$flip, u32>(&keys);
+                    assert!(got == want, "{} n={} flip={}", shape, n, $flip);
                 };
             }
-            check!(0, 1);
-            check!(0x80, 1);
-            check!(0, 2);
-            check!(0, 4);
+            check!(0);
+            check!(0x80);
             if n <= u16::MAX as usize {
                 let want = histogram::<0, u16, TABLES, false>(&keys);
-                assert!(histogram_few::<0, u16, 1>(&keys) == want, "{} n={} u16", shape, n);
+                assert!(histogram_few::<0, u16>(&keys) == want, "{} n={} u16", shape, n);
             }
         }
     }

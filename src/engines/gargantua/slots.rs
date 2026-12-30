@@ -60,13 +60,6 @@ pub(crate) struct Space<'a, T> {
     k_log: u32,
     /// Writes by streaming stores (`stream::copy`).
     stream: bool,
-    /// Streaming stores of 32 bytes (`stream::copy_wide`, AVX2 detected).
-    wide: bool,
-    /// The gather requests the next slice while reading one (`prefetch`).
-    ahead: bool,
-    /// Plain writes of a whole buffer (64, 128 or 256 bytes) as one
-    /// fixed-size copy (`copy_fixed`) instead of a call to `memcpy`.
-    fixed: bool,
     /// The array and the auxiliary allocation stay borrowed meanwhile.
     _keys: PhantomData<&'a mut [T]>,
 }
@@ -90,16 +83,6 @@ impl<T: Copy> Space<'_, T> {
 
     /// Whether the array has a head: 1 or 0 slices before the full slots'.
     pub(crate) fn heads(&self) -> usize { (self.head > 0) as usize }
-
-    /// The same memory written by plain stores (what is written stays in the cache).
-    #[cfg(any(test, feature = "ab"))]
-    pub(crate) fn plain(self) -> Self { Self { stream: false, ..self } }
-
-    /// The address of the output's position `a`, counted as the gather's homes are (from
-    /// `first`): inside the array for the positions of its keys.
-    pub(crate) fn place(&self, a: usize) -> *mut T {
-        self.arr.wrapping_sub(self.heads() << self.k_log).wrapping_add(a)
-    }
 
     /// The output's first position: the head's place in slice 0 (0 without
     /// a head).
@@ -143,35 +126,23 @@ impl<T: Copy> Space<'_, T> {
         }
     }
 
-    /// The address of slot `s`'s first key, for a prefetch hint (never
-    /// dereferenced through this).
-    pub(crate) fn addr(&self, s: u32) -> *const u8 { self.ptr(s).cast_const().cast() }
-
-    /// Whether the gather requests the next slice (`set_ahead`).
-    pub(crate) fn ahead(&self) -> bool { self.ahead }
-
     /// Key `at` of slot `s` (a destination of the lean mode's flushes).
     pub(crate) fn key_ptr(&self, s: u32, at: usize) -> *mut T {
         assert!(at < self.slot_keys());
         self.ptr(s).wrapping_add(at)
     }
 
-    /// Writes `keys` from `dst`, as `write` does (streaming, fixed-size or
-    /// plain copies).
+    /// Writes `keys` from `dst`, as `write` does (streaming or plain copies).
     ///
     /// # Safety
     /// `dst` and the `keys.len()` keys after it lie in one slot that no other
     /// thread reads or writes meanwhile; `keys` is not within that range.
     #[inline]
     pub(crate) unsafe fn put(&self, dst: *mut T, keys: &[T]) {
-        // SAFETY (all arms): the contract, in bytes or keys.
+        // SAFETY (both arms): the contract, in bytes or keys.
         unsafe {
-            if self.wide {
-                super::stream::copy_wide(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
-            } else if self.stream {
+            if self.stream {
                 super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
-            } else if self.fixed {
-                copy_fixed(keys.as_ptr().cast(), dst.cast(), size_of_val(keys))
             } else {
                 std::ptr::copy_nonoverlapping(keys.as_ptr(), dst, keys.len())
             }
@@ -214,9 +185,6 @@ impl<T: Copy> Space<'_, T> {
         if self.stream {
             // SAFETY: as below, in bytes.
             unsafe { super::stream::copy(keys.as_ptr().cast(), dst.cast(), size_of_val(keys)) }
-        } else if self.fixed {
-            // SAFETY: as below, in bytes.
-            unsafe { copy_fixed(keys.as_ptr().cast(), dst.cast(), size_of_val(keys)) }
         } else {
             // SAFETY: the range is within slot `s` (asserted), unaliased by the
             // contract.
@@ -323,9 +291,6 @@ impl<'a, T: Copy> Slots<'a, T> {
             aux_n,
             k_log,
             stream: false,
-            wide: false,
-            ahead: false,
-            fixed: false,
             _keys: PhantomData,
         };
         let loose = sp.loose_slots();
@@ -348,9 +313,6 @@ impl<'a, T: Copy> Slots<'a, T> {
         Self { sp, free, _aux_mem: Vec::new() }
     }
 
-    /// The address of slot `s`'s first key (a prefetch hint).
-    pub(crate) fn addr(&self, s: u32) -> *const u8 { self.sp.addr(s) }
-
     /// Key `at` of slot `s` (`Space::key_ptr`).
     pub(crate) fn key_ptr(&self, s: u32, at: usize) -> *mut T { self.sp.key_ptr(s, at) }
 
@@ -367,30 +329,6 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Writes by streaming stores (each pass then ends with `fence`); set on
     /// the owner before the threads' views are made.
     pub(crate) fn set_stream(&mut self, on: bool) { self.sp.stream = on }
-
-    /// The streaming stores 32 bytes at a time where the CPU has AVX2
-    /// (after `set_stream`).
-    pub(crate) fn set_wide(&mut self, on: bool) {
-        self.sp.wide = on && self.sp.stream && super::stream::has_wide()
-    }
-
-    /// Whether the streaming stores of 32 bytes are on and every slot starts
-    /// on a 64-byte line and holds whole lines (not so for keys off their own
-    /// size's alignment, which no line boundary fits).
-    pub(crate) fn wide_lines(&self) -> bool {
-        let on_line = |p: *mut T| (p as usize).is_multiple_of(LINE);
-        self.sp.wide
-            && on_line(self.sp.arr)
-            && on_line(self.sp.aux)
-            && size_of::<T>() << self.sp.k_log >= LINE
-    }
-
-    /// The gather requests the next slice while reading one.
-    pub(crate) fn set_ahead(&mut self, on: bool) { self.sp.ahead = on }
-
-    /// Plain whole-buffer writes as fixed-size copies; set on the owner before
-    /// the threads' views are made.
-    pub(crate) fn set_fixed(&mut self, on: bool) { self.sp.fixed = on }
 
     /// Orders this thread's streaming stores before its later stores (the end
     /// of a pass, before the barrier); nothing if the writes are plain.
@@ -415,9 +353,6 @@ impl<'a, T: Copy> Slots<'a, T> {
     /// Keys of the array.
     #[cfg(any(test, feature = "ab"))]
     pub(crate) fn len(&self) -> usize { self.sp.len() }
-
-    /// Asks for large pages under the auxiliary slots (`huge`).
-    pub(crate) fn ask_huge(&self) { super::huge::hint(self.sp.aux, self.sp.aux_n << self.sp.k_log) }
 
     /// The output's first position (`Space::first`).
     #[cfg(any(test, feature = "ab"))]
@@ -477,6 +412,7 @@ impl<'a, T: Copy> Slots<'a, T> {
     }
 
     /// Copies the whole slot `from` into slot `to`.
+    #[cfg(any(test, feature = "ab"))]
     pub(crate) fn copy_slot(&mut self, from: u32, to: u32) {
         // SAFETY: `&mut self` on the owner: no other user; `from` holds a
         // full output slice (the un-scramble's callers).
@@ -489,29 +425,5 @@ impl<'a, T: Copy> Slots<'a, T> {
         // SAFETY: `&mut self` on the owner: no other user; `src` gives the
         // slot of each output slice (the un-scramble's callers).
         unsafe { self.sp.store_ends(src) }
-    }
-}
-
-/// Copies `bytes` bytes from `src` to `dst`; a whole buffer of 64, 128 or 256
-/// bytes as one fixed-size copy the compiler expands into vector moves (a
-/// flush is almost always one whole buffer), any other length by `memcpy`.
-///
-/// # Safety
-/// Both ranges are valid for `bytes` bytes and do not overlap.
-#[inline(always)]
-pub(crate) unsafe fn copy_fixed(src: *const u8, dst: *mut u8, bytes: usize) {
-    // SAFETY (all arms): `bytes` bytes at both pointers, disjoint (contract);
-    // unaligned reads and writes need no alignment.
-    unsafe {
-        match bytes {
-            256 => {
-                dst.cast::<[u8; 256]>().write_unaligned(src.cast::<[u8; 256]>().read_unaligned())
-            },
-            128 => {
-                dst.cast::<[u8; 128]>().write_unaligned(src.cast::<[u8; 128]>().read_unaligned())
-            },
-            64 => dst.cast::<[u8; 64]>().write_unaligned(src.cast::<[u8; 64]>().read_unaligned()),
-            _ => std::ptr::copy_nonoverlapping(src, dst, bytes),
-        }
     }
 }

@@ -1,6 +1,6 @@
 //! Records sorted by a key on several threads (dev): gargantua's sort by key with a room
 //! as large as the records (`room`) and with none (`dealt`: the records dealt by the digits
-//! of their places; `along`: moved along the cycles of their permutation), next to the
+//! of their places), next to the
 //! standard stable sort (`std`) and rayon's (`rayon`). Uniform u64 keys in records of BYTES bytes. Env: SIZES (1000000,10000000),
 //! BYTES (16,64,256), THREADS (8), REPS (5), VARIANT (gargantua's letters).
 
@@ -30,17 +30,14 @@ type Sort<const W: usize> = Box<dyn Fn(&mut [Record<W>])>;
 
 fn sorts<const W: usize>(t: usize) -> Vec<(&'static str, Sort<W>)> {
     let variant = env("VARIANT", "a24slmgbonewA");
-    let (room, place, along) = (variant.clone(), variant.clone(), variant);
+    let (room, place) = (variant.clone(), variant);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
     vec![
         ("room", Box::new(move |a| {
             assert!(v::ab_gargantua_mt_by_key(&room, a, |r: &Record<W>| r.0[0], t))
         })),
         ("dealt", Box::new(move |a| {
-            assert!(v::ab_gargantua_mt_by_key_in_place(&place, a, |r: &Record<W>| r.0[0], t, false))
-        })),
-        ("along", Box::new(move |a| {
-            assert!(v::ab_gargantua_mt_by_key_in_place(&along, a, |r: &Record<W>| r.0[0], t, true))
+            assert!(v::ab_gargantua_mt_by_key_in_place(&place, a, |r: &Record<W>| r.0[0], t))
         })),
         ("std", Box::new(|a| a.sort_by_key(|r| r.0[0]))),
         ("rayon", Box::new(move |a| pool.install(|| a.par_sort_by_key(|r| r.0[0])))),

@@ -48,7 +48,7 @@ fn sums<T: Copy + Into<u64> + Sync>(keys: &[T]) -> (u64, u64) {
 }
 
 fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u64) -> T,
-    garg: fn(&str, &mut [T], usize, bool) -> bool, mt: fn(&mut [T], usize)) {
+    garg: fn(&str, &mut [T], usize) -> bool, mt: fn(&mut [T], usize)) {
     let v = env("VARIANT", "a24slmgbonewA");
     for n in numbers("SIZES", "100000000") {
         let mut keys = vec![T::default(); n];
@@ -65,9 +65,9 @@ fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u
                         keys.par_chunks_mut(1 << 20).enumerate().for_each(fill);
                         let before = sums(&keys);
                         let clock = Instant::now();
-                        if peeka == 1 { mt(&mut keys, t) } else { assert!(garg(&v, &mut keys, t, true)) }
+                        if peeka == 1 { mt(&mut keys, t) } else { assert!(garg(&v, &mut keys, t)) }
                         ns.push(format!("{:.2}", clock.elapsed().as_nanos() as f64 / n as f64));
-                        assert!(keys.is_sorted() && sums(&keys) == before, "{name} {n} {shape} t{t}");
+                        assert!(keys.is_sorted() && sums(&keys) == before, "{} {} {} t{}", name, n, shape, t);
                     }
                     let who = ["garg", "peeka"][peeka];
                     println!("{name} {n} t{t} {shape} {who} {}", ns.join(" "));

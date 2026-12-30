@@ -151,55 +151,11 @@ fn place<P: Packed, T: Send>(arr: &mut [T], packed: &[P], bits: u32, crew: &Crew
     }
 }
 
-/// As `place`, with no room for the records: the cycles of the permutation followed one
-/// after the other on the calling thread, one record held at a time. `packed` is used up:
-/// each index becomes its own place once its record is there.
-#[cfg(any(test, feature = "ab"))]
-pub(super) fn place_along<P: Packed, T>(arr: &mut [T], packed: &mut [P], bits: u32) {
-    let n = arr.len();
-    assert!(packed.len() == n, "gargantua: records");
-    let records = arr.as_mut_ptr();
-    let mut moves = 0;
-    for start in 0..n {
-        let mut from = packed[start].index(bits);
-        if from == start {
-            continue;
-        }
-        // SAFETY: `start`, and every `from` checked below `n`, are places of `arr`. The
-        // record of `start` is held; each place of its cycle then takes the record its
-        // index names, read once (the place it leaves is the next one written), and the
-        // last one takes the held record: every record moved once, none dropped or left
-        // twice. Nothing here can panic; indexes that are not a permutation (a place
-        // out of the records, more moves than records) abort the process: records would
-        // be left twice.
-        unsafe {
-            let held = records.add(start).read();
-            let mut to = start;
-            while from != start {
-                moves += 1;
-                if from >= n || moves > n {
-                    std::process::abort();
-                }
-                records.add(to).write(records.add(from).read());
-                packed[to] = P::pack(0, bits, to);
-                to = from;
-                from = packed[to].index(bits);
-            }
-            records.add(to).write(held);
-            packed[to] = P::pack(0, bits, to);
-        }
-    }
-}
-
 /// How the records are moved once their keys are sorted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Move {
     /// Through a room as large as the records, on the threads.
     Room,
-    /// With no room, along the cycles of the permutation, on the calling thread (a trial:
-    /// dev builds only).
-    #[cfg(any(test, feature = "ab"))]
-    Along,
     /// With no room but each record's place (8 bytes per record), by the digits of the
     /// places, on the threads (`permute`).
     Dealt,
@@ -216,11 +172,9 @@ fn sort_packed<P: Packed, T: Send + Sync, E: Fn(&T) -> u128 + Sync>(
     how: Move,
 ) {
     let mut packed: Vec<P> = crew::team(t, cfg.pool, |crew| pack(arr, enc, lo, bits, crew));
-    sort_mt_cfg(&mut packed, t, cfg, true);
+    sort_mt_cfg(&mut packed, t, cfg);
     match how {
         Move::Room => crew::team(t, cfg.pool, |crew| place(arr, &packed, bits, crew)),
-        #[cfg(any(test, feature = "ab"))]
-        Move::Along => place_along(arr, &mut packed, bits),
         Move::Dealt => crew::team(t, cfg.pool, |crew| {
             let mut dest = super::permute::destinations(&packed, bits, crew);
             drop(packed);

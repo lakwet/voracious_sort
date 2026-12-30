@@ -15,14 +15,8 @@ mod kernels;
 mod sort_stack;
 #[macro_use]
 mod sort_stack32;
-#[cfg(feature = "ab")]
-#[macro_use]
-mod sort_stack32x64;
 #[macro_use]
 mod sort_small64;
-#[cfg(feature = "ab")]
-#[macro_use]
-mod sort_packed_ab;
 #[macro_use]
 mod prefix;
 #[macro_use]
@@ -256,7 +250,7 @@ dlsd_width!(u128, wi128, di128, alias_min_bytes_int);
 #[cfg(test)] mod tests;
 
 /// The DLSD with its scratch on the stack (`sort_stack.rs`): `su64`, `si64`
-/// (the u64 / i64 chain on ARM), `su32`, `si32` (dev only).
+/// (the u64 / i64 chain on ARM).
 #[cfg(any(feature = "ab", target_arch = "aarch64"))]
 macro_rules! dlsd_width_stack {
     ($uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr) => {
@@ -309,13 +303,8 @@ dlsd_width_small!(u64, wu64, mu64_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 dlsd_width_small!(u64, wi64, mi64_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
-// The 2.1.2 stack DLSD (oracle of the A/B runs; the chain runs `s32u`).
-#[cfg(feature = "ab")]
-dlsd_width_stack!(u32, wu32, su32, alias_min_bytes_int, 16);
-#[cfg(feature = "ab")]
-dlsd_width_stack!(u32, wi32, si32, alias_min_bytes_int, 16);
-// The same for 64-bit keys: on ARM the u64 / i64 chain's engine up to its
-// light chain's size (A/B engine `dlsds`).
+// On ARM the u64 / i64 chain's engine up to its light chain's size (A/B
+// engine `dlsds`).
 #[cfg(any(feature = "ab", target_arch = "aarch64"))]
 dlsd_width_stack!(u64, wu64, su64, alias_min_bytes_int, 16);
 #[cfg(any(feature = "ab", target_arch = "aarch64"))]
@@ -338,31 +327,6 @@ macro_rules! dlsd_width_stack32 {
             const WB: usize = crate::engines::STAGING_LINE / std::mem::size_of::<$uint>();
 
             dlsd_sort_stack32!($uint, $alias_min $(; twin $twin)? $(; tf $tf)?);
-            dlsd_prefix!($uint);
-            dlsd_kernels!($uint);
-        }
-    };
-}
-
-/// Dev only (feature `ab`): the stack DLSD of the u32 / i32 chain made
-/// generic for 64-bit keys (`sort_stack32x64.rs`).
-#[cfg(feature = "ab")]
-macro_rules! dlsd_width_stack32x64 {
-    (
-        $uint:ty, $w:ident, $m:ident, $alias_min:path, $smin:expr,
-        $pack:ident, $plain:ident, $rules:expr, $dev:expr
-    ) => {
-        pub(crate) mod $m {
-            use super::super::lsd::$w as w;
-            use super::*;
-
-            /// Smallest sample for the prefix length (shadows the engine's).
-            const SAMPLE_MIN: usize = $smin;
-
-            /// Keys per staging slot (`STAGING_LINE`).
-            const WB: usize = crate::engines::STAGING_LINE / std::mem::size_of::<$uint>();
-
-            dlsd_sort_stack32x64!($uint, $alias_min, $pack, $plain, $rules, $dev);
             dlsd_prefix!($uint);
             dlsd_kernels!($uint);
         }
@@ -401,38 +365,3 @@ pub(crate) fn bmi2() -> bool {
     static TWIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TWIN.get_or_init(|| x86_detected!("bmi2") && crate::engines::vendor::intel())
 }
-// Dev only (feature `ab`): the 32-bit chain's DLSD decisions on 64-bit keys
-// (the packed LSD `p64`), to port them one by one.
-#[cfg(feature = "ab")]
-dlsd_width_stack32x64!(u64, wu64, s64u, alias_min_bytes_int, 16, p64, wu64, 15, true);
-#[cfg(feature = "ab")]
-dlsd_width_stack32x64!(u64, wi64, s64i, alias_min_bytes_int, 16, p64, wu64, 15, true);
-// Dev only (feature `ab`): the 64-bit candidate for the chain, the packed
-// bits only (`p64`), on the stack DLSD.
-#[cfg(feature = "ab")]
-dlsd_width_stack32x64!(u64, wu64, k64u, alias_min_bytes_int, 16, p64, wu64, 2, false);
-#[cfg(feature = "ab")]
-dlsd_width_stack32x64!(u64, wi64, k64i, alias_min_bytes_int, 16, p64, wu64, 2, false);
-
-/// Dev only (feature `ab`): the 64-bit DLSD with the packed prefix trial.
-#[cfg(feature = "ab")]
-macro_rules! dlsd_width_packed {
-    ($uint:ty, $w:ident, $m:ident, $alias_min:path) => {
-        pub(crate) mod $m {
-            use super::super::lsd::$w as w;
-            use super::*;
-
-            /// Keys per staging slot (`STAGING_LINE`).
-            const WB: usize = crate::engines::STAGING_LINE / std::mem::size_of::<$uint>();
-
-            dlsd_sort_packed!($uint, $alias_min);
-            dlsd_prefix!($uint);
-            dlsd_kernels!($uint);
-        }
-    };
-}
-
-#[cfg(feature = "ab")]
-dlsd_width_packed!(u64, wu64, du64x, alias_min_bytes_int);
-#[cfg(feature = "ab")]
-dlsd_width_packed!(u64, wi64, di64x, alias_min_bytes_int);

@@ -118,17 +118,6 @@ macro_rules! dlsd_sort {
             }
             let top = <$uint>::BITS - range.leading_zeros();
             let layout = Layout::new(prefix_bits::<RAW>(keys, min, top, pre), top, n);
-            // Dev only (feature `ab`, env `DLSD_DEBUG=1`): the layout of each call.
-            #[cfg(feature = "ab")]
-            {
-                static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                if *D.get_or_init(|| std::env::var("DLSD_DEBUG").is_ok()) {
-                    eprintln!(
-                        "dlsd n {} top {} width {} digits {} base {} exact {}",
-                        n, top, layout.width, layout.digits, layout.base, layout.exact
-                    );
-                }
-            }
             sort_prefix::<RAW>(keys, scratch, min, &layout);
         }
     };

@@ -5,10 +5,10 @@
 //! arrays, min / max, prefix layout, histograms, scatter passes on the
 //! prefix digits, finish.
 //!
-//! `dlsd_stack_parts!` holds the steps, shared with the A/B copy (whose
-//! entry adds the trials) and with the DLSD of the other key widths
-//! (`sort.rs`: scratch on the heap, two histogram lanes); `dlsd_sort_stack!`
-//! adds the library's entry.
+//! `dlsd_stack_parts!` holds the steps, shared with the DLSD of the other key
+//! widths (`sort.rs`: scratch on the heap, two histogram lanes) and with those
+//! of `sort_stack32.rs` and `sort_small64.rs`; `dlsd_sort_stack!` adds the
+//! entry of the 64-bit keys on ARM.
 
 macro_rules! dlsd_stack_parts {
     ($uint:ty, $alias_min:path, $four_lanes:expr $(; tf $tf:literal)?) => {
@@ -248,11 +248,7 @@ macro_rules! dlsd_stack_parts {
             // zeroed), else on the heap.
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
-            #[cfg(feature = "ab")]
-            let t5 = std::time::Instant::now();
             let tables = count_by::<RAW>(keys, prep, dig, r, digits, &mut stack, &mut heap);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(5, t5);
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
@@ -321,8 +317,6 @@ macro_rules! dlsd_stack_parts {
             min: $uint,
         ) -> bool {
             let n = keys.len();
-            #[cfg(feature = "ab")]
-            let t0 = std::time::Instant::now();
             let first = enc::<RAW>(keys[0]);
             let mut v16 = 0 as $uint;
             for i in 0..16 {
@@ -374,8 +368,6 @@ macro_rules! dlsd_stack_parts {
             ));
             let exact = var & !covered == 0;
             let gaps = Gaps { shifts, d, width, covered, exact };
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(0, t0);
             // The keys read as they are when nothing is squeezed nor
             // subtracted: the transform costs five operations per key in
             // every pass (Fields 64 20 000-100 000 0.87-0.89 on the Ryzen,
@@ -426,27 +418,15 @@ macro_rules! dlsd_stack_parts {
             let full = move |t: usize, k: $uint| ((key(k) >> shifts[t]) & mask) as usize;
             let mut stack = std::mem::MaybeUninit::<[u32; STACK_COUNTERS]>::uninit();
             let mut heap: Vec<u32> = Vec::new();
-            #[cfg(feature = "ab")]
-            let t1 = std::time::Instant::now();
             let tables = count_by::<RAW>(keys, key, dig, r, d, &mut stack, &mut heap);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(1, t1);
-            #[cfg(feature = "ab")]
-            let t2 = std::time::Instant::now();
             let pass = move |t: usize| {
                 let sh = shifts[t];
                 move |k: $uint| ((key(k) >> sh) & mask) as usize
             };
             scatter_passes_by::<RAW, _>(keys, scratch, tables, full, pass, r, d, g.exact);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(2, t2);
-            #[cfg(feature = "ab")]
-            let t3 = std::time::Instant::now();
             if !g.exact && !finish_by_insertion::<false>(keys) {
                 finish_groups_by::<false>(keys, scratch, |k: $uint| key(k) & covered);
             }
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(3, t3);
         }
 
         /// Whether squeezing the run `[lo, hi)` out of the varying bits `var`
@@ -702,8 +682,6 @@ macro_rules! dlsd_stack_parts {
             // to the groups, the insertion attempt would fail (Clusters:
             // 1.06-1.5 with it, 0.91-0.95 without).
             let skip = super::FORCED_TOP.with(|f| f.replace(false));
-            #[cfg(feature = "ab")]
-            let t1 = std::time::Instant::now();
             // SAFETY (BMI2 twin, `tf`): this helper is inlined into the twin's
             // functions only, all compiled with the target feature.
             // An inexact prefix's last pass writes the keys decoded (the finish
@@ -722,13 +700,9 @@ macro_rules! dlsd_stack_parts {
                     layout.exact || dec,
                 )
             };
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(4, t1);
             if layout.exact {
                 return;
             }
-            #[cfg(feature = "ab")]
-            let t6 = std::time::Instant::now();
             // SAFETY: as above.
             if dec {
                 let base = layout.base;
@@ -740,25 +714,12 @@ macro_rules! dlsd_stack_parts {
                 return;
             }
             let done = !skip && unsafe { finish_by_insertion::<false>(keys) };
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(6, t6);
-            #[cfg(feature = "ab")]
-            {
-                static D: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                if *D.get_or_init(|| std::env::var("DLSD_DEBUG").is_ok()) {
-                    eprintln!("  finish n {} insertion {}", keys.len(), done);
-                }
-            }
             if !done {
                 let base = layout.base;
-                #[cfg(feature = "ab")]
-                let t7 = std::time::Instant::now();
                 // SAFETY: as above.
                 unsafe {
                     finish_groups_by::<false>(keys, scratch, |k: $uint| k.wrapping_sub(min) >> base)
                 };
-                #[cfg(feature = "ab")]
-                crate::pipelines::devour::ab_prof(7, t7);
             }
         }
 

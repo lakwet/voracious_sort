@@ -9,8 +9,6 @@
 pub(crate) enum Tuned {
     /// `gather::whole_bytes`: the largest bucket sorted whole, in bytes.
     Whole,
-    /// `gather::AGAIN_BYTES`: bytes held back per value while a part is split again.
-    Again,
     /// `gather::UNEVEN_SHARES`: even shares of the largest bucket gathered by default.
     Uneven,
     /// `gather::MAX_SHARES`: even shares of the largest bucket gathered at all.
@@ -23,9 +21,8 @@ pub(crate) enum Tuned {
 
 /// The names of the sizes, as `set` takes them.
 #[cfg(any(test, feature = "ab"))]
-const NAMES: [(&str, Tuned); 5] = [
+const NAMES: [(&str, Tuned); 4] = [
     ("whole", Tuned::Whole),
-    ("again", Tuned::Again),
     ("uneven", Tuned::Uneven),
     ("shares", Tuned::Shares),
     ("way", Tuned::Way),
@@ -33,7 +30,7 @@ const NAMES: [(&str, Tuned); 5] = [
 
 /// The values given by `set` (0: none).
 #[cfg(any(test, feature = "ab"))]
-static GIVEN: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static GIVEN: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 
 /// The size `which`: `default`, or in a dev build the value given by `set`.
 #[inline]

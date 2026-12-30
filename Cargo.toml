@@ -36,7 +36,6 @@ include = [
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
     "!src/dev/ab_api.rs",
-    "!src/engines/dlsd/sort_stack32x64.rs",
     # An engine on trial, declared under `cfg(any(test, feature = "ab"))`.
     "!src/engines/pantagruel.rs",
     "/README.md",

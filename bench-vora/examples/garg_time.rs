@@ -8,14 +8,13 @@
 //!
 //! Env: `SIZES` (keys, comma-separated, default 10M,100M for u32 and 10M,50M for u64), `T` (u32,
 //! u64, both), `VARIANTS` (gargantua variants, `ab_gargantua_cfg_u32` names, default
-//! u,a,a2,a23,a234,u23), `SHAPES` (uniform: random keys; runs16: each random key 16 times in a
+//! u,a,a2,a24,u2), `SHAPES` (uniform: random keys; runs16: each random key 16 times in a
 //! row; rr16: random keys whose low byte is 16 i mod 256, a round-robin over 16 buckets; default
 //! all three), `OTHERS` (1: also the LSD, voracious(), sort_unstable; default 1).
 //!
 //! `MT=1`: the multithread version instead, uniform keys (`SIZES` default 100M for u32, 50M for
-//! u64), on each of `THREADS` (default 1,2,4,6,8,12) for each of `VARIANTS` (default a24,a234),
-//! the un-scramble on the threads (`par`) and on the calling thread (`one`); next to
-//! voracious(), voracious_mt() and rayon's par_sort_unstable on as many threads.
+//! u64), on each of `THREADS` (default 1,2,4,6,8,12) for each of `VARIANTS` (default a24,a24sl);
+//! next to voracious(), voracious_mt() and rayon's par_sort_unstable on as many threads.
 
 use rayon::prelude::*;
 use std::time::Instant;
@@ -151,7 +150,7 @@ fn stop() -> bool {
 
 fn run<T: Copy + Ord>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
     garg: fn(&str, &mut [T]) -> bool, lsd: fn(&mut [T]), vora: fn(&mut [T])) {
-    let variants = env("VARIANTS", "u,a,a2,a23,a234,u23");
+    let variants = env("VARIANTS", "u,a,a2,a24,u2");
     let others = env("OTHERS", "1") == "1";
     for n in sizes.split(',').map(|s| s.trim().replace('M', "000000").parse::<usize>().unwrap()) {
         for shape in env("SHAPES", "uniform,runs16,rr16").split(',') {
@@ -183,9 +182,9 @@ fn sizes(list: &str) -> Vec<usize> {
 
 /// The multithread mode (`MT=1`), uniform keys or the shapes of `SHAPES`.
 fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u64) -> T,
-    garg: fn(&str, &mut [T], usize, bool) -> bool, vora: fn(&mut [T]),
+    garg: fn(&str, &mut [T], usize) -> bool, vora: fn(&mut [T]),
     vora_mt: fn(&mut [T], usize)) {
-    let variants = env("VARIANTS", "a24,a234");
+    let variants = env("VARIANTS", "a24,a24sl");
     let threads: Vec<usize> =
         env("THREADS", "1,2,4,6,8,12").split(',').map(|t| t.trim().parse().unwrap()).collect();
     for n in sizes(list) {
@@ -196,12 +195,10 @@ fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u6
         cols.push(("voracious".into(), Box::new(vora), false));
         for &t in &threads {
             for v in variants.split(',').map(str::trim) {
-                for (par, tag) in [(true, "par"), (false, "one")] {
-                    let col = format!("t{t:<2} {v} {tag}");
-                    let v = v.to_string();
-                    let f = move |a: &mut [T]| assert!(garg(&v, a, t, par));
-                    cols.push((col, Box::new(f), true));
-                }
+                let col = format!("t{t:<2} {v}");
+                let v = v.to_string();
+                let f = move |a: &mut [T]| assert!(garg(&v, a, t));
+                cols.push((col, Box::new(f), true));
             }
             cols.push((format!("t{t:<2} vora_mt"), Box::new(move |a| vora_mt(a, t)), false));
             let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();

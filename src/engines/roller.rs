@@ -75,58 +75,6 @@ macro_rules! roller_width {
                 msd(bits, min, max, &mut scratch);
             }
 
-            /// Dev only (feature `ab`): seconds spent in the top level's
-            /// histogram, permutation and leaves (`ab_roller_prof`).
-            #[cfg(feature = "ab")]
-            #[allow(dead_code)]
-            pub(crate) fn prof(bits: &mut [$uint]) -> [f64; 4] {
-                use std::time::Instant;
-                let t0 = Instant::now();
-                let (mut min, mut max) = (<$uint>::MAX, 0);
-                for b in bits.iter_mut() {
-                    let k = w::encode_key(*b);
-                    *b = k;
-                    min = min.min(k);
-                    max = max.max(k);
-                }
-                let keys = bits;
-                let range = max - min;
-                let top = <$uint>::BITS - range.leading_zeros();
-                let log_n = usize::BITS - keys.len().leading_zeros();
-                let width =
-                    log_n.saturating_sub(KEYS_PER_DIGIT_LOG).clamp(MIN_BITS, $max_bits).min(top);
-                let shift = top - width;
-                let t1 = Instant::now();
-                let counts = histogram(keys, min, shift, 1 << width);
-                let (map, ends) = group_digits(&counts, keys.len());
-                let starts: Vec<usize> =
-                    std::iter::once(0).chain(ends[..ends.len() - 1].iter().copied()).collect();
-                let t2 = Instant::now();
-                if ends.len() > 1 {
-                    // SAFETY: groups of the histogram of these keys, same
-                    // `min` and `shift`.
-                    unsafe { permute(keys, &mut starts.clone(), &ends, min, shift, &map) };
-                }
-                let t3 = Instant::now();
-                let mut scratch: Vec<MaybeUninit<$uint>> = Vec::new();
-                for (&start, &end) in starts.iter().zip(ends.iter()) {
-                    let bucket = &mut keys[start..end];
-                    if bucket.len() <= LEAF_SLACK * LEAF_KEYS {
-                        d::dlsd_encoded(bucket, &mut scratch);
-                    } else {
-                        let (lo, hi) = min_max(bucket);
-                        msd(bucket, lo, hi, &mut scratch);
-                    }
-                }
-                let t4 = Instant::now();
-                [
-                    (t1 - t0).as_secs_f64(),
-                    (t2 - t1).as_secs_f64(),
-                    (t3 - t2).as_secs_f64(),
-                    (t4 - t3).as_secs_f64(),
-                ]
-            }
-
             /// Range of encoded keys.
             fn min_max(keys: &[$uint]) -> ($uint, $uint) {
                 keys.iter().fold((<$uint>::MAX, 0), |(lo, hi), &k| (lo.min(k), hi.max(k)))

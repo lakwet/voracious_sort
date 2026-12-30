@@ -133,18 +133,6 @@ pub fn l2_bytes() -> usize {
     sizes().l2
 }
 
-/// L1 data cache size in bytes, when the system reports a plausible one (read once).
-#[cfg(feature = "voracious_multithread")]
-pub(crate) fn l1_bytes() -> Option<usize> {
-    static L1: OnceLock<Option<usize>> = OnceLock::new();
-    *L1.get_or_init(|| os::levels()[0].filter(|v| (L1_RANGE.0..=L1_RANGE.1).contains(v)))
-}
-
-/// The L1 data caches of the CPUs aimed at: 8 KiB (first Pentiums) to 1 MiB, far above
-/// any known one (192 KiB, Apple performance cores).
-#[cfg(feature = "voracious_multithread")]
-const L1_RANGE: (usize, usize) = (8 << 10, 1 << 20);
-
 /// Largest cache a core reaches: the L2, or the L3 when one is reported
 /// above it. For the decisions measured to follow it on three machines.
 #[inline]

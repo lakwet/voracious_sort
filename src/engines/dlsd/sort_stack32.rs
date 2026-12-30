@@ -224,14 +224,10 @@ macro_rules! dlsd_sort_stack32 {
                 sort_small::<RAW>(keys);
                 return;
             }
-            #[cfg(feature = "ab")]
-            let t0 = std::time::Instant::now();
             let (min, max, var) = match known {
                 Some((a, b)) => (a, b, 0),
                 None => min_max_var::<RAW>(keys),
             };
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(0, t0);
             let range = max - min;
             if range == 0 {
                 if !RAW {
@@ -245,22 +241,16 @@ macro_rules! dlsd_sort_stack32 {
             if try_pack::<RAW>(keys, var) || try_plan::<RAW>(keys, scratch, min, low, top) {
                 return;
             }
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(1, t0);
             let prefix = prefix_bits::<RAW>(keys, min, top, pre);
             #[cfg(feature = "ab")]
             let prefix = ab_prefix_var(prefix, var, top, low, n);
             let layout = Layout::above(prefix, top, n, low);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(2, t0);
             if whole_key_to_lsd::<RAW>(&layout, top) {
                 trace!("dlsd_to_lsd");
                 w::lsd(keys);
                 return;
             }
             sort_prefix::<RAW>(keys, scratch, min, &layout);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(3, t0);
         }
 
         /// Dev only (feature `ab`, `AB_PREFIX_VAR`): the prefix lengthened

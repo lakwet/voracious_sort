@@ -179,19 +179,11 @@ macro_rules! dlsd_sort_small {
             }
         }
 
-        /// Dev only (`dlsd_unless_dups`): the duplicate gate after the span
-        /// count.
-        pub(crate) const DUPS_LATE: usize = 1 << 16;
-
         /// `dlsd_unless_dups`: also declined, the arrays whose
         /// generic prefix takes `d` digits or more, `d` in these bits (`d <<
         /// 17`; skewed keys: Clusters, Exponential, Bimodal take 7-8 at 500
         /// keys, a whole-key LSD, 1.5-1.9x `sort_unstable`; Unif 3).
         pub(crate) const DECLINE_PREFIX: usize = 1 << 17;
-
-        /// Dev only (`dlsd_unless_dups`): the prefix decline decided on the
-        /// sorted sample alone, before the min / max pass.
-        pub(crate) const PREFIX_EARLY: usize = 1 << 21;
 
         /// `dlsd_unless_dups`: also declined, the arrays whose
         /// sorted sample has one value on 1 / `k` of its keys or more, `k` in
@@ -243,7 +235,7 @@ macro_rules! dlsd_sort_small {
             top_level(bits, &mut scratch, mode(), dups)
         }
 
-        /// Dev only: the longest run of equal keys in the sorted `sample`.
+        /// The longest run of equal keys in the sorted `sample`.
         $(#[target_feature(enable = $tf)])?
         fn longest_run(sample: &[$uint]) -> usize {
             let (mut best, mut run) = (1, 1);
@@ -252,21 +244,6 @@ macro_rules! dlsd_sort_small {
                 best = best.max(run);
             }
             best
-        }
-
-        /// Dev only: the digits of the generic prefix estimated on the sorted
-        /// `sample` alone (its own range for the keys'): a wider true range
-        /// only lengthens the prefix, so a decline on it is never wrong.
-        $(#[target_feature(enable = $tf)])?
-        fn sample_digits(sample: &[$uint], n: usize) -> usize {
-            let s = sample.len();
-            let top = <$uint>::BITS - (sample[0] ^ sample[s - 1]).leading_zeros();
-            if top == 0 || s > STACK_SAMPLE {
-                return 0;
-            }
-            let mut copy = [0 as $uint; STACK_SAMPLE];
-            copy[..s].copy_from_slice(sample);
-            Layout::new(prefix_from_sample(&mut copy[..s], n, top), top, n).digits
         }
 
         /// Keys of the sorted `sample` equal to their predecessor.
@@ -287,8 +264,6 @@ macro_rules! dlsd_sort_small {
             // checking every key, before the min / max pass (Surface cold,
             // Few 4 / Binary 2000-3000 keys: 1.55-2.0x the best rival with
             // the count after min / max).
-            #[cfg(feature = "ab")]
-            let t0 = std::time::Instant::now();
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
             let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
@@ -296,25 +271,16 @@ macro_rules! dlsd_sort_small {
                 *slot = w::encode_key(keys[spread_position(i, n)]);
             }
             sort_sample(sample);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(0, t0);
             if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
                 return true;
             }
-            // `dups` with `DUPS_LATE`: the gate after the span count (arrays
-            // of a short span stay counted here).
-            let late = dups & DUPS_LATE != 0;
             let prefix_out = (dups / DECLINE_PREFIX) & 15;
-            let early = dups & PREFIX_EARLY != 0;
             let dominant = (dups / DECLINE_DOMINANT) & 7;
-            let dups = dups & (DUPS_LATE - 1);
-            if dups != 0 && !late && repeats(sample) >= dups {
+            let dups = dups & (DECLINE_PREFIX - 1);
+            if dups != 0 && repeats(sample) >= dups {
                 return false;
             }
             if dominant != 0 && longest_run(sample) * dominant >= sample.len() {
-                return false;
-            }
-            if early && prefix_out != 0 && sample_digits(sample, n) >= prefix_out {
                 return false;
             }
             // The sample's varying bits show a constant run first; only then
@@ -322,11 +288,7 @@ macro_rules! dlsd_sort_small {
             // not have costs that read, nothing else: the plain path follows).
             let sample_var = sample.iter().fold(0 as $uint, |v, &k| v | (k ^ sample[0]));
             let hint = mode & 64 != 0 && gapped_bytes(sample_var, <$uint>::BITS + 1).is_some();
-            #[cfg(feature = "ab")]
-            let t1 = std::time::Instant::now();
             let (min, max) = min_max::<true>(keys);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(1, t1);
             let range = max - min;
             if range == 0 {
                 return true;
@@ -360,9 +322,6 @@ macro_rules! dlsd_sort_small {
                 );
                 return true;
             }
-            if dups != 0 && late && repeats(sample) >= dups {
-                return false;
-            }
             let top = <$uint>::BITS - range.leading_zeros();
             let layout = Layout::new(prefix_bits::<true>(keys, min, top, Some(sample)), top, n);
             // Dev trace: the generic prefix's layout (range bits, digits,
@@ -379,7 +338,7 @@ macro_rules! dlsd_sort_small {
                 .into_boxed_str()
             ));
             // Before the whole-key LSD of x86, which takes the same arrays.
-            if !early && prefix_out != 0 && layout.digits >= prefix_out {
+            if prefix_out != 0 && layout.digits >= prefix_out {
                 return false;
             }
             // An outlier the sample did not see (one top digit forced): the
@@ -407,16 +366,12 @@ macro_rules! dlsd_sort_small {
                 let hi = base + 16;
                 let raw = mode & 2 != 0 && (hi >= <$uint>::BITS || (min ^ max) >> hi == 0);
                 let one = mode & 32 != 0;
-                #[cfg(feature = "ab")]
-                let t2 = std::time::Instant::now();
                 match (raw, mode & 4 != 0) {
                     (false, false) => two_bytes::<true, u32>(keys, scratch, min, base, one),
                     (false, true) => two_bytes::<true, u16>(keys, scratch, min, base, one),
                     (true, false) => two_bytes::<false, u32>(keys, scratch, min, base, one),
                     (true, true) => two_bytes::<false, u16>(keys, scratch, min, base, one),
                 }
-                #[cfg(feature = "ab")]
-                crate::pipelines::devour::ab_prof(2, t2);
                 return true;
             }
             sort_prefix::<true>(keys, scratch, min, &layout);
