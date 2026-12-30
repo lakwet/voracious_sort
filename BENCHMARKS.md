@@ -170,7 +170,7 @@ share of the cells on the line below; a cell is a tie when the gap is within
   `slice::sort_unstable` of Rust 1.100 (every type), blazing-radix 0.1.0 (all
   but `f64`), glidesort 0.1.2 (all but `u8`, `i8`, `u16`), turbosort 0.2.2 (`u8`,
   `u16`, `u32`, `i32`, `i64`, `f32`, `f64`), radsort 0.1.1 (`i8`, `i16`, `f64`,
-  `char`), rdst (`u64`); voracious 1.2.2 is measured too but left out of the
+  `char`), rdst 0.20.14 (`u64`); voracious 1.2.2 is measured too but left out of the
   counts.
 - Cold calls, as a program makes them: a fresh copy of the arrays for each
   sort, no buffer kept from one call to the next, pinned to one fast core
