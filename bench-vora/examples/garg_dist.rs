@@ -153,9 +153,13 @@ mod libs {
         std::io::stdout().flush().unwrap();
         // SAFETY: nothing of the bench is left to do.
         #[cfg(windows)]
-        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+        unsafe {
+            TerminateProcess(GetCurrentProcess(), 0)
+        };
         #[cfg(unix)]
-        unsafe { _exit(0) };
+        unsafe {
+            _exit(0)
+        };
     }
 
     pub type Sort = unsafe extern "C" fn(*mut c_void, usize, usize);
@@ -179,12 +183,14 @@ fn external<T: Copy + 'static>(name: &str, t: usize) -> Vec<Column<T>> {
     let list = env("LIBS", "");
     let libraries = list.split(',').filter_map(|l| l.split_once('='));
     let sorts = libraries.flat_map(|(names, path)| names.split('+').map(move |n| (n, path)));
-    sorts.filter_map(|(sort, path)| {
-        let f = libs::sort(path, &format!("{sort}_{name}"))?;
-        // SAFETY: the keys of the slice, whose type is that of the function's name.
-        let run = move |a: &mut [T]| unsafe { f(a.as_mut_ptr().cast(), a.len(), t) };
-        Some((sort.to_string(), Box::new(run) as Box<dyn Fn(&mut [T])>))
-    }).collect()
+    sorts
+        .filter_map(|(sort, path)| {
+            let f = libs::sort(path, &format!("{sort}_{name}"))?;
+            // SAFETY: the keys of the slice, whose type is that of the function's name.
+            let run = move |a: &mut [T]| unsafe { f(a.as_mut_ptr().cast(), a.len(), t) };
+            Some((sort.to_string(), Box::new(run) as Box<dyn Fn(&mut [T])>))
+        })
+        .collect()
 }
 
 fn same<T: Ordered>(a: &[T], b: &[T]) -> bool { a.iter().zip(b).all(|(x, y)| x.order(y).is_eq()) }
@@ -223,10 +229,12 @@ fn narrow<T>(n: usize, bits: u32, key: fn(u64) -> T) -> Vec<T> {
 /// One value for all keys but one in `rare`, those random.
 fn mostly<T: Copy>(n: usize, rare: u64, key: fn(u64) -> T) -> Vec<T> {
     let mut s = rare;
-    (0..n).map(|_| match rng(&mut s) {
-        r if r % rare == 0 => key(rng(&mut s)),
-        _ => key(0x7654_3210_7654_3210),
-    }).collect()
+    (0..n)
+        .map(|_| match rng(&mut s) {
+            r if r % rare == 0 => key(rng(&mut s)),
+            _ => key(0x7654_3210_7654_3210),
+        })
+        .collect()
 }
 
 /// The columns' order of a round (a multithread sort just after a
@@ -313,12 +321,13 @@ fn steps<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
     if env("ROUTES", "0") == "1" {
         return format!(" routes:{routes}");
     }
-    let steps: String = steps.iter().map(|&(name, alone, job, tasks)| {
-        match tasks {
+    let steps: String = steps
+        .iter()
+        .map(|&(name, alone, job, tasks)| match tasks {
             0 => format!(" {name}:{:.3}", ms(alone)),
             _ => format!(" {:.2}>{:.2}*{tasks}", ms(alone), ms(job)),
-        }
-    }).collect();
+        })
+        .collect();
     format!("{steps} routes:{routes}")
 }
 
@@ -334,16 +343,24 @@ fn waiting<T: Rivals>(input: &[T], sort: &dyn Fn(&mut [T])) -> String {
         sort(&mut a);
         wall += t.elapsed().as_nanos() as u64;
     }
-    let [busy, span, jobs, coming] =
-        voracious_radix_sort::ab_gargantua_waits().map(|x| x as f64);
+    let [busy, span, jobs, coming] = voracious_radix_sort::ab_gargantua_waits().map(|x| x as f64);
     let wall = wall as f64;
-    format!("wait={:.0}% coming={:.0}% serial={:.0}%", 100.0 * (1.0 - busy / span.max(1.0)),
-            100.0 * coming / span.max(1.0), 100.0 * (1.0 - jobs / wall))
+    format!(
+        "wait={:.0}% coming={:.0}% serial={:.0}%",
+        100.0 * (1.0 - busy / span.max(1.0)),
+        100.0 * coming / span.max(1.0),
+        100.0 * (1.0 - jobs / wall)
+    )
 }
 
-fn run<T: Rivals>(name: &str, gens: Gens<T>,
-    garg: fn(&str, &mut [T], usize) -> bool, mt: Option<fn(&mut [T], usize)>,
-    auto: Option<fn(&mut [T], usize)>, one: fn(&mut [T])) {
+fn run<T: Rivals>(
+    name: &str,
+    gens: Gens<T>,
+    garg: fn(&str, &mut [T], usize) -> bool,
+    mt: Option<fn(&mut [T], usize)>,
+    auto: Option<fn(&mut [T], usize)>,
+    one: fn(&mut [T]),
+) {
     let (reps, only) = (numbers("REPS", "5")[0], env("GENS", ""));
     // The threads of the global pool, for the sort as called (`RULE`).
     let rule = numbers("RULE", "0")[0];
@@ -381,7 +398,11 @@ fn run<T: Rivals>(name: &str, gens: Gens<T>,
                                 assert!(garg(&v, a, t));
                                 voracious_radix_sort::ab_gargantua_steps_off(0);
                             };
-                            if v.contains('R') { pool.install(work) } else { work() }
+                            if v.contains('R') {
+                                pool.install(work)
+                            } else {
+                                work()
+                            }
                         };
                         let name = match off {
                             0 => format!("garg{}", cols.len()),
@@ -453,9 +474,11 @@ fn with_own<T: Ordered>(mut gens: Gens<T>, key: fn(u64) -> T, int: fn(u64) -> T)
 
 /// The generators of 128-bit keys, each key made another one by `of`.
 fn made_of<T: 'static>(gens: Gens<u128>, of: fn(u128) -> T) -> Gens<T> {
-    gens.into_iter().map(|(gen, name)| -> (&'static dyn Fn(usize) -> Vec<T>, _) {
-        (Box::leak(Box::new(move |n| gen(n).into_iter().map(of).collect())), name)
-    }).collect()
+    gens.into_iter()
+        .map(|(gen, name)| -> (&'static dyn Fn(usize) -> Vec<T>, _) {
+            (Box::leak(Box::new(move |n| gen(n).into_iter().map(of).collect())), name)
+        })
+        .collect()
 }
 
 /// 128 bits out of 64 random ones.
@@ -492,61 +515,151 @@ fn main() {
         };
     }
     match env("T", "u32").as_str() {
-        "u128" => run("u128", wide_gens(), v::ab_gargantua_mt_u128,
+        "u128" => run(
+            "u128",
+            wide_gens(),
+            v::ab_gargantua_mt_u128,
             Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
             Some(|a, t| a.voracious_mt().threads(t).sort()),
-            |a| a.voracious().sort()),
-        "i128" => run("i128", made_of(wide_gens(), |x| x as i128),
+            |a| a.voracious().sort(),
+        ),
+        "i128" => run(
+            "i128",
+            made_of(wide_gens(), |x| x as i128),
             v::ab_gargantua_mt_i128,
             Some(|a, t| a.voracious_mt().threads(t).low_memory(true).sort()),
-            Some(|a, t| a.voracious_mt().threads(t).sort()), |a| a.voracious().sort()),
+            Some(|a, t| a.voracious_mt().threads(t).sort()),
+            |a| a.voracious().sort(),
+        ),
         "pair" => arrays!("pair", ab_gargantua_mt_pair, |x| [(x >> 64) as u64, x as u64]),
         // The 64 high bits of the 128-bit keys in 2 or 4 words; all of them in 4 or 16.
-        "u32x2" => arrays!("u32x2", ab_gargantua_mt_u32x2,
-            |x| [(x >> 96) as u32, (x >> 64) as u32]),
-        "u16x4" => arrays!("u16x4", ab_gargantua_mt_u16x4,
-            |x| [(x >> 112) as u16, (x >> 96) as u16, (x >> 80) as u16, (x >> 64) as u16]),
-        "u32x4" => arrays!("u32x4", ab_gargantua_mt_u32x4,
-            |x| [(x >> 96) as u32, (x >> 64) as u32, (x >> 32) as u32, x as u32]),
+        "u32x2" => {
+            arrays!("u32x2", ab_gargantua_mt_u32x2, |x| [(x >> 96) as u32, (x >> 64) as u32])
+        },
+        "u16x4" => arrays!("u16x4", ab_gargantua_mt_u16x4, |x| [
+            (x >> 112) as u16,
+            (x >> 96) as u16,
+            (x >> 80) as u16,
+            (x >> 64) as u16
+        ]),
+        "u32x4" => arrays!("u32x4", ab_gargantua_mt_u32x4, |x| [
+            (x >> 96) as u32,
+            (x >> 64) as u32,
+            (x >> 32) as u32,
+            x as u32
+        ]),
         "u8x16" => arrays!("u8x16", ab_gargantua_mt_u8x16, |x| x.to_be_bytes()),
-        "three" => arrays!("three", ab_gargantua_mt_three,
-            |x| [(x >> 64) as u64, x as u64, !(x as u64)]),
+        "three" => {
+            arrays!("three", ab_gargantua_mt_three, |x| [(x >> 64) as u64, x as u64, !(x as u64)])
+        },
         // The words of 128-bit keys around a constant one, a last one that says it again.
-        "four" => arrays!("four", ab_gargantua_mt_four,
-            |x| [(x >> 64) as u64, 7, x as u64, x as u64 ^ (x >> 64) as u64]),
-        "u32" => bench!("u32", ab_gargantua_mt_u32, unsigned_u32::generators_u32(),
-            [int_extra::extra_u32::generators()], |x| x as u32, |x| x as u32),
-        "u64" => bench!("u64", ab_gargantua_mt_u64, unsigned_u64::generators_u64(),
-            [int_extra::extra_u64::generators(), wide64_extra::generators_u64()], |x| x, |x| x),
-        "i32" => bench!("i32", ab_gargantua_mt_i32, signed_i32::generators_i32(),
+        "four" => arrays!("four", ab_gargantua_mt_four, |x| [
+            (x >> 64) as u64,
+            7,
+            x as u64,
+            x as u64 ^ (x >> 64) as u64
+        ]),
+        "u32" => bench!(
+            "u32",
+            ab_gargantua_mt_u32,
+            unsigned_u32::generators_u32(),
+            [int_extra::extra_u32::generators()],
+            |x| x as u32,
+            |x| x as u32
+        ),
+        "u64" => bench!(
+            "u64",
+            ab_gargantua_mt_u64,
+            unsigned_u64::generators_u64(),
+            [int_extra::extra_u64::generators(), wide64_extra::generators_u64()],
+            |x| x,
+            |x| x
+        ),
+        "i32" => bench!(
+            "i32",
+            ab_gargantua_mt_i32,
+            signed_i32::generators_i32(),
             [int_extra::extra_i32::generators(), signed_cross::cross_i32::generators()],
-            |x| x as i32, |x| x as i32),
-        "i64" => bench!("i64", ab_gargantua_mt_i64, signed_i64::generators_i64(),
-            [int_extra::extra_i64::generators(), wide64_extra::generators_i64(),
-             signed_cross::cross_i64::generators()], |x| x as i64, |x| x as i64),
+            |x| x as i32,
+            |x| x as i32
+        ),
+        "i64" => bench!(
+            "i64",
+            ab_gargantua_mt_i64,
+            signed_i64::generators_i64(),
+            [
+                int_extra::extra_i64::generators(),
+                wide64_extra::generators_i64(),
+                signed_cross::cross_i64::generators()
+            ],
+            |x| x as i64,
+            |x| x as i64
+        ),
         // Random keys: of both signs, up to 1.
-        "f32" => bench!("f32", ab_gargantua_mt_f32, float_32::generators_f32(),
+        "f32" => bench!(
+            "f32",
+            ab_gargantua_mt_f32,
+            float_32::generators_f32(),
             [float_extra::extra_f32::generators()],
-            |x| (x as i64 as f64 / i64::MAX as f64) as f32, |x| x as f32),
-        "f64" => bench!("f64", ab_gargantua_mt_f64, float_64::generators_f64(),
+            |x| (x as i64 as f64 / i64::MAX as f64) as f32,
+            |x| x as f32
+        ),
+        "f64" => bench!(
+            "f64",
+            ab_gargantua_mt_f64,
+            float_64::generators_f64(),
             [float_extra::extra_f64::generators()],
-            |x| x as i64 as f64 / i64::MAX as f64, |x| x as f64),
-        "u16" => bench!("u16", ab_gargantua_mt_u16, unsigned_u16::generators_u16(),
-            [narrow_extra::extra_u16::generators()], |x| x as u16, |x| x as u16),
-        "i16" => bench!("i16", ab_gargantua_mt_i16, signed_i16::generators_i16(),
+            |x| x as i64 as f64 / i64::MAX as f64,
+            |x| x as f64
+        ),
+        "u16" => bench!(
+            "u16",
+            ab_gargantua_mt_u16,
+            unsigned_u16::generators_u16(),
+            [narrow_extra::extra_u16::generators()],
+            |x| x as u16,
+            |x| x as u16
+        ),
+        "i16" => bench!(
+            "i16",
+            ab_gargantua_mt_i16,
+            signed_i16::generators_i16(),
             [narrow_extra::extra_i16::generators(), signed_cross::cross_i16::generators()],
-            |x| x as i16, |x| x as i16),
-        "u8" => bench!("u8", ab_gargantua_mt_u8, unsigned_u8::generators_u8(),
-            [narrow_extra::extra_u8::generators()], |x| x as u8, |x| x as u8),
-        "i8" => bench!("i8", ab_gargantua_mt_i8, signed_i8::generators_i8(),
+            |x| x as i16,
+            |x| x as i16
+        ),
+        "u8" => bench!(
+            "u8",
+            ab_gargantua_mt_u8,
+            unsigned_u8::generators_u8(),
+            [narrow_extra::extra_u8::generators()],
+            |x| x as u8,
+            |x| x as u8
+        ),
+        "i8" => bench!(
+            "i8",
+            ab_gargantua_mt_i8,
+            signed_i8::generators_i8(),
             [narrow_extra::extra_i8::generators(), signed_cross::cross_i8::generators()],
-            |x| x as i8, |x| x as i8),
-        "bool" => bench!("bool", ab_gargantua_mt_bool, boolean::generators_bool(), [],
-            |x| x % 2 == 1, |x| x % 2 == 1),
-        "char" => bench!("char", ab_gargantua_mt_char, r#char::generators_char(),
+            |x| x as i8,
+            |x| x as i8
+        ),
+        "bool" => bench!(
+            "bool",
+            ab_gargantua_mt_bool,
+            boolean::generators_bool(),
+            [],
+            |x| x % 2 == 1,
+            |x| x % 2 == 1
+        ),
+        "char" => bench!(
+            "char",
+            ab_gargantua_mt_char,
+            r#char::generators_char(),
             [narrow_extra::extra_char::generators()],
             |x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a'),
-            |x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a')),
+            |x| char::from_u32((x % 0x11_0000) as u32).unwrap_or('a')
+        ),
         other => panic!("no type {}", other),
     }
     if !env("LIBS", "").is_empty() {

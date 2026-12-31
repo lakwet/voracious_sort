@@ -28,7 +28,6 @@ use voracious_radix_sort::{ab_i32_engine, ab_i32_lsd, ab_u32_engine, ab_u32_lsd,
 /// The library's sorts as functions, for the tables of the variants.
 fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
 
-
 type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
 trait Key: Copy + PartialEq + Send + Sync + std::fmt::Debug + 'static {
@@ -328,12 +327,7 @@ key64!(
     voracious_radix_sort::ab_i64_engine
 );
 
-other_key!(
-    u128,
-    generators::unsigned_u128::generators_u128(),
-    ours,
-    <[u128]>::sort_unstable
-);
+other_key!(u128, generators::unsigned_u128::generators_u128(), ours, <[u128]>::sort_unstable);
 other_key!(i128, generators::signed_i128::generators_i128(), ours, <[i128]>::sort_unstable);
 // f32: the library against its rivals (blazing sorts f32 natively; glidesort
 // with the total order), unlike the other keys of `other_key`.

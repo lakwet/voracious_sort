@@ -24,7 +24,6 @@ use voracious_radix_sort::Voracious;
 /// The library's sorts as functions, for the tables of the variants.
 fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
 
-
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -56,9 +55,7 @@ fn resolve(name: &str) -> Sort {
 }
 
 /// One sort by its name (see the module doc).
-fn run(name: &str, w: &mut [u16]) {
-    run_sort(resolve(name), w);
-}
+fn run(name: &str, w: &mut [u16]) { run_sort(resolve(name), w); }
 
 fn run_sort(s: Sort, w: &mut [u16]) {
     match s {
@@ -313,8 +310,8 @@ fn main() {
             f,
             "== machine
 cpu,{}
-settings,ab_u16 example: median of {} interleaved, random order, each sort timed alone, {} \
-             keys per measure{}",
+settings,ab_u16 example: median of {} interleaved, random order, each sort timed alone, {} keys \
+             per measure{}",
             cpu,
             reps,
             total,
@@ -425,9 +422,8 @@ cols,u16,size,gen,{},blazing",
             println!("{:>9} {:12}{} {:8.3}", n, name, cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
-                let vals: Vec<String> = (0..=masks.len())
-                    .map(|v| format!("{:.4}", med(&times[v])))
-                    .collect();
+                let vals: Vec<String> =
+                    (0..=masks.len()).map(|v| format!("{:.4}", med(&times[v]))).collect();
                 let gen_name = title.trim_start_matches("--").trim_end_matches(':').trim();
                 writeln!(f, "row,u16,{},{},{}", n, gen_name, vals.join(",")).unwrap();
             }

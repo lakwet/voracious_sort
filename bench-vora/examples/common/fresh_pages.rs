@@ -7,7 +7,7 @@
 //! isolated sort in a fresh program does (glibc's initial threshold, 128 KiB).
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 const BIG: usize = 128 * 1024;
 /// 0: not read yet, 1: off, 2: on. Read at the first big allocation (the
@@ -29,6 +29,33 @@ fn on() -> bool {
 pub fn init() { on(); }
 
 pub struct Fresh;
+
+/// The bytes that `os` holds now, and the most since `reset_peak`: with `FRESH=1`, every block of
+/// 128 KiB or more.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+/// Forgets the peak: it starts again from what is held now, which it returns.
+#[allow(dead_code)]
+pub fn reset_peak() -> usize {
+    let held = HELD.load(Ordering::Relaxed);
+    PEAK.store(held, Ordering::Relaxed);
+    held
+}
+
+/// The most bytes held since `reset_peak`.
+#[allow(dead_code)]
+pub fn peak() -> usize { PEAK.load(Ordering::Relaxed) }
+
+unsafe fn get(n: usize) -> *mut u8 {
+    let held = HELD.fetch_add(n, Ordering::Relaxed) + n;
+    PEAK.fetch_max(held, Ordering::Relaxed);
+    unsafe { os::get(n) }
+}
+unsafe fn put(p: *mut u8, n: usize) {
+    HELD.fetch_sub(n, Ordering::Relaxed);
+    unsafe { os::put(p, n) }
+}
 
 fn big(l: &Layout) -> bool { l.size() >= BIG && l.align() <= 4096 && on() }
 
@@ -68,7 +95,7 @@ mod os {
 unsafe impl GlobalAlloc for Fresh {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if big(&l) {
-            unsafe { os::get(l.size()) }
+            unsafe { get(l.size()) }
         } else {
             unsafe { System.alloc(l) }
         }
@@ -76,14 +103,14 @@ unsafe impl GlobalAlloc for Fresh {
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
         // New pages are already zero.
         if big(&l) {
-            unsafe { os::get(l.size()) }
+            unsafe { get(l.size()) }
         } else {
             unsafe { System.alloc_zeroed(l) }
         }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         if big(&l) {
-            unsafe { os::put(p, l.size()) }
+            unsafe { put(p, l.size()) }
         } else {
             unsafe { System.dealloc(p, l) }
         }

@@ -12,6 +12,11 @@ description = "Benchmarks of voracious_radix_sort against the rival sorts (not p
 name = "bench_cpu"
 path = "src/main.rs"
 
+[[bin]]
+name = "bench_mt"
+path = "src/main_mt.rs"
+required-features = ["mt"]
+
 [dependencies]
 voracious_radix_sort = { path = "..", features = ["multithread_all", "bench_api"] }
 # The rival sorts: dependencies of the benchmarks only, never of the library.
