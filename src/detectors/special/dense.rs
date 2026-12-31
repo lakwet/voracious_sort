@@ -8,8 +8,10 @@ macro_rules! int_dense {
         /// limit, a 3-way partition (below / inside / above), the inside
         /// counted, the two minorities sorted recursively: nothing to
         /// merge. Tried after the few-values count (cheaper when it
-        /// applies). Gives up (array permuted, unsorted) when less than
-        /// half the keys fall inside.
+        /// applies). Other spread keys confirm the window before a key moves
+        /// (`confirmed`): a sample that was misled costs that question, not a
+        /// partition. Gives up (array permuted, unsorted) when less than
+        /// half the keys fall inside all the same.
         pub(crate) fn dense(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
             let n = values.len();
             if n < DENSE_MIN || n > u32::MAX as usize {
@@ -46,23 +48,12 @@ macro_rules! int_dense {
                 return false;
             }
             let (lo, hi) = (lo as $t, hi as $t);
-            // 3-way partition, [0, a) below, [a, i) inside, [b, n) above
-            // (branches: the inside keys are the predicted majority; a
-            // branch-free split into a buffer was slower).
-            let (mut a, mut i, mut b) = (0, 0, n);
-            while i < b {
-                let v = values[i];
-                if v < lo {
-                    values.swap(a, i);
-                    a += 1;
-                    i += 1;
-                } else if v > hi {
-                    b -= 1;
-                    values.swap(i, b);
-                } else {
-                    i += 1;
-                }
+            let span = (hi as $uint).wrapping_sub(lo as $uint);
+            if !confirmed(values, lo as $uint, span) {
+                unmislead(values);
+                return false;
             }
+            let (a, b) = apart(values, lo, hi);
             if 2 * (b - a) < n {
                 return false;
             }
@@ -76,6 +67,66 @@ macro_rules! int_dense {
             <$t as DevourSort>::devour_sort_impl(&mut values[..a]);
             <$t as DevourSort>::devour_sort_impl(&mut values[b..]);
             true
+        }
+
+        /// 3-way partition: `values` below `lo` in [0, a), above `hi` in [b, n), the others
+        /// between (branches: the inside keys are the predicted majority; a branch-free
+        /// split into a buffer was slower). A function of its own: what `dense` does before
+        /// does not change its loop.
+        #[inline(never)]
+        fn apart(values: &mut [$t], lo: $t, hi: $t) -> (usize, usize) {
+            let (mut a, mut i, mut b) = (0, 0, values.len());
+            while i < b {
+                let v = values[i];
+                if v < lo {
+                    values.swap(a, i);
+                    a += 1;
+                    i += 1;
+                } else if v > hi {
+                    b -= 1;
+                    values.swap(i, b);
+                } else {
+                    i += 1;
+                }
+            }
+            (a, b)
+        }
+
+        /// The keys of a sample that misled change places with others, so that the next
+        /// questions asked at the same positions get other answers. Without it the prefix of
+        /// the DLSD, asked there too, took digits for keys closer than they are (i64, 20 000
+        /// keys made for it, Ryzen 9 3950X: 13.8 ns per key against 6.5 at random).
+        fn unmislead(values: &mut [$t]) {
+            // The first of the spread positions that nothing asks: more than the largest
+            // sample, the 1024 keys of `confirmed` after these.
+            const OTHERS: usize = 1 << 11;
+            let n = values.len();
+            for i in 0..SAMPLE {
+                let (asked, other) = (spread_at(i, n), spread_at(OTHERS + i, n));
+                values.swap(asked, other);
+            }
+        }
+
+        /// Whether half of other spread keys at least lie in `[lo, lo + span]` (wrapping
+        /// difference: signed keys too), the window that the sample saw. One key in 32 is
+        /// read, so that the question costs little next to the partition it may save, from
+        /// 128 keys (the share inside known within a tenth) to 1024 (within 3 %: more
+        /// would not change the answer).
+        #[inline(never)]
+        pub(crate) fn confirmed(values: &[$t], lo: $uint, span: $uint) -> bool {
+            let n = values.len();
+            let asked = (n / 32).clamp(128, 1024);
+            // The positions after those of the sample, until half of them have the same answer.
+            let (mut inside, mut read) = (0, 0);
+            while 2 * inside < asked && 2 * (read - inside) <= asked {
+                let next = (read + SAMPLE).min(asked);
+                inside += (SAMPLE + read..SAMPLE + next)
+                    .map(|i| values[spread_at(i, n)] as $uint)
+                    .filter(|k| k.wrapping_sub(lo) <= span)
+                    .count();
+                read = next;
+            }
+            2 * inside >= asked
         }
 
         /// Whether `dense` can still accept this sample, read before

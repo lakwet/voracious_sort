@@ -83,7 +83,7 @@ pub(super) fn gate(b: &[u32]) -> Option<f32> {
     if bad != 0 || shift > GRID_MAX_SHIFT || emax - 127 + shift > 29 {
         return None;
     }
-    let scale = (shift as f32).exp2();
+    let scale = (1u32 << shift) as f32;
     if (hi - lo) * scale > (4 * b.len()).max(MAX_SPAN) as f32 {
         return None;
     }

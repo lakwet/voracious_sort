@@ -27,7 +27,7 @@ pub(crate) fn merge_two_with<T, E: Fn(&T) -> u128>(
 ) {
     // Balanced runs only: a short run merged into a long one is mostly
     // block moves, which the one-chain merge with its trim does as well.
-    if !branchy && 16 * m.min(arr.len() - m) >= arr.len() {
+    if !branchy && m.min(arr.len() - m) >= arr.len().div_ceil(16) {
         return merge_two_x(arr, m, enc, buf);
     }
     if branchy {

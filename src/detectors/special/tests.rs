@@ -37,13 +37,100 @@ macro_rules! detectors {
                 let few = shape == "few" && a.len() >= FEW_MIN;
                 assert!(!($strict && few), "few {}: few values missed", what);
             }
+            // `dense` takes the sorted sample (its callers sort it).
+            let mut sorted = sample;
+            sorted.sort_unstable();
             let mut got = a.clone();
-            if d::dense(&mut got, &sample) {
+            if d::dense(&mut got, &sorted) {
                 assert!(sorted_by(&got, |x| x), "dense {}: not sorted", what);
+                assert!(same_values(&got, &a), "dense {}: values changed", what);
+            } else {
+                assert!(same_values(&got, &a), "dense {}: gave up, values changed", what);
             }
-            assert!(same_values(&got, &a), "dense {}: values changed", what);
         });
     }};
+}
+
+/// `dense`: a sample planted in a window (`dense_plant`: 48 of the 64
+/// spread keys, random keys elsewhere) is refused by other spread keys,
+/// the keys asked changed for others, the rest untouched (all was permuted before); a
+/// window holding most keys is still sorted.
+#[test]
+fn dense_counts_before_partitioning() {
+    use crate::adversarial::dense_plant;
+    macro_rules! check {
+        ($t:ident, $width:expr) => {{
+            use crate::pipelines::devour::$t::detectors as d;
+            for n in [DENSE_MIN, 8192, 100_000] {
+                let a: Vec<$t> = dense_plant(n, $width, 3)[0].1.iter().map(|&x| x as $t).collect();
+                let mut sample = spread(&a);
+                sample.sort_unstable();
+                let mut got = a.clone();
+                let what = format!("{} n={}", stringify!($t), n);
+                assert!(!d::dense(&mut got, &sample), "{}: plant accepted", what);
+                // Only the sample's keys changed places, for keys at random.
+                assert!(same_values(&got, &a), "{}: plant refused, values changed", what);
+                let moved = got.iter().zip(&a).filter(|(x, y)| x != y).count();
+                assert!((1..=2 * SAMPLE).contains(&moved), "{}: {} keys moved", what, moved);
+                let near = |k: &$t| (*k as u64).wrapping_sub(sample[SAMPLE / 2] as u64);
+                let still = spread(&got).iter().filter(|k| near(k) < 256).count();
+                assert!(still <= 2, "{}: {} keys of the window still asked", what, still);
+                // Most keys inside a 256-value window, one in 8 spread.
+                let mut r = Rng(5);
+                let base = a[0];
+                let near = |r: &mut Rng| base.wrapping_add((r.next() % 256) as $t);
+                let b: Vec<$t> = (0..n)
+                    .map(|i| if i.is_multiple_of(8) { r.next() as $t } else { near(&mut r) })
+                    .collect();
+                let mut sample = spread(&b);
+                sample.sort_unstable();
+                let mut got = b.clone();
+                assert!(d::dense(&mut got, &sample), "{}: dense refused", what);
+                assert!(sorted_by(&got, |x| x) && same_values(&got, &b));
+            }
+        }};
+    }
+    check!(u32, 32);
+    check!(i32, 32);
+    check!(u64, 64);
+    check!(i64, 64);
+}
+
+/// `confirmed`: half of the keys asked at least in `[lo, lo + span]`, both ends included,
+/// signed keys through the wrapping difference; the keys of the sample itself are not asked;
+/// from the fewest keys asked (128) to the most (1024).
+#[test]
+fn dense_confirmed_by_other_keys() {
+    use crate::adversarial::spread_position;
+    use crate::pipelines::devour::{i32::detectors as di, u32::detectors as du};
+    for n in [DENSE_MIN, DENSE_MIN + 1, 32 * 1024, 100_000, 1 << 20] {
+        let asked = (n / 32).clamp(128, 1024);
+        let ends = |i: usize| [10u32, 20][i % 2];
+        let mut a = vec![0u32; n];
+        // Inside at the sample's positions only: the other keys say no.
+        (0..SAMPLE).for_each(|i| a[spread_position(i, n)] = ends(i));
+        assert!(!du::confirmed(&a, 10, 10), "{} keys", n);
+        // Half of the keys asked inside, then one fewer.
+        let at: Vec<usize> = (SAMPLE..SAMPLE + asked).map(|i| spread_position(i, n)).collect();
+        let mut apart = at.clone();
+        apart.sort_unstable();
+        apart.dedup();
+        assert_eq!(apart.len(), asked, "{} keys: positions asked twice", n);
+        a = vec![21; n];
+        at[..asked / 2].iter().enumerate().for_each(|(i, &p)| a[p] = ends(i));
+        assert!(du::confirmed(&a, 10, 10), "{} keys", n);
+        a[at[0]] = 9;
+        assert!(!du::confirmed(&a, 10, 10), "{} keys", n);
+        // The half inside is asked last.
+        a = vec![21; n];
+        at[asked / 2..].iter().enumerate().for_each(|(i, &p)| a[p] = ends(i));
+        assert!(du::confirmed(&a, 10, 10), "{} keys", n);
+        a[at[asked - 1]] = 9;
+        assert!(!du::confirmed(&a, 10, 10), "{} keys", n);
+        // [-5, 4]: lo = -5 as u32, span = 9.
+        let b: Vec<i32> = (0..n).map(|i| [-5, 4][i % 2]).collect();
+        assert!(di::confirmed(&b, -5i32 as u32, 9) && !di::confirmed(&b, -4i32 as u32, 7));
+    }
 }
 
 #[test]

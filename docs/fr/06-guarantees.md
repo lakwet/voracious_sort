@@ -50,17 +50,21 @@ descendre le plus profond possible ; 128 Kio ne suffisent pas).
 
 **En bref.** En plus de la slice, le tri prend :
 
-- en mode mémoire basse (`low_memory(true)`) : 8 Mio par thread au plus
-  (comme pour 4 threads s'il y en a moins : 32 Mio), et 0,6 % de la slice, la
-  liste de ses morceaux (pour des clés de peu de valeurs
-  possibles, comptées, jusqu'à 1/64 des clés est aussi mis de côté) ;
+- en mode mémoire basse (`low_memory(true)`) : 8 à 20 Mio par thread, 30 au
+  plus, et 0,6 % de la slice, la liste de ses morceaux. Une partie des clés peut
+  aussi être mise de côté : de clés presque triées, celles qui ne sont pas à leur
+  place (jusqu'à 1/8 de la slice environ, 1/4 au pire) ; de clés de peu de
+  valeurs possibles, comptées, celles qui sont loin des autres (jusqu'à 1/32) ;
+  de clés répétées à la suite, la liste de ces suites (jusqu'à 1/8 pour des
+  `u32`) ; d'un groupe de clés déjà en quelques suites triées, jusqu'à la
+  moitié ;
 - par défaut : davantage, une part de la slice qui dépend du nombre de
   threads : environ 5 % à 8 threads et 9 % à 16 pour des slices de 4 à 8 Go
   de clés réparties régulièrement, une part plus grande des slices plus
   petites, plus petite des plus grandes.
 
 Exemple : 4 Go de `u32` (un milliard de clés) sur 16 threads d'un Ryzen 9
-3950X. Mémoire basse : 90 Mo de plus. Défaut : 370 Mo de plus, et un tri 1,7
+3950X. Mémoire basse : 140 Mo de plus. Défaut : 370 Mo de plus, et un tri 1,7
 fois plus rapide. Jusqu'à 400 Mo environ, les deux modes prennent la même
 mémoire. Sur 80 Go de `u64` (dix milliards de clés), le mode mémoire basse
 prend 0,5 Go de plus, le mode par défaut 1,8 Go et 8 % de temps en moins. Le
@@ -77,13 +81,16 @@ Il alloue, à côté de la slice et le temps de l'appel, deux choses par thread 
 - **un tampon**, aussi grand que le plus grand groupe que le thread trie à
   part.
 
+Un thread qui redécoupe ensuite un grand groupe, seul, prend 4 Mio de cases au
+moins, et 16 Mio pour un groupe de 16 Mio ou plus.
+
 Le mode mémoire basse garde 256 groupes quelle que soit la slice, et plafonne
 le tampon :
 
 | Mode | Groupes | Tampon d'un thread | Mémoire à côté de la slice, environ |
 |---|---|---|---|
 | `low_memory(false)` (défaut) | 256 à 4096 | un groupe | threads × (cases + slice / groupes) |
-| `low_memory(true)` | 256 | 4 Mio au plus | threads (4 au moins) × 8 Mio au plus, + 0,6 % de la slice |
+| `low_memory(true)` | 256 | 4 Mio au plus | threads × 8 à 20 Mio, 30 au plus, + 0,6 % de la slice |
 
 Sur un processeur Intel, les clés de 32 bits gardent 256 groupes par défaut
 aussi : elles n'y gagnent rien à en avoir plus.
@@ -95,7 +102,7 @@ cœur a 4 Mio du plus grand cache (Ryzen 9 3950X) :
   prennent 16 × (4 + 1,5) = 88 Mio.
 - Un milliard de `u32` (4 Go) : 2048 groupes de 1,9 Mio, cases de 8 Kio.
   Défaut : 16 × (16 + 1,9) = 286 Mio, et les tampons plus petits du
-  découpage. Mémoire basse : 16 × 8 = 128 Mio au plus.
+  découpage.
 
 Mesuré (Ryzen 9 3950X, 16 threads, pic alloué à côté de la slice, en part de
 la slice ; à 8 threads, environ la moitié) :
@@ -104,13 +111,11 @@ la slice ; à 8 threads, environ la moitié) :
 |---|---|---|---|
 | 100 millions de `u32` (400 Mo) | régulières | 26 % | 26 % |
 | 300 millions de `u32` (1,2 Go) | régulières | 15 % | 7 % |
-| un milliard de `u32` (4 Go) | régulières | 9 % (370 Mo) | 2 % (90 Mo) |
-| deux milliards de `u32` (8 Go) | régulières | 9 % (700 Mo) | 1 % (110 Mo) |
-| 300 millions de `u64` (2,4 Go) | régulières | 15 % | 4 % |
-| un milliard de `u64` (8 Go) | régulières | 9 % (700 Mo) | 1 % (110 Mo) |
-| 100 millions de `u32` (400 Mo) | deux champs, 64 valeurs du premier | 45 % | 18 % |
-| 300 millions de `u32` (1,2 Go) | deux champs, 64 valeurs du premier | 14 % | 7 % |
-| un milliard de `u32` (4 Go) | deux champs, 64 valeurs du premier | 8 % | 2 % |
+| un milliard de `u32` (4 Go) | régulières | 9 % (370 Mo) | 4 % (140 Mo) |
+| deux milliards de `u32` (8 Go) | régulières | 9 % (700 Mo) | 4 % (280 Mo) |
+| 300 millions de `u64` (2,4 Go) | régulières | 15 % | 6 % |
+| un milliard de `u64` (8 Go) | régulières | 9 % (700 Mo) | 4 % (280 Mo) |
+| 67 millions de `u64` (0,5 Go) | 32 valeurs de l'octet du haut | 52 % (280 Mo) | 52 % (280 Mo) |
 
 Sur des clés regroupées autour de quelques valeurs (un client ou une
 catégorie dans les bits de tête), les groupes sont inégaux : par défaut,

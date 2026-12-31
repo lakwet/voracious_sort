@@ -102,7 +102,7 @@ measured: [BENCHMARKS.md](BENCHMARKS.md), or cell by cell in the
 ## Good to know
 
 - **Memory.** Plan for a buffer as large as the slice. On several threads:
-  a few percent of a large slice, or 0.6 % of it and 8 MiB per thread at most
+  a few percent of a large slice, or 0.6 % of it and 8 to 20 MiB per thread
   with `low_memory(true)`
   ([details](https://voracioussort.fr/docs.html?lang=en&page=06-guarantees#memory-and-stack)).
 - **Floats** come out in the order of `f64::total_cmp`: `-0.0` before `0.0`,

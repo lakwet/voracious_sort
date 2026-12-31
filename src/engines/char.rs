@@ -174,6 +174,10 @@ pub(crate) unsafe fn half_buffer_lsd(keys: &mut [u32]) {
 #[allow(clippy::needless_range_loop)] // b indexes the four counter tables and is the byte written
 pub(crate) fn byte_count(keys: &mut [u32], base: u32) -> bool {
     let n = keys.len();
+    // Counters of 32 bits: one character may be all the keys.
+    if !counts_fit(n) {
+        return false;
+    }
     let mut c = [[0u32; 256]; 4];
     let mut out: Vec<u32> = Vec::new();
     let max_out = n / 16;
@@ -236,6 +240,9 @@ pub(crate) fn byte_count(keys: &mut [u32], base: u32) -> bool {
     keys[start..].copy_from_slice(&out[below..]);
     true
 }
+
+/// Whether counters of 32 bits hold the counts of `n` keys, whatever these are.
+pub(crate) fn counts_fit(n: usize) -> bool { n <= u32::MAX as usize }
 
 /// The count of `byte_count` moved to a table spanning
 /// the counted keys, the outliers and the keys from `from` on (one read for

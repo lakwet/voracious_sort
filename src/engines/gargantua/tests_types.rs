@@ -580,6 +580,69 @@ fn gargantua_squeeze() {
     assert_eq!(i32::squeeze(&[16, 32]), Squeeze::default());
 }
 
+/// `Window::under`: how many places of a window are under a key, where some of its places are
+/// no key's: the surrogates between two blocks of `char`, what lies past the infinities. In
+/// the order of the keys, and right for each value counted.
+#[test]
+fn gargantua_window_under_with_holes() {
+    use super::dense::Window;
+    fn check<T: Key + std::fmt::Debug>(name: &str, sample: &[T], others: &[T]) {
+        let window = Window::around(sample).unwrap();
+        // More values than a table of this machine could have (every one of 64 bits; past 32
+        // bits, on a 32-bit machine): never counted (`dense::tables`).
+        if window.last >= usize::MAX as u64 {
+            return;
+        }
+        let mut keys = [sample, others].concat();
+        keys.sort_unstable();
+        let under: Vec<usize> = keys.iter().map(|&k| window.under(k)).collect();
+        assert!(under.windows(2).all(|w| w[0] <= w[1]), "{} {:?} {:?}", name, window, under);
+        for (k, &under) in keys.iter().zip(&under) {
+            let from = k.squeezed(window.squeeze).wrapping_sub(window.lo);
+            let counted = from % (1 << window.shift) == 0 && from >> window.shift <= window.last;
+            if counted {
+                assert_eq!(under as u64, from >> window.shift, "{} {:?}", name, k);
+            }
+        }
+    }
+    let chars = |of: &[u32]| of.iter().map(|&c| char::from_u32(c).unwrap()).collect::<Vec<_>>();
+    let sample = chars(&[0xD000, 0xD123, 0xD7FF, 0xE000, 0xE001, 0xE7FF]);
+    check("char", &sample, &chars(&[0x61, 0xCE00, 0xD001, 0xE100, 0xE820, 0x10FFFF]));
+    let inf = f32::INFINITY.to_bits();
+    let f32s = |of: &[u32]| of.iter().map(|&b| F32(b)).collect::<Vec<_>>();
+    let sign = 1 << 31;
+    let sample = f32s(&[1.0f32.to_bits(), 1.0f32.to_bits() | sign, inf, inf | sign]);
+    // Both NaNs, the quiet one that x86 gives and the last of each side, values between.
+    let others = [0xFFC0_0000, u32::MAX, 0x7FC0_0000, 0x7FFF_FFFF, 0xBE99_999A, 0, sign];
+    check("f32", &sample, &f32s(&others));
+    let inf32 = inf;
+    let inf = f64::INFINITY.to_bits();
+    let f64s = |of: &[u64]| of.iter().map(|&b| F64(b)).collect::<Vec<_>>();
+    let sign = 1 << 63;
+    let sample = f64s(&[1.0f64.to_bits(), 1.0f64.to_bits() | sign, inf, inf | sign]);
+    let others = [0xFFF8 << 48, u64::MAX, 0x7FF8 << 48, u64::MAX >> 1, 0xBFD3 << 48, 0, sign];
+    check("f64", &sample, &f64s(&others));
+    // Samples of one to three values, the others beside them: 2.0 has one bit set, the step then
+    // reaches the smallest magnitude.
+    let values = [0.0, 1e-300, f64::MIN_POSITIVE, 0.5, 1.0, 2.0, 3.0, 4.0, 1e300];
+    let special = [f64::INFINITY.to_bits(), 0x7FF8 << 48, u64::MAX >> 1, 1];
+    let wide: Vec<u64> = values.iter().map(|k| k.to_bits()).chain(special).collect();
+    let wide: Vec<u64> = wide.iter().flat_map(|&k| [k, k | sign]).collect();
+    let values = [0.0, 1e-30, f32::MIN_POSITIVE, 0.5, 1.0, 2.0, 3.0, 4.0, 1e30];
+    let special = [inf32, 0x7FC0_0000, u32::MAX >> 1, 1];
+    let narrow: Vec<u32> = values.iter().map(|k| k.to_bits()).chain(special).collect();
+    let narrow: Vec<u32> = narrow.iter().flat_map(|&k| [k, k | 1 << 31]).collect();
+    for a in 0..wide.len() {
+        for b in a..wide.len() {
+            for c in b..wide.len() {
+                let at = [a, b, c];
+                check("f64", &f64s(&at.map(|i| wide[i])), &f64s(&wide));
+                check("f32", &f32s(&at.map(|i| narrow[i])), &f32s(&narrow));
+            }
+        }
+    }
+}
+
 /// `dense::Window` on a grid of floats: the sample's keys in it, a second one with the
 /// small magnitudes; sorted by `mt::in_window` with keys between and under them, few.
 #[test]
@@ -608,6 +671,44 @@ fn gargantua_floats_counted() {
             }
             assert_eq!(done, counted, "{}", name);
             assert!(got == want, "{} t {}", name, t);
+        }
+    }
+}
+
+/// `mt::in_window` on floats of few values that have few bits set, with keys apart from them,
+/// the largest negative ones too: sorted when it says so, untouched otherwise.
+#[test]
+fn gargantua_floats_of_few_bits_counted() {
+    use super::crew::with;
+    use crate::pipelines::gargantua::chain::in_window;
+    let (mut rng, nan) = (Rng(5), f64::from_bits(0xFFF8 << 48));
+    let values: [&[f64]; 4] =
+        [&[-2.0, 2.0], &[-2.0, 0.0, 2.0], &[-1.0, 1.0, f64::MIN_POSITIVE], &[0.0, 2.0]];
+    let apart = [vec![-3.0], vec![-3.0, -1.0], vec![f64::NEG_INFINITY, 1.5], vec![nan, 3.0]];
+    let mut cases: Vec<(&[f64], &[f64], bool)> = Vec::new();
+    for &values in &values {
+        // Squeezed, the others would have no place for -inf: they span too much to be counted.
+        cases.extend(apart.iter().map(|apart| (values, &apart[..], values == [0.0, 2.0])));
+    }
+    // Keys in too many places for the first count; then from the smallest to the largest, small
+    // magnitudes too (`Window::spanning`): not with keys off the grid, the smallest one, without
+    // a place there, among them.
+    let four: &[f64] = &[-4.0, -1.0, 1.0, 4.0];
+    let (off, on) = ([nan, -3.0, -0.5, 0.3, 3.0], [f64::NEG_INFINITY, -16.0, -2.0, -0.5, 0.5, 2.0]);
+    cases.extend([(four, &off[..], false), (four, &on[..], true)]);
+    for (values, apart, counted) in cases {
+        let any = (0..200_000).map(|_| values[rng.next() as usize % values.len()]);
+        let mut keys: Vec<F64> = any.map(|k| F64(k.to_bits())).collect();
+        let sample = super::top::sample(&keys);
+        apart.iter().enumerate().for_each(|(i, k)| keys[1 + i] = F64(k.to_bits()));
+        for t in [1, 3] {
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            if counted {
+                want.sort_unstable();
+            }
+            let done = with(t, |crew| in_window(&mut got, &sample, 64, crew));
+            assert_eq!(done, counted, "{:?}, {:?}, {} threads", values, apart, t);
+            assert!(got == want, "{:?}, {:?}, {} threads", values, apart, t);
         }
     }
 }

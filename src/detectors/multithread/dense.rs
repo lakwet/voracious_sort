@@ -104,25 +104,25 @@ impl Window {
         key.squeezed(self.squeeze).wrapping_sub(self.lo).rotate_right(self.shift)
     }
 
+    /// How many of its values are under `key`, none of them. Told from the places alone: a
+    /// place that no key has (a surrogate for `char`, past the infinities for a float) has no
+    /// value to compare with.
+    pub(crate) fn under<T: Key>(self, key: T) -> usize {
+        let place = key.squeezed(self.squeeze);
+        match place > self.lo {
+            true => (((place - self.lo - 1) >> self.shift) + 1).min(self.last + 1) as usize,
+            false => 0,
+        }
+    }
+
     /// The sorted keys `aside`, none of its values, by the place they take among these: how many
     /// values are under them. `None` if they take more than `GAPS` places.
     #[allow(clippy::type_complexity)]
-    fn gaps<T: Key>(self, aside: &[T], like: T) -> Option<Vec<(usize, &[T])>> {
+    fn gaps<T: Key>(self, aside: &[T]) -> Option<Vec<(usize, &[T])>> {
         let (mut gaps, mut rest) = (Vec::new(), aside);
         while let Some(&first) = rest.first() {
-            let (mut under, mut over) = (0, self.last as usize + 1);
-            while under < over {
-                let i = (under + over) / 2;
-                if self.key(i, like) < first {
-                    under = i + 1
-                } else {
-                    over = i
-                }
-            }
-            let end = match under as u64 <= self.last {
-                true => rest.partition_point(|&k| k < self.key(under, like)),
-                false => rest.len(),
-            };
+            let under = self.under(first);
+            let end = rest.partition_point(|&k| self.under(k) == under);
             if gaps.len() == GAPS || end == 0 {
                 return None;
             }
@@ -233,7 +233,7 @@ pub(crate) fn count_sort<T: Key>(
     super::crew::mark("counted");
     T::leaf_sort(&mut aside);
     super::crew::mark("outside sorted");
-    let Some(gaps) = window.gaps(&aside, like) else { return false };
+    let Some(gaps) = window.gaps(&aside) else { return false };
     let counts = Counts::new(tables, values, crew);
     let part = n.div_ceil(crew.threads() * PARTS_PER_THREAD).max(1);
     // The parts of the counted keys, each with how many of them come before it.

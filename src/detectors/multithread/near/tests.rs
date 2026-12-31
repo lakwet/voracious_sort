@@ -122,3 +122,89 @@ fn gargantua_write_places() {
     with(2, |crew| write_places(&mut keys, parts, crew));
     assert_eq!(keys, [1, 2, 3, 5, 7, 8, 9]);
 }
+
+/// The places of a sorted array of `n` keys whose `kept` parts follow each other, `aside` the
+/// keys to put between them, written with `most` keys saved at once: right, and never more
+/// saved than that (one place alone apart).
+fn check_waves(n: usize, size: usize, out: impl Fn(usize) -> Option<u32>, most: usize, what: &str) {
+    // Sorted but for the keys `out` gives.
+    let keys: Vec<u32> = (0..n).map(|i| out(i).unwrap_or(10 * i as u32 + 5)).collect();
+    let mut want = keys.clone();
+    want.sort_unstable();
+    for t in [1, 4] {
+        let mut got = keys.clone();
+        let repaired = with(t, |crew| {
+            let parts = set_all_aside(&mut got, &[(0..n, false)], size, crew);
+            let Some(mut parts) = parts else { return false };
+            assert!(in_line(&got, &mut parts, n), "{}", what);
+            write_places_by(&mut got, parts, most, crew);
+            true
+        });
+        assert!(repaired, "{}: too many keys out of place", what);
+        assert!(got == want, "{} by {}, {} saved at most, {} threads", what, size, most, t);
+    }
+}
+
+/// `write_places_by`: one key in 40 that belongs at the start, at the end, at both, in the
+/// middle, far on each side by turns: every order of the places, few or many keys saved.
+#[test]
+fn gargantua_write_places_in_waves() {
+    let n = 20_000usize;
+    let end = 10 * n as u32 + 100;
+    let middle = 5 * n as u32;
+    let every = |i: usize| i % 40 == 7;
+    for size in [90, 500, 3000] {
+        for most in [0, 1, 200, 5000, n] {
+            let check = |out: &dyn Fn(usize) -> u32, what: &str| {
+                check_waves(n, size, |i| every(i).then(|| out(i)), most, what)
+            };
+            check(&|_| 0, "at the start");
+            check(&|_| end, "at the end");
+            check(&|i| if i % 80 == 7 { 0 } else { end }, "at both");
+            check(&|_| middle, "in the middle");
+            check(&|i| if i < n / 2 { end } else { 0 }, "across");
+            check(&|i| if i < n / 2 { 0 } else { end }, "apart");
+            check(&|i| (i as u32).wrapping_mul(0x9E37_79B9) % end, "anywhere");
+        }
+    }
+}
+
+/// `waves`: every place once, `most` keys saved at once at most but for a place alone, and in
+/// an order where none covers what a later one keeps.
+#[test]
+fn gargantua_waves() {
+    let place = |kept: Range<usize>, at: Range<usize>| Place {
+        kept,
+        at,
+        comes: &[] as &[u32],
+        before: Vec::new(),
+        after: Vec::new(),
+    };
+    // Kept parts of 100 keys, moved to the right, then to the left, then grown on the spot.
+    let right = (0..6).map(|i| place(100 * i..100 * i + 100, 130 * i + 250..130 * i + 380));
+    let mut places: Vec<_> = right.collect();
+    let far = 2000;
+    places.extend((0..6).map(|i| {
+        let (from, to) = (far + 300 + 110 * i, 1030 + 160 * i);
+        place(from..from + 100, to..to + 160)
+    }));
+    places.extend((0..3).map(|i| {
+        let from = 4000 + 200 * i;
+        place(from + 50..from + 150, from..from + 200)
+    }));
+    for most in [0, 100, 250, 1000, 10_000] {
+        let waves = waves(&places, most);
+        let mut seen: Vec<usize> = waves.iter().cloned().flatten().collect();
+        for (w, wave) in waves.iter().enumerate() {
+            let saved: usize = places[wave.clone()].iter().map(Place::outside).sum();
+            assert!(saved <= most || wave.len() == 1, "{:?} saves {}", wave, saved);
+            let (start, end) = (places[wave.start].at.start, places[wave.end - 1].at.end);
+            for later in waves[w + 1..].iter().cloned().flatten() {
+                let kept = &places[later].kept;
+                assert!(kept.end <= start || kept.start >= end, "{:?} covers {}", wave, later);
+            }
+        }
+        seen.sort_unstable();
+        assert!(seen.into_iter().eq(0..places.len()), "{} saved at most", most);
+    }
+}

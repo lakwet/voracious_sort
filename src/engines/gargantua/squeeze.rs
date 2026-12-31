@@ -28,7 +28,9 @@ pub(crate) fn sides(key: u64, bits: u32) -> (bool, u64) {
 
 impl Squeeze {
     /// What a sample of floats of `bits` bits lets be taken out, with a margin for the smaller
-    /// magnitudes it missed; nothing if the magnitudes have no low bits in common.
+    /// magnitudes it missed; nothing if the magnitudes have no low bits in common, or, of 64
+    /// bits, if the largest negative ones would have no place left (`place`): a step as large
+    /// as the smallest magnitude (2.0, one bit set, beside its opposite).
     pub(crate) fn of<T: Key>(sample: &[T], bits: u32) -> Self {
         let far = || sample.iter().map(|k| sides(k.high(0), bits).1).filter(|&far| far > 0);
         let any = far().fold(0, |any, far| any | far);
@@ -41,11 +43,17 @@ impl Squeeze {
         }
         // As the margin of `Window::around`.
         let margin = ((most - least) / 32) & !(step - 1);
-        Self { step, cut: (least - step).saturating_sub(margin) }
+        let cut = (least - step).saturating_sub(margin);
+        if bits == u64::BITS && cut < step {
+            return Self::default();
+        }
+        Self { step, cut }
     }
 
     /// The key's place among the squeezed ones: multiples of `step` in the keys' order, no
-    /// multiple of it for a key that is none or that is under the cut.
+    /// multiple of it for a key that is none or that is under the cut. Every key has its place
+    /// when the cut is a step or more, or the keys of 32 bits; otherwise (`Window::spanning`) a
+    /// negative key less than a step from the last one wraps, to no multiple of the step.
     #[inline(always)]
     pub(crate) fn place(self, key: u64, bits: u32) -> u64 {
         if self.step == 0 {
@@ -54,21 +62,25 @@ impl Squeeze {
         let (negative, far) = sides(key, bits);
         let far = if far > self.cut { far - self.cut } else { u64::from(far != 0) };
         if negative {
-            MIDDLE - self.step - far
+            (MIDDLE - self.step).wrapping_sub(far)
         } else {
             MIDDLE + far
         }
     }
 
-    /// The key at `place`, one of its multiples of `step`.
+    /// The key at `place`, one of its multiples of `step`; past the last one, a key never
+    /// written.
     #[inline(always)]
     pub(crate) fn key(self, place: u64, bits: u32) -> u64 {
         if self.step == 0 {
             return place;
         }
         let (sign, negative) = (1 << (bits - 1), place < MIDDLE);
-        let far = if negative { MIDDLE - self.step - place } else { place - MIDDLE };
-        let far = if far == 0 { 0 } else { far + self.cut };
+        let far = match negative {
+            true => (MIDDLE - self.step).wrapping_sub(place),
+            false => place - MIDDLE,
+        };
+        let far = if far == 0 { 0 } else { far.wrapping_add(self.cut) };
         if negative {
             !far & (sign - 1)
         } else {

@@ -99,6 +99,10 @@ assert!(v.is_sorted());
 those of the pool it is called in, or of rayon's global pool. The sort never
 starts a thread.
 
+If the pool's threads are busy, the calling thread sorts alone; before it
+returns, it waits for one of them to be free. So do not call the sort while
+holding a lock that all the pool's threads wait for: it would never return.
+
 **Optimised: yes**, as without it.
 
 ## Less memory
@@ -111,8 +115,10 @@ v.voracious_mt().low_memory(true).sort();
 assert!(v.is_sorted());
 ```
 
-**What it does.** Takes 8 MiB per thread at most beside the slice, and 0.6 % of
-the slice. Without it the sort takes more (2 to 10 % of a large slice), and the sort is faster on very large slices of random keys. The figures:
+**What it does.** Takes 8 to 20 MiB per thread beside the slice, and 0.6 % of the
+slice, with one thread too. Without it the sort takes more (2 to 10 % of a
+large slice; with one thread, up to a buffer as large as the slice), and is
+faster on very large slices of random keys. The figures:
 [Memory of the multithread sort](06-guarantees.md#memory-of-the-multithread-sort).
 
 **Optimised: yes**, for memory first.

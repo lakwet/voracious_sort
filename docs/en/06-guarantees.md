@@ -48,16 +48,19 @@ stack, on the calling thread and on the pool's: plan for 512 KiB per thread
 
 **In short.** Beside the slice, the sort takes:
 
-- in low memory mode (`low_memory(true)`): 8 MiB per thread at most (as
-  for 4 threads when there are fewer: 32 MiB), and 0.6 % of the slice, the
-  list of its parts (for keys of few possible values, which
-  are counted, up to 1/64 of the keys is set aside too);
+- in low memory mode (`low_memory(true)`): 8 to 20 MiB per thread, 30 at most, and
+  0.6 % of the slice, the list of its parts. Some of the keys may be set aside
+  too: of nearly sorted keys, those out of place (up to 1/8 of the slice or so,
+  1/4 at worst); of keys of few possible values, which are counted, those far
+  from the others (up to 1/32); of keys that come many times in a row, the list
+  of these runs (up to 1/8 for `u32`); of a group of keys already in a few
+  sorted runs, up to half of it;
 - by default: more, a share of the slice that depends on the number of threads:
   about 5 % on 8 threads and 9 % on 16 for slices of 4 to 8 GB of evenly
   spread keys, a larger share of smaller slices, a smaller one of larger slices.
 
 Example: 4 GB of `u32` (a billion keys) on 16 threads of a Ryzen 9 3950X. Low
-memory: 90 MB more. Default: 370 MB more, and a sort 1.7 times as fast. Up to
+memory: 140 MB more. Default: 370 MB more, and a sort 1.7 times as fast. Up to
 400 MB or so, both modes take the same memory. On 80 GB of `u64` (ten billion
 keys) the low memory mode takes 0.5 GB more, the default 1.8 GB and 8 % less
 time. In detail:
@@ -73,12 +76,15 @@ thread:
   Apple Silicon);
 - **one buffer**, as large as the largest group that the thread sorts apart.
 
+A thread that then cuts a large group again, alone, takes 4 MiB of slots at
+least, and 16 MiB for a group of 16 MiB or more.
+
 The low memory mode keeps 256 groups whatever the slice, and caps the buffer:
 
 | Mode | Groups | Buffer of a thread | Memory beside the slice, about |
 |---|---|---|---|
 | `low_memory(false)` (default) | 256 to 4096 | one group | threads × (slots + slice / groups) |
-| `low_memory(true)` | 256 | 4 MiB at most | threads (4 at least) × 8 MiB at most, + 0.6 % of the slice |
+| `low_memory(true)` | 256 | 4 MiB at most | threads × 8 to 20 MiB, 30 at most, + 0.6 % of the slice |
 
 On an Intel processor, the 32-bit keys keep 256 groups by default too: more of
 them gain nothing there.
@@ -89,8 +95,7 @@ whose cores have 4 MiB of the largest cache each (Ryzen 9 3950X):
 - 100 million `u32` (400 MB): 256 groups of 1.5 MiB. Both modes take
   16 × (4 + 1.5) = 88 MiB.
 - A billion `u32` (4 GB): 2048 groups of 1.9 MiB, slots of 8 KiB. Default:
-  16 × (16 + 1.9) = 286 MiB, and the smaller buffers of the split. Low
-  memory: 16 × 8 = 128 MiB at most.
+  16 × (16 + 1.9) = 286 MiB, and the smaller buffers of the split.
 
 Measured (Ryzen 9 3950X, 16 threads, peak allocated beside the slice, as a
 share of the slice; on 8 threads, about half of it):
@@ -99,13 +104,11 @@ share of the slice; on 8 threads, about half of it):
 |---|---|---|---|
 | 100 million `u32` (400 MB) | evenly spread | 26 % | 26 % |
 | 300 million `u32` (1.2 GB) | evenly spread | 15 % | 7 % |
-| a billion `u32` (4 GB) | evenly spread | 9 % (370 MB) | 2 % (90 MB) |
-| two billion `u32` (8 GB) | evenly spread | 9 % (700 MB) | 1 % (110 MB) |
-| 300 million `u64` (2.4 GB) | evenly spread | 15 % | 4 % |
-| a billion `u64` (8 GB) | evenly spread | 9 % (700 MB) | 1 % (110 MB) |
-| 100 million `u32` (400 MB) | two fields, 64 values of the first | 45 % | 18 % |
-| 300 million `u32` (1.2 GB) | two fields, 64 values of the first | 14 % | 7 % |
-| a billion `u32` (4 GB) | two fields, 64 values of the first | 8 % | 2 % |
+| a billion `u32` (4 GB) | evenly spread | 9 % (370 MB) | 4 % (140 MB) |
+| two billion `u32` (8 GB) | evenly spread | 9 % (700 MB) | 4 % (280 MB) |
+| 300 million `u64` (2.4 GB) | evenly spread | 15 % | 6 % |
+| a billion `u64` (8 GB) | evenly spread | 9 % (700 MB) | 4 % (280 MB) |
+| 67 million `u64` (0.5 GB) | 32 values of the high byte | 52 % (280 MB) | 52 % (280 MB) |
 
 On keys gathered around a few values (a tenant or a category in the high
 bits), the groups are uneven: by default, in a slice under about 1 GiB, the

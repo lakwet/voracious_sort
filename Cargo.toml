@@ -42,6 +42,10 @@ include = [
     "/LICENSE",
 ]
 
+# What docs.rs shows: the sorts on several threads and the argsort too.
+[package.metadata.docs.rs]
+features = ["multithread_all", "argsort"]
+
 [features]
 # The sort on several threads (`voracious_mt()`): the integers of 32 and 64 bits, `char`, `f32`,
 # `f64`, the arrays of a fixed length (compiled where they are sorted) and the sorts by key. The
