@@ -37,7 +37,9 @@ fn check<E: InWords, const N: usize>(arr: &[[E; N]], bits: fn(E) -> u64) {
 #[test]
 fn miri_arrays_sorted() {
     let mut rng = Rng(57);
-    for n in [0usize, 1, 2, SMALL - 1, SMALL, SMALL + 1, 300] {
+    // On both sides of each limit (`least`, `LOOKED`).
+    let every = [0usize, 1, 2, 23, 24, 25, 63, 64, 65, 256, 257, 300];
+    for &n in every.iter().filter(|&&n| !cfg!(miri) || [0, 1, 24, 64, 257].contains(&n)) {
         let keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
         macro_rules! each {
             ($($t:ty, $n:literal, $bits:expr, $of:expr);*) => {$(
@@ -113,8 +115,9 @@ fn arrays_packed() {
     assert_eq!((u64::pack([9u64]), 9u64.unpack::<u64, 1>()), (9, [9]));
 }
 
-/// `sort_bucket` against the standard sort: `[u64; 2]` as integers, `[u32; 3]` by one as a key,
-/// arrays over 128 bits by comparing; from no array to buckets of 128 KiB and more.
+/// `sort_bucket` against the standard sort: from 257 on `[u64; 2]` as integers, `[u32; 3]` by
+/// one as a key; fewer, and arrays over 128 bits, by comparing; from no array to buckets of 128
+/// KiB and more.
 #[cfg(feature = "voracious_multithread")]
 #[test]
 fn arrays_buckets() {
@@ -125,7 +128,7 @@ fn arrays_buckets() {
         assert!(got == want, "{} arrays of {} bytes", arr.len(), size_of::<[W; N]>());
     }
     let mut rng = Rng(576);
-    for n in [0, SMALL - 1, SMALL, 4095, 4096, 8191, 8192] {
+    for n in [0, 63, 64, 256, 257, 4095, 4096, 8191, 8192] {
         let keys: Vec<u64> = (0..n).map(|_| rng.next()).collect();
         check(&keys.iter().map(|&k| [k % 9, k]).collect::<Vec<_>>());
         check(
@@ -133,4 +136,17 @@ fn arrays_buckets() {
         );
         check(&keys.iter().map(|&k| [k % 9, k, 1]).collect::<Vec<_>>());
     }
+}
+
+/// The arrays sorted as integers: from how many on by their size, none over 128 bits.
+#[test]
+fn arrays_that_pack() {
+    assert_eq!([(2, 4), (4, 4), (2, 8), (8, 8)].map(|(of, bytes)| least(of, bytes)), [24; 4]);
+    assert_eq!([(1, 1), (2, 2), (3, 3), (5, 5), (3, 6)].map(|(n, bytes)| least(n, bytes)), [64; 5]);
+    assert_eq!([(9, 9), (3, 12), (2, 16), (1, 16)].map(|(n, bytes)| least(n, bytes)), [257; 4]);
+    assert!(!packs(&[[0u64]; 63]) && packs(&[[0u64]; 64]), "compared as one integer");
+    assert!(!packs(&[[0u32; 2]; 23]) && packs(&[[0u32; 2]; 24]));
+    assert!(!packs(&[[0u16; 3]; 63]) && packs(&[[0u16; 3]; 64]));
+    assert!(!packs(&[[0u64; 2]; 256]) && packs(&[[0u64; 2]; 257]));
+    assert!(!packs(&[[0u8; 17]; 5000]));
 }
