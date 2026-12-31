@@ -1593,3 +1593,12 @@ fn chain32_two_digits_sorted() {
         }
     }
 }
+
+/// The count of one byte of `char`: only while its 32-bit counters hold every count.
+#[test]
+fn char_counts_fit_in_32_bits() {
+    use crate::engines::char::counts_fit;
+    assert!(counts_fit(0) && counts_fit(u32::MAX as usize));
+    #[cfg(target_pointer_width = "64")]
+    assert!(!counts_fit(u32::MAX as usize + 1) && !counts_fit(9 << 30));
+}

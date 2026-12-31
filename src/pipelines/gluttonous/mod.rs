@@ -11,6 +11,7 @@
 //! window, or by the whole keys when small. Before it: ordered keys, a few
 //! ascending runs, few distinct keys, few distinct heads.
 
+use crate::detectors::special::few_probe_budget;
 use crate::pipelines::devour::devour_sort;
 use std::convert::TryInto;
 
@@ -210,6 +211,7 @@ fn heads_of(bytes: &[u8]) -> Option<Heads> {
     let mut slot_id = vec![u16::MAX; HEAD_SLOTS];
     let mut heads: Vec<u64> = Vec::new();
     let mut ids = Vec::with_capacity(keys.len());
+    let mut probes = few_probe_budget(keys.len(), HEAD_SLOTS);
     let first_tail = u128::from_be_bytes(keys[0]) as u64;
     let mut tail_diff = 0u64;
     for c in keys {
@@ -233,6 +235,8 @@ fn heads_of(bytes: &[u8]) -> Option<Heads> {
             if slot_head[s] == head {
                 break id;
             }
+            // Heads that all fall on a few slots: given up rather than searched one by one.
+            probes = probes.checked_sub(1)?;
             s = (s + 1) & (HEAD_SLOTS - 1);
         };
         ids.push(id);
@@ -321,6 +325,7 @@ fn argsort_key_dictionary(bytes: &[u8]) -> Option<Vec<u32>> {
     let mut slot_id = vec![u16::MAX; KEY_SLOTS];
     let mut distinct: Vec<u128> = Vec::new();
     let mut ids: Vec<u16> = Vec::with_capacity(n);
+    let mut probes = few_probe_budget(n, KEY_SLOTS);
     for c in keys {
         let k = u128::from_be_bytes(*c);
         let mut s = (key_hash(k) >> 51) as usize & (KEY_SLOTS - 1);
@@ -339,6 +344,8 @@ fn argsort_key_dictionary(bytes: &[u8]) -> Option<Vec<u32>> {
             if slot_key[s] == k {
                 break id;
             }
+            // As the heads.
+            probes = probes.checked_sub(1)?;
             s = (s + 1) & (KEY_SLOTS - 1);
         };
         ids.push(id);
@@ -529,6 +536,32 @@ mod tests {
         }
         for w in idx.windows(2) {
             assert!(key_at(bytes, w[0]) <= key_at(bytes, w[1]));
+        }
+    }
+
+    /// Few keys, or few first words, that all hash to the same slot: the tables give up (they
+    /// searched slot after slot, 2000 of them per key), and the argsort is right.
+    #[test]
+    fn tables_give_up_on_colliding_keys() {
+        // The hash multiplies by an odd constant: times its inverse, `j` comes out, and its
+        // high bits are 0.
+        let odd = 0x9E37_79B9_7F4A_7C15u64;
+        let inverse =
+            (0..6).fold(odd, |x: u64, _| x.wrapping_mul(2u64.wrapping_sub(odd.wrapping_mul(x))));
+        assert_eq!(odd.wrapping_mul(inverse), 1);
+        let n = 1 << 16;
+        let of = |key: &dyn Fn(u64) -> u128, values: u64| -> Vec<u8> {
+            (0..n as u64).flat_map(|i| key(i * 7919 % values).to_be_bytes()).collect()
+        };
+        let whole = of(&|j| u128::from(j.rotate_left(29)) << 64 | u128::from(j), 4096);
+        assert!(argsort_key_dictionary(&whole).is_none());
+        let heads = of(&|j| u128::from(inverse.wrapping_mul(j)) << 64, 500);
+        assert!(heads_of(&heads).is_none());
+        // As many keys and first words that do not collide.
+        assert!(argsort_key_dictionary(&of(&|j| u128::from(j) << 64, 4096)).is_some());
+        assert!(heads_of(&of(&|j| u128::from(j) << 64, 500)).is_some());
+        for bytes in [&whole, &heads] {
+            check(bytes, &argsort(bytes));
         }
     }
 

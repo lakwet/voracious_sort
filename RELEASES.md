@@ -66,12 +66,12 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   - Threads: the calling thread and threads of the rayon pool it is called
     in (or of the pool given); it never starts a thread. The calling
     thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits
-    (262 144 of 32 bits on Intel processors with cores of two kinds), those
+    (262 144 of `f32` on Intel processors with cores of two kinds), those
     under 1 MiB of other keys, and elements of more than 64 bytes.
   - Memory beside the slice, for the time of the call: with
-    `low_memory(true)` 8 MiB per thread at most and 0.6 % of the slice (0.5 GB
-    for 80 GB of `u64` on 16 threads; for keys of few possible values, which
-    are counted, up to 1/64 of the keys); by default a share of the slice that
+    `low_memory(true)` 8 to 20 MiB per thread and 0.6 % of the slice (0.5 GB
+    for 80 GB of `u64` on 16 threads), and the keys set aside when a few are out
+    of place or far from the others (about 1/8 of the slice); by default a share of the slice that
     depends on the number of threads (about 5 % on 8 threads and 9 % on 16 for
     4 to 8 GB of evenly spread keys, more of a smaller slice, less of a larger
     one). Neither mode is a sort in place.

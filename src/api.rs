@@ -122,25 +122,24 @@ pub trait Voracious<T>: slices::Sealed {
     /// is called in (the global one outside of any pool), one per physical core (fewer
     /// for slices of a few MiB; every thread of the pool for arrays of a fixed length sorted
     /// by comparing); if the pool's threads are busy, the calling thread sorts
-    /// alone. [`MtSort::threads`] names their number, [`MtSort::with_pool`] another
-    /// pool. No thread is ever started by the sort. In development: its speed and its
-    /// defaults may change from one release to the next, not its results.
+    /// alone, then waits for one of them to be free before it returns (never call it while holding
+    /// a lock that they all wait for). [`MtSort::threads`] names their number,
+    /// [`MtSort::with_pool`] another pool. No thread is ever started by the sort. In development:
+    /// its speed and its defaults may change from one release to the next, not its results.
     ///
-    /// Memory beside the slice, per thread: a few hundred slots of 4 to
-    /// 16 KiB (1 to 4 MiB), and a buffer as large as the largest group of
-    /// keys the thread sorts apart. By default such a group is a 256th of the
-    /// slice on evenly spread keys, so the buffers grow with the slice: 16
-    /// threads sorting 4 GiB of evenly spread `u32` keys take about 350 MiB
-    /// more. On keys gathered around a few values a group is up to 4 / 256 of
-    /// the slice, and the memory beside a slice under about 1 GiB can near
-    /// its size; in larger slices the groups over twice an even one are
-    /// sorted where they are. With [`MtSort::low_memory`]`(true)` a buffer is
-    /// 4 MiB at most, whatever the slice and its keys; what grows with it is the list
-    /// of its slots, 0.6 % of the slice: about 90 MiB more for
-    /// the same 4 GiB on 16 threads; the sort is then slower on evenly spread
-    /// keys from a few hundred million of them (6 to 19 % measured from 300
-    /// million to a billion keys), and as fast or faster elsewhere. Neither mode is a
-    /// sort in place: the memory grows with the number of threads and the slice.
+    /// Memory beside the slice, per thread: a few hundred slots of 4 to 16 KiB (1 to 4 MiB; up to
+    /// 16 MiB for a thread that cuts a large group alone), and a buffer as large as the largest
+    /// group of keys the thread sorts apart. By default such a group is a 256th of the slice on
+    /// evenly spread keys, so the buffers grow with the slice: 16 threads sorting 4 GiB of evenly
+    /// spread `u32` keys take about 350 MiB more. On keys gathered around a few values a group is
+    /// up to 4 / 256 of the slice, and the memory beside a slice under about 1 GiB can near its
+    /// size; in larger slices the groups over twice an even one are sorted where they are. With
+    /// [`MtSort::low_memory`]`(true)` a buffer is 4 MiB at most, whatever the slice and its keys;
+    /// what grows with it is the list of its slots, 0.6 % of the slice: about 140 MiB more for the
+    /// same 4 GiB on 16 threads; the sort is then slower on evenly spread keys from a few hundred
+    /// million of them (6 to 19 % measured from 300 million to a billion keys), and as fast or
+    /// faster elsewhere. Neither mode is a sort in place: the memory grows with the number of
+    /// threads and the slice.
     ///
     /// ```
     /// use voracious_radix_sort::Voracious;

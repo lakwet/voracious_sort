@@ -103,6 +103,11 @@ assert!(v.is_sorted());
 sur ceux du pool où il est appelé, ou du pool global de rayon. Le tri ne crée
 jamais de thread.
 
+Si les threads du pool sont occupés, le thread appelant trie seul ; avant de
+rendre la main, il attend que l'un d'eux se libère. N'appelez donc pas le tri
+en tenant un verrou que tous les threads du pool attendent : il ne rendrait
+jamais la main.
+
 **Optimisé : oui**, comme sans.
 
 ## Moins de mémoire
@@ -115,8 +120,9 @@ v.voracious_mt().low_memory(true).sort();
 assert!(v.is_sorted());
 ```
 
-**Ce que ça fait.** Prend 8 Mio par thread au plus à côté de la slice, et 0,6 %
-de la slice. Sans cette option, le tri prend davantage (2 à 10 % d'une grande
+**Ce que ça fait.** Prend 8 à 20 Mio par thread à côté de la slice, et 0,6 % de
+la slice, même avec un seul thread. Sans cette option, le tri prend davantage
+(2 à 10 % d'une grande slice ; avec un seul thread, jusqu'à un tampon aussi grand que la
 slice), et il est plus rapide sur les très grandes slices de
 clés aléatoires. Les chiffres : [Mémoire du tri
 multithread](06-guarantees.md#mémoire-du-tri-multithread).

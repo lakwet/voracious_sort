@@ -176,8 +176,17 @@ struct Place<'s, T> {
     after: Vec<T>,
 }
 
+/// Bytes of kept keys that a thread saves at once at most, on average (`waves`): as large as
+/// the buffer that it sorts a group in, in low memory mode.
+const SAVED: usize = 4 << 20;
+
 /// Writes the whole sorted array from its `parts`, in line.
 fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
+    write_places_by(keys, parts, crew.threads() * SAVED / size_of::<T>().max(1), crew)
+}
+
+/// As `write_places`, `most` keys saved at once at most (or those of one place).
+fn write_places_by<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, most: usize, crew: &Crew) {
     let mut aside: Vec<T> = parts.iter().flat_map(|p| p.aside.iter().copied()).collect();
     aside.sort_unstable();
     super::crew::mark("aside sorted");
@@ -187,7 +196,7 @@ fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
     }
     // `set_aside` keeps a key at least, `in_line` leaves one side of each limit.
     assert!(!kept.is_empty(), "gargantua: no key kept");
-    let mut places: Vec<Mutex<Place<T>>> = Vec::with_capacity(kept.len());
+    let mut places: Vec<Place<T>> = Vec::with_capacity(kept.len());
     let (mut start, mut taken) = (0, 0);
     for (i, k) in kept.iter().enumerate() {
         let comes = match kept.get(i + 1) {
@@ -203,19 +212,79 @@ fn write_places<T: Key>(keys: &mut [T], parts: Vec<Part<T>>, crew: &Crew) {
             before: Vec::new(),
             after: Vec::new(),
         };
-        places.push(Mutex::new(place));
+        places.push(place);
         taken = comes;
     }
-    // What a place's owner will overwrite in others' kept keys, saved first.
-    let threads = crew.light(size_of_val(keys));
+    for wave in waves(&places, most) {
+        write_wave(keys, &mut places[wave], crew);
+    }
+}
+
+/// The places, in groups of neighbours to write one after the other, each group saving `most`
+/// keys at most (or those of one place). Keys that all belong at one end of the array (a missing
+/// value written as 0) move every part after them by more than a part: all at once, the places
+/// would save the whole array.
+///
+/// Written in this order, a group covers no key that a later one keeps. Between two neighbours,
+/// one at most covers keys of the other: the first one, when it ends after the start of the keys
+/// that the second keeps (it then goes after it), or the second, when it starts before the end of
+/// those that the first keeps. So: the neighbours tied by the first case from the last to the
+/// first, these ties from the start of the array to its end.
+fn waves<T: Key>(places: &[Place<'_, T>], most: usize) -> Vec<Range<usize>> {
+    let after_next = |i: usize| i + 1 < places.len() && places[i].at.end > places[i + 1].kept.start;
+    let mut waves = Vec::new();
+    // Whole ties not in a wave yet, and what they save.
+    let (mut open, mut saved) = (0..0, 0);
+    let mut start = 0;
+    while start < places.len() {
+        let mut end = start + 1;
+        while after_next(end - 1) {
+            end += 1;
+        }
+        let tie: usize = places[start..end].iter().map(Place::outside).sum();
+        if saved + tie > most && !open.is_empty() {
+            waves.push(std::mem::replace(&mut open, start..start));
+            saved = 0;
+        }
+        if tie <= most {
+            (open, saved) = (open.start..end, saved + tie);
+        } else {
+            let mut last = end;
+            while last > start {
+                let (mut first, mut sum) = (last - 1, places[last - 1].outside());
+                while first > start && sum + places[first - 1].outside() <= most {
+                    first -= 1;
+                    sum += places[first].outside();
+                }
+                waves.push(first..last);
+                last = first;
+            }
+            open = end..end;
+        }
+        start = end;
+    }
+    if !open.is_empty() {
+        waves.push(open);
+    }
+    waves
+}
+
+/// Writes these places, neighbours: what one of them covers of another's kept keys is saved
+/// first.
+fn write_wave<T: Key>(keys: &mut [T], wave: &mut [Place<'_, T>], crew: &Crew) {
+    let (Some(first), Some(last)) = (wave.first(), wave.last()) else { return };
+    let (start, end) = (first.at.start, last.at.end);
+    let places: Vec<_> = wave.iter_mut().map(Mutex::new).collect();
+    let threads = crew.light(size_of_val(&keys[start..end]));
     each_range_on(threads, places.len(), crew, |_, r| {
         places[r].iter().for_each(|p| p.lock().expect("gargantua: lock").save(keys));
     });
-    let places: Vec<_> =
-        places.into_iter().map(|p| p.into_inner().expect("gargantua: lock")).collect();
-    let cuts: Vec<usize> = places.iter().skip(1).map(|p| p.at.start).collect();
-    let write = |slice: &mut [T], place: &Place<'_, T>| place.write(slice);
-    share_with(threads, split_at(keys, &cuts), places, crew, write);
+    let cuts: Vec<usize> = wave.iter().skip(1).map(|p| p.at.start - start).collect();
+    let written: Vec<&Place<'_, T>> = wave.iter().collect();
+    let write = |slice: &mut [T], place: &&Place<'_, T>| place.write(slice);
+    share_with(threads, split_at(&mut keys[start..end], &cuts), written, crew, write);
+    // Their copies are of no more use.
+    wave.iter_mut().for_each(|p| (p.before, p.after) = (Vec::new(), Vec::new()));
 }
 
 impl<T: Key> Place<'_, T> {
@@ -223,6 +292,12 @@ impl<T: Key> Place<'_, T> {
     fn inside(&self) -> Range<usize> {
         let start = self.kept.start.clamp(self.at.start, self.at.end);
         start..self.kept.end.clamp(start, self.at.end)
+    }
+
+    /// How many kept keys lie outside.
+    fn outside(&self) -> usize {
+        let start = self.kept.start.max(self.at.start);
+        self.kept.len() - self.kept.end.min(self.at.end).saturating_sub(start)
     }
 
     /// Copies the kept keys that lie outside.

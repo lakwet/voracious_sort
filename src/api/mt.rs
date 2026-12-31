@@ -112,10 +112,12 @@ impl<'a, T> MtSort<'a, T> {
     pub fn stable(self) -> Self { self }
 
     /// Whether to keep the memory used beside the slice low (`false` by default: the
-    /// fastest sort). With `true`, 8 MiB per thread at most (as for 4 threads when there
-    /// are fewer) and 0.6 % of the slice, one thread included: see the
-    /// memory of both modes in [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). Not a
-    /// sort in place.
+    /// fastest sort). With `true`, [`MtSort::sort`] takes 8 to 20 MiB per thread and 0.6 %
+    /// of the slice, on one thread too, and room for the keys that it sets aside when a few
+    /// are out of place (about 1/8 of the slice) or merges when they are in a few sorted runs
+    /// (up to half of them): see the memory of both modes in
+    /// [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). [`MtSort::sort_by_key`] has
+    /// its own. Not a sort in place.
     pub fn low_memory(mut self, low_memory: bool) -> Self {
         self.low_memory = low_memory;
         self
@@ -185,8 +187,9 @@ impl<'a, T> MtSort<'a, T> {
     }
 }
 
-/// The most memory that a thread takes in low memory mode ([`MtSort::low_memory`]).
-const LOW_MEMORY: usize = 8 << 20;
+/// The memory that a thread takes in low memory mode ([`MtSort::low_memory`]): the blocks of
+/// a part that it sorts alone (16 MiB), and its buffer (4 MiB).
+const LOW_MEMORY: usize = 20 << 20;
 
 /// Whether the sort of one thread, which may take a buffer as large as `keys`, would take more
 /// than the low memory mode allows: the multithread engine then sorts on that thread alone,
