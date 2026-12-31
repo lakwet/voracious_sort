@@ -81,7 +81,9 @@ pub(super) fn crowded_bytes<T: Key>(keys: &[T], shift: u32) -> usize {
     crowded.min(usize::MAX as u128) as usize
 }
 
-/// The largest factor of `crowded_bytes`.
+/// The largest factor of `crowded_bytes`. The time does not depend on it up to 30 million keys:
+/// 1, 4 and 16 differ no more than two runs of one program do (3 and 30 million keys of 32 and
+/// 64 bits, 16 threads, Ryzen 9 3950X and Core Ultra 185H).
 const CROWDED: u128 = 4;
 
 /// The buckets of the first split of `keys` on the digit at `shift`: those of the variant

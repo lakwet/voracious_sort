@@ -21,7 +21,9 @@ use crate::detectors::special::spread_at;
 const PER_BUCKET: usize = 16;
 
 /// The share of the sample (one key in `CROWDED`) in buckets too large for the gather from which
-/// the split is evened, and the keys of the array per key of the sample at least.
+/// the split is evened, and the keys of the array per key of the sample at least. The time does
+/// not depend on it: 4, 16 and 64 differ no more than two runs of one program do (3 and 30
+/// million keys of 32 and 64 bits, 16 threads, Ryzen 9 3950X and Core Ultra 185H).
 const CROWDED: usize = 16;
 
 /// The buckets of `keys` in place of those of the digit `top` of `buckets` values, over their

@@ -93,6 +93,22 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   radix sort keeps the slices of 2000 to 32 000 keys that 22 bits tell apart.
   Over all shapes from 500 to 10 million keys, 9 to 12 % less time on average;
   on random keys, about a quarter less from 100 000 keys to 10 million.
+- **Small slices of 32-bit keys on one thread, on ARM** (`u32`, `i32`, `f32`,
+  and `char` from 80 keys): 33 to 128 keys are sorted by networks that work on
+  whole NEON registers. From 40 keys on, 53 to 76 % of the time of 2.1.13 on
+  a Snapdragon X. The sample that a radix sort of fewer than 4096 keys looks
+  at first is sorted the same way.
+- **Few values and short ranges on one thread** (32-bit keys): four values at
+  most are counted a whole register at a time; a counted range that holds two
+  keys per value or fewer is written back without a test per value.
+- **Small slices of arrays of a fixed length**: arrays of 4 or 8 bytes are
+  sorted as integers from 24 of them on, 40 to 90 % of the time when they were
+  compared; those of 9 to 16 bytes are compared up to 256 of them, 50 to 90 %
+  of the time. Slower, up to 1.7 times on one processor: `[u32; 4]` of few
+  values, 64 of them or about 200.
+- **A narrow range with a few keys far outside** (from 4096 keys): the range
+  is confirmed on 128 to 1024 more keys before anything moves. A slice whose
+  first look misled the check no longer pays for a split that gives nothing.
 - **The 1.x code is removed** from the crate (the single-thread sorts of
   1.x were no longer reachable since 2.0; its multithread sort is the one
   replaced here). Version 1.2.2 stays on crates.io.
