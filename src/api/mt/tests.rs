@@ -297,8 +297,73 @@ fn mt_api_low_memory() {
     }
 }
 
+/// Keys counted where some places between them are no key's, and a few keys apart from them:
+/// two blocks of `char` on both sides of the surrogates and a letter; four floats, the
+/// infinities among them, a negative NaN and a small value. (The letter came between the
+/// blocks, the NaN and the small value before the infinities.)
+#[test]
+fn mt_api_counted_across_holes() {
+    let mut r = Rng(9);
+    let of = |k: u64| if k < 0x800 { 0xD000 + k as u32 } else { 0xD800 + k as u32 };
+    for n in [300_000usize, 1_000_000] {
+        let mut chars: Vec<char> =
+            (0..n).map(|_| char::from_u32(of(r.next() % 0x1000)).unwrap()).collect();
+        (chars[1], chars[n - 1]) = ('a', char::MAX);
+        let four = [-1.0f64, 1.0, f64::NEG_INFINITY, f64::INFINITY];
+        let mut f64s: Vec<f64> = (0..n).map(|_| four[r.next() as usize % 4]).collect();
+        let mut f32s: Vec<f32> = f64s.iter().map(|&k| k as f32).collect();
+        (f64s[1], f64s[2]) = (f64::from_bits(0xFFF8 << 48), -0.3);
+        (f32s[1], f32s[2]) = (f32::from_bits(0xFFC0_0000), -0.3);
+        for threads in [1, 2, 4] {
+            for low in [false, true] {
+                let what = format!("{} keys, {} threads, low memory {}", n, threads, low);
+                let (mut got, mut want) = (chars.clone(), chars.clone());
+                want.sort_unstable();
+                got.voracious_mt().threads(threads).low_memory(low).sort();
+                assert!(got == want, "char, {}", what);
+                let (mut got, mut want) = (f32s.clone(), f32s.clone());
+                want.sort_unstable_by(f32::total_cmp);
+                got.voracious_mt().threads(threads).low_memory(low).sort();
+                let same = got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "f32, {}", what);
+                let (mut got, mut want) = (f64s.clone(), f64s.clone());
+                want.sort_unstable_by(f64::total_cmp);
+                got.voracious_mt().threads(threads).low_memory(low).sort();
+                let same = got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "f64, {}", what);
+            }
+        }
+    }
+}
+
+/// Floats of two or three values that have few bits set (2.0 has one), with keys apart from
+/// them: the largest negative ones came last, or the sort panicked, a key lost.
+#[test]
+fn mt_api_counted_floats_of_few_bits() {
+    let mut r = Rng(11);
+    let nan = f64::from_bits(0xFFF8 << 48);
+    let values: [&[f64]; 4] =
+        [&[-2.0, 2.0], &[-2.0, 0.0, 2.0], &[-1.0, 1.0, f64::MIN_POSITIVE], &[0.0, 2.0]];
+    let apart = [vec![-3.0], vec![-3.0, -1.0], vec![f64::NEG_INFINITY, 1.5], vec![nan, 3.0]];
+    for n in [300_000usize, 1_000_000] {
+        for (values, apart) in values.iter().flat_map(|&v| apart.iter().map(move |a| (v, a))) {
+            let mut keys: Vec<f64> =
+                (0..n).map(|_| values[r.next() as usize % values.len()]).collect();
+            keys[1..1 + apart.len()].copy_from_slice(apart);
+            let mut want = keys.clone();
+            want.sort_unstable_by(f64::total_cmp);
+            for (threads, low) in [(1, true), (2, false), (2, true), (4, false), (4, true)] {
+                let mut got = keys.clone();
+                got.voracious_mt().threads(threads).low_memory(low).sort();
+                let same = got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "{} keys, {:?}, {:?}, {:?}", n, values, apart, (threads, low));
+            }
+        }
+    }
+}
+
 /// One thread in low memory mode: the one-thread sort while a copy of the slice stays within
-/// the memory promised (8 MiB), the engine on that thread over it; every width of key, with
+/// the memory promised (20 MiB), the engine on that thread over it; every width of key, with
 /// `threads(1)` and in a pool of one thread.
 #[test]
 fn mt_api_low_memory_on_one_thread() {
