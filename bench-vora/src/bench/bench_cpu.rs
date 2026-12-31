@@ -1240,14 +1240,7 @@ pub(super) fn machine(report: &mut Report, settings: &str) {
         format!("target features,{}", target_features()),
         format!("rustc,{}", command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into())),
         format!("sorts,{}", sort_versions()),
-        format!(
-            "commit,{}",
-            // `BENCH_COMMIT`: of sources sent without their repository.
-            std::env::var("BENCH_COMMIT")
-                .ok()
-                .or_else(|| command("git", &["describe", "--always", "--dirty"]))
-                .unwrap_or_else(|| "unknown".into())
-        ),
+        commit_line(),
         format!("settings,{}", settings),
     ];
     report.line("== machine");
@@ -1271,9 +1264,19 @@ macro_rules! ordered_by_key {
     };
 }
 
+/// The version of the code measured, as a line of the report.
+fn commit_line() -> String {
+    // `BENCH_COMMIT`: of sources sent without their repository.
+    let commit = std::env::var("BENCH_COMMIT")
+        .ok()
+        .or_else(|| command("git", &["describe", "--always", "--dirty"]));
+    format!("commit,{}", commit.unwrap_or_else(|| "unknown".into()))
+}
+
 /// The two files of a run, their first lines written: its name (`BENCH_NAME`, else `default`),
-/// how to read it.
-pub(super) fn open_report(default: &str, explained: &str) -> Report {
+/// how to read it. `goes_on`: a file already there is one of a run that was stopped, which this
+/// one goes on with; it must have measured the same code. Else it is written over.
+pub(super) fn open_report(default: &str, explained: &str, goes_on: bool) -> Report {
     // `BENCH_OUT`, else resultsbenchs/<cpu>/; `BENCH_NAME`: the bench
     // (bench, bench-type-u32, bench-big...).
     let dir: std::path::PathBuf = std::env::var("BENCH_OUT").map(Into::into).unwrap_or_else(|_| {
@@ -1290,9 +1293,19 @@ pub(super) fn open_report(default: &str, explained: &str) -> Report {
         .unwrap_or_else(|_| format!("{}-{}-{}", name, cpu_slug(), utc_stamp()));
     let path = dir.join(format!("{}.csv", stem));
     let human = dir.join(format!("{}.txt", stem));
-    // A file already there: a run that was stopped, gone on with (`BENCH_FILE` given again).
-    let before = std::fs::read_to_string(&path).unwrap_or_default();
+    let before = match goes_on {
+        true => std::fs::read_to_string(&path).unwrap_or_default(),
+        false => String::new(),
+    };
+    let commit = commit_line();
+    let other = before.lines().find(|line| line.starts_with("commit,") && **line != commit);
+    if let Some(other) = other {
+        panic!("{}: {}, not {}: give another stamp", path.display(), other, commit);
+    }
     let open = |path: &std::path::Path| {
+        if !goes_on {
+            std::fs::File::create(path).unwrap();
+        }
         std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap()
     };
     let mut report = Report {
@@ -1324,7 +1337,7 @@ pub fn run() {
     let cfg = Config::from_env();
     // A wrong `BENCH_CHECK` stops the bench now, not after its first sort.
     check_with_std();
-    let mut report = open_report("bench-cpu", EXPLAINED);
+    let mut report = open_report("bench-cpu", EXPLAINED, false);
     let started = std::time::Instant::now();
     let core = pin::pin_fastest();
     machine(&mut report, &settings(&cfg));

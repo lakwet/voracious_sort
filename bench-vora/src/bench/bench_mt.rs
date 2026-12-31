@@ -10,7 +10,8 @@
 //!   giant (1 to 5 billion, and 10 billion), as far as the memory allows;
 //! - shapes: all of the generators up to a billion keys; over it eight of them, made in place
 //!   (`GIANT`): even, two bells, Zipf, few values, nearly sorted, dates, clusters;
-//! - as many threads as physical cores, the same pool for every sort; the multithread sort asks
+//! - as many threads as physical cores, the same pool for every sort but that of 1.x, which starts
+//!   its own at each call, in its time; the multithread sort asks
 //!   for no number and takes fewer on small arrays, by its own rule;
 //! - generic build only (what a user of the crate gets).
 //!
@@ -125,11 +126,13 @@ rayon (`par_sort_unstable`), rdst, tessera-order, and voracious 1.2.2 (v1).
 
 How it is measured:
   - one pool of as many threads as the machine has physical cores, for
-    every sort; voracious takes fewer of them on small arrays, by itself;
+    every sort but v1, which starts as many of its own at each call, in its
+    time; voracious takes fewer of them on small arrays, by itself;
   - every sort sorts the same arrays, on fresh copies made outside the
     timer; over a billion keys, the array is made again for each sort;
   - no buffer is kept from one sort to the next: each pays its own memory;
   - the order of the sorts changes at each measurement, the median is kept;
+    the largest arrays are measured once, in the order of the table;
   - each result is checked: a sort that fails, or panics, has no time (NaN);
   - the crates are compiled as a user compiles them (release, no
     CPU-specific flags).
@@ -139,15 +142,17 @@ const EXPLAINED_LOW: &str = "How to read this report
 -----------------------
 Large arrays sorted on several threads with little memory beside them. Per
 type and size, first the memory: the most that each sort held beside the
-array, in MiB (blocks of 128 KiB or more); then its time: the duration of
-one sort, the ns per key, the ratio to voracious (> 1: voracious is faster).
+array, in MiB; then its time: the duration of one sort, the ns per key, the
+ratio to voracious (> 1: voracious is faster). The memory counts the blocks of
+128 KiB or more: a sort that takes smaller ones holds some MiB more, on top of
+what is written (two sorts under 10 MiB are not to be ranked by it).
 
 The sorts: voracious (`voracious_mt().low_memory(true).sort()`), the same
 without `low_memory` (default), rdst with its low memory tuner, tessera-order,
 voracious 1.2.2 (v1) and rayon (`par_sort_unstable`), which have no such mode.
 
-How it is measured: one pool of as many threads as physical cores; the array
-is made again, in place, for each sort; the median of 7 measurements to 1
+How it is measured: one pool of as many threads as physical cores (v1 starts
+its own at each call); the array is made again, in place, for each sort; the median of 7 measurements to 1
 by the size; each result is checked (its order, the sum of its keys). The
 kinds of keys are those that make a sort move every key.
 ";
@@ -700,7 +705,7 @@ pub fn run() {
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
     rayon::ThreadPoolBuilder::new().num_threads(threads_used).build_global().unwrap();
     let low = std::env::var("BENCH_LOW").is_ok_and(|v| v == "1");
-    let mut report = open_report("bench-mt", if low { EXPLAINED_LOW } else { EXPLAINED });
+    let mut report = open_report("bench-mt", if low { EXPLAINED_LOW } else { EXPLAINED }, true);
     let started = Instant::now();
     let settings = format!(
         "multithread, a pool of {} threads, fresh copies, 7 to 1 measurements by size{}",
