@@ -37,12 +37,7 @@ fn raw(shape: &str, n: usize, r: &mut Rng) -> Vec<u64> {
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or(d.into()) }
 
 trait Key:
-    Copy
-    + Send
-    + Sync
-    + voracious_radix_sort::Sortable
-    + voracious_radix_sort::MtSortable
-    + PartialOrd
+    Copy + Send + Sync + voracious_radix_sort::Sortable + voracious_radix_sort::MtSortable + PartialOrd
 {
     fn v1mt(a: &mut [Self], threads: usize);
     fn of(x: u64) -> Self;

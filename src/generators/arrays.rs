@@ -75,13 +75,13 @@ pub const SHAPES: [&str; 17] = [
 ];
 
 /// One of `m` values, the value of rank r about once in r times the logarithm of `m`: 0 first.
-fn zipf(bits: u64, m: u64) -> u64 {
+pub fn zipf(bits: u64, m: u64) -> u64 {
     let even = (bits >> 11) as f64 / (1u64 << 53) as f64;
     (((m as f64).ln() * even).exp() as u64 - 1).min(m - 1)
 }
 
 /// A number of mean 0 and of standard deviation 1.
-fn normal(bits_a: u64, bits_b: u64) -> f64 {
+pub fn normal(bits_a: u64, bits_b: u64) -> f64 {
     let even = |b: u64| ((b >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
     (-2.0 * even(bits_a).ln()).sqrt() * (std::f64::consts::TAU * even(bits_b)).cos()
 }

@@ -42,8 +42,15 @@ fn input<T>(shape: &str, n: usize, from: fn(u64) -> T) -> Vec<T> {
         "uniform" => (0..n).map(|_| from(rng(&mut s))).collect(),
         "runs16" => {
             let mut x = 0;
-            (0..n).map(|i| { if i % 16 == 0 { x = rng(&mut s) } from(x) }).collect()
-        }
+            (0..n)
+                .map(|i| {
+                    if i % 16 == 0 {
+                        x = rng(&mut s)
+                    }
+                    from(x)
+                })
+                .collect()
+        },
         "rr16" => (0..n).map(|i| from(rng(&mut s) & !0xFF | (16 * i as u64 % 256))).collect(),
         // Typhoon's "normal" (D4): mean of the 32-bit range, deviation a third of it (Box-Muller),
         // rounded and clamped to 32 bits; for u64 keys the same value in the high half.
@@ -148,8 +155,15 @@ fn stop() -> bool {
     s
 }
 
-fn run<T: Copy + Ord>(name: &str, sizes: &str, reps: usize, from: fn(u64) -> T,
-    garg: fn(&str, &mut [T]) -> bool, lsd: fn(&mut [T]), vora: fn(&mut [T])) {
+fn run<T: Copy + Ord>(
+    name: &str,
+    sizes: &str,
+    reps: usize,
+    from: fn(u64) -> T,
+    garg: fn(&str, &mut [T]) -> bool,
+    lsd: fn(&mut [T]),
+    vora: fn(&mut [T]),
+) {
     let variants = env("VARIANTS", "u,a,a2,a24,u2");
     let others = env("OTHERS", "1") == "1";
     for n in sizes.split(',').map(|s| s.trim().replace('M', "000000").parse::<usize>().unwrap()) {
@@ -181,9 +195,15 @@ fn sizes(list: &str) -> Vec<usize> {
 }
 
 /// The multithread mode (`MT=1`), uniform keys or the shapes of `SHAPES`.
-fn run_mt<T: Copy + Ord + Send>(name: &str, list: &str, reps: usize, from: fn(u64) -> T,
-    garg: fn(&str, &mut [T], usize) -> bool, vora: fn(&mut [T]),
-    vora_mt: fn(&mut [T], usize)) {
+fn run_mt<T: Copy + Ord + Send>(
+    name: &str,
+    list: &str,
+    reps: usize,
+    from: fn(u64) -> T,
+    garg: fn(&str, &mut [T], usize) -> bool,
+    vora: fn(&mut [T]),
+    vora_mt: fn(&mut [T], usize),
+) {
     let variants = env("VARIANTS", "a24,a24sl");
     let threads: Vec<usize> =
         env("THREADS", "1,2,4,6,8,12").split(',').map(|t| t.trim().parse().unwrap()).collect();
@@ -216,26 +236,49 @@ fn main() {
     let t = env("T", "both");
     if env("MT", "0") == "1" {
         if t == "u32" || t == "both" {
-            run_mt::<u32>("u32", &env("SIZES", "100M"), reps, |x| x as u32,
-                          voracious_radix_sort::ab_gargantua_mt_u32, |a| a.voracious().sort(),
-                          |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
+            run_mt::<u32>(
+                "u32",
+                &env("SIZES", "100M"),
+                reps,
+                |x| x as u32,
+                voracious_radix_sort::ab_gargantua_mt_u32,
+                |a| a.voracious().sort(),
+                |a, t| a.voracious_mt().threads(t).low_memory(true).sort(),
+            );
         }
         if t == "u64" || t == "both" {
-            run_mt::<u64>("u64", &env("SIZES", "50M"), reps, |x| x,
-                          voracious_radix_sort::ab_gargantua_mt_u64, |a| a.voracious().sort(),
-                          |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
+            run_mt::<u64>(
+                "u64",
+                &env("SIZES", "50M"),
+                reps,
+                |x| x,
+                voracious_radix_sort::ab_gargantua_mt_u64,
+                |a| a.voracious().sort(),
+                |a, t| a.voracious_mt().threads(t).low_memory(true).sort(),
+            );
         }
         return;
     }
     if t == "u32" || t == "both" {
-        run::<u32>("u32", &env("SIZES", "10M,100M"), reps, |x| x as u32,
-                   voracious_radix_sort::ab_gargantua_cfg_u32, voracious_radix_sort::ab_u32_lsd,
-                   |a| a.voracious().sort());
+        run::<u32>(
+            "u32",
+            &env("SIZES", "10M,100M"),
+            reps,
+            |x| x as u32,
+            voracious_radix_sort::ab_gargantua_cfg_u32,
+            voracious_radix_sort::ab_u32_lsd,
+            |a| a.voracious().sort(),
+        );
     }
     if t == "u64" || t == "both" {
-        run::<u64>("u64", &env("SIZES", "10M,50M"), reps, |x| x,
-                   voracious_radix_sort::ab_gargantua_cfg_u64,
-                   |a| voracious_radix_sort::ab_u64_engine("lsd", a),
-                   |a| a.voracious().sort());
+        run::<u64>(
+            "u64",
+            &env("SIZES", "10M,50M"),
+            reps,
+            |x| x,
+            voracious_radix_sort::ab_gargantua_cfg_u64,
+            |a| voracious_radix_sort::ab_u64_engine("lsd", a),
+            |a| a.voracious().sort(),
+        );
     }
 }

@@ -83,8 +83,12 @@ fn peak<T: Copy + Ord>(input: &[T], sort: impl Fn(&mut [T])) -> f64 {
 /// The bytes of `input`.
 fn all_bytes<T>(input: &[T]) -> f64 { size_of_val(input) as f64 }
 
-fn run<T: Copy + Ord>(name: &str, gens: Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>,
-    garg: fn(&str, &mut [T], usize) -> bool, one: fn(&mut [T])) {
+fn run<T: Copy + Ord>(
+    name: &str,
+    gens: Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>,
+    garg: fn(&str, &mut [T], usize) -> bool,
+    one: fn(&mut [T]),
+) {
     let only = env("GENS", "");
     for n in numbers("SIZES", "5000000") {
         for (gen, title) in &gens {

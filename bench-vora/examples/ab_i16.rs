@@ -21,7 +21,6 @@ use voracious_radix_sort::{ab_i16_gen, Voracious};
 /// The library's sorts as functions, for the tables of the variants.
 fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
 
-
 fn rng(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
@@ -389,9 +388,8 @@ fn main() {
             println!("{:>9} {:12}{} {:8.3}", n, name.replace(' ', "_"), cells, copy);
             if let Some(f) = csv.as_mut() {
                 use std::io::Write;
-                let vals: Vec<String> = (0..=sorts.len())
-                    .map(|v| format!("{:.4}", med(&times[v])))
-                    .collect();
+                let vals: Vec<String> =
+                    (0..=sorts.len()).map(|v| format!("{:.4}", med(&times[v]))).collect();
                 writeln!(f, "row,i16,{},{},{}", n, name, vals.join(",")).unwrap();
             }
         }

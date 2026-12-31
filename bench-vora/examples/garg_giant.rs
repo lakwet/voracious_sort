@@ -49,9 +49,13 @@ mod libs {
         std::io::stdout().flush().unwrap();
         // SAFETY: nothing of the bench is left to do.
         #[cfg(windows)]
-        unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+        unsafe {
+            TerminateProcess(GetCurrentProcess(), 0)
+        };
         #[cfg(unix)]
-        unsafe { _exit(0) };
+        unsafe {
+            _exit(0)
+        };
     }
 
     pub type Sort = unsafe extern "C" fn(*mut c_void, usize, usize);
@@ -121,8 +125,11 @@ fn chunks<T: Big>(keys: &mut [T], t: usize, work: impl Fn(usize, &mut [T]) -> u6
     let size = keys.len().div_ceil(t).max(1);
     std::thread::scope(|s| {
         let work = &work;
-        let hands: Vec<_> = keys.chunks_mut(size).enumerate()
-            .map(|(i, c)| s.spawn(move || work(i * size, c))).collect();
+        let hands: Vec<_> = keys
+            .chunks_mut(size)
+            .enumerate()
+            .map(|(i, c)| s.spawn(move || work(i * size, c)))
+            .collect();
         hands.into_iter().map(|h| h.join().unwrap()).fold(0, u64::wrapping_add)
     })
 }
@@ -142,8 +149,8 @@ fn fill<T: Big>(keys: &mut [T], t: usize, round: u64) -> u64 {
 /// Whether `keys` are in order, and their sum.
 fn checked<T: Big>(keys: &mut [T], t: usize) -> (bool, u64) {
     let size = keys.len().div_ceil(t).max(1);
-    let joints = keys.chunks(size).zip(keys.chunks(size).skip(1))
-        .all(|(a, b)| a.last() <= b.first());
+    let joints =
+        keys.chunks(size).zip(keys.chunks(size).skip(1)).all(|(a, b)| a.last() <= b.first());
     let bad = std::sync::atomic::AtomicBool::new(false);
     let sum = chunks(keys, t, |_, c| {
         if !c.is_sorted() {
@@ -168,7 +175,7 @@ fn sorts<T: Big + Ord + 'static>(name: &str, t: usize) -> Vec<(String, Sort<T>)>
             "rayon" => {
                 let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
                 Box::new(move |a| pool.install(|| a.par_sort_unstable()))
-            }
+            },
             other => panic!("no sort {}", other),
         }));
     }
@@ -176,8 +183,10 @@ fn sorts<T: Big + Ord + 'static>(name: &str, t: usize) -> Vec<(String, Sort<T>)>
     for (sort, path) in list.split(',').filter_map(|l| l.split_once('=')) {
         let f = libs::sort(path, &format!("{sort}_{name}")).expect("library function");
         // SAFETY: the keys of the slice, whose type is that of the function's name.
-        out.push((sort.to_string(),
-                  Box::new(move |a: &mut [T]| unsafe { f(a.as_mut_ptr().cast(), a.len(), t) })));
+        out.push((
+            sort.to_string(),
+            Box::new(move |a: &mut [T]| unsafe { f(a.as_mut_ptr().cast(), a.len(), t) }),
+        ));
     }
     out
 }
@@ -194,8 +203,11 @@ fn run<T: Big + Ord + 'static>(name: &str) {
             sort(&mut keys);
             let s = at.elapsed().as_secs_f64();
             let (sorted, after) = checked(&mut keys, t);
-            println!("{name} {n} t{t} {title} {s:.2} s {:.2} ns/key sorted={sorted} sum={}",
-                     s * 1e9 / n as f64, sum == after);
+            println!(
+                "{name} {n} t{t} {title} {s:.2} s {:.2} ns/key sorted={sorted} sum={}",
+                s * 1e9 / n as f64,
+                sum == after
+            );
             assert!(sorted && sum == after, "wrong result: {}", title);
         }
     }

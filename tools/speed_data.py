@@ -66,6 +66,8 @@ def main(folder, version):
     for cpu, title in CPUS.items():
         for kind in TYPES:
             files = sorted((pathlib.Path(folder) / cpu).glob(f"*-{kind}-generic-*.csv"))
+            # This page shows the sorts on one thread.
+            files = [file for file in files if "-mt-" not in file.name]
             if not files:
                 continue
             names, cells = rows(files[-1])

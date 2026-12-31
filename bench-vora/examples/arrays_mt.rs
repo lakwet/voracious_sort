@@ -5,8 +5,8 @@
 //! turns on the same arrays. SIZES, TYPES, SHAPES, THREADS, REPS (5), ONE;
 //! FRESH=1: buffers on new pages, as in a program's only sort.
 //! cargo run --release --example arrays_mt --features mt
-#[path = "common/fresh_pages.rs"] mod fresh_pages;
 #[path = "../../src/generators/arrays.rs"] mod arrays;
+#[path = "common/fresh_pages.rs"] mod fresh_pages;
 #[global_allocator]
 static ALLOC: fresh_pages::Fresh = fresh_pages::Fresh;
 
@@ -88,22 +88,28 @@ macro_rules! run {
                 let mut sorts: Vec<Sort<A>> = vec![
                     ("mt", Box::new(|a| pool.install(|| a.voracious_mt().threads(threads).sort()))),
                     ("rayon", Box::new(|a| pool.install(|| a.par_sort_unstable_by(order)))),
-                    ("rdst", Box::new(|a| {
-                        // SAFETY: a transparent struct of the same array; same borrow.
-                        let keys = unsafe { &mut *(a as *mut [A] as *mut [Key<$E, $N>]) };
-                        pool.install(|| keys.radix_sort_unstable())
-                    })),
+                    (
+                        "rdst",
+                        Box::new(|a| {
+                            // SAFETY: a transparent struct of the same array; same borrow.
+                            let keys = unsafe { &mut *(a as *mut [A] as *mut [Key<$E, $N>]) };
+                            pool.install(|| keys.radix_sort_unstable())
+                        }),
+                    ),
                 ];
                 // WAYS=1,2,3 (feature `ab`): the way of the multithread sort forced.
                 #[cfg(feature = "ab")]
                 for (way, name) in [(1usize, "way1"), (2, "way2"), (3, "way3")] {
                     if list("WAYS", "").contains(&way.to_string()) {
                         let pool = &pool;
-                        sorts.push((name, Box::new(move |a: &mut [A]| {
-                            voracious_radix_sort::ab_gargantua_tune("way", way);
-                            pool.install(|| a.voracious_mt().threads(threads).sort());
-                            voracious_radix_sort::ab_gargantua_tune("way", 0);
-                        })));
+                        sorts.push((
+                            name,
+                            Box::new(move |a: &mut [A]| {
+                                voracious_radix_sort::ab_gargantua_tune("way", way);
+                                pool.install(|| a.voracious_mt().threads(threads).sort());
+                                voracious_radix_sort::ab_gargantua_tune("way", 0);
+                            }),
+                        ));
                     }
                 }
                 if n <= one {

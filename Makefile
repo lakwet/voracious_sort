@@ -141,6 +141,37 @@ bench-type: ## one key type, 500 to 30M keys, cold, fresh pages (median of 11): 
 	@test -n "$(T)" || (echo "usage: make bench-type T=u32" && exit 1)
 	@$(BENCH_RUN)
 
+# The multithread sort against the crates that sort on several threads (bench-vora/src/bench/
+# bench_mt.rs: types, sizes, shapes, rivals), generic build. Every type up to 30 million keys
+# first, then all of them further: stopped early, the run leaves whole tables. Started again with
+# the same stamp, it goes on where it was: make bench-mt BENCH_STAMP=202612311030.
+BENCH_MT_TYPES = u32 u64 f32 f64 i32 i64 char arrays
+BENCH_MT_UP_TO = 30000000 200000000 1000000000 10000000000
+bench-mt: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+bench-mt: export FRESH = 1
+bench-mt: ## the multithread sort, 50k to 10G keys as the RAM allows (a day): make bench-mt [T=u32]
+	@cargo build --release $(BENCH_VORA) --bin bench_mt --features mt
+	@for most in $(BENCH_MT_UP_TO); do for t in $(if $(T),$(T),$(BENCH_MT_TYPES)); do \
+	  BENCH_MAX=$$most BENCH_TYPES=$$t BENCH_NAME=bench-mt-$$t \
+	  BENCH_FILE=bench-$(CPU_SLUG)-mt-$$t-generic-$(BENCH_STAMP) \
+	  cargo run --release $(BENCH_VORA) --bin bench_mt --features mt \
+	  || echo "bench-mt $$t up to $$most: stopped"; done; done
+
+# Large arrays with little memory beside them: the time, and the memory held. As bench-mt: goes
+# on where it was with the same stamp.
+BENCH_LOW_TYPES = u64 u32 f64 f32 u64x2 f64x2 u128
+BENCH_LOW_UP_TO = 100000000 1000000000 10000000000
+bench-mt-low: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+bench-mt-low: export FRESH = 1
+bench-mt-low: export BENCH_LOW = 1
+bench-mt-low: ## large arrays in low memory, their time and their memory: make bench-mt-low [T=u64]
+	@cargo build --release $(BENCH_VORA) --bin bench_mt --features mt
+	@for most in $(BENCH_LOW_UP_TO); do for t in $(if $(T),$(T),$(BENCH_LOW_TYPES)); do \
+	  BENCH_MAX=$$most BENCH_TYPES=$$t BENCH_NAME=bench-mt-low-$$t \
+	  BENCH_FILE=bench-$(CPU_SLUG)-mt-low-$$t-generic-$(BENCH_STAMP) \
+	  cargo run --release $(BENCH_VORA) --bin bench_mt --features mt \
+	  || echo "bench-mt-low $$t up to $$most: stopped"; done; done
+
 # The bench of one type over several code placements of the same source
 # (PLACEMENTS="align:units ...", as abench-align): one build and one file
 # per placement (bench-<cpu>-<T>-<generic|native>-place-<align>-<units>-...); the
