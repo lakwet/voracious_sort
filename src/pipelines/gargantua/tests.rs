@@ -161,6 +161,8 @@ fn mt_way_thread_keys() {
 /// through slots; a number of threads asked for is taken as it is; cores alike: all of them.
 #[test]
 fn mt_way_fast_cores() {
+    // The array below is split in place, whatever this machine's cache holds.
+    let _forced = ForcedCache::new(24 << 20);
     let (cores, limit) = (Cores { all: 8, fast: 4 }, 8 * SMALL_CORE_KEYS);
     for way in [Way::Looks, Way::Regions] {
         assert_eq!(cores_for(limit - 1, way, cores), 4);
