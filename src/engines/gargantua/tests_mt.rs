@@ -1614,7 +1614,9 @@ fn gargantua_gather_by_class() {
 #[test]
 fn gargantua_vacant_by_class() {
     use super::vacant::by_class;
-    let large = 16 * crate::cache::largest_bytes();
+    // A cache of its own: 32 times one of 128 MiB is over the integers of a 32-bit machine.
+    let _cache = crate::testing::ForcedCache::new(1 << 20);
+    let large = 16 << 20;
     assert!(by_class(large) && by_class(2 * large) && !by_class(large - 1) && !by_class(0));
 }
 
