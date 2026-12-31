@@ -588,8 +588,9 @@ fn gargantua_window_under_with_holes() {
     use super::dense::Window;
     fn check<T: Key + std::fmt::Debug>(name: &str, sample: &[T], others: &[T]) {
         let window = Window::around(sample).unwrap();
-        // Every value of 64 bits: never counted (`dense::tables`).
-        if window.last == u64::MAX {
+        // More values than a table of this machine could have (every one of 64 bits; past 32
+        // bits, on a 32-bit machine): never counted (`dense::tables`).
+        if window.last >= usize::MAX as u64 {
             return;
         }
         let mut keys = [sample, others].concat();

@@ -1602,3 +1602,31 @@ fn char_counts_fit_in_32_bits() {
     #[cfg(target_pointer_width = "64")]
     assert!(!counts_fit(u32::MAX as usize + 1) && !counts_fit(9 << 30));
 }
+
+/// `write_short_runs` writes 8 keys per run without looking at its length, the next runs
+/// overwriting the surplus: 4 runs of every lengths that fill 40 keys, counted in two tables,
+/// each run in order. (Every case, instead of a proof: the model checker did not finish this one.)
+#[test]
+fn short_runs_of_every_lengths() {
+    use crate::pipelines::devour::chain32::{ci32, cu32};
+    const N: u32 = 40;
+    let mut cases = 0;
+    for a in 0..=N {
+        for b in 0..=N - a {
+            for c in 0..=N - a - b {
+                let runs = [a, b, c, N - a - b - c];
+                let (one, two) = (runs.map(|r| r / 3), runs.map(|r| r - r / 3));
+                let want = runs.iter().zip(7u32..).flat_map(|(&r, v)| (0..r).map(move |_| v));
+                let want: Vec<u32> = want.collect();
+                let mut keys = [0u32; N as usize];
+                cu32::write_short_runs(&mut keys, 7, 4, &one, &two);
+                assert!(keys[..] == want[..], "{:?}", runs);
+                // Signed keys: `lo` is an encoded one.
+                ci32::write_short_runs(&mut keys, 7 | 1 << 31, 4, &one, &two);
+                assert!(keys[..] == want[..], "{:?}, signed", runs);
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 12_341);
+}

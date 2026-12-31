@@ -187,16 +187,17 @@ impl<'a, T> MtSort<'a, T> {
     }
 }
 
-/// The memory that a thread takes in low memory mode ([`MtSort::low_memory`]): the blocks of
-/// a part that it sorts alone (16 MiB), and its buffer (4 MiB).
-const LOW_MEMORY: usize = 20 << 20;
+/// The largest slice that one thread copies in low memory mode ([`MtSort::low_memory`]): within
+/// what the engine takes for a part that it sorts alone (blocks of 16 MiB, a buffer of 4), and
+/// no more, since the engine is then faster than the sort of one thread, or as fast (16 MiB of
+/// `u64` and of `[u64; 4]`: 0.76 and 0.54 of its time on an Apple M2; the arrays 0.52 on a Core
+/// Ultra 185H).
+const COPIED: usize = 8 << 20;
 
 /// Whether the sort of one thread, which may take a buffer as large as `keys`, would take more
-/// than the low memory mode allows: the multithread engine then sorts on that thread alone,
-/// `keys` where they are. The elements too wide for it stay (`WIDEST`).
-fn copy_too_large<T>(keys: &[T]) -> bool {
-    size_of_val(keys) > LOW_MEMORY && size_of::<T>() <= WIDEST
-}
+/// than the low memory mode allows it (`COPIED`): the multithread engine then sorts on that
+/// thread alone, `keys` where they are. The elements too wide for it stay (`WIDEST`).
+fn copy_too_large<T>(keys: &[T]) -> bool { size_of_val(keys) > COPIED && size_of::<T>() <= WIDEST }
 
 /// The threads of the pool a sort runs in: `pool`, or the rayon pool it is called in.
 fn pool_threads(pool: Option<&rayon::ThreadPool>) -> usize {

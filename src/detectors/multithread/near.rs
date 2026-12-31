@@ -280,11 +280,10 @@ fn write_wave<T: Key>(keys: &mut [T], wave: &mut [Place<'_, T>], crew: &Crew) {
         places[r].iter().for_each(|p| p.lock().expect("gargantua: lock").save(keys));
     });
     let cuts: Vec<usize> = wave.iter().skip(1).map(|p| p.at.start - start).collect();
-    let written: Vec<&Place<'_, T>> = wave.iter().collect();
-    let write = |slice: &mut [T], place: &&Place<'_, T>| place.write(slice);
+    // With their copies: each is freed by the thread that has written it.
+    let written: Vec<Place<'_, T>> = wave.iter_mut().map(Place::take).collect();
+    let write = |slice: &mut [T], place: &Place<'_, T>| place.write(slice);
     share_with(threads, split_at(&mut keys[start..end], &cuts), written, crew, write);
-    // Their copies are of no more use.
-    wave.iter_mut().for_each(|p| (p.before, p.after) = (Vec::new(), Vec::new()));
 }
 
 impl<T: Key> Place<'_, T> {
@@ -292,6 +291,13 @@ impl<T: Key> Place<'_, T> {
     fn inside(&self) -> Range<usize> {
         let start = self.kept.start.clamp(self.at.start, self.at.end);
         start..self.kept.end.clamp(start, self.at.end)
+    }
+
+    /// The place and its copies, which leave this one.
+    fn take(&mut self) -> Self {
+        let Self { kept, at, comes, before, after } = self;
+        let (before, after) = (std::mem::take(before), std::mem::take(after));
+        Self { kept: kept.clone(), at: at.clone(), comes, before, after }
     }
 
     /// How many kept keys lie outside.

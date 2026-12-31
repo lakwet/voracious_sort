@@ -363,18 +363,18 @@ fn mt_api_counted_floats_of_few_bits() {
 }
 
 /// One thread in low memory mode: the one-thread sort while a copy of the slice stays within
-/// the memory promised (20 MiB), the engine on that thread over it; every width of key, with
+/// 8 MiB, the engine on that thread over it; every width of key, with
 /// `threads(1)` and in a pool of one thread.
 #[test]
 fn mt_api_low_memory_on_one_thread() {
-    assert!(!copy_too_large(&[0u8; 100]) && !copy_too_large(&vec![0u32; LOW_MEMORY / 4]));
-    assert!(copy_too_large(&vec![0u32; LOW_MEMORY / 4 + 1]));
-    assert!(!copy_too_large(&vec![[0u64; 9]; LOW_MEMORY / 64]), "elements over a cache line");
+    assert!(!copy_too_large(&[0u8; 100]) && !copy_too_large(&vec![0u32; COPIED / 4]));
+    assert!(copy_too_large(&vec![0u32; COPIED / 4 + 1]));
+    assert!(!copy_too_large(&vec![[0u64; 9]; COPIED / 64]), "elements over a cache line");
     let mix = |i: usize| (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (i as u64 >> 3);
     let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
     macro_rules! check {
         ($t:ty, $key:expr, $order:expr) => {{
-            let limit = LOW_MEMORY / size_of::<$t>();
+            let limit = COPIED / size_of::<$t>();
             for n in [limit, limit + 1, limit / 4 * 5 + 3] {
                 let input: Vec<$t> = (0..n).map(|i| $key(mix(i))).collect();
                 let mut want = input.clone();
@@ -403,6 +403,7 @@ fn mt_api_low_memory_on_one_thread() {
     check!(i64, |k| k as i64, Ord::cmp);
     check!(f32, |k| k as u32 as f32 - 2e9, f32::total_cmp);
     check!([u64; 2], |k| [k >> 40, k], Ord::cmp);
+    check!([u64; 3], |k| [k >> 60, k >> 40, k], Ord::cmp);
 }
 
 /// A record of the sorts by key: its key, and where it was (what tells equal keys apart).

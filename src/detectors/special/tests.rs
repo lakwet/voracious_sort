@@ -121,6 +121,12 @@ fn dense_confirmed_by_other_keys() {
         assert!(du::confirmed(&a, 10, 10), "{} keys", n);
         a[at[0]] = 9;
         assert!(!du::confirmed(&a, 10, 10), "{} keys", n);
+        // The half inside is asked last.
+        a = vec![21; n];
+        at[asked / 2..].iter().enumerate().for_each(|(i, &p)| a[p] = ends(i));
+        assert!(du::confirmed(&a, 10, 10), "{} keys", n);
+        a[at[asked - 1]] = 9;
+        assert!(!du::confirmed(&a, 10, 10), "{} keys", n);
         // [-5, 4]: lo = -5 as u32, span = 9.
         let b: Vec<i32> = (0..n).map(|i| [-5, 4][i % 2]).collect();
         assert!(di::confirmed(&b, -5i32 as u32, 9) && !di::confirmed(&b, -4i32 as u32, 7));

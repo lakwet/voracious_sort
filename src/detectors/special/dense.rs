@@ -53,23 +53,7 @@ macro_rules! int_dense {
                 unmislead(values);
                 return false;
             }
-            // 3-way partition, [0, a) below, [a, i) inside, [b, n) above
-            // (branches: the inside keys are the predicted majority; a
-            // branch-free split into a buffer was slower).
-            let (mut a, mut i, mut b) = (0, 0, n);
-            while i < b {
-                let v = values[i];
-                if v < lo {
-                    values.swap(a, i);
-                    a += 1;
-                    i += 1;
-                } else if v > hi {
-                    b -= 1;
-                    values.swap(i, b);
-                } else {
-                    i += 1;
-                }
-            }
+            let (a, b) = apart(values, lo, hi);
             if 2 * (b - a) < n {
                 return false;
             }
@@ -83,6 +67,29 @@ macro_rules! int_dense {
             <$t as DevourSort>::devour_sort_impl(&mut values[..a]);
             <$t as DevourSort>::devour_sort_impl(&mut values[b..]);
             true
+        }
+
+        /// 3-way partition: `values` below `lo` in [0, a), above `hi` in [b, n), the others
+        /// between (branches: the inside keys are the predicted majority; a branch-free
+        /// split into a buffer was slower). A function of its own: what `dense` does before
+        /// does not change its loop.
+        #[inline(never)]
+        fn apart(values: &mut [$t], lo: $t, hi: $t) -> (usize, usize) {
+            let (mut a, mut i, mut b) = (0, 0, values.len());
+            while i < b {
+                let v = values[i];
+                if v < lo {
+                    values.swap(a, i);
+                    a += 1;
+                    i += 1;
+                } else if v > hi {
+                    b -= 1;
+                    values.swap(i, b);
+                } else {
+                    i += 1;
+                }
+            }
+            (a, b)
         }
 
         /// The keys of a sample that misled change places with others, so that the next
@@ -109,11 +116,16 @@ macro_rules! int_dense {
         pub(crate) fn confirmed(values: &[$t], lo: $uint, span: $uint) -> bool {
             let n = values.len();
             let asked = (n / 32).clamp(128, 1024);
-            // The positions after those of the sample.
-            let inside = (SAMPLE..SAMPLE + asked)
-                .map(|i| values[spread_at(i, n)] as $uint)
-                .filter(|k| k.wrapping_sub(lo) <= span)
-                .count();
+            // The positions after those of the sample, until half of them have the same answer.
+            let (mut inside, mut read) = (0, 0);
+            while 2 * inside < asked && 2 * (read - inside) <= asked {
+                let next = (read + SAMPLE).min(asked);
+                inside += (SAMPLE + read..SAMPLE + next)
+                    .map(|i| values[spread_at(i, n)] as $uint)
+                    .filter(|k| k.wrapping_sub(lo) <= span)
+                    .count();
+                read = next;
+            }
             2 * inside >= asked
         }
 
