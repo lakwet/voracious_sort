@@ -254,8 +254,8 @@ pub(crate) fn sort<T: Key>(keys: &mut [T], small: Small, threads: usize, low_mem
         Way::Looks => T::looks_with(keys, by_pieces::<T>(low_memory), &|piece| {
             in_disorder(piece, threads, low_memory)
         }),
-        Way::Regions => sort_mt_cfg(keys, threads, Config::small(low_memory), true),
-        Way::Split => sort_mt_cfg(keys, threads, Config::mt(low_memory), true),
+        Way::Regions => sort_mt_cfg(keys, threads, Config::small(low_memory)),
+        Way::Split => sort_mt_cfg(keys, threads, Config::mt(low_memory)),
     }
 }
 

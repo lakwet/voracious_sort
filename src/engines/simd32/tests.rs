@@ -273,12 +273,13 @@ fn wide_columns_sort_every_length() {
 #[should_panic(expected = "simd32::sort_columns_wide")]
 fn wide_columns_too_many() { sort_columns_wide(&mut [0; WIDE_MAX + 1], 0); }
 
-/// The trial of the networks on columns inside `sort_or_range` (NEON): every length it
-/// takes, both orders, sorted when the range is wide, untouched and reported when narrow.
-#[cfg(all(feature = "ab", target_arch = "aarch64"))]
+/// `sort_or_range` at every length of the NEON form, both orders: sorted when the range is
+/// wide, untouched and reported when narrow.
 #[test]
-fn sort_or_range_on_columns() {
-    use std::sync::atomic::Ordering::Relaxed;
+fn sort_or_range_every_size_to_128() {
+    if !available() {
+        return;
+    }
     let mut seed = 0x1234_5678_9ABC_DEF1u64;
     let mut next = move || {
         seed ^= seed << 13;
@@ -286,31 +287,54 @@ fn sort_or_range_on_columns() {
         seed ^= seed << 17;
         (seed >> 16) as u32
     };
-    TRIAL_COLUMNS.store(1, Relaxed);
     for n in 1..=128usize {
         for flip in [0, 1 << 31] {
             let keys: Vec<u32> = (0..n).map(|_| next()).collect();
             let (mut got, mut want) = (keys.clone(), keys.clone());
             want.sort_unstable_by_key(|k| k ^ flip);
-            if sort_or_range(&mut got, flip, 2).is_none() {
-                assert!(got == want, "{} keys, flip {:x}", n, flip);
+            let (lo, hi) = (want[0] ^ flip, want[n - 1] ^ flip);
+            match sort_or_range(&mut got, flip, 2) {
+                None => assert!(got == want, "{} keys, flip {:x}", n, flip),
+                range => assert!(range == Some((lo, hi)) && hi - lo < 2 && got == keys),
             }
-            let mut narrow: Vec<u32> = keys.iter().map(|k| k % 7 + 100).collect();
+            let mut narrow: Vec<u32> = keys.iter().map(|k| (k % 7 + 100) ^ flip).collect();
             let before = narrow.clone();
-            assert!(sort_or_range(&mut narrow, 0, 1000).is_some() && narrow == before);
+            let bounds = before.iter().map(|k| k ^ flip);
+            let want = (bounds.clone().min().unwrap(), bounds.max().unwrap());
+            assert!(sort_or_range(&mut narrow, flip, 1000) == Some(want) && narrow == before);
         }
     }
-    TRIAL_COLUMNS.store(0, Relaxed);
 }
 
-/// The second level of the trial: the 32-bit chain sends its arrays of 128 keys or fewer
-/// to the networks on columns after its order steps; every length, random keys, sorted,
-/// reversed, equal, few values, both integer types.
-#[cfg(all(feature = "ab", target_arch = "aarch64"))]
+/// The NEON networks on columns merge their 4 lanes, each already sorted: every way to split
+/// 0s and 1s between the lanes, for 8, 16 and 32 registers (a merge by compare-exchanges that
+/// is right on all of them is right on every input).
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[test]
-fn chain_on_columns() {
+fn lanes_merged_from_every_split() {
+    for rows in [8usize, 16, 32] {
+        let n = 4 * rows;
+        for split in 0..(rows + 1).pow(4) {
+            let ones: [usize; 4] =
+                std::array::from_fn(|l| split / (rows + 1).pow(l as u32) % (rows + 1));
+            let mut keys = [0u32; 128];
+            for (i, k) in keys[..n].iter_mut().enumerate() {
+                *k = (i / 4 >= rows - ones[i % 4]) as u32;
+            }
+            assert!(sort_or_range(&mut keys[..n], 0, 0).is_none());
+            let zeros = n - ones.iter().sum::<usize>();
+            let right = keys[..n].iter().enumerate().all(|(i, &k)| k == (i >= zeros) as u32);
+            assert!(right, "{} registers, ones by lane {:?}", rows, ones);
+        }
+    }
+}
+
+/// The 32-bit chain at every length up to 300 keys (the networks on the registers up to 256
+/// keys on ARM, 512 on x86): random keys, sorted, reversed, equal, few values, a sorted
+/// first half, both integer types.
+#[test]
+fn chain32_every_size_to_300() {
     use crate::pipelines::devour::chain32::{ci32, cu32};
-    use std::sync::atomic::Ordering::Relaxed;
     let mut seed = 0x0F1E_2D3C_4B5A_6978u64;
     let mut next = move || {
         seed ^= seed << 13;
@@ -318,10 +342,12 @@ fn chain_on_columns() {
         seed ^= seed << 17;
         (seed >> 16) as u32
     };
-    TRIAL_COLUMNS.store(2, Relaxed);
-    for n in 0..=200usize {
+    for n in 0..=300usize {
         let random: Vec<u32> = (0..n).map(|_| next()).collect();
-        let shapes: [Vec<u32>; 5] = [
+        let mut head = random.clone();
+        head[..n / 2 + n % 2].sort_unstable();
+        let shapes: [Vec<u32>; 6] = [
+            head,
             random.clone(),
             (0..n as u32).collect(),
             (0..n as u32).rev().collect(),
@@ -340,7 +366,6 @@ fn chain_on_columns() {
             assert!(signed == want, "i32, {} keys", n);
         }
     }
-    TRIAL_COLUMNS.store(0, Relaxed);
 }
 
 /// `sort` at every size around its three forms (the networks on columns up to half the

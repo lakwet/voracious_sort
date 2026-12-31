@@ -1,4 +1,5 @@
-// Part of the `narrow16!` macro body (`mod.rs`), included there: Short arrays and the light chain: the short sort, the light chain and its LSD, the choices per architecture.
+// Part of the `narrow16!` macro body (`mod.rs`), included there: Short arrays and the light chain:
+// the short sort, the light chain and its LSD, the choices per architecture.
 // Not a module of its own: it sees the header of the macro (imports, `K`,
 // `F`, `enc16`) and the other parts.
 
@@ -16,7 +17,10 @@ fn short_sort(arr: &mut [u16]) {
     // middle and the last key agree (Zen 2: Equal 2.2 times faster than the
     // order scan at 5000 keys).
     let first = arr[0];
-    if first == arr[n - 1] && first == arr[n / 2] && arr.iter().fold(0, |d, &v| d | (v ^ first)) == 0 {
+    if first == arr[n - 1]
+        && first == arr[n / 2]
+        && arr.iter().fold(0, |d, &v| d | (v ^ first)) == 0
+    {
         trace!("presorted");
         return;
     }

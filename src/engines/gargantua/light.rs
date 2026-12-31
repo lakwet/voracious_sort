@@ -1,9 +1,8 @@
-//! Small arrays in place, by regions (`Config::small`, and the trials of `Config::regions`
-//! without `Config::grouped`): arrays that the largest cache holds. Each thread splits a part
-//! of the array in place; the regions of keys that are not in their bucket's place are
-//! exchanged; the buckets are sorted where they are. No slot, no chain, no buffer per bucket:
-//! what the split in place through slots sets up for each thread (a few MiB, whatever the
-//! array) costs a small array more than its sort.
+//! Small arrays in place, by regions (`Config::small`): arrays that the largest cache holds.
+//! Each thread splits a part of the array in place; the regions of keys that are not in their
+//! group's place are exchanged; the groups are sorted where they are. No slot, no chain, no
+//! buffer per bucket: what the split in place through slots sets up for each thread (a few MiB,
+//! whatever the array) costs a small array more than its sort.
 //!
 //! No bet: the digit is the one the split through slots takes, read on every key.
 
@@ -12,8 +11,6 @@ use std::sync::Mutex;
 
 use super::crew::Crew;
 use super::digits::{Hist, Key, BUCKETS};
-use super::gather::{sort_pieces, Below};
-use super::known::Scratch;
 use super::top::{others, Digit};
 
 /// The bytes of the largest array sorted by these paths: the largest cache.
@@ -42,36 +39,6 @@ pub(super) fn parts(n: usize, threads: usize) -> Vec<usize> {
     (1..=threads).map(|p| (n as u128 * p as u128 / threads as u128) as usize).collect()
 }
 
-/// The low bits of the digit left out of the split of `bytes` of keys, so that
-/// its buckets hold `least` bytes or more on even keys (two buckets at least);
-/// none for `least` 0.
-pub(super) fn merged(bytes: usize, least: usize) -> u32 {
-    match least {
-        0 => 0,
-        least => 8 - (bytes / least).max(2).ilog2().min(8),
-    }
-}
-
-/// The bit from which the keys of the bucket `b` are equal, when the digit at
-/// `shift` is split without its `merged` low bits, from the value `first` on:
-/// that of the bucket's first and last values of the digit; `bit`, that of all
-/// the keys, for the bucket that goes past the digit's last value.
-pub(super) fn bucket_bit(b: usize, merged: u32, shift: u32, first: usize, bit: u32) -> u32 {
-    let (lo, hi) = ((b << merged) + first, ((b + 1) << merged) - 1 + first);
-    match lo < BUCKETS && hi >= BUCKETS {
-        true => bit,
-        false => shift + usize::BITS - ((lo % BUCKETS) ^ (hi % BUCKETS)).leading_zeros(),
-    }
-}
-
-/// How `sort_in_place` works: buckets of `least` bytes at least (0: the whole digit);
-/// the buckets sorted by `known`'s passes through a copy.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct InPlace {
-    pub(super) least: usize,
-    pub(super) known: bool,
-}
-
 /// Calls `work` once with each number below `tasks`, on the threads of `crew`.
 pub(super) fn each(tasks: usize, crew: &Crew, work: impl Fn(usize) + Sync) {
     let taken = AtomicUsize::new(0);
@@ -82,17 +49,6 @@ pub(super) fn each(tasks: usize, crew: &Crew, work: impl Fn(usize) + Sync) {
         }
         work(i);
     });
-}
-
-/// Splits `part` in place on the digit at `shift` without its `merged` low bits (buckets
-/// in the keys' order from `first`): the keys at the head of each bucket swapped to the
-/// next free place of their own, four a round, the largest bucket left for the end (the
-/// others full, it holds its keys). Returns the buckets' counts.
-pub(super) fn flag<T: Key>(part: &mut [T], shift: u32, first: usize, merged: u32) -> Hist {
-    let place = |k: &T| place(k.digit(shift), first) >> merged;
-    let hist = count_by(part, place);
-    swap_by(part, place, &hist);
-    hist
 }
 
 /// The keys of `part` counted by their bucket (`place`, below `BUCKETS`).
@@ -177,30 +133,27 @@ pub(super) fn groups_of(hist: &Hist, groups: usize) -> [u8; BUCKETS] {
 }
 
 /// Exchanges the regions of `keys` that are not in their bucket's place, from the
-/// `graph` of the parts' counts (`global`: the buckets' sizes): with `paired`, the
+/// `graph` of the parts' counts (`global`: the buckets' sizes): the
 /// regions two buckets hold of each other first, by all the threads; the others by
 /// the calling thread, the largest bucket first. Returns the buckets' ends.
 fn exchange<T: Key>(
     keys: &mut [T],
     mut graph: super::regions::RegionsGraph,
     global: &[usize],
-    paired: bool,
     crew: &Crew,
 ) -> Vec<usize> {
     use super::regions::{swap_countries, Swap};
     let buckets = global.len();
-    if paired {
-        // Each exchange brings its keys home, so no other one touches them.
-        let swaps: Vec<Swap> = (0..buckets).flat_map(|b| graph.two_cycle(b)).collect();
-        super::crew::mark("pairs");
-        let home = Shared(keys.as_mut_ptr());
-        each(swaps.len(), crew, |i| {
-            let (len, (_, a), (_, b)) = swaps[i];
-            // SAFETY: two regions of `len` keys of the array, each in the place of the
-            // other's bucket, that the graph gives to this exchange alone.
-            unsafe { std::ptr::swap_nonoverlapping(home.get().add(a), home.get().add(b), len) };
-        });
-    }
+    // Each exchange brings its keys home, so no other one touches them.
+    let swaps: Vec<Swap> = (0..buckets).flat_map(|b| graph.two_cycle(b)).collect();
+    super::crew::mark("pairs");
+    let home = Shared(keys.as_mut_ptr());
+    each(swaps.len(), crew, |i| {
+        let (len, (_, a), (_, b)) = swaps[i];
+        // SAFETY: two regions of `len` keys of the array, each in the place of the
+        // other's bucket, that the graph gives to this exchange alone.
+        unsafe { std::ptr::swap_nonoverlapping(home.get().add(a), home.get().add(b), len) };
+    });
     let mut bucket_ends = vec![0usize; buckets];
     let (mut countries, mut rest, mut at) = (Vec::with_capacity(buckets), &mut *keys, 0);
     for (b, &count) in global.iter().enumerate() {
@@ -221,7 +174,7 @@ fn exchange<T: Key>(
 }
 
 /// Sorts `keys`, covered by `top`'s digit, in place on the threads of `crew`
-/// (`Config::grouped`): as many parts as groups of the digit's values, one per thread,
+/// (`Config::regions`): as many parts as groups of the digit's values, one per thread,
 /// the groups of about as many keys each (`groups_of`, from the counts of
 /// every key); each part split in place into the groups; the regions exchanged: a
 /// part holds of a group what that group's place holds of the part's own, so nearly
@@ -274,7 +227,7 @@ pub(super) fn sort_grouped<T: Key>(
     let mut graph = RegionsGraph::new(groups);
     let global = graph.build(&counts);
     super::crew::mark("graph");
-    let group_ends = exchange(keys, graph, &global, true, crew);
+    let group_ends = exchange(keys, graph, &global, crew);
     // Each group sorted where it is.
     let home = Shared(keys.as_mut_ptr());
     let place = |g: usize| if g == 0 { 0 } else { group_ends[g - 1] }..group_ends[g];
@@ -296,72 +249,4 @@ pub(super) fn sort_grouped<T: Key>(
     };
     let left = left.into_inner().expect("gargantua: lock");
     left.into_iter().map(|at| (at.clone(), digit(&at))).collect()
-}
-
-/// Sorts `keys`, equal from `bit` up and covered by `top`'s digit, in place on the
-/// threads of `crew` (trial, `Config::regions`): each thread splits its part of the
-/// array on `top` where it is (`flag`); the regions of keys that are not in their
-/// bucket's place are then exchanged two by two; the buckets are sorted where they
-/// are, one thread each: by `leaf`, or with `known` through a copy of one bucket.
-/// Beside the array: the parts' counts, and a bucket per thread at most.
-/// Idea: Regions sort (Obeya, Kahssay, Fan, Shun, SPAA, 2019).
-pub(super) fn sort_in_place<T: Key>(
-    keys: &mut [T],
-    top: Digit,
-    bit: u32,
-    how: InPlace,
-    crew: &Crew,
-    leaf: &(impl Fn(&mut [T]) + Sync),
-) {
-    use super::regions::RegionsGraph;
-    let InPlace { least, known } = how;
-    let n = keys.len();
-    let threads = crew.threads().min(n).max(1);
-    let ends = parts(n, threads);
-    let part = |p: usize| if p == 0 { 0..ends[0] } else { ends[p - 1]..ends[p] };
-    let Digit { shift, first } = top;
-    let merged = merged(size_of_val(keys), least);
-    let buckets = BUCKETS >> merged;
-    let counts: Vec<Mutex<Vec<usize>>> = (0..ends.len()).map(|_| Mutex::new(Vec::new())).collect();
-    let home = Shared(keys.as_mut_ptr());
-    each(ends.len(), crew, |p| {
-        let range = part(p);
-        // SAFETY: the parts are disjoint ranges of the array, each taken by one task.
-        let part =
-            unsafe { std::slice::from_raw_parts_mut(home.get().add(range.start), range.len()) };
-        let hist = flag(part, shift, first, merged);
-        *counts[p].lock().expect("gargantua: lock") = hist[..buckets].to_vec();
-    });
-    let counts: Vec<Vec<usize>> =
-        counts.into_iter().map(|c| c.into_inner().expect("gargantua: lock")).collect();
-    let mut graph = RegionsGraph::new(buckets);
-    let global = graph.build(&counts);
-    super::crew::mark("graph");
-    let bucket_ends = exchange(keys, graph, &global, false, crew);
-    // The buckets sorted where they are, taken one by one by the threads.
-    let below = |b| {
-        let bit = bucket_bit(b, merged, shift, first, bit);
-        Below { bit, split: false, huge: false, known }
-    };
-    let (taken, home) = (AtomicUsize::new(0), Shared(keys.as_mut_ptr()));
-    crew.run(threads, &|_| {
-        let (mut scratch, mut copy) = (Scratch::new(), Vec::new());
-        loop {
-            let b = taken.fetch_add(1, Relaxed);
-            if b >= buckets {
-                break;
-            }
-            let (start, end) = (if b == 0 { 0 } else { bucket_ends[b - 1] }, bucket_ends[b]);
-            // SAFETY: the bucket's own places of the array; each thread takes a bucket once.
-            let out = unsafe { std::slice::from_raw_parts_mut(home.get().add(start), end - start) };
-            if !known || out.len() <= T::small_max() {
-                leaf(out);
-                continue;
-            }
-            copy.clear();
-            copy.extend_from_slice(out);
-            let read = |_, f: &mut dyn FnMut(&[T])| f(&copy);
-            sort_pieces(read, out, below(b), &mut scratch, leaf);
-        }
-    });
 }

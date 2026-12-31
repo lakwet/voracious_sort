@@ -1,4 +1,5 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays, the dev steps, the order steps of the head, the light chain and its gate of `few`.
+// Part of the `chain32` macro body (`mod.rs`), included there: The entry: sort, the large arrays,
+// the dev steps, the order steps of the head, the light chain and its gate of `few`.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -47,15 +48,8 @@ pub(crate) fn sort_before_crowd(arr: &mut [Key], most: usize, engine: &dyn Fn(&m
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
-    // Trial (dev builds, NEON): up to 128 keys by the networks on columns, after the order
-    // steps, in place of the merge sort and the standard sort.
-    #[cfg(all(feature = "ab", target_arch = "aarch64"))]
-    let columns =
-        n <= 128 && simd::TRIAL_COLUMNS.load(std::sync::atomic::Ordering::Relaxed) == 2;
-    #[cfg(not(all(feature = "ab", target_arch = "aarch64")))]
-    let columns = false;
     chain! {
-        "merge_small" if n <= MERGE_MAX && !columns => do {
+        "merge_small" if MERGED_FIRST && n <= MERGE_MAX => do {
             merge_sort(bits_of(arr), codec, codec)
         };
     }
@@ -70,11 +64,7 @@ fn sort_large(arr: &mut [Key]) {
     // A sorted head of half the array: its tail first, then one
     // merge (the whole path).
     let head = known.ascending_prefix >= n / 2;
-    if columns && !head {
-        direct(arr);
-        return;
-    }
-    if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
+    if n <= DIRECT_MAX && !head && simd::available() {
         direct(arr);
         return;
     }

@@ -63,7 +63,7 @@ mod libs {
         // is not null is that of a function of this type (`LIBS`).
         unsafe {
             let library = open(c(path).as_ptr());
-            assert!(!library.is_null(), "no library {path}");
+            assert!(!library.is_null(), "no library {}", path);
             let at = symbol(library, c(name).as_ptr());
             (!at.is_null()).then(|| std::mem::transmute::<*mut c_void, Sort>(at))
         }
@@ -101,7 +101,7 @@ impl Big for u32 {
     fn of(x: u64) -> Self { x as u32 }
     fn wide(self) -> u64 { self as u64 }
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
-        v::ab_gargantua_mt_u32(name, keys, t, true)
+        v::ab_gargantua_mt_u32(name, keys, t)
     }
     fn old(keys: &mut [Self], t: usize) { keys.voracious_mt().threads(t).low_memory(true).sort() }
 }
@@ -110,7 +110,7 @@ impl Big for u64 {
     fn of(x: u64) -> Self { x }
     fn wide(self) -> u64 { self }
     fn sort(name: &str, keys: &mut [Self], t: usize) -> bool {
-        v::ab_gargantua_mt_u64(name, keys, t, true)
+        v::ab_gargantua_mt_u64(name, keys, t)
     }
     fn old(keys: &mut [Self], t: usize) { keys.voracious_mt().threads(t).low_memory(true).sort() }
 }
@@ -196,7 +196,7 @@ fn run<T: Big + Ord + 'static>(name: &str) {
             let (sorted, after) = checked(&mut keys, t);
             println!("{name} {n} t{t} {title} {s:.2} s {:.2} ns/key sorted={sorted} sum={}",
                      s * 1e9 / n as f64, sum == after);
-            assert!(sorted && sum == after, "wrong result: {title}");
+            assert!(sorted && sum == after, "wrong result: {}", title);
         }
     }
 }

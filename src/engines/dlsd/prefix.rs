@@ -65,16 +65,13 @@ macro_rules! dlsd_prefix {
         /// `NETWORK_MAX` keys (`sort_unstable`'s insertion sort mispredicts
         /// on random keys: up to 8192 keys the sample has 16 to 32 of them).
         /// Cold, 500-1000 keys: Surface 26-28 cells of 62 faster (random
-        /// keys 0.94-0.97), Ryzen 27 at 500; nothing slower.
+        /// keys 0.94-0.97), Ryzen 27 at 500; nothing slower. On ARM the 32-bit keys as well
+        /// (300-1000 keys: 0.97-0.99 of the time); on x86 it changes nothing for them.
         #[inline(always)]
         fn sort_sample(sample: &mut [$uint]) {
-            #[cfg(feature = "ab")]
-            let net32 =
-                crate::pipelines::devour::AB_NET_SAMPLE.load(std::sync::atomic::Ordering::Relaxed);
-            #[cfg(not(feature = "ab"))]
-            let net32 = false;
-            if (<$uint>::BITS == 64 || net32) && sample.len() <= crate::engines::small::NETWORK_MAX
-            {
+            let network =
+                <$uint>::BITS == 64 || (<$uint>::BITS == 32 && cfg!(target_arch = "aarch64"));
+            if network && sample.len() <= crate::engines::small::NETWORK_MAX {
                 crate::engines::small::network_sort(sample, |k| k, |k| k);
                 return;
             }

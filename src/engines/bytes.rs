@@ -235,21 +235,11 @@ fn starts_of(counts: &[u16; VALUES]) -> [u16; VALUES] {
 /// times as it was counted.
 #[inline(never)]
 fn count_fill<const FLIP: u8>(bytes: &mut [u8]) {
-    // Dev only (feature `ab`, `AB_HIST8`): the counting mode of a trial
-    // (`COUNT_BYTE_LOADS`, `COUNT_FEW_X2`, `COUNT_FEW_X4`), else the library's.
-    #[cfg(feature = "ab")]
-    let mode = match crate::pipelines::devour::AB_HIST8.load(std::sync::atomic::Ordering::Relaxed) {
-        COUNT_LIBRARY => library_count(),
-        m => m,
-    };
-    #[cfg(not(feature = "ab"))]
     let mode = library_count();
     macro_rules! go {
         ($c:ty) => {
             match mode {
                 COUNT_BYTE_LOADS => count_fill_with::<FLIP, $c, COUNT_BYTE_LOADS>(bytes),
-                COUNT_FEW_X2 => count_fill_with::<FLIP, $c, COUNT_FEW_X2>(bytes),
-                COUNT_FEW_X4 => count_fill_with::<FLIP, $c, COUNT_FEW_X4>(bytes),
                 _ => count_fill_with::<FLIP, $c, COUNT_LIBRARY>(bytes),
             }
         };
@@ -337,13 +327,10 @@ where
 }
 
 /// How `count_fill_with` counts: by 8-byte words (`COUNT_LIBRARY`; the vector
-/// count of few values where `FEW_VECTOR`), by byte loads (the library on
-/// small-L2 x86 cores: `library_count`), or a dev trial (`AB_HIST8`): the
-/// vector count with 2 / 4 copies of its counters.
+/// count of few values where `FEW_VECTOR`), or by byte loads (small-L2 x86
+/// cores: `library_count`).
 const COUNT_LIBRARY: u8 = 0;
 const COUNT_BYTE_LOADS: u8 = 2;
-const COUNT_FEW_X2: u8 = 6;
-const COUNT_FEW_X4: u8 = 7;
 
 /// The vector count of few values (`histogram_few`) in the library: ARM
 /// only, where it was measured (Snapdragon X and M2: Binary 0.43-0.58, Few_4
@@ -365,10 +352,9 @@ const FEW_VALUES: usize = 4;
 /// summed into totals every 255 blocks. No bet: a block with a key outside
 /// these values counts that key in a table, and when such keys pass one per
 /// block the rest goes to the tables, the counts made so far kept; more
-/// values in the sample: `histogram` (4 tables). `SETS` copies of the
-/// vector counters (1 in the library; 2 / 4 a trial).
+/// values in the sample: `histogram` (4 tables).
 #[inline(always)]
-fn histogram_few<const FLIP: u8, C, const SETS: usize>(bytes: &[u8]) -> [C; VALUES]
+fn histogram_few<const FLIP: u8, C>(bytes: &[u8]) -> [C; VALUES]
 where
     C: Copy + Default + From<u8> + std::ops::AddAssign + TryFrom<u64>,
 {
@@ -404,52 +390,44 @@ where
         }
     }
     let mut totals = [0u64; VALUES];
-    // `SETS` copies of the byte counters (the vector count
-    // replicated like the tables), one per block of a group: the adds of
-    // consecutive blocks do not wait on each other.
-    let mut acc = [[[0u8; 16]; FEW_VALUES]; SETS];
-    let flush = |acc: &mut [[[u8; 16]; FEW_VALUES]; SETS], totals: &mut [u64; VALUES]| {
-        for set in acc.iter_mut() {
-            for c in 0..k {
-                let sum: u64 = set[c].iter().map(|&a| a as u64).sum();
-                totals[(cand[c] ^ FLIP) as usize] += sum;
-                set[c] = [0; 16];
-            }
+    let mut acc = [[0u8; 16]; FEW_VALUES];
+    let flush = |acc: &mut [[u8; 16]; FEW_VALUES], totals: &mut [u64; VALUES]| {
+        for c in 0..k {
+            let sum: u64 = acc[c].iter().map(|&a| a as u64).sum();
+            totals[(cand[c] ^ FLIP) as usize] += sum;
+            acc[c] = [0; 16];
         }
     };
     let (blocks, tail) = bytes.as_chunks::<16>();
-    let (groups, rest) = blocks.as_chunks::<SETS>();
     let mut since = 0;
     // Keys outside the values, counted one by one so far: more than one per
     // block on average and the values were a wrong guess (the first keys
     // were not like the rest): the remaining keys go to the tables, the
     // counts made so far kept (widen and resume, never restart).
     let mut outside = 0usize;
-    for (g, group) in groups.iter().enumerate() {
-        if outside > g * SETS {
+    for (b, block) in blocks.iter().enumerate() {
+        if outside > b {
             flush(&mut acc, &mut totals);
-            let others = histogram::<FLIP, u32, TABLES, false>(&bytes[16 * SETS * g..]);
+            let others = histogram::<FLIP, u32, TABLES, false>(&bytes[16 * b..]);
             for (t, &r) in totals.iter_mut().zip(others.iter()) {
                 *t += r as u64;
             }
             return totals.map(|t| C::try_from(t).ok().unwrap_or_default());
         }
-        for (set, block) in acc.iter_mut().zip(group.iter()) {
-            let mut hit = [0u8; 16];
-            for c in 0..k {
-                let v = cand[c];
-                for j in 0..16 {
-                    let e = (block[j] == v) as u8;
-                    set[c][j] += e;
-                    hit[j] |= e;
-                }
+        let mut hit = [0u8; 16];
+        for c in 0..k {
+            let v = cand[c];
+            for j in 0..16 {
+                let e = (block[j] == v) as u8;
+                acc[c][j] += e;
+                hit[j] |= e;
             }
-            if hit.iter().fold(1u8, |a, &h| a & h) == 0 {
-                for j in 0..16 {
-                    let miss = (hit[j] == 0) as u64;
-                    totals[(block[j] ^ FLIP) as usize] += miss;
-                    outside += miss as usize;
-                }
+        }
+        if hit.iter().fold(1u8, |a, &h| a & h) == 0 {
+            for j in 0..16 {
+                let miss = (hit[j] == 0) as u64;
+                totals[(block[j] ^ FLIP) as usize] += miss;
+                outside += miss as usize;
             }
         }
         since += 1;
@@ -459,11 +437,6 @@ where
         }
     }
     flush(&mut acc, &mut totals);
-    for block in rest {
-        for &x in block {
-            totals[(x ^ FLIP) as usize] += 1;
-        }
-    }
     for &x in tail {
         totals[(x ^ FLIP) as usize] += 1;
     }
@@ -489,9 +462,7 @@ where
     debug_assert!(n as u64 <= u32::MAX as u64);
     let counts = &match MODE {
         COUNT_BYTE_LOADS => histogram::<FLIP, C, TABLES, true>(bytes),
-        COUNT_FEW_X2 => histogram_few::<FLIP, C, 2>(bytes),
-        COUNT_FEW_X4 => histogram_few::<FLIP, C, 4>(bytes),
-        _ if FEW_VECTOR => histogram_few::<FLIP, C, 1>(bytes),
+        _ if FEW_VECTOR => histogram_few::<FLIP, C>(bytes),
         // The raw bytes: the sign applied by the read order below.
         _ => histogram::<0, C, TABLES, false>(bytes),
     };

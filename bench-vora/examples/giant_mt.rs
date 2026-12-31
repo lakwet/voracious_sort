@@ -2,11 +2,11 @@
 //! memory: the array fills most of the memory if asked to, no copy of it is kept.
 //!
 //! cargo run --release --example giant_mt --features mt
-//! Env: T (`u32`, `u64`, `u128`, `u64x2`: arrays `[u64; 2]`; default `u64`), N (keys: `10G`, `500M`;
-//! default `1G`), SORT (`low`, the default: ours with `low_memory(true)`; `ours`; `rayon`; `rdst`;
-//! `rdst-low`: with its low-memory tuner; `tessera`; `v1`: voracious 1.2.2), REPS (1). One sort per
-//! process: the system keeps the peak of the whole process. The result is checked: its order, and
-//! the sum of its keys, mixed.
+//! Env: T (`u32`, `u64`, `u128`, `u64x2`: arrays `[u64; 2]`; default `u64`), N (keys: `10G`,
+//! `500M`; default `1G`), SORT (`low`, the default: ours with `low_memory(true)`; `ours`; `rayon`;
+//! `rdst`; `rdst-low`: with its low-memory tuner; `tessera`; `v1`: voracious 1.2.2), REPS (1). One
+//! sort per process: the system keeps the peak of the whole process. The result is checked: its
+//! order, and the sum of its keys, mixed.
 
 use rayon::prelude::*;
 use rdst::RadixSort as _;
@@ -135,8 +135,8 @@ fn run<T: Key>(name: &str) {
         let time = start.elapsed().as_secs_f64();
         let right = keys.par_windows(2).all(|w| w[0] <= w[1]) && sum(&keys) == want;
         println!(
-            "{} {} keys ({:.1} GB) {} threads {}: {:.2} s, {:.2} ns per key; peak memory beside the \
-             array {:.0} MiB; {}",
+            "{} {} keys ({:.1} GB) {} threads {}: {:.2} s, {:.2} ns per key; peak memory beside \
+             the array {:.0} MiB; {}",
             name,
             n,
             size_of_val(&keys[..]) as f64 / 1e9,

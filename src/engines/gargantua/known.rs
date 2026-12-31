@@ -1,7 +1,7 @@
 //! The sort of a gathered bucket's groups when their keys are known to be
 //! equal from a bit up (`Config::known`): no detector, no sample, no bounds;
 //! two passes on the bits right under it, as many as tell most keys apart
-//! (the diverting mode's prefix, at the group's scale), then its finish.
+//! (the DLSD's prefix, at the group's scale), then its finish.
 //! Keys in tight groups, equal on the passes' bits too, are seen on the counts
 //! and on a sample, before any key moves, as are keys whose bits there do not
 //! vary: a third pass sorts the bits left when one digit holds them; else the

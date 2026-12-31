@@ -128,26 +128,9 @@ impl<const N: usize> Key for Words<N> {
     }
     #[cfg(not(any(test, feature = "voracious_multithread")))]
     fn leaf_sort(keys: &mut [Self]) { keys.sort_unstable() }
-    #[cfg(feature = "voracious_multithread")]
-    fn trial_leaf(keys: &mut [Self], which: usize) {
-        trial(keys, which, |keys| keys.sort_unstable())
-    }
     fn small_max() -> usize { MERGE_MAX }
     fn chain_with(keys: &mut [Self], engine: &dyn Fn(&mut [Self])) { chain(keys, engine) }
     fn settle_blocks(_: &mut [Self]) -> usize { 0 }
-}
-
-/// Trial (`Config::by_word`): the sort number `which` of `keys` on one thread: 1 the
-/// rollercoaster with `small` under its limit, 2 the rollercoaster with the diverting
-/// LSD there, 3 the diverting LSD whole, else the diverting LSD on pieces in the L1.
-#[cfg(feature = "voracious_multithread")]
-fn trial<T: Key>(keys: &mut [T], which: usize, small: fn(&mut [T])) {
-    match which {
-        1 => super::roller::sort(keys, small),
-        2 => super::roller::sort_with(keys, small, super::dlsd::sort),
-        3 => super::dlsd::sort(keys, small),
-        _ => super::roller::sort_fine(keys, small),
-    }
 }
 
 /// A word added to a hash: the words before it multiplied by an odd constant (the golden
@@ -168,14 +151,10 @@ key_impl!(
         fn apart(self, o: Self) -> u32 { u128::BITS - (self ^ o).leading_zeros() },
         fn with_low(self, bits: u64) -> Self { self >> 64 << 64 | u128::from(bits) },
         #[inline(always)]
-        fn mixed(self) -> u64 { mix((self >> 64) as u64, self as u64) },
-        #[cfg(feature = "voracious_multithread")]
-        fn trial_leaf(keys: &mut [Self], which: usize) { trial(keys, which, Self::leaf_sort) };
+        fn mixed(self) -> u64 { mix((self >> 64) as u64, self as u64) };
     i128 as u128: flip, flip_back, signed_wide, |_| 0, MERGE_MAX, devour_sort, chain,
         fn apart(self, o: Self) -> u32 { u128::BITS - (self ^ o).leading_zeros() },
         fn with_low(self, bits: u64) -> Self { self >> 64 << 64 | i128::from(bits) },
         #[inline(always)]
-        fn mixed(self) -> u64 { mix((self >> 64) as u64, self as u64) },
-        #[cfg(feature = "voracious_multithread")]
-        fn trial_leaf(keys: &mut [Self], which: usize) { trial(keys, which, Self::leaf_sort) }
+        fn mixed(self) -> u64 { mix((self >> 64) as u64, self as u64) }
 );

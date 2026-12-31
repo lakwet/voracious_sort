@@ -2,8 +2,11 @@
 //! and 32 inputs, as macros that hand their pairs to another macro (the exchange of two
 //! registers of the caller's key width, or a list for the tests).
 
-// Elsewhere than on x86-64 nothing uses them, for now.
-#![cfg_attr(not(target_arch = "x86_64"), allow(unused_macros, unused_imports))]
+// Used by the AVX2, AVX-512 and NEON networks; elsewhere, nothing does.
+#![cfg_attr(
+    not(any(target_arch = "x86_64", target_arch = "aarch64")),
+    allow(unused_macros, unused_imports)
+)]
 
 /// The compare-exchanges of Batcher's merge exchange on 8 inputs, handed to the macro `$m`
 /// with the registers `$r`: written out, so that the code is a straight line whatever the

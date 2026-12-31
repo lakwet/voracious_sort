@@ -30,7 +30,13 @@ fn key(shape: &str, i: u64, n: u64) -> u64 {
         "few" => mix(mix(i) % 1000),
         "sorted" => i * (u64::MAX / n),
         // Half the keys near zero, half near the top (48 bits of them vary).
-        "bimodal" => if i & 1 == 0 { mix(i) >> 16 } else { !(mix(i) >> 16) },
+        "bimodal" => {
+            if i & 1 == 0 {
+                mix(i) >> 16
+            } else {
+                !(mix(i) >> 16)
+            }
+        },
         // Every magnitude: a random number of leading zeros.
         "expo" => mix(i) >> (mix(i ^ 0x5555_5555) % 48),
         // n / 200 clusters on the top 22 bits, the keys of one spread on the bits under.
@@ -47,8 +53,12 @@ fn sums<T: Copy + Into<u64> + Sync>(keys: &[T]) -> (u64, u64) {
     keys.par_chunks(1 << 20).map(part).reduce(|| (0, 0), add)
 }
 
-fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u64) -> T,
-    garg: fn(&str, &mut [T], usize, bool) -> bool, mt: fn(&mut [T], usize)) {
+fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(
+    name: &str,
+    from: fn(u64) -> T,
+    garg: fn(&str, &mut [T], usize) -> bool,
+    mt: fn(&mut [T], usize),
+) {
     let v = env("VARIANT", "a24slmgbonewA");
     for n in numbers("SIZES", "100000000") {
         let mut keys = vec![T::default(); n];
@@ -65,9 +75,20 @@ fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u
                         keys.par_chunks_mut(1 << 20).enumerate().for_each(fill);
                         let before = sums(&keys);
                         let clock = Instant::now();
-                        if peeka == 1 { mt(&mut keys, t) } else { assert!(garg(&v, &mut keys, t, true)) }
+                        if peeka == 1 {
+                            mt(&mut keys, t)
+                        } else {
+                            assert!(garg(&v, &mut keys, t))
+                        }
                         ns.push(format!("{:.2}", clock.elapsed().as_nanos() as f64 / n as f64));
-                        assert!(keys.is_sorted() && sums(&keys) == before, "{name} {n} {shape} t{t}");
+                        assert!(
+                            keys.is_sorted() && sums(&keys) == before,
+                            "{} {} {} t{}",
+                            name,
+                            n,
+                            shape,
+                            t
+                        );
                     }
                     let who = ["garg", "peeka"][peeka];
                     println!("{name} {n} t{t} {shape} {who} {}", ns.join(" "));
@@ -80,8 +101,18 @@ fn run<T: Copy + Ord + Default + Send + Sync + Into<u64>>(name: &str, from: fn(u
 fn main() {
     use voracious_radix_sort::{ab_gargantua_mt_u32, ab_gargantua_mt_u64};
     if env("T", "u64") == "u32" {
-        run("u32", |x| (x >> 32) as u32, ab_gargantua_mt_u32, |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
+        run(
+            "u32",
+            |x| (x >> 32) as u32,
+            ab_gargantua_mt_u32,
+            |a, t| a.voracious_mt().threads(t).low_memory(true).sort(),
+        );
     } else {
-        run("u64", |x| x, ab_gargantua_mt_u64, |a, t| a.voracious_mt().threads(t).low_memory(true).sort());
+        run(
+            "u64",
+            |x| x,
+            ab_gargantua_mt_u64,
+            |a, t| a.voracious_mt().threads(t).low_memory(true).sort(),
+        );
     }
 }

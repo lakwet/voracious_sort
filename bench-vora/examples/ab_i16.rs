@@ -4,7 +4,8 @@
 //! Env: SORTS="v2,std,turbo" (v2: the library; blazing is always the last
 //! column),
 //! DOM_SIZES, TOTAL, REPS (default 7), COLD=1, CSV=path + CPU=name.
-//! Output: ns per key, each sort timed alone (its copy outside the timer), median of the reps, random order.
+//! Output: ns per key, each sort timed alone (its copy outside the timer), median of the reps,
+//! random order.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]

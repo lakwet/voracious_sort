@@ -22,8 +22,12 @@ fn stream_copy(src: &[u8], dst: &mut [u8]) {
             for i in (0..src.len()).step_by(64) {
                 let s = src.as_ptr().add(i).cast::<__m128i>();
                 let d = dst.as_mut_ptr().add(i).cast::<__m128i>();
-                let (a, b, c, e) = (_mm_loadu_si128(s), _mm_loadu_si128(s.add(1)),
-                                    _mm_loadu_si128(s.add(2)), _mm_loadu_si128(s.add(3)));
+                let (a, b, c, e) = (
+                    _mm_loadu_si128(s),
+                    _mm_loadu_si128(s.add(1)),
+                    _mm_loadu_si128(s.add(2)),
+                    _mm_loadu_si128(s.add(3)),
+                );
                 _mm_stream_si128(d, a);
                 _mm_stream_si128(d.add(1), b);
                 _mm_stream_si128(d.add(2), c);
@@ -42,8 +46,12 @@ fn timed(src: &[u8], dst: &mut [u8], t: usize, stream: bool) -> f64 {
     let start = Instant::now();
     std::thread::scope(|s| {
         for (a, b) in src.chunks(part).zip(dst.chunks_mut(part)) {
-            s.spawn(move || if stream && a.len() % 64 == 0 { stream_copy(a, b) } else {
-                b.copy_from_slice(a)
+            s.spawn(move || {
+                if stream && a.len() % 64 == 0 {
+                    stream_copy(a, b)
+                } else {
+                    b.copy_from_slice(a)
+                }
             });
         }
     });
@@ -69,7 +77,10 @@ fn main() {
             let gbs = 2.0 * n as f64 / sec / 1e9;
             let ns_key = 4.0 * sec / (n / 4) as f64 * 1e9;
             let kind = if stream { "stream" } else { "plain" };
-            println!("t{t:<3} {kind:>6} {gbs:7.1} GB/s (read+write)  4 passes of u32 = {ns_key:5.2} ns/key");
+            println!(
+                "t{t:<3} {kind:>6} {gbs:7.1} GB/s (read+write)  4 passes of u32 = {ns_key:5.2} \
+                 ns/key"
+            );
         }
     }
 }

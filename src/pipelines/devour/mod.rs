@@ -103,14 +103,6 @@ pointer_width!(usize, u16);
 #[cfg(target_pointer_width = "16")]
 pointer_width!(isize, i16);
 
-/// Dev only (feature `ab`): the switches and helpers of the A/B trials of this
-/// module (`ab_flags.rs`), re-exported here so that their paths stay the same.
-#[cfg(feature = "ab")]
-mod ab_flags;
-#[cfg(feature = "ab")]
-#[allow(unused_imports)]
-pub(crate) use ab_flags::*;
-
 // The 32-bit chains (u32 / i32 / f32 and char): the large keys back to the
 // DLSD.
 /// Beyond `DLSD_MAX` keys, keys whose `key - min` fits this many

@@ -1,4 +1,5 @@
-// Part of the `narrow16!` macro body (`mod.rs`), included there: `chain2`, the chain of the larger arrays, and its size thresholds (domain count, u64 counters).
+// Part of the `narrow16!` macro body (`mod.rs`), included there: `chain2`, the chain of the larger
+// arrays, and its size thresholds (domain count, u64 counters).
 // Not a module of its own: it sees the header of the macro (imports, `K`,
 // `F`, `enc16`) and the other parts.
 

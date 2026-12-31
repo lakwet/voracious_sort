@@ -43,6 +43,16 @@ impl RegionsGraph {
         }
     }
 
+    /// The regions that come in `country` and those that go out of it.
+    #[cfg(test)]
+    pub(super) fn country(&self, country: usize) -> Country { self.countries[country].clone() }
+
+    /// Replaces them.
+    #[cfg(test)]
+    pub(super) fn set_country(&mut self, country: usize, regions: Country) {
+        self.countries[country] = regions;
+    }
+
     /// The graph of the blocks' histograms (blocks in order); the global histogram.
     pub(crate) fn build(&mut self, histograms: &[Vec<usize>]) -> Vec<usize> {
         let global = aggregate_histograms(histograms);
@@ -86,7 +96,7 @@ impl RegionsGraph {
         self.countries[dest][0].push((ori, start, l));
     }
 
-    fn swap_regions(
+    pub(super) fn swap_regions(
         &mut self,
         country: usize,
         incoming: &mut Vec<RegionInfo>,

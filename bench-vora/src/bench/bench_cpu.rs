@@ -56,8 +56,8 @@
 //! default half the RAM), `BENCH_TYPES` (filter), `BENCH_OUT` (output
 //! directory, default the repository root), `BENCH_PIN=0` (do not pin the
 //! thread to a fast core on hybrid CPUs; `slow`: pin it to a slow one),
-//! `BENCH_SIZES` (these sizes instead of the list, any value, e.g. `500,10000`; `BENCH_BIG_SIZES` for `big`), `BENCH_SORTS`
-//! (only these sorts besides v2, e.g. `std,glidesort,blazing`),
+//! `BENCH_SIZES` (these sizes instead of the list, any value, e.g. `500,10000`; `BENCH_BIG_SIZES`
+//! for `big`), `BENCH_SORTS` (only these sorts besides v2, e.g. `std,glidesort,blazing`),
 //! `BENCH_MIN_ARRAYS` (arrays sorted per measurement at least, default 5),
 //! `BENCH_MIN_SORTS` (arrays sorted at least at given sizes, over the
 //! repetitions, e.g. `2000000:8,10000000:5`), `BENCH_AB=1` (integers: a
@@ -274,7 +274,7 @@ struct Variant<'a, T> {
 }
 
 /// The two fastest rivals of each type (geometric mean over every
-/// distribution and size, benchbilan of 2026-11-17 on the Ryzen 3950X, Core
+/// distribution and size, measured on 2026-11-17 on the Ryzen 3950X, Core
 /// Ultra 185H and Core i5-4690K), and a third
 /// one where it beats the v2 on cases the two do not
 /// (in brackets its strongest case, time over
@@ -428,7 +428,8 @@ pub(super) fn sorted_copy_of<T: Clone + PartialOrd>(
     };
     let mut want = input.to_vec();
     want.sort_unstable_by(cmp);
-    if out.len() != want.len() || !out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal) {
+    let same = |(a, b): (&_, &_)| cmp(a, b) == Ordering::Equal;
+    if out.len() != want.len() || !out.iter().zip(&want).all(same) {
         return false;
     }
     same_elements_per_key(out, &want, cmp)
@@ -822,7 +823,8 @@ fn human_table(
         );
         // Won by v2 beyond a tie (within 3 % or under 2 ns per sort, the
         // viewer's and the articles' rule).
-        let tie = |a: f64, b: f64| (a - b).abs() * (size as f64) < 2.0 || (a / b - 1.0).abs() <= 0.03;
+        let tie =
+            |a: f64, b: f64| (a - b).abs() * (size as f64) < 2.0 || (a / b - 1.0).abs() <= 0.03;
         let wins = rows.iter().filter(|r| r.1[v] > r.1[0] && !tie(r.1[v], r.1[0])).count();
         let cell = if v == 0 { String::new() } else { format!("{} / {}", wins, rows.len()) };
         win_line += &format!(" | {:>w$}", cell, w = CELL);
@@ -1311,7 +1313,8 @@ pub fn run() {
                         variant("tessera", |a: &mut [$t]| tessera_order::sort(a)),
                         $($extra),*
                     ];
-                    bench(r, &cfg, stringify!($t), &$gens, &keep_sorts(stringify!($t), variants), |a, b| a <= b, 0);
+                    let sorts = keep_sorts(stringify!($t), variants);
+                    bench(r, &cfg, stringify!($t), &$gens, &sorts, |a, b| a <= b, 0);
                 }
             };
         }
@@ -1588,7 +1591,8 @@ pub fn run() {
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     variants.extend(vec![$($extra),*]);
-                    bench(r, &cfg, concat!("records ", $label), &$gens, &keep_sorts(concat!("records ", $label), variants), $ordered, 0);
+                    let sorts = keep_sorts(concat!("records ", $label), variants);
+                    bench(r, &cfg, concat!("records ", $label), &$gens, &sorts, $ordered, 0);
                 }
             };
         }

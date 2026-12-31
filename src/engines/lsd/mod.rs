@@ -119,18 +119,12 @@ fn wide_bound_32(cache_max: usize, large_pages: bool) -> usize {
 }
 
 /// x86-64 generic builds: whether the BMI2 twins of the 32-bit LSDs run (an
-/// Intel CPU with BMI2, `dlsd::bmi2`; dev switch `AB_NO_BMI2_LSD` off). Their
+/// Intel CPU with BMI2, `dlsd::bmi2`). Their
 /// passes shift digits by run-time amounts: `shr r, cl` costs 3 uops on Intel
 /// cores, `shrx` 1 (the same reason as the DLSD's twin).
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
-fn bmi2() -> bool {
-    #[cfg(feature = "ab")]
-    if AB_NO_BMI2_LSD.load(std::sync::atomic::Ordering::Relaxed) {
-        return false;
-    }
-    super::dlsd::bmi2()
-}
+fn bmi2() -> bool { super::dlsd::bmi2() }
 
 /// One LSD module per key width and codec. `twin`: the module compiled with
 /// BMI2 that the entries call when the CPU has it; `tf`: the target feature

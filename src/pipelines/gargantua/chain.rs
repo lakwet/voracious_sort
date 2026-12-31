@@ -94,7 +94,7 @@ pub(crate) fn order<T: Key>(
             let looked = parts.iter().any(|part| part.len() == keys.len());
             sort(keys, parts, Known { looked, ..Known::from(bit) })
         };
-        let in_place = cfg.regions > 0;
+        let in_place = cfg.regions;
         if routes::tried(Route::Runs, n, || runs::settled(keys, slot, in_place, crew, sort)) {
             return None;
         }
@@ -216,10 +216,11 @@ pub(crate) fn counted<T: Key>(keys: &mut [T], window: Window, crew: &Crew) -> bo
 }
 
 /// What it costs to count a key in a table, in bytes read once (`Crew::light`). On x86, four reads
-/// of the key, of 32 bits at least: a million `f32` of a few tens of thousands of values took 2.2 ns
-/// each with the threads of one read, 1.2 with these, and 0.8 by one thread's own sort (Core Ultra
-/// 185H, 16 threads). On ARM, one read of 8 bytes at least: with four, the slow cores of an Apple
-/// M2 were called from a million 64-bit keys on, and took 1.1 to 1.3 times as long as without them.
+/// of the key, of 32 bits at least: a million `f32` of a few tens of thousands of values took 2.2
+/// ns each with the threads of one read, 1.2 with these, and 0.8 by one thread's own sort (Core
+/// Ultra 185H, 16 threads). On ARM, one read of 8 bytes at least: with four, the slow cores of an
+/// Apple M2 were called from a million 64-bit keys on, and took 1.1 to 1.3 times as long as without
+/// them.
 pub(crate) fn count_bytes<T>() -> usize {
     match cfg!(target_arch = "aarch64") {
         true => size_of::<T>().max(size_of::<u64>()),

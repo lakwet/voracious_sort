@@ -43,7 +43,8 @@ fn miri_arrays_sorted() {
             ($($t:ty, $n:literal, $bits:expr, $of:expr);*) => {$(
                 let arr: Vec<[$t; $n]> = keys.iter().map(|&k| {
                     let of: fn(u64) -> $t = $of;
-                    std::array::from_fn(|i| of(if i == 0 { k % 3 } else { k.rotate_left(i as u32 * 7) }))
+                    let word = |i| if i == 0 { k % 3 } else { k.rotate_left(i as u32 * 7) };
+                    std::array::from_fn(|i| of(word(i)))
                 }).collect();
                 check(&arr, $bits);
                 // In order, then in the reverse one: left as they are, or turned over.

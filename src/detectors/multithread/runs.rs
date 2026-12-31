@@ -377,7 +377,7 @@ pub(crate) fn merge<T: Key>(keys: &mut [T], ends: &[usize], part: usize, slot: u
     });
     let source = Source::laid(&sp, &loose, parts);
     let bit = 8 * T::BYTES as u32;
-    let below = Below { bit, split: false, huge: false, known: false };
+    let below = Below { bit, split: false, known: false };
     // The pieces of the runs, sorted as any keys: faster than merging them, or
     // as fast (saws: 0.4 to 0.7 of the time, four machines).
     sort_home(sp, source, &[], crew, below, T::leaf_sort);
@@ -519,3 +519,5 @@ fn mirrored_parts<T: Key>(
         }
     });
 }
+
+#[cfg(test)] mod tests;

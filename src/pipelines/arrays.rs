@@ -2,7 +2,8 @@
 //! thread, in dictionary order: the first element first, each in its type's order. Those of 128
 //! bits at most are sorted as one integer, in place when an integer has their size, else by that
 //! integer as a key; the longer ones by comparing, the floats as the integers of their bits (by
-//! their first 128 bits as a key, then by comparing: no faster but where the first elements repeat).
+//! their first 128 bits as a key, then by comparing: no faster but where the first elements
+//! repeat).
 
 use super::devour::{devour_sort, DevourSort};
 use super::famished::famished_sort_unstable_by_key;

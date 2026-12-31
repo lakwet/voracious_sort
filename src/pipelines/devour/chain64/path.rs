@@ -1,4 +1,5 @@
-// Part of the `chain64` macro body (`mod.rs`), included there: The engine of a chunk (its choice) and the path of ordered arrays.
+// Part of the `chain64` macro body (`mod.rs`), included there: The engine of a chunk (its choice)
+// and the path of ordered arrays.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
@@ -33,10 +34,6 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
     } else if n >= roller_from() {
         trace!("roller");
         rr::roller(bits);
-    } else if n >= DENSE_MIN && mid_mode() & 4 != 0 {
-        // Dev only: the DLSD without its cluster check.
-        trace!("dlsd");
-        dd::dlsd_with(bits, buffer);
     } else if n >= DENSE_MIN {
         // The DLSD, unless its own sorted sample shows tight
         // clusters.

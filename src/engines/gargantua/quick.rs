@@ -1,8 +1,6 @@
 //! The groups of the small arrays (`light::sort_grouped`) sorted by the vectorised quicksort
 //! (`vquick`, `vquick64`) when their keys are integers or floats of 32 or 64 bits and the CPU
 //! has its instructions: in place, with no buffer as large as the group.
-//!
-//! Trial (dev builds, variant letter `Q`): the gathered buckets of the split through slots.
 
 use super::digits::Key;
 use super::float::F32;
@@ -71,7 +69,7 @@ fn wide<T: Key>(keys: &mut [T]) -> bool {
     true
 }
 
-/// Trial: sorts `keys`: by the vectorised quicksort when they are 32-bit or 64-bit integers or
+/// Dev builds: sorts `keys` by the vectorised quicksort when they are 32-bit or 64-bit integers or
 /// floats (split on their magnitude or not), by `Key::leaf_sort` otherwise.
 #[cfg(any(test, feature = "ab"))]
 pub(super) fn sort<T: Key>(keys: &mut [T]) {

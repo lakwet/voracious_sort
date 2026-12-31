@@ -17,21 +17,6 @@ fn sizes_read() {
     }
 }
 
-/// The L1 read where the system reports it: within its range, a power of two times a
-/// small factor at most the L2 (the L2 used is never under it), the same at each call.
-#[cfg(feature = "voracious_multithread")]
-#[test]
-fn l1_read() {
-    let l1 = l1_bytes();
-    assert_eq!(l1, l1_bytes());
-    if let Some(l1) = l1 {
-        assert!((8 << 10..=1 << 20).contains(&l1) && l1 <= sizes().l2, "L1 of {} bytes", l1);
-    }
-    if cfg!(any(windows, target_os = "linux", target_os = "macos")) && !cfg!(miri) {
-        assert!(l1.is_some(), "no L1 reported");
-    }
-}
-
 /// The cores read on the systems that report them: one at least, no more than
 /// the logical CPUs, one or several per core; never more threads than usable.
 #[test]

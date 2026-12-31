@@ -3,13 +3,13 @@
 //!
 //! cargo run --release --example ab_u32 --features "bench ab"
 //! Env: T=u32|i32|char (default u32); SORTS="v2,lsd,std,blz" (`v2` the library,
-//! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a cell whose path
-//! ends in the LSD is what the chain's failed questions cost);
+//! `lsd` the LSD engine alone, no detector (`dlsd`, `roller`: those engines alone): v2 - lsd on a
+//! cell whose path ends in the LSD is what the chain's failed questions cost);
 //! `copy` (f32 only) the u32 chain on the encoded keys;
 //! DOM_SIZES="300,1000,..."; TOTAL (keys per measure, default 4M);
-//! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as printed); CHECK=1 (every sort
-//! against `sort_unstable` first); FRESH=1 (new pages for every allocation
-//! of 128 KiB or more: `common/fresh_pages.rs`).
+//! GEN=text (only the distributions containing text); GENS=a,b (only these, short names as
+//! printed); CHECK=1 (every sort against `sort_unstable` first); FRESH=1 (new pages for every
+//! allocation of 128 KiB or more: `common/fresh_pages.rs`).
 //! TRACE build (feature `v2_trace`): the decision labels of v2 per cell.
 //! Output: ns per key, each sort timed alone (its fresh copy outside the
 //! timer), median of REPS (7), random order; the last column: the copy alone.
@@ -103,11 +103,8 @@ impl Key for i32 {
     fn enc(k: i32) -> u32 { (k as u32) ^ 0x8000_0000 }
 }
 
-/// f32 engines on the encoded keys (`ab_f32_engine`), by name prefix and
-/// by name.
-const F32_PREFIXES: [&str; 8] =
-    ["u_", "raw_e_", "step_", "roller2_", "p_flag", "p_scat", "p_r2", "p_blk"];
-const F32_NAMES: [&str; 5] = ["v2onn", "v2onv", "v2onf", "v2onc", "v2best"];
+/// f32 engines on the encoded keys (`ab_f32_engine`), by name prefix.
+const F32_PREFIXES: [&str; 3] = ["u_", "raw_e_", "step_"];
 
 /// The `char` as its code points (`u32`, same order).
 fn codes(w: &mut [char]) -> &mut [u32] {
@@ -285,7 +282,7 @@ key8!(
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
 /// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
-/// `pack`, `dv6`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
+/// `dlsds`, `sm`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
 /// the 64-bit distributions (`wide64_extra`).
 macro_rules! key64 {
     ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {
@@ -423,10 +420,6 @@ type SortFn<T> = Box<dyn Fn(&mut [T])>;
 /// map to their function; the others keep `run`, whose prefixes set a trial
 /// switch around the sort.
 fn resolve<T: Key>(name: &str) -> SortFn<T> {
-    if name.starts_with("v2eq") {
-        // Its 8-bit switches are set outside the timer (`bytes8_mask`).
-        return Box::new(T::v2);
-    }
     match name {
         "v2" => Box::new(T::v2),
         "std" => Box::new(T::reference),
@@ -452,52 +445,13 @@ fn resolve<T: Key>(name: &str) -> SortFn<T> {
     }
 }
 
-/// The 8-bit switches a column runs with (`v2eq<mask>`; 0 for the others),
-/// stored before each sort, outside the timer.
-fn bytes8_mask(name: &str) -> u32 { name.strip_prefix("v2eq").map_or(0, |v| v.parse().unwrap()) }
-
 fn run<T: Key>(name: &str, w: &mut [T]) {
-    // `v2eq<mask>`: the library with the 8-bit trials of `mask`
-    // (`ab_set_bytes8`; 0 the library itself, same switch stores).
-    if let Some(v) = name.strip_prefix("v2eq") {
-        voracious_radix_sort::ab_set_bytes8(v.parse().unwrap());
-        T::v2(w);
-        voracious_radix_sort::ab_set_bytes8(0);
-        return;
-    }
-    // `sepN_<sort>`: <sort> with the 64-bit separate small sort's mode N.
-    if let Some(rest) = name.strip_prefix("sep") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_sep(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_sep(0);
-            return;
-        }
-    }
     // `l2mN_<sort>`: <sort> with the L2 and largest cache forced to N MiB.
     if let Some(rest) = name.strip_prefix("l2m") {
         if let Some((v, sort)) = rest.split_once('_') {
             voracious_radix_sort::ab_set_l2(v.parse::<usize>().unwrap() << 20);
             run(sort, w);
             voracious_radix_sort::ab_set_l2(0);
-            return;
-        }
-    }
-    // `finN_<sort>`: <sort> with the DLSD's finish trial mode N.
-    if let Some(rest) = name.strip_prefix("fin") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_finish(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_finish(0);
-            return;
-        }
-    }
-    // `midN_<sort>`: <sort> with the 64-bit chain's mid-size trial mode N.
-    if let Some(rest) = name.strip_prefix("mid") {
-        if let Some((v, sort)) = rest.split_once('_') {
-            voracious_radix_sort::ab_set_mid(v.parse().unwrap());
-            run(sort, w);
-            voracious_radix_sort::ab_set_mid(0);
             return;
         }
     }
@@ -513,45 +467,13 @@ fn run<T: Key>(name: &str, w: &mut [T]) {
         "glide" => T::glide(w),
         "lsd" => T::lsd(w),
         "copy" => T::copy(w),
-        "dlsd" | "dlsdr" | "dlsds" | "sm" | "smprof" | "dlsd32p" | "dlsdk" | "roller" | "lsd8"
-        | "lsd8r" | "lsd8s" | "dlsd32" | "dlsdprof" | "dlsd32n" | "lsdlight" | "roller2"
+        "dlsd" | "dlsdr" | "dlsds" | "sm" | "roller" | "lsd8" | "lsd8r" | "lsd8s" | "dlsd32"
         | "pack" | "rdst" => T::engine(name, w),
-        "panta" | "v2col" | "v2col2" | "garg" | "gargl" => T::engine(name, w),
-        d if d.starts_with("dv") || d.starts_with("nw_") || d.starts_with("lsdw") => {
-            T::engine(name, w)
-        },
+        "panta" | "garg" | "gargl" => T::engine(name, w),
+        d if d.starts_with("nw_") || d.starts_with("lsdw") => T::engine(name, w),
         // f32: a u32 engine on the encoded keys (`ab_f32_engine`).
-        d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) || F32_NAMES.contains(&d) => {
-            T::engine(name, w)
-        },
-        "raw_split" | "raw_whole" | "raw_i32" | "raw_split2" => T::engine(name, w),
-        a if a == "nobmil"
-            || a == "nop_first"
-            || a == "nop_last"
-            || a == "raw_chain_xr"
-            || a == "raw_chain_xs"
-            || a.starts_with("raw_chain_xz")
-            || a.starts_with("f32t")
-            || a.starts_with("f32prof")
-            || a == "raw_eqw"
-            || a == "raw_chain_cand"
-            || a == "raw_chain_xt"
-            || a.starts_with("raw_chain_xe")
-            || a.starts_with("raw_chain_xl")
-            || a.starts_with("raw_chain_xm")
-            || a.starts_with("raw_auto")
-            || a.starts_with("rawb_auto")
-            || a.starts_with("rawc_cut")
-            || a.starts_with("rawd_cut") =>
-        {
-            T::engine(a, w)
-        },
-        "raw_i32b" | "raw_int" | "raw_eq" | "raw_combo" | "raw_hook" | "raw_hook0"
-        | "raw_hook2" | "raw_chain" | "raw_chain_eq" | "raw_chain_sp" | "hk_all" | "hk_allf"
-        | "hk_alll" | "hk_tops" | "hk_stat" | "hk_sp" | "hk_int" | "hk_intf" | "raw_chain_xf"
-        | "raw_chain_x" | "raw_chain_y" | "raw_chain_xh" | "raw_chain_yh" | "raw_chain_xc"
-        | "raw_chain_xk" | "raw_chain_s1" | "raw_chain_s2" | "raw_chain_s3" => T::engine(name, w),
-        d if d.starts_with("lsdnt") => T::engine(name, w),
+        d if F32_PREFIXES.iter().any(|p| d.starts_with(p)) => T::engine(name, w),
+        "f32t" | "nop_first" | "nop_last" | "raw_i32b" => T::engine(name, w),
         "v2" => T::v2(w),
         // An unknown name used to run another sort silently (a run of new
         // columns measured the library; `raw_e_lsd` was the rollercoaster).
@@ -719,7 +641,6 @@ cols,{},size,gen,{}",
             // alone, for reference.
             let k = sorts.len() + 1;
             let fns: Vec<SortFn<T>> = sorts.iter().map(|s| resolve::<T>(s)).collect();
-            let masks: Vec<u32> = sorts.iter().map(|s| bytes8_mask(s)).collect();
             let mut times = vec![Vec::new(); k];
             for rep in 0..reps {
                 for j in 0..k {
@@ -730,7 +651,6 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 let mut w = a.clone();
                                 let w = std::hint::black_box(&mut w[..]);
-                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -759,7 +679,6 @@ cols,{},size,gen,{}",
                             if v < sorts.len() {
                                 w.copy_from_slice(a);
                                 let w = std::hint::black_box(&mut w[..]);
-                                voracious_radix_sort::ab_set_bytes8(masks[v]);
                                 let t = Instant::now();
                                 fns[v](w);
                                 ns += t.elapsed().as_nanos();
@@ -811,7 +730,6 @@ fn prof<T: Key>(which: &str) {
     let arrays: Vec<Vec<T>> = (0..count).map(|_| gen(n)).collect();
     let mut work = arrays.clone();
     let sort = resolve::<T>(which);
-    voracious_radix_sort::ab_set_bytes8(bytes8_mask(which));
     let t = Instant::now();
     let mut sorts = 0usize;
     while t.elapsed().as_secs_f64() < secs {

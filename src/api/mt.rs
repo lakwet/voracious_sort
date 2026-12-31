@@ -5,7 +5,9 @@ use crate::api::Sortable;
 use crate::engines::gargantua::float::{of_f32, of_f64};
 use crate::engines::gargantua::sized::{of_isize, of_usize};
 #[cfg(test)] use crate::engines::gargantua::Config;
-use crate::pipelines::gargantua::{self as pipeline, threads_for, threads_of, Cores, Small, Way};
+use crate::pipelines::gargantua::{
+    self as pipeline, threads_for, threads_of, Cores, Small, Way, WIDEST,
+};
 
 mod sealed {
     pub trait Sealed {}
@@ -32,7 +34,7 @@ pub trait MtSortable: sealed::Sealed + Copy + Send + Sync {
     #[doc(hidden)]
     const SMALL: Small = Small::No;
 
-    /// Sorts on `threads` threads (2 or more): the calling one and threads of
+    /// Sorts on `threads` threads (1 in low memory mode only): the calling one and threads of
     /// the rayon pool it is called in; `low_memory`: see [`MtSort::low_memory`].
     #[doc(hidden)]
     fn crew_sort(keys: &mut [Self], threads: usize, low_memory: bool);
@@ -73,7 +75,8 @@ mt_sortable!(of_f64, floats true: f64);
 
 mod arrays;
 
-/// A multithread sort being set up: see [`Voracious::voracious_mt`](crate::Voracious::voracious_mt).
+/// A multithread sort being set up: see
+/// [`Voracious::voracious_mt`](crate::Voracious::voracious_mt).
 #[must_use = "nothing is sorted before `sort()` or `sort_by_key()` is called"]
 pub struct MtSort<'a, T> {
     keys: &'a mut [T],
@@ -109,7 +112,8 @@ impl<'a, T> MtSort<'a, T> {
     pub fn stable(self) -> Self { self }
 
     /// Whether to keep the memory used beside the slice low (`false` by default: the
-    /// fastest sort). With `true`, 8 MiB per thread at most and 0.6 % of the slice: see the
+    /// fastest sort). With `true`, 8 MiB per thread at most (as for 4 threads when there
+    /// are fewer) and 0.6 % of the slice, one thread included: see the
     /// memory of both modes in [`Voracious::voracious_mt`](crate::Voracious::voracious_mt). Not a
     /// sort in place.
     pub fn low_memory(mut self, low_memory: bool) -> Self {
@@ -132,7 +136,7 @@ impl<'a, T> MtSort<'a, T> {
         let Self { keys, threads, pool, low_memory } = self;
         let (pooled, cores) = (pool_threads(pool), Cores::here());
         match threads_of(keys, T::SMALL, low_memory, threads, pooled, cores) {
-            1 => T::alone_sort(keys),
+            1 if !(low_memory && copy_too_large(keys)) => T::alone_sort(keys),
             crew => in_pool(pool, || {
                 if !(whole_pool(threads, pooled) && T::compared(keys, crew, low_memory)) {
                     T::crew_sort(keys, crew, low_memory)
@@ -181,13 +185,23 @@ impl<'a, T> MtSort<'a, T> {
     }
 }
 
+/// The most memory that a thread takes in low memory mode ([`MtSort::low_memory`]).
+const LOW_MEMORY: usize = 8 << 20;
+
+/// Whether the sort of one thread, which may take a buffer as large as `keys`, would take more
+/// than the low memory mode allows: the multithread engine then sorts on that thread alone,
+/// `keys` where they are. The elements too wide for it stay (`WIDEST`).
+fn copy_too_large<T>(keys: &[T]) -> bool {
+    size_of_val(keys) > LOW_MEMORY && size_of::<T>() <= WIDEST
+}
+
 /// The threads of the pool a sort runs in: `pool`, or the rayon pool it is called in.
 fn pool_threads(pool: Option<&rayon::ThreadPool>) -> usize {
     pool.map_or_else(rayon::current_num_threads, |pool| pool.current_num_threads())
 }
 
-/// Whether a caller who asks for `threads` threads (0: no number) leaves the sort the whole pool, of
-/// `pooled` threads: the sort by comparing takes every one of them.
+/// Whether a caller who asks for `threads` threads (0: no number) leaves the sort the whole
+/// pool, of `pooled` threads: the sort by comparing takes every one of them.
 fn whole_pool(threads: usize, pooled: usize) -> bool { threads == 0 || threads >= pooled }
 
 /// Runs `sort` in `pool`, or where it is called.

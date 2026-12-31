@@ -152,18 +152,10 @@ macro_rules! chain64 {
     };
 }
 
-/// Dev only (feature `ab`): the mid-size trial mode (`ab_set_mid`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_MID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Dev only (feature `ab`): the separate small sort's trial mode
-/// (`ab_set_sep`).
-#[cfg(feature = "ab")]
-pub(crate) static AB_SEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
 /// The separate small sort's prefix refusal (6 digits and more sent to
-/// `sort_unstable`, bit 2097152 of its mode on x86) stops at
-/// `PREFIX_REFUSAL_X86_MAX` keys, except on small-L2 cores (Intel Haswell to
-/// Comet Lake, `cache::small_l2`), which refuse in the whole band as ARM.
+/// `sort_unstable`) stops, on x86, at `PREFIX_REFUSAL_X86_MAX` keys, except
+/// on small-L2 cores (Intel Haswell to Comet Lake, `cache::small_l2`), which
+/// refuse in the whole band as ARM.
 /// Cold, 2 or 3 rounds, u64 / i64, refused against the engine from 1500 to
 /// 3000 keys: Ryzen 9 3950X Clusters 1.12-1.43, Bimodal 1.03-1.31 slower
 /// when refused; Core Ultra 9 185H Clusters / Bimodal 1.06-1.22 slower;

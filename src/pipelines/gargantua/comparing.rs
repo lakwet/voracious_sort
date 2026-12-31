@@ -172,6 +172,14 @@ mod tests {
                 assert!(got == want, "shape {}, {:?}", shape, (threads, low_memory));
             }
         }
+        // What the sample says is false of the others: `faster` is mistaken, the arrays sorted.
+        for (name, arrays) in crate::adversarial::misled_words(20_000, 4096, 9) {
+            let mut want = arrays.clone();
+            want.sort_unstable();
+            let mut got = arrays.clone();
+            let done = sort(of_arrays(&mut got), 4, false);
+            assert!(got == if done { want } else { arrays }, "{}, done {}", name, done);
+        }
         let narrow: Vec<[u32; 2]> = (0..5000).map(|_| [rng.next() as u32, 3]).collect();
         let mut same = narrow.clone();
         assert!(!sort(of_narrow(&mut same), 2, false));

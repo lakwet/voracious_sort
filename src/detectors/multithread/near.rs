@@ -247,3 +247,5 @@ impl<T: Key> Place<'_, T> {
         insert_from_end(slice, self.kept.len(), self.comes);
     }
 }
+
+#[cfg(test)] mod tests;

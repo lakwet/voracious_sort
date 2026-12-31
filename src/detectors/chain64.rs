@@ -50,9 +50,8 @@ macro_rules! chain64_detectors {
         /// check having seen only an ascending prefix. Three spread pairs
         /// first (end, quarter, middle), then the scan to the first break.
         /// `asc_known`: the ascending prefix already measured (presorted),
-        /// not scanned again; `pairs`: the adjacent pairs at the quarter
-        /// and the middle tested too (they must go the same way).
-        fn sorted_end_half(arr: &[Key], asc_known: bool, pairs: bool) -> bool {
+        /// not scanned again.
+        fn sorted_end_half(arr: &[Key], asc_known: bool) -> bool {
             use crate::detectors::verge::scan::{
                 explore_backward_asc, explore_backward_desc, explore_forward_asc,
                 explore_forward_desc,
@@ -61,29 +60,19 @@ macro_rules! chain64_detectors {
             let (h, q, l) = (n / 2, n / 4, n - 1);
             let ge = |a: usize, b: usize| arr[a] >= arr[b];
             let le = |a: usize, b: usize| arr[a] <= arr[b];
-            // The adjacent pairs at the quarter and near the middle of
-            // the prefix (`front`) or of the suffix, when `pairs`.
-            let front =
-                |f: &dyn Fn(usize, usize) -> bool| !pairs || (f(q - 1, q) && f(h - 2, h - 1));
-            let back = |f: &dyn Fn(usize, usize) -> bool| {
-                !pairs || (f(l - q, l - q + 1) && f(l - h + 1, l - h + 2))
-            };
-            (ge(0, 1) && ge(1, q) && ge(q, h) && front(&ge) && explore_forward_desc(arr, 0) >= h)
+            (ge(0, 1) && ge(1, q) && ge(q, h) && explore_forward_desc(arr, 0) >= h)
                 || (!asc_known
                     && le(0, 1)
                     && le(1, q)
                     && le(q, h)
-                    && front(&le)
                     && explore_forward_asc(arr, 0) >= h)
                 || (le(l - 1, l)
                     && le(l - q, l - 1)
                     && le(l - h, l - q)
-                    && back(&le)
                     && n - explore_backward_asc(arr, l, 0) >= h)
                 || (ge(l - 1, l)
                     && ge(l - q, l - 1)
                     && ge(l - h, l - q)
-                    && back(&ge)
                     && n - explore_backward_desc(arr, l, 0) >= h)
         }
 

@@ -4,14 +4,12 @@
 //! `FixedSizeBinary(16)`), compared as bytes: each key is read as a
 //! big-endian `u128`. The indices are `u32`.
 //!
-//! The engine (`argsort_words`, its variants measured alone by
-//! `ab_argsort`): the window of the key from its highest varying bit, as
+//! The engine (`argsort_words`): the window of the key from its highest varying bit, as
 //! wide as the index leaves (`64 - log2(n)` bits: 51 at 8192 keys), above
 //! the index in one `u64` (`(window << ib) | index`); the words sorted by the
-//! 64-bit chain (or the standard sort), then each group of equal windows
-//! sorted on its own next window, or by the whole keys when small. The
-//! library's variant (`WordSort::Runs`) first takes ordered keys, a few
-//! ascending runs, few distinct keys or few distinct heads.
+//! 64-bit chain, then each group of equal windows sorted on its own next
+//! window, or by the whole keys when small. Before it: ordered keys, a few
+//! ascending runs, few distinct keys, few distinct heads.
 
 use crate::pipelines::devour::devour_sort;
 use std::convert::TryInto;
@@ -19,26 +17,11 @@ use std::convert::TryInto;
 /// Bytes per key.
 pub const KEY_BYTES: usize = 16;
 
-/// Groups of equal windows up to this size are sorted by their whole keys
-/// at once; larger ones on their next window (`fix_ties`, `fix_ties_w`).
-const GROUP_DIRECT: usize = 64;
-
 /// The key at `i`: its 16 bytes, big-endian.
 #[inline(always)]
 fn key_at(bytes: &[u8], i: u32) -> u128 {
     let o = i as usize * KEY_BYTES;
     u128::from_be_bytes(bytes[o..o + KEY_BYTES].try_into().unwrap())
-}
-
-/// The 32 bits of `key` whose highest is bit `top` (0 = the lowest bit of
-/// the key), zeros below the key when `top` < 31.
-#[inline(always)]
-fn window_at(key: u128, top: u32) -> u32 {
-    if top >= 31 {
-        (key >> (top - 31)) as u32
-    } else {
-        (key << (31 - top)) as u32
-    }
 }
 
 /// Sorts `idx` by the whole keys (small groups).
@@ -52,113 +35,12 @@ fn sort_by_keys(bytes: &[u8], idx: &mut [u32]) {
         *d = p.1;
     }
 }
-
-/// The highest bit that varies among the keys of `idx` (None: all equal).
-fn top_varying(bytes: &[u8], idx: &[u32]) -> Option<u32> {
-    let first = key_at(bytes, idx[0]);
-    let diff = idx.iter().fold(0u128, |a, &i| a | (key_at(bytes, i) ^ first));
-    (diff != 0).then(|| 127 - diff.leading_zeros())
-}
-
-/// Large groups of equal windows (`fused_group`): their own window (32
-/// bits) sorted by an LSD of 3 digits of 11 bits, the index carried in the
-/// low half (never sorted).
-const DIGIT: u32 = 11;
-const BUCKETS: usize = 1 << DIGIT;
-
 /// Keys sampled to choose the window before the words are built
 /// (`sample_top`).
 const SAMPLE: usize = 256;
 
 /// Below this, the pairs (key, index) by the standard sort.
 const FUSED_SMALL: usize = 64;
-
-/// The three 11-bit digits of a word's window (bits 32..63).
-#[inline(always)]
-fn digits(w: u64) -> [usize; 3] {
-    let h = (w >> 32) as usize;
-    [h & (BUCKETS - 1), (h >> DIGIT) & (BUCKETS - 1), h >> (2 * DIGIT)]
-}
-
-/// The words sorted by their high halves (stable LSD on the window digits
-/// whose histogram has more than one bucket; `hist` counted beforehand).
-fn lsd_window(words: &mut Vec<u64>, hist: &[[u32; BUCKETS]; 3]) {
-    let n = words.len();
-    // Zeroed by the allocator (fresh pages); every pass writes all n slots.
-    let mut buf: Vec<u64> = vec![0; n];
-    for (d, h) in hist.iter().enumerate() {
-        if h.iter().any(|&c| c as usize == n) {
-            continue; // constant digit
-        }
-        let mut off = [0u32; BUCKETS];
-        let mut s = 0u32;
-        for (o, &c) in off.iter_mut().zip(h.iter()) {
-            *o = s;
-            s += c;
-        }
-        for &w in words.iter() {
-            let b = digits(w)[d];
-            // SAFETY: off[b] < n: the offsets come from the counts of the n
-            // words.
-            unsafe { *buf.get_unchecked_mut(off[b] as usize) = w };
-            off[b] += 1;
-        }
-        std::mem::swap(words, &mut buf);
-    }
-}
-
-/// Histograms of the window digits of `words`.
-fn hist_of(words: &[u64]) -> Box<[[u32; BUCKETS]; 3]> {
-    let mut h = Box::new([[0u32; BUCKETS]; 3]);
-    for &w in words {
-        let d = digits(w);
-        h[0][d[0]] += 1;
-        h[1][d[1]] += 1;
-        h[2][d[2]] += 1;
-    }
-    h
-}
-
-/// The groups of equal windows of the sorted `words`: small ones by their
-/// whole keys, large ones on their own next window (indices in `words`'
-/// low halves, rewritten).
-fn fix_ties(bytes: &[u8], words: &mut [u64]) {
-    let n = words.len();
-    let mut s = 0;
-    while s < n {
-        let hi = words[s] >> 32;
-        let mut e = s + 1;
-        while e < n && words[e] >> 32 == hi {
-            e += 1;
-        }
-        if e - s > 1 {
-            let mut idx: Vec<u32> = words[s..e].iter().map(|&w| w as u32).collect();
-            if idx.len() <= GROUP_DIRECT {
-                sort_by_keys(bytes, &mut idx);
-            } else {
-                fused_group(bytes, &mut idx);
-            }
-            for (w, &i) in words[s..e].iter_mut().zip(&idx) {
-                *w = (*w & !0xFFFF_FFFF) | i as u64;
-            }
-        }
-        s = e;
-    }
-}
-
-/// A group of indices (its keys scattered in `bytes`): its own window,
-/// words, LSD, ties.
-fn fused_group(bytes: &[u8], idx: &mut [u32]) {
-    let Some(top) = top_varying(bytes, idx) else { return };
-    let mut words: Vec<u64> =
-        idx.iter().map(|&i| (window_at(key_at(bytes, i), top) as u64) << 32 | i as u64).collect();
-    let h = hist_of(&words);
-    lsd_window(&mut words, &h);
-    fix_ties(bytes, &mut words);
-    for (d, w) in idx.iter_mut().zip(&words) {
-        *d = *w as u32;
-    }
-}
 
 /// Bits of the index in a word: enough for `n` keys (at least 1).
 #[inline]
@@ -213,40 +95,6 @@ fn sample_top(bytes: &[u8]) -> u32 {
     }
 }
 
-/// Groups of equal windows (bits from `ib` up) of the sorted `words`: by
-/// the whole keys (small) or their own next window (large); the indices
-/// in the low `ib` bits.
-fn fix_ties_w(bytes: &[u8], words: &mut [u64], ib: u32, local: bool) {
-    let n = words.len();
-    let low = (1u64 << ib) - 1;
-    let mut s = 0;
-    while s < n {
-        let hi = words[s] >> ib;
-        let mut e = s + 1;
-        while e < n && words[e] >> ib == hi {
-            e += 1;
-        }
-        if local && e - s <= GROUP_INSERTION {
-            if e - s > 1 {
-                insertion_by_keys(bytes, &mut words[s..e], low);
-            }
-        } else if e - s > 1 {
-            let mut idx: Vec<u32> = words[s..e].iter().map(|&w| (w & low) as u32).collect();
-            if local {
-                local_group(bytes, &mut idx);
-            } else if idx.len() <= GROUP_DIRECT {
-                sort_by_keys(bytes, &mut idx);
-            } else {
-                fused_group(bytes, &mut idx);
-            }
-            for (w, &i) in words[s..e].iter_mut().zip(&idx) {
-                *w = (*w & !low) | i as u64;
-            }
-        }
-        s = e;
-    }
-}
-
 /// Groups up to this size by insertion on their whole keys.
 const GROUP_INSERTION: usize = 32;
 
@@ -276,59 +124,6 @@ fn insertion_by_keys(bytes: &[u8], words: &mut [u64], low: u64) {
     }
     for (w, &(_, x)) in words.iter_mut().zip(kw.iter()) {
         *w = x;
-    }
-}
-
-/// A group of equal windows (its keys scattered in `bytes`): its own mask,
-/// its own window as wide as its index leaves, its words sorted (insertion,
-/// the standard sort or the 64-bit chain by size), its own ties the same
-/// way: an MSD on windows recomputed per group.
-fn local_group(bytes: &[u8], idx: &mut [u32]) {
-    let m = idx.len();
-    if m <= GROUP_INSERTION {
-        for i in 1..m {
-            let x = idx[i];
-            let kx = key_at(bytes, x);
-            let mut j = i;
-            while j > 0 && key_at(bytes, idx[j - 1]) > kx {
-                idx[j] = idx[j - 1];
-                j -= 1;
-            }
-            idx[j] = x;
-        }
-        return;
-    }
-    let Some(top) = top_varying(bytes, idx) else { return };
-    let ib = index_bits(m);
-    let w = 64 - ib;
-    // Words of positions in the group (not of key indices).
-    let mut words: Vec<u64> = idx
-        .iter()
-        .enumerate()
-        .map(|(k, &i)| window_w(key_at(bytes, i), top, w) << ib | k as u64)
-        .collect();
-    if m <= PDQ_MAX {
-        words.sort_unstable();
-    } else {
-        devour_sort(&mut words[..]);
-    }
-    let low = (1u64 << ib) - 1;
-    let old: Vec<u32> = idx.to_vec();
-    for (d, &x) in idx.iter_mut().zip(&words) {
-        *d = old[(x & low) as usize];
-    }
-    // Ties of this window: the same, one level down.
-    let mut s = 0;
-    while s < m {
-        let hi = words[s] >> ib;
-        let mut e = s + 1;
-        while e < m && words[e] >> ib == hi {
-            e += 1;
-        }
-        if e - s > 1 {
-            local_group(bytes, &mut idx[s..e]);
-        }
-        s = e;
     }
 }
 
@@ -664,64 +459,29 @@ fn ordered_indices(bytes: &[u8]) -> Option<Vec<u32>> {
     Some(if up { (0..n as u32).collect() } else { (0..n as u32).rev().collect() })
 }
 
-/// How the words are sorted (A/B variants).
-#[derive(Clone, Copy)]
-#[allow(dead_code)] // the variants other than Runs: A/B only
-pub(crate) enum WordSort {
-    /// The standard sort on all the words.
-    Pdq,
-    /// The 64-bit chain (`devour_sort`) on all the words.
-    Devour,
-    /// The 64-bit chain, ties by `local_group` (windows recomputed per group).
-    DevourLocal,
-    /// `DevourLocal` after `ordered_indices` (sorted, reversed, equal keys).
-    DevourLocalOrd,
-    /// `DevourLocalOrd` with the ties in place (`ties_in_place`).
-    DevourInPlace,
-    /// `DevourInPlace` after the head dictionary (`argsort_heads`).
-    Heads,
-    /// `Heads` after the key dictionary from `KEYS_MIN` keys.
-    Keys,
-    /// `Keys` after the merge of a few ascending runs (`argsort_runs`).
-    Runs,
-}
-
 /// The argsort on words with the variable window (`64 - log2(n)` bits of
-/// key above the index), sorted by `how`; ties by the whole keys.
-pub(crate) fn argsort_words(bytes: &[u8], how: WordSort) -> Vec<u32> {
+/// key above the index), after the shapes settled without it; ties by the
+/// next windows and the whole keys (`ties_in_place`).
+fn argsort_words(bytes: &[u8]) -> Vec<u32> {
     let n = bytes.len() / KEY_BYTES;
     if n <= FUSED_SMALL {
         let mut idx: Vec<u32> = (0..n as u32).collect();
         sort_by_keys(bytes, &mut idx);
         return idx;
     }
-    if matches!(
-        how,
-        WordSort::DevourLocalOrd
-            | WordSort::DevourInPlace
-            | WordSort::Heads
-            | WordSort::Keys
-            | WordSort::Runs
-    ) {
-        if let Some(idx) = ordered_indices(bytes) {
-            return idx;
-        }
+    if let Some(idx) = ordered_indices(bytes) {
+        return idx;
     }
-    if matches!(how, WordSort::Runs) {
-        if let Some(idx) = argsort_runs(bytes) {
-            return idx;
-        }
+    if let Some(idx) = argsort_runs(bytes) {
+        return idx;
     }
-    if matches!(how, WordSort::Keys | WordSort::Runs) && n >= KEYS_MIN && keys_few_on_sample(bytes)
-    {
+    if n >= KEYS_MIN && keys_few_on_sample(bytes) {
         if let Some(idx) = argsort_key_dictionary(bytes) {
             return idx;
         }
     }
-    if matches!(how, WordSort::Heads | WordSort::Keys | WordSort::Runs) {
-        if let Some(idx) = argsort_heads(bytes) {
-            return idx;
-        }
+    if let Some(idx) = argsort_heads(bytes) {
+        return idx;
     }
     let ib = index_bits(n);
     let mut top = sample_top(bytes);
@@ -738,26 +498,8 @@ pub(crate) fn argsort_words(bytes: &[u8], how: WordSort) -> Vec<u32> {
         b = build_words(bytes, top, ib);
     }
     let words = &mut b.words;
-    match how {
-        WordSort::Pdq => words.sort_unstable(),
-        WordSort::Devour
-        | WordSort::DevourLocal
-        | WordSort::DevourLocalOrd
-        | WordSort::DevourInPlace
-        | WordSort::Heads
-        | WordSort::Keys
-        | WordSort::Runs => devour_sort(&mut words[..]),
-    }
-    if matches!(how, WordSort::DevourInPlace | WordSort::Heads | WordSort::Keys | WordSort::Runs) {
-        ties_in_place(bytes, words, ib);
-    } else {
-        fix_ties_w(
-            bytes,
-            words,
-            ib,
-            matches!(how, WordSort::DevourLocal | WordSort::DevourLocalOrd),
-        );
-    }
+    devour_sort(&mut words[..]);
+    ties_in_place(bytes, words, ib);
     let low = (1u64 << ib) - 1;
     words.iter().map(|&w| (w & low) as u32).collect()
 }
@@ -770,7 +512,7 @@ pub(crate) fn argsort_words(bytes: &[u8], how: WordSort) -> Vec<u32> {
 pub(crate) fn argsort(bytes: &[u8]) -> Vec<u32> {
     assert!(bytes.len().is_multiple_of(KEY_BYTES), "argsort: not a multiple of 16 bytes");
     assert!(bytes.len() / KEY_BYTES <= u32::MAX as usize, "argsort: over 2^32 keys");
-    argsort_words(bytes, WordSort::Runs)
+    argsort_words(bytes)
 }
 
 #[cfg(test)]
@@ -790,9 +532,9 @@ mod tests {
         }
     }
 
-    /// Both engines on keys sharing long prefixes, equal keys, a few sizes.
+    /// Keys sharing long prefixes, equal keys, runs, a few sizes.
     #[test]
-    fn engines_sort() {
+    fn argsort_sorts_the_indices() {
         let mut s = 0x9E37_79B9_7F4A_7C15u64;
         let mut next = || {
             s ^= s << 13;
@@ -824,18 +566,6 @@ mod tests {
                     keys.sort_unstable_by(|a, b| b.cmp(a));
                 }
                 let bytes: Vec<u8> = keys.iter().flat_map(|k| k.to_be_bytes()).collect();
-                for how in [
-                    WordSort::Pdq,
-                    WordSort::Devour,
-                    WordSort::DevourLocal,
-                    WordSort::DevourLocalOrd,
-                    WordSort::DevourInPlace,
-                    WordSort::Heads,
-                    WordSort::Keys,
-                    WordSort::Runs,
-                ] {
-                    check(&bytes, &argsort_words(&bytes, how));
-                }
                 check(&bytes, &argsort(&bytes));
             }
         }

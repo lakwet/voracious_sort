@@ -297,6 +297,49 @@ fn mt_api_low_memory() {
     }
 }
 
+/// One thread in low memory mode: the one-thread sort while a copy of the slice stays within
+/// the memory promised (8 MiB), the engine on that thread over it; every width of key, with
+/// `threads(1)` and in a pool of one thread.
+#[test]
+fn mt_api_low_memory_on_one_thread() {
+    assert!(!copy_too_large(&[0u8; 100]) && !copy_too_large(&vec![0u32; LOW_MEMORY / 4]));
+    assert!(copy_too_large(&vec![0u32; LOW_MEMORY / 4 + 1]));
+    assert!(!copy_too_large(&vec![[0u64; 9]; LOW_MEMORY / 64]), "elements over a cache line");
+    let mix = |i: usize| (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (i as u64 >> 3);
+    let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    macro_rules! check {
+        ($t:ty, $key:expr, $order:expr) => {{
+            let limit = LOW_MEMORY / size_of::<$t>();
+            for n in [limit, limit + 1, limit / 4 * 5 + 3] {
+                let input: Vec<$t> = (0..n).map(|i| $key(mix(i))).collect();
+                let mut want = input.clone();
+                want.sort_unstable_by($order);
+                let same = |a: &$t, b: &$t| $order(a, b).is_eq();
+                let mut got = input.clone();
+                got.voracious_mt().threads(1).low_memory(true).sort();
+                assert!(
+                    got.iter().zip(&want).all(|(a, b)| same(a, b)),
+                    "{} x {}",
+                    stringify!($t),
+                    n
+                );
+                got.copy_from_slice(&input);
+                got.voracious_mt().low_memory(true).with_pool(&alone).sort();
+                assert!(
+                    got.iter().zip(&want).all(|(a, b)| same(a, b)),
+                    "{} x {}",
+                    stringify!($t),
+                    n
+                );
+            }
+        }};
+    }
+    check!(u32, |k| k as u32, Ord::cmp);
+    check!(i64, |k| k as i64, Ord::cmp);
+    check!(f32, |k| k as u32 as f32 - 2e9, f32::total_cmp);
+    check!([u64; 2], |k| [k >> 40, k], Ord::cmp);
+}
+
 /// A record of the sorts by key: its key, and where it was (what tells equal keys apart).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Row {
@@ -314,8 +357,8 @@ fn rows(n: usize, values: u64, r: &mut Rng) -> Vec<Row> {
 
 /// `voracious_mt().sort_by_key`: the order of the standard stable sort (equal keys in their
 /// order), on arrays left to one thread and on arrays sorted by several, few and many
-/// values, every number of threads, a pool given, both memory modes; without `stable()`, the keys in order
-/// and the same rows.
+/// values, every number of threads, a pool given, both memory modes; without `stable()`,
+/// the keys in order and the same rows.
 #[test]
 fn mt_api_sort_by_key() {
     const ALONE: usize = SPLIT_ALONE_BYTES;

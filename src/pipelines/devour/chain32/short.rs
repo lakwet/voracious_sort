@@ -1,4 +1,5 @@
-// Part of the `chain32` macro body (`mod.rs`), included there: The short arrays: short32, the order of its questions.
+// Part of the `chain32` macro body (`mod.rs`), included there: The short arrays: short32, the order
+// of its questions.
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 

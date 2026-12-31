@@ -1,8 +1,9 @@
 //! Records sorted by a key on several threads (dev): gargantua's sort by key with a room
 //! as large as the records (`room`) and with none (`dealt`: the records dealt by the digits
-//! of their places; `along`: moved along the cycles of their permutation), next to the
-//! standard stable sort (`std`) and rayon's (`rayon`). Uniform u64 keys in records of BYTES bytes. Env: SIZES (1000000,10000000),
-//! BYTES (16,64,256), THREADS (8), REPS (5), VARIANT (gargantua's letters).
+//! of their places), next to the
+//! standard stable sort (`std`) and rayon's (`rayon`). Uniform u64 keys in records of BYTES bytes.
+//! Env: SIZES (1000000,10000000), BYTES (16,64,256), THREADS (8), REPS (5), VARIANT (gargantua's
+//! letters).
 
 use rayon::slice::ParallelSliceMut;
 use std::time::Instant;
@@ -30,18 +31,21 @@ type Sort<const W: usize> = Box<dyn Fn(&mut [Record<W>])>;
 
 fn sorts<const W: usize>(t: usize) -> Vec<(&'static str, Sort<W>)> {
     let variant = env("VARIANT", "a24slmgbonewA");
-    let (room, place, along) = (variant.clone(), variant.clone(), variant);
+    let (room, place) = (variant.clone(), variant);
     let pool = rayon::ThreadPoolBuilder::new().num_threads(t).build().unwrap();
     vec![
-        ("room", Box::new(move |a| {
-            assert!(v::ab_gargantua_mt_by_key(&room, a, |r: &Record<W>| r.0[0], t))
-        })),
-        ("dealt", Box::new(move |a| {
-            assert!(v::ab_gargantua_mt_by_key_in_place(&place, a, |r: &Record<W>| r.0[0], t, false))
-        })),
-        ("along", Box::new(move |a| {
-            assert!(v::ab_gargantua_mt_by_key_in_place(&along, a, |r: &Record<W>| r.0[0], t, true))
-        })),
+        (
+            "room",
+            Box::new(move |a| {
+                assert!(v::ab_gargantua_mt_by_key(&room, a, |r: &Record<W>| r.0[0], t))
+            }),
+        ),
+        (
+            "dealt",
+            Box::new(move |a| {
+                assert!(v::ab_gargantua_mt_by_key_in_place(&place, a, |r: &Record<W>| r.0[0], t))
+            }),
+        ),
         ("std", Box::new(|a| a.sort_by_key(|r| r.0[0]))),
         ("rayon", Box::new(move |a| pool.install(|| a.par_sort_by_key(|r| r.0[0])))),
     ]
@@ -50,23 +54,27 @@ fn sorts<const W: usize>(t: usize) -> Vec<(&'static str, Sort<W>)> {
 fn run<const W: usize>(n: usize, t: usize, reps: usize) {
     let mut s = n as u64 + W as u64;
     // A few repeated keys: the order of equal keys is checked too.
-    let input: Vec<Record<W>> = (0..n).map(|i| {
-        let mut words = [i as u64; W];
-        words[0] = rng(&mut s) % (4 * n as u64).max(1);
-        Record(words)
-    }).collect();
+    let input: Vec<Record<W>> = (0..n)
+        .map(|i| {
+            let mut words = [i as u64; W];
+            words[0] = rng(&mut s) % (4 * n as u64).max(1);
+            Record(words)
+        })
+        .collect();
     let mut want = input.clone();
     want.sort_by_key(|r| r.0[0]);
     print!("rec{} {n} t{t} Unif", 8 * W);
     for (name, sort) in sorts::<W>(t) {
-        let mut ns: Vec<f64> = (0..reps).map(|_| {
-            let mut a = input.clone();
-            let at = Instant::now();
-            sort(&mut a);
-            let ns = at.elapsed().as_nanos() as f64 / n as f64;
-            assert!(a == want, "wrong: {}", name);
-            ns
-        }).collect();
+        let mut ns: Vec<f64> = (0..reps)
+            .map(|_| {
+                let mut a = input.clone();
+                let at = Instant::now();
+                sort(&mut a);
+                let ns = at.elapsed().as_nanos() as f64 / n as f64;
+                assert!(a == want, "wrong: {}", name);
+                ns
+            })
+            .collect();
         ns.sort_by(f64::total_cmp);
         print!(" {name}={:.2}", ns[ns.len() / 2]);
     }

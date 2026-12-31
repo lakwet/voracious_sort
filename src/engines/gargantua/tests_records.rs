@@ -4,7 +4,7 @@
 use super::records::{sort_by_key_cfg, Move, Packed};
 
 /// The ways to move the records.
-const MOVES: [Move; 3] = [Move::Room, Move::Along, Move::Dealt];
+const MOVES: [Move; 2] = [Move::Room, Move::Dealt];
 use super::tests::Rng;
 use super::Config;
 
@@ -113,7 +113,6 @@ fn gargantua_records_lying_key() {
     let spreads = [
         (1u64 << 20, Move::Room),
         (u64::MAX, Move::Room),
-        (1 << 20, Move::Along),
         (1 << 20, Move::Dealt),
         (u64::MAX, Move::Dealt),
     ];
@@ -204,34 +203,4 @@ fn gargantua_records_dealt() {
     let _l2 = crate::testing::ForcedCache::new(64 << 10);
     let sizes = vec![(5461, 1), (5462, 2), (200_000, 4), (1_500_000, 4)];
     sizes.into_iter().for_each(|(n, t)| check(n, t));
-}
-
-/// `place_along`: every permutation of a few records (all their cycles: fixed points, one
-/// long cycle, several), the indexes used up.
-#[test]
-fn gargantua_records_along() {
-    use super::records::place_along;
-    let bits = 3;
-    let mut order: Vec<usize> = (0..6).collect();
-    // Heap's algorithm: the 720 orders of 6 records.
-    fn each(k: usize, order: &mut Vec<usize>, check: &mut dyn FnMut(&[usize])) {
-        if k == 1 {
-            return check(order);
-        }
-        for i in 0..k {
-            each(k - 1, order, check);
-            order.swap(if k.is_multiple_of(2) { i } else { 0 }, k - 1);
-        }
-    }
-    let mut seen = 0;
-    each(6, &mut order, &mut |order| {
-        let mut records: Vec<String> = (0..6).map(|i| format!("r{i}")).collect();
-        let mut packed: Vec<u64> = order.iter().map(|&i| u64::pack(9, bits, i)).collect();
-        place_along(&mut records, &mut packed, bits);
-        assert!(records.iter().zip(order).all(|(r, i)| r == &format!("r{i}")), "{:?}", order);
-        assert!(packed.iter().enumerate().all(|(j, p)| p.index(bits) == j), "{:?}", order);
-        seen += 1;
-    });
-    assert_eq!(seen, 720);
-    place_along::<u64, u8>(&mut [], &mut [], 0);
 }

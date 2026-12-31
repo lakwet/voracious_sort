@@ -83,7 +83,10 @@ impl SignStats {
 /// other sign: branchless and in registers (an array indexed by the sign made
 /// a store-to-load chain per key: 2 ns per key).
 macro_rules! fold_sign {
-    ($k:expr, $lo0:ident, $hi0:ident, $or0:ident, $and0:ident, $lo1:ident, $hi1:ident, $or1:ident, $and1:ident) => {{
+    (
+        $k:expr, $lo0:ident, $hi0:ident, $or0:ident, $and0:ident,
+        $lo1:ident, $hi1:ident, $or1:ident, $and1:ident
+    ) => {{
         let n = (($k as i32) >> 31) as u32;
         let p = !n;
         $lo0 = $lo0.min($k | n);

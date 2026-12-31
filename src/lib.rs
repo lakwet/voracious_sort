@@ -24,7 +24,7 @@
 //! let mut f = vec![2.5f64, -1.0, f64::INFINITY, -0.0, 0.0];
 //! f.voracious().sort();
 //! assert_eq!(f.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-//!            [-1.0, -0.0, 0.0, 2.5, f64::INFINITY].iter().map(|x: &f64| x.to_bits()).collect::<Vec<_>>());
+//!            [-1.0f64, -0.0, 0.0, 2.5, f64::INFINITY].map(f64::to_bits));
 //! ```
 //!
 //! # Any element, by a key
@@ -35,7 +35,11 @@
 //! #[derive(Clone, Copy, Debug, PartialEq)]
 //! struct Order { price: f32, id: u32 }
 //!
-//! let mut orders = vec![Order { price: 9.5, id: 1 }, Order { price: 1.25, id: 2 }, Order { price: 9.5, id: 3 }];
+//! let mut orders = vec![
+//!     Order { price: 9.5, id: 1 },
+//!     Order { price: 1.25, id: 2 },
+//!     Order { price: 9.5, id: 3 },
+//! ];
 //! // Stable: equal keys keep their order.
 //! orders.voracious().stable().sort_by_key(|o| o.price);
 //! assert_eq!(orders.iter().map(|o| o.id).collect::<Vec<_>>(), vec![2, 1, 3]);
@@ -60,7 +64,10 @@
 //!     }
 //! }
 //!
-//! let mut days = vec![Date { year: 2026, month: 11, day: 21 }, Date { year: 2020, month: 3, day: 22 }];
+//! let mut days = vec![
+//!     Date { year: 2026, month: 11, day: 21 },
+//!     Date { year: 2020, month: 3, day: 22 },
+//! ];
 //! days.voracious().sort_by_key(|d| *d);
 //! assert_eq!(days[0].year, 2020);
 //! ```

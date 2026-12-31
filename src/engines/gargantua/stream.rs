@@ -13,7 +13,7 @@
 //! by the barriers, no fence of its own. Other targets, and ARM64 under
 //! Miri: ordinary copies. x86-64 under Miri, which interprets neither the
 //! streaming stores nor the fence: aligned plain stores at the same places
-//! (`stream16`, `stream32`), so that every address and alignment is still checked.
+//! (`stream16`), so that every address and alignment is still checked.
 
 /// A streaming store of 16 bytes at `dst`; under Miri an aligned plain store.
 ///
@@ -28,23 +28,6 @@ unsafe fn stream16(dst: *mut core::arch::x86_64::__m128i, v: core::arch::x86_64:
         core::arch::x86_64::_mm_stream_si128(dst, v);
         #[cfg(miri)]
         core::arch::x86_64::_mm_store_si128(dst, v);
-    }
-}
-
-/// A streaming store of 32 bytes at `dst`; under Miri an aligned plain store.
-///
-/// # Safety
-/// `dst` is valid for 32 bytes and 32-byte aligned; the CPU has AVX.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-#[target_feature(enable = "avx")]
-unsafe fn stream32(dst: *mut core::arch::x86_64::__m256i, v: core::arch::x86_64::__m256i) {
-    // SAFETY: the contract.
-    unsafe {
-        #[cfg(not(miri))]
-        core::arch::x86_64::_mm256_stream_si256(dst, v);
-        #[cfg(miri)]
-        core::arch::x86_64::_mm256_store_si256(dst, v);
     }
 }
 
@@ -84,78 +67,6 @@ pub(super) unsafe fn copy(src: *const u8, dst: *mut u8, bytes: usize) {
     }
     // SAFETY: the rest of both ranges (i <= bytes).
     unsafe { std::ptr::copy_nonoverlapping(src.add(i), dst.add(i), bytes - i) };
-}
-
-/// Whether `copy_wide` stores more than 16 bytes at a time on this CPU.
-pub(super) fn has_wide() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return x86_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
-}
-
-/// As `copy`, by 32-byte registers for the 32-byte aligned middle of `dst`:
-/// half the instructions, and no `memcpy` call for the empty head and tail
-/// of an aligned whole buffer.
-///
-/// # Safety
-/// As `copy`; the CPU has AVX2 (`has_wide`).
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-pub(super) unsafe fn copy_wide(src: *const u8, dst: *mut u8, bytes: usize) {
-    use core::arch::x86_64::{__m256i, _mm256_loadu_si256};
-    if dst as usize & 31 != 0 || bytes & 63 != 0 {
-        // SAFETY: the contract.
-        return unsafe { copy(src, dst, bytes) };
-    }
-    let mut i = 0;
-    while i < bytes {
-        // SAFETY: the 64 bytes at i lie within both ranges (`bytes` is a
-        // multiple of 64); dst + i is 32-byte aligned, as the streaming store
-        // needs; AVX2 by the contract.
-        unsafe {
-            let (s, o) = (src.add(i).cast::<__m256i>(), dst.add(i).cast::<__m256i>());
-            let (a, b) = (_mm256_loadu_si256(s), _mm256_loadu_si256(s.add(1)));
-            stream32(o, a);
-            stream32(o.add(1), b);
-        }
-        i += 64;
-    }
-}
-
-/// Copies `bytes` bytes, whole lines, by 32-byte streaming stores.
-///
-/// # Safety
-/// Both ranges are valid for `bytes` bytes, a multiple of 64, start on a
-/// 32-byte boundary and do not overlap; the CPU has AVX2.
-#[cfg(target_arch = "x86_64")]
-#[inline]
-#[target_feature(enable = "avx2")]
-pub(super) unsafe fn copy_lines(src: *const u8, dst: *mut u8, bytes: usize) {
-    use core::arch::x86_64::{__m256i, _mm256_load_si256};
-    debug_assert!(bytes.is_multiple_of(64) && (src as usize | dst as usize).is_multiple_of(32));
-    let mut i = 0;
-    while i < bytes {
-        // SAFETY: the 64 bytes at i lie within both ranges, aligned: the
-        // contract.
-        unsafe {
-            let (s, o) = (src.add(i).cast::<__m256i>(), dst.add(i).cast::<__m256i>());
-            stream32(o, _mm256_load_si256(s));
-            stream32(o.add(1), _mm256_load_si256(s.add(1)));
-        }
-        i += 64;
-    }
-}
-
-/// `copy`: no wider store on this target.
-///
-/// # Safety
-/// As `copy`.
-#[cfg(not(target_arch = "x86_64"))]
-#[inline]
-pub(super) unsafe fn copy_wide(src: *const u8, dst: *mut u8, bytes: usize) {
-    // SAFETY: the contract.
-    unsafe { copy(src, dst, bytes) }
 }
 
 /// Copies `bytes` bytes from `src` to `dst`: whole 64-byte blocks by

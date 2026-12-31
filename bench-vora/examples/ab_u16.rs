@@ -7,7 +7,8 @@
 //! is read as the names), DOM_SIZES="200,500,...", TOTAL (keys per measure,
 //! default 2M), CHECK=1 (shape test first: every size 33..1100, then every
 //! 997 keys up to 70 000).
-//! Output: ns per key, each sort timed alone (its copy outside the timer), median of 7, random order per rep.
+//! Output: ns per key, each sort timed alone (its copy outside the timer), median of 7, random
+//! order per rep.
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/generators/mod.rs"]
@@ -312,8 +313,8 @@ fn main() {
             f,
             "== machine
 cpu,{}
-settings,ab_u16 example: median of {} interleaved, random order, each sort timed alone, {} keys per \
-             measure{}",
+settings,ab_u16 example: median of {} interleaved, random order, each sort timed alone, {} \
+             keys per measure{}",
             cpu,
             reps,
             total,

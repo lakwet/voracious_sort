@@ -224,14 +224,10 @@ macro_rules! dlsd_sort_stack32 {
                 sort_small::<RAW>(keys);
                 return;
             }
-            #[cfg(feature = "ab")]
-            let t0 = std::time::Instant::now();
             let (min, max, var) = match known {
                 Some((a, b)) => (a, b, 0),
                 None => min_max_var::<RAW>(keys),
             };
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(0, t0);
             let range = max - min;
             if range == 0 {
                 if !RAW {
@@ -245,52 +241,14 @@ macro_rules! dlsd_sort_stack32 {
             if try_pack::<RAW>(keys, var) || try_plan::<RAW>(keys, scratch, min, low, top) {
                 return;
             }
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(1, t0);
             let prefix = prefix_bits::<RAW>(keys, min, top, pre);
-            #[cfg(feature = "ab")]
-            let prefix = ab_prefix_var(prefix, var, top, low, n);
             let layout = Layout::above(prefix, top, n, low);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(2, t0);
             if whole_key_to_lsd::<RAW>(&layout, top) {
                 trace!("dlsd_to_lsd");
                 w::lsd(keys);
                 return;
             }
             sort_prefix::<RAW>(keys, scratch, min, &layout);
-            #[cfg(feature = "ab")]
-            crate::pipelines::devour::ab_prof(3, t0);
-        }
-
-        /// Dev only (feature `ab`, `AB_PREFIX_VAR`): the prefix lengthened
-        /// by the bits equal in every key inside it (they separate nothing:
-        /// Bitfield 26, 8 bits at 24 and 18 at 0, had a 14-bit prefix of 8
-        /// useful bits, buckets of 16-31 keys left to the finish at 4000-
-        /// 8000 keys: 2.0-2.3x the LSD).
-        #[cfg(feature = "ab")]
-        #[inline(always)]
-        fn ab_prefix_var(prefix: u32, var: $uint, top: u32, low: u32, n: usize) -> u32 {
-            if !crate::pipelines::devour::AB_PREFIX_VAR.load(std::sync::atomic::Ordering::Relaxed) {
-                return prefix;
-            }
-            // Bits that vary inside the prefix, then more bits below it
-            // until log2(n) + 2 of them vary (enough to separate the keys:
-            // Bitfield's 23-bit prefix holds 15, left as it is).
-            let target = usize::BITS - n.leading_zeros() + 1;
-            let mut p = prefix.min(top - low);
-            let varying = |p: u32| (0..p).filter(|&i| var >> (top - 1 - i) & 1 == 1).count() as u32;
-            let mut useful = varying(p);
-            // Only a prefix holding constant bits (Timestamps 4000, no
-            // constant bit, lengthened: 1.55x).
-            if useful == p {
-                return prefix;
-            }
-            while useful < target && p < top - low {
-                p += 1;
-                useful += (var >> (top - p) & 1) as u32;
-            }
-            p
         }
 
         /// The varying bits form pieces such that packing them in the

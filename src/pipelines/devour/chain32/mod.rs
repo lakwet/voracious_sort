@@ -1,7 +1,7 @@
 //! The u32 / i32 decision chain (`chain32!`, instances `cu32` and `ci32`).
 //!
 //! 1. at most `NETWORK_MAX` keys: a sorting network; up to `MERGE_MAX`:
-//!    blocks and a merge;
+//!    blocks and a merge, except on AArch64;
 //! 2. already sorted, reversed or constant arrays (one scan);
 //! 3. up to `DIRECT_MAX` keys: comparison networks in SIMD registers
 //!    (`simd32`), the range checked in the registers (a narrow one counted);
@@ -15,7 +15,7 @@
 //!    (`engines::vquick`, x86 with AVX2), a radix sort elsewhere.
 //!
 //! Choices per architecture (`cfg!`): the direct networks up to 512 keys on
-//! x86, from 80 to 256 keys on ARM; the networks in `short32` and its short
+//! x86, up to 256 keys on ARM; the networks in `short32` and its short
 //! radix sort on x86 only.
 //!
 //! The module orders the steps; its detectors are in `detectors/chain32.rs` and its own
@@ -84,9 +84,10 @@ macro_rules! chain32 {
             const DIRECT_MAX: usize =
                 if cfg!(target_arch = "aarch64") { 256 } else { simd::SIMD_MAX };
 
-            /// ARM: the direct networks from this many keys only (below, the
-            /// half-empty 128-key network loses to `sort_unstable`).
-            const DIRECT_MIN: usize = if cfg!(target_arch = "aarch64") { 80 } else { 0 };
+            /// The merge sort of small blocks up to `MERGE_MAX` keys, before the order steps.
+            /// Not on ARM, where the networks on the registers' columns are faster from
+            /// `NETWORK_MAX` keys on (Surface, 40 to 64 keys: 0.53-0.76 of the time).
+            const MERGED_FIRST: bool = cfg!(not(target_arch = "aarch64"));
 
             /// `short32` up to this many keys (Surface and Ryzen: it wins
             /// 150-500 keys, the light chain from 700: 25-35 cells).
@@ -100,10 +101,17 @@ macro_rules! chain32 {
             /// 26-30 from 500).
             pub(crate) const SHORT_MAX: usize = 400;
 
-            /// Below this many keys a chunk goes to the DLSD. No provenance
-            /// on record (inventory of 2026-12-09): to derive or document at
-            /// the integer types' rework.
+            /// Below this many keys a chunk goes to the DLSD. Between two measures of the
+            /// DLSD against the engines of then, on a Ryzen 9 3950X (the Snapdragon X alike):
+            /// ahead on 13 to 28 cells from 300 to 500 000 keys (behind on 4 to 9), behind
+            /// at a million (uniform keys 5.0 ns each against 4.0). Any limit from 200 000 to
+            /// 500 000 keys fits these; this one is the power of two there (1 MiB of keys).
             const DLSD_MAX: usize = 262_144;
+
+            /// Up to this many keys a chunk's DLSD is that of the small arrays (`small_dlsd`):
+            /// the same engine, after the type's own one if it has one. `TWO_DIGITS` starts
+            /// over it.
+            const SMALL_DLSD_MAX: usize = 2048;
 
             /// The reduced-buffer LSD in this size range (cold, two code
             /// placements, against the best rival, spans of 17-22 bits:
@@ -115,11 +123,12 @@ macro_rules! chain32 {
 
             /// The keys that a radix sort of two passes (`two_digits`) takes less time on than the
             /// vectorised quicksort, which partitions them once per doubling of their number: over
-            /// what `small_dlsd` takes, and as long as the radix sort's buffer does not come fresh
-            /// from the system. Keys of 16 to 20 bits against the quicksort, 5000 to 20 000 of
-            /// them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core Ultra 185H; 1000 and
-            /// 40 000: x1.1 to x1.6.
-            const TWO_DIGITS: std::ops::Range<usize> = 2049..crate::cache::FRESH_BUFFER / size_of::<u32>();
+            /// what `small_dlsd` takes (`SMALL_DLSD_MAX`), and as long as the radix sort's buffer
+            /// does not come fresh from the system. Keys of 16 to 20 bits against the quicksort,
+            /// 5000 to 20 000 of them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core
+            /// Ultra 185H; 1000 and 40 000: x1.1 to x1.6.
+            const TWO_DIGITS: std::ops::Range<usize> =
+                SMALL_DLSD_MAX + 1..crate::cache::FRESH_BUFFER / size_of::<u32>();
 
             /// Spans the reduced-buffer LSD takes, in bits: two balanced
             /// digits of at most 11 bits (12 + 12 lost on uniform 24-bit keys:
