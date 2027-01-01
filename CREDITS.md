@@ -46,6 +46,13 @@ Algorithms and ideas from others:
 - **The quicksort in SIMD registers** (Bramas, 2017; vqsort, Blacher et al.,
   2022; x86-simd-sort, Intel, 2022): the partition of whole registers around
   a pivot, for the 32-bit keys and the groups of the multithread sort.
+- **F5** (Arman & Loguinov, ICDE 2026): the split of the large arrays that
+  counts nothing first; 64-bit integers compared as floats in the networks,
+  networks of any height, and the merge of two sorted halves by sliding.
+- **tessera-order** (Liao, 2026): one digit as wide as the bucket, then a
+  repair between neighbours, in the large arrays.
+- **Blocks used again as soon as they are read**, put back once (Clausecker
+  & Schintke, 2026): the memory of the large arrays' split.
 - **Regions sort** (Obeya, Kahssay, Fan & Shun, SPAA 2019): the exchanges
   between the regions of the array, by which the multithread sort of 3.0
   splits the small arrays in place.

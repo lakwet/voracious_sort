@@ -1,7 +1,10 @@
 //! The radix engines: fused LSD, diverting LSD (DLSD) and the in-place
 //! rollercoaster MSD, one module per key width and codec; the in-place MSD
 //! (`msd`: records by a key, and the bucket permutation shared with the
-//! rollercoaster); sorting networks and merges for short arrays (`small`);
+//! rollercoaster); the split by blocks of the large arrays (`pantagruel`);
+//! the quicksort by registers (`vquick`, `vquick64`); sorting networks and
+//! merges for short arrays (`small`; in registers, `tiny` with the networks
+//! of `micro`);
 //! the merges of sorted runs (`merge`: after Verge, the engines of ordered
 //! data); the engines proper to one chain of `devour` (`chain32`, `char`,
 //! `chain64`, `narrow16`: the counting on the stack, the short radix sort,
@@ -27,17 +30,19 @@ pub(crate) mod elements;
 pub(crate) mod lsd;
 pub(crate) mod magnitude;
 pub(crate) mod merge;
+pub(crate) mod micro;
 pub(crate) mod msd;
 #[macro_use]
 mod narrow16;
 mod nets;
-#[cfg(any(test, feature = "ab"))] pub(crate) mod pantagruel;
+pub(crate) mod pantagruel;
 pub(crate) mod roller;
 #[macro_use]
 mod shared;
 pub(crate) mod simd32;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod simd64;
 pub(crate) mod small;
+pub(crate) mod tiny;
 #[cfg(target_arch = "x86_64")] pub(crate) mod vendor;
 pub(crate) mod vquick;
 #[cfg(any(test, feature = "ab", feature = "voracious_multithread"))] pub(crate) mod vquick64;

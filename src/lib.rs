@@ -105,10 +105,11 @@ mod tests;
 //    (`chain32`, `char`, `chain64`, `narrow16`, the identical ones once in
 //    `shared`);
 // 2. `engines`: what sorts: the radix engines (fused LSD, DLSD,
-//    rollercoaster, MSD), the counting sorts, the sorting networks and
-//    merges of short arrays (`small`, `simd32`), the merges of sorted runs
-//    (`merge`), and the engines proper to one chain (`chain32`, `char`,
-//    `chain64`, `narrow16`);
+//    rollercoaster, MSD, `pantagruel` for the large arrays), the quicksort
+//    by registers (`vquick`), the counting sorts, the sorting networks and
+//    merges of short arrays (`small`; in registers: `tiny`, `micro`,
+//    `simd32`), the merges of sorted runs (`merge`), and the engines proper
+//    to one chain (`chain32`, `char`, `chain64`, `narrow16`);
 // 3. `pipelines`: the chains, one per key family: `devour` (integers,
 //    `char`, `bool`), `ravenous` (floats), `famished` (records by key),
 //    `gluttonous` (argsort, feature `argsort`); each orders detectors and

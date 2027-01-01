@@ -36,6 +36,10 @@ pub(crate) fn roller_min() -> usize {
 /// 12 -> 4 and 10M 9 -> 3 cells against the LSD.
 pub(crate) fn roller_keys(l2: usize, page: usize) -> usize { l2 / 3 * 2 * (page / 4096).max(1) / 4 }
 
+/// Not the split by blocks: `vquick` counts the values that come back over and over (sensors: a
+/// thousand of them), which this one sorts key by key, in twice the time (Core Ultra 185H).
+pub(crate) const BLOCKS: bool = false;
+
 /// The nearly sorted repair without holes (Timestamps: noise at every step
 /// of the values; `inspect::near_sorted::repair_ascending_from_with`).
 pub(crate) const REPAIR_LOCAL: bool = true;

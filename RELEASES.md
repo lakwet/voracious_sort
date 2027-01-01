@@ -1,3 +1,29 @@
+# Version **3.0.1** (date to be set)
+
+The sort on one thread, faster, above all on small arrays. Nothing changes in
+the API, nor in the order of the results.
+
+- **Small arrays** (up to about 1000 keys of 32 bits; of 64 bits, 256 with
+  AVX2 and 168 with NEON) are sorted by comparison networks in SIMD registers,
+  merged: AVX2 on x86-64, NEON on ARM64. Arrays of 64-bit keys too, which had
+  none before. Those of `u16` and `i16`, from 33 to about 250 keys, by the
+  same networks.
+- **A new engine for the large arrays**: the keys are cut into buckets that
+  fit the cache without being counted first, and without a second array; each
+  bucket is then sorted on its way back. It replaces the rollercoaster for
+  64-bit keys, and takes the 32-bit integers that do not fit the largest
+  cache. It asks for a few MiB beside the slice, 4 to 7 up to 20 million keys:
+  more than before for 64-bit keys, far less for 32-bit integers on ARM64.
+- **Keys of many values, each seen once or a few times** (identifiers,
+  permutations, `char`): counted from one key a value, with counters of one
+  byte and no question asked for each value.
+- **64-bit keys from 2000 to 200 000**: two digits as wide as the number of
+  keys asks for, instead of three narrower ones.
+- **Keys of many orders of magnitude**: cut by their magnitude.
+- **Permutations and grids in sizes of a power of two**, whose digits wrote to
+  places that evict each other from the cache, no longer cost more than
+  random keys on large arrays.
+
 # Version **3.0.0** (2027-01-01)
 
 A new multithread sort and a new way to call every sort: options first,

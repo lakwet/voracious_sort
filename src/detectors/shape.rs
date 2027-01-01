@@ -24,6 +24,31 @@ pub(crate) fn globally_ordered<U: Copy + PartialOrd>(bits: &[U]) -> bool {
     asc >= PAIRS * 7 / 8 || desc >= PAIRS * 7 / 8
 }
 
+/// Whether half the neighbours of a sorted sample, or more, share many more bits than keys spread
+/// over their range would: a digit of 11 bits more. The keys are in packets, or fields of a few
+/// values stand before others.
+pub(crate) fn packed(sample: &[u64]) -> bool {
+    let mut shared: Vec<u32> =
+        sample.windows(2).filter(|p| p[0] != p[1]).map(|p| (p[0] ^ p[1]).leading_zeros()).collect();
+    if shared.len() < 8 {
+        return false;
+    }
+    let all = (sample[0] ^ sample[sample.len() - 1]).leading_zeros();
+    let half = shared.len() / 2;
+    let median = *shared.select_nth_unstable(half).1;
+    // Eight packets or more: two or three are sorted as well by the digits that skip what is
+    // between.
+    let jumps = shared.iter().filter(|&&s| s + 11 < median).count();
+    // No packet of an eighth of the keys: set apart from the others, it is still to be sorted, and
+    // each of its keys has waited for the place of the one before.
+    let (mut run, mut largest) = (1, 1);
+    for p in sample.windows(2) {
+        run = if (p[0] ^ p[1]).leading_zeros() + 11 < median { 1 } else { run + 1 };
+        largest = largest.max(run);
+    }
+    jumps >= 8 && median - all > shared.len().ilog2() + 11 && largest < (sample.len() / 8).max(8)
+}
+
 /// Tight clusters (many groups of nearby keys spread over the whole
 /// range): on a sorted spread sample, the bits that separate neighbours
 /// are few for most pairs (the cluster) and many for the pairs that fall

@@ -113,11 +113,14 @@ fn short_tail16(arr: &mut [u16], p: usize) -> bool {
     true
 }
 
-/// The engine of the short sort and the light chain: on ARM the chunk LSD
-/// (16-bit counters from 600 keys), on x86 the short LSD.
+/// The engine of the short sort and the light chain: the networks for the two
+/// blocks that they merge at most, then on ARM the chunk LSD (16-bit counters
+/// from 600 keys), on x86 the short LSD.
 #[inline(always)]
 fn light_lsd(arr: &mut [u16]) {
-    if cfg!(target_arch = "aarch64") {
+    if crate::engines::tiny::blocks16(arr, enc16, enc16) {
+        trace!("tiny");
+    } else if cfg!(target_arch = "aarch64") {
         sort_chunk(arr, &mut Vec::new())
     } else {
         trace!("lsd");

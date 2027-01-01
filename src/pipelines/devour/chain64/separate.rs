@@ -26,14 +26,23 @@ fn separate(arr: &mut [Key], known: Unsorted) {
         return;
     }
     trace!("separate");
-    use self::sm_eng::{DECLINE_DOMINANT, DECLINE_PREFIX};
+    use self::sm_eng::DECLINE_PREFIX;
+    let merged = n <= MERGED_MOST && crate::engines::tiny::available();
+    let digits = match merged {
+        true => PREFIX_MERGED + usize::from(n > MERGED_LEVEL),
+        false => PREFIX_REFUSED,
+    };
     let repeats = if profile::repeats_declined() { REPEATS } else { 0 };
-    let capped = cfg!(not(target_arch = "aarch64"))
+    let capped = !merged
+        && cfg!(not(target_arch = "aarch64"))
         && crate::pipelines::devour::chain64::prefix_refusal_capped(n);
-    let prefix = if capped { 0 } else { PREFIX_REFUSED * DECLINE_PREFIX };
-    let declines = repeats | prefix | (DOMINANT_SHARE * DECLINE_DOMINANT);
-    if !sm_eng::dlsd_unless_dups(bits_of(arr), declines) {
+    let prefix = if capped { 0 } else { digits * DECLINE_PREFIX };
+    if !sm_eng::dlsd_unless_dups(bits_of(arr), repeats | prefix) {
         trace!("separate_dups");
+        if crate::engines::tiny::merged64(bits_of(arr), enc64, enc64) {
+            trace!("separate_merged");
+            return;
+        }
         if !profile::repeats_declined() || n < REPEATED_STD_MAX {
             trace!("separate_std");
             arr.sort_unstable();
@@ -79,7 +88,7 @@ pub(crate) fn repeated_values(arr: &mut [Key]) -> bool {
 /// values each drawn about once in 16 show that many, spread keys none). The
 /// declined arrays below `REPEATED_STD_MAX` keys to `sort_unstable`, from
 /// there to the repeated values' detectors (`repeated`), the arrays declined
-/// for one dominant value or a long prefix too.
+/// for a long prefix too.
 const REPEATS: usize = 4;
 
 /// Below this size the arrays declined for repeated keys go to
@@ -91,17 +100,14 @@ const REPEATS: usize = 4;
 /// 7 cells of 59 lost at 700 keys on the three machines).
 const REPEATED_STD_MAX: usize = 1024;
 
-/// The arrays the small engine declines, to `sort_unstable`: one value on
-/// half its sample or more (`DOMINANT_SHARE`: the standard sort's partition
-/// settles the keys equal to its pivot in one pass), or a prefix of
-/// `PREFIX_REFUSED` digits or more (the standard sort's log2(n) comparisons a
-/// key against 6 radix passes and more), on x86 up to 1024 keys only
-/// (log2(n) <= 10; beyond, the engine stays faster on the Ryzen 9 3950X:
-/// Clusters / Bimodal 1500-3000 1.05-1.39 when declined), except on small-L2
-/// cores (`prefix_refusal_capped`: the i5-4690K gains in the whole band); ARM
-/// in the whole band (Surface, cold, 300-3000: Clusters 0.65-0.89,
-/// Exponential 0.54-0.79). Ryzen, cold, two placements: Sparse 90 % 500-3000
-/// 0.50-0.58, FakeZipf 0.73-0.84, Exponential / Bimodal / Clusters 500-700
-/// 0.72-0.95.
+/// The arrays the small engine declines, to `sort_unstable`: a prefix of `PREFIX_REFUSED` digits
+/// or more (the standard sort's log2(n) comparisons a key against 6 radix passes and more): in the
+/// whole band on ARM and on small-L2 cores (`prefix_refusal_capped`), up to 1024 keys on the
+/// others. Cold, clusters and bells: 0.54-0.95 of the engine's time where it declines.
 const PREFIX_REFUSED: usize = 6;
-const DOMINANT_SHARE: usize = 2;
+
+/// As `PREFIX_REFUSED` where blocks sorted by the networks are merged instead (`tiny::merged64`);
+/// over `MERGED_LEVEL` keys they are merged once more, which costs about what one more digit does
+/// (2000 `f64` of both signs, four digits or merged: 4.7 and 5.3 ns a key, Apple M2).
+const PREFIX_MERGED: usize = 4;
+const MERGED_LEVEL: usize = 1024;

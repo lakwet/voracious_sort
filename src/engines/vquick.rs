@@ -22,10 +22,10 @@ const ROOM: usize = TOP;
 /// time without the buffer (Core Ultra 185H, cold, 500 keys to 10M); 1024 is slower, 16384
 /// the same within the noise.
 const TOP: usize = 4096;
-/// The largest piece left to one network: what the networks on columns hold in registers
-/// (`simd32`: 32 registers of 8 keys). With pieces of 128 keys the sort takes x1.04 to x1.15
-/// of that time from 1000 to 100k keys (Core Ultra 185H, cold).
-const BLOCK: usize = 256;
+/// The largest piece left to the networks (`tiny`: blocks of 128 keys, merged). Core Ultra 185H,
+/// 2000 to a million keys: 0.92 to 0.94 of the time that pieces of 256 keys took on the networks of
+/// `simd32`; pieces of 256 and of 1024 keys here, 0.92 to 0.96 and 0.91 to 0.94.
+const BLOCK: usize = 512;
 
 /// Partitions of a piece before the fallback: twice what even splits take for any length,
 /// so that keys chosen against the pivots cost n log n at most.
@@ -211,7 +211,8 @@ const fn split_table() -> [[u8; 8]; 256] {
 
 #[cfg(target_arch = "x86_64")]
 mod avx2 {
-    use super::{fallback, few_of, pivot_of, sample, simd32, BLOCK, FEW, MANY, SPLIT, TOP};
+    use super::{fallback, few_of, pivot_of, sample, BLOCK, FEW, MANY, SPLIT, TOP};
+    use crate::engines::tiny;
     use std::arch::x86_64::*;
 
     /// Keys of a register.
@@ -246,8 +247,9 @@ mod avx2 {
     ) {
         loop {
             if keys.len() <= BLOCK {
-                return if keys.len() > 1 {
-                    simd32::sort(keys, flip)
+                // Not taken: never, the networks need AVX2 only.
+                return if !tiny::sort32(keys, flip, 2) {
+                    fallback(keys, flip)
                 };
             }
             if depth == 0 {

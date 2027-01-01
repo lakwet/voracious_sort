@@ -878,3 +878,47 @@ fn misled_words_mislead() {
     assert!(seen.iter().all(|&i| cases[2].1[i][2] >> 32 == 0 && cases[3].1[i] == [7; 3]));
     assert!(misled_words(0, 9, 1).iter().all(|(_, arrays)| arrays.is_empty()));
 }
+
+/// `sixteen_liars`: at each turn, nine of the sixteen places hold a value that no other key has; the
+/// keys of its second array are in packets, half of them in one.
+#[test]
+fn sixteen_liars_lie() {
+    let arrays = sixteen_liars(5000, 64, 4);
+    let mut left = arrays[0].1.clone();
+    while left.len() > 256 {
+        let n = left.len();
+        let value = left[0];
+        assert!((0..9).all(|i| left[i * n / 16] == value));
+        left.retain(|&key| key != value);
+        assert_eq!(left.len(), n - 9);
+    }
+    let mut packets: Vec<u128> = arrays[1].1.iter().map(|key| key >> 32).collect();
+    packets.sort_unstable();
+    let largest = packets.chunk_by(|a, b| a == b).map(|packet| packet.len()).max().unwrap();
+    assert!((2000..3000).contains(&largest));
+    assert!(sixteen_liars(1000, 64, 4).is_empty() && sixteen_liars(5000, 16, 4).is_empty());
+}
+
+/// The traps of the counts: within `n` values, but for the far key, that no sample reads; the
+/// values where the sample looks all different; as many copies of each value as said.
+#[test]
+fn counted_traps_are_what_they_say() {
+    for n in [1024usize, 5000, 70_000] {
+        for width in [32, 64] {
+            let traps = counted_traps(n, width, 9);
+            let sampled =
+                |a: &[u128]| (0..64).map(|i| a[spread_position(i, n)]).collect::<Vec<_>>();
+            let span = |a: &[u128]| a.iter().max().unwrap() - a.iter().min().unwrap();
+            let [far, one, nine, again] = &traps[..] else { panic!("{} traps", traps.len()) };
+            assert!(span(&far.1) > 8 * n as u128 && span(&sampled(&far.1)) < n as u128);
+            assert_eq!(distinct(&sampled(&far.1)).len(), 64);
+            assert!(span(&one.1) < n as u128 && distinct(&sampled(&one.1)).len() >= 60);
+            assert!(distinct(&one.1).len() <= 65);
+            for (trap, each) in [(nine, 9), (again, 256)] {
+                assert!(span(&trap.1) < n as u128);
+                assert_eq!(distinct(&trap.1).len(), n.div_ceil(each), "{}, {} keys", trap.0, n);
+            }
+        }
+    }
+    assert!(counted_traps(1000, 32, 9).is_empty() && counted_traps(5000, 8, 9).is_empty());
+}

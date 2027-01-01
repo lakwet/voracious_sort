@@ -102,6 +102,14 @@ macro_rules! dlsd_stack_parts {
                 let width = bits.div_ceil(passes).min(log_n.saturating_sub(slack).max(8)).max(1);
                 let mut digits = bits.div_ceil(width) as usize;
                 let mut width = width;
+                // More than one pass, where two hold the prefix: two, of the width that the number
+                // of keys asks for (`filled_digit`), the prefix longer than what the sample asks
+                // for.
+                let filled = super::filled_digit(log_n);
+                if <$uint>::BITS <= 64 && digits > 1 && bits > filled && bits <= 2 * filled {
+                    digits = 2;
+                    width = filled.min(top.div_ceil(2));
+                }
                 // The whole key when it needs no more passes than the
                 // prefix (fewer passes, or the same without the finish).
                 let whole = top.div_ceil(WHOLE_KEY_DIGIT) as usize;
@@ -194,8 +202,7 @@ macro_rules! dlsd_stack_parts {
         ) {
             // 64-bit integer keys with a constant run inside their varying
             // bits: digits placed on the varying bits; raw keys only (the
-            // rollercoaster's leaves and the groups take the plain prefix:
-            // Ryzen cold, Fields 64 600k-3M 1.04-1.10 with gapped leaves).
+            // groups take the plain prefix).
             if <$uint>::BITS == 64
                 && RAW
                 && keys.len() >= GAPPED_MIN

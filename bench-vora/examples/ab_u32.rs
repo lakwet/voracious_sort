@@ -280,8 +280,8 @@ key8!(
     voracious_radix_sort::ab_small_u16
 );
 key8!(i8, generators::signed_i8::generators_i8(), generators::narrow_extra::extra_i8::generators());
-/// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `roller`,
-/// `dlsds`, `sm`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
+/// 64-bit keys: their engines alone (`lsd`, `lsd8`, `dlsd`, `dlsds`,
+/// `sm`), the rivals (`blz`, `glide`, `turbo`, `rdst`) and
 /// the 64-bit distributions (`wide64_extra`).
 macro_rules! key64 {
     ($t:ty, $gens:expr, $extra:expr, $wide:expr, $engine:path) => {

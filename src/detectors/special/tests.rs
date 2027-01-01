@@ -871,3 +871,66 @@ fn sample_in_order_pays_heavy_from_heavy_min() {
     assert!(!sample_in_order_pays(HEAVY_MIN - 1, &heavy, || panic!("asked"), |x| x));
     assert!(sample_in_order_pays(HEAVY_MIN, &heavy, || panic!("asked"), |x| x));
 }
+
+/// Identifiers, each once: counted where this thread alone sorts them, left where several threads
+/// do next (`range_beside`, `range_counted`), which count four keys for each counter.
+#[test]
+fn wide_range_left_to_the_threads() {
+    use crate::adversarial::Rng as ARng;
+    use crate::pipelines::devour::u32::detectors as d;
+    let _forced = crate::testing::ForcedCache::new(12 << 20);
+    let (n, mut r) = (1u32 << 16, ARng(77));
+    let shuffled = |values: u32, r: &mut ARng| {
+        let mut a: Vec<u32> = (0..n).map(|i| 1_000_000 + i % values).collect();
+        (1..a.len()).rev().for_each(|i| a.swap(i, r.next() as usize % (i + 1)));
+        a
+    };
+    let sorted = |a: &[u32]| {
+        let mut want = a.to_vec();
+        want.sort_unstable();
+        want
+    };
+    let once = shuffled(n, &mut r);
+    let mut got = once.clone();
+    assert!(!d::range_beside(&mut got, &spread(&once)) && got == once);
+    assert!(!d::range_counted(&mut got, &spread(&once)) && got == once);
+    assert!(d::range(&mut got, &spread(&once)) && got == sorted(&once));
+    let four = shuffled(n / 4 - 1, &mut r);
+    for count in [d::range, d::range_beside, d::range_counted] {
+        let mut got = four.clone();
+        assert!(count(&mut got, &spread(&four)) && got == sorted(&four));
+    }
+}
+
+/// `range` on the traps of the counts (`adversarial::counted_traps`), caches small and large:
+/// sorted when it says so, every key there and none moved otherwise; the far key is always refused.
+#[test]
+fn wide_range_meets_its_traps() {
+    use crate::adversarial::counted_traps;
+    macro_rules! check {
+        ($t:ident, $width:expr) => {{
+            use crate::pipelines::devour::$t::detectors as d;
+            for cache in [256 << 10, 12 << 20] {
+                let _small = crate::testing::ForcedCache::new(cache);
+                for n in [4096, 70_000, 300_000] {
+                    for (name, keys) in counted_traps(n, $width, 21) {
+                        let a: Vec<$t> = keys.iter().map(|&k| k as $t).collect();
+                        let mut got = a.clone();
+                        let counted = d::range(&mut got, &spread(&a));
+                        let what = format!("{} {} n={} cache={}", stringify!($t), name, n, cache);
+                        if counted {
+                            assert!(sorted_by(&got, |x| x) && same_values(&got, &a), "{}", what);
+                        } else {
+                            assert!(got == a, "{}: refused, keys moved", what);
+                        }
+                        assert!(!counted || name != "counted, one far", "{}", what);
+                    }
+                }
+            }
+        }};
+    }
+    check!(u32, 32);
+    check!(i32, 32);
+    check!(u64, 64);
+    check!(i64, 64);
+}

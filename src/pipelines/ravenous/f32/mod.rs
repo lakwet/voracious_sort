@@ -55,7 +55,13 @@ thread_local! {
 pub(crate) fn sort(arr: &mut [f32]) { sort_bits(f32_bits::bits(arr)) }
 
 /// f32 raw bits sorted in the total order.
-pub(super) fn sort_bits(b: &mut [u32]) { sort_by(b, cf32::sort) }
+pub(super) fn sort_bits(b: &mut [u32]) {
+    if crate::engines::tiny::block32(b, f32_bits::encode, f32_bits::decode) {
+        trace!("tiny");
+    } else {
+        sort_by(b, cf32::sort)
+    }
+}
 
 /// Sorts `arr` as `sort`, with `engine` (a sort in the total order) in place of the chain's
 /// own engines: what the detectors leave in disorder is sorted by it. `quick`: it is one

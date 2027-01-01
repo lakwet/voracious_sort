@@ -1175,21 +1175,31 @@ fn detectors_skipped_rule() {
     assert!(!detectors_skipped(&mut long));
 }
 
-/// The rollercoaster thresholds of the 64-bit chains: integers alike, the
+/// Where the 64-bit chains take the engine of the large arrays: integers alike, the
 /// raw bits of f64 keys earlier on ARM with 4 KiB pages, the same as i64
 /// elsewhere.
 #[test]
-fn roller_from_per_instance() {
+fn split_from_per_instance() {
     use super::chain64::{cf64, ci64, cu64};
-    assert_eq!(ci64::roller_from(), cu64::roller_from());
+    assert_eq!(ci64::split_from(), cu64::split_from());
     if cfg!(target_arch = "aarch64") {
-        assert_eq!(cu64::roller_from(), 5 << 16);
+        assert_eq!(cu64::split_from(), 5 << 16);
         let large = crate::cache::large_pages();
-        assert_eq!(cf64::roller_from(), if large { 5 << 16 } else { 1 << 17 });
+        assert_eq!(cf64::split_from(), if large { 5 << 16 } else { 1 << 17 });
     } else {
-        assert_eq!(cf64::roller_from(), ci64::roller_from());
-        let _small = ForcedCache::new(256 << 10);
-        assert_eq!(cf64::roller_from(), 1 << 18);
+        assert_eq!(cf64::split_from(), ci64::split_from());
+        {
+            let _small = ForcedCache::new(256 << 10);
+            assert_eq!(cf64::split_from(), 1 << 18);
+        }
+        // A large L2: earlier on Intel, from 2^17 keys or L2 / 12, whichever is more.
+        #[cfg(target_arch = "x86_64")]
+        for (l2, intel) in [((1 << 20) - 1, 1 << 18), (1 << 20, 1 << 17), (2 << 20, (2 << 20) / 12)]
+        {
+            let _forced = ForcedCache::new(l2);
+            let want = if crate::engines::vendor::intel() { intel } else { 1 << 18 };
+            assert_eq!(cu64::split_from(), want, "L2 of {} bytes", l2);
+        }
     }
 }
 
@@ -1235,14 +1245,14 @@ fn asc_desc_tail_longer_than_prefix() {
 }
 
 /// The integers' 64-bit profile changes nothing: no hook, the ARM
-/// rollercoaster threshold of the integers.
+/// threshold of the large integer arrays.
 #[test]
 fn profile64_int64_is_neutral() {
     use super::profile64::int64;
     let mut a = [3u64, 1, 2];
     assert!(!int64::hook(&mut a, true));
     assert_eq!(a, [3, 1, 2]);
-    assert_eq!(int64::roller_from_arm(), 5 << 16);
+    assert_eq!(int64::split_from_arm(), 5 << 16);
 }
 
 /// `repeated_values`: sorts a few values (16 values, 1000 keys) and a dominant
@@ -1413,22 +1423,22 @@ fn log_uniform64(r: &mut Rng, n: usize) -> Vec<u64> {
 
 /// `sort_chunk`'s magnitude branches (private: through the chain's `sort`),
 /// u64 and i64 (halved, from -2^62 on) against `sort_unstable`: log-uniform
-/// keys at `roller_from() - 1`, `roller_from()` and `+ 1` (the first branch
+/// keys at `split_from() - 1`, `split_from()` and `+ 1` (the first branch
 /// from there), at `DENSE_MIN - 1`, `DENSE_MIN`, `+ 1` and 10 000 (the
 /// clustered sample's branch from `DENSE_MIN`), the gate's adversary
-/// (`magnitude_late`), uniform keys at the rollercoaster's size and tight
+/// (`magnitude_late`), uniform keys at the size of pantagruel and tight
 /// clusters (not by magnitude: the whole-key LSD). With `v2_trace`: the
 /// magnitude classes on log-uniform keys from 10 000 keys and on the
-/// adversary from `roller_from()` on, none below `DENSE_MIN`, none on
+/// adversary from `split_from()` on, none below `DENSE_MIN`, none on
 /// uniform keys or the clusters; the clusters' LSD from `DENSE_MIN` to
-/// 10 000; the rollercoaster on uniform keys.
+/// 10 000; pantagruel on uniform keys.
 #[test]
 fn sort_chunk_magnitude_branches() {
     use super::chain64::{ci64, cu64};
     use crate::detectors::special::DENSE_MIN;
     let mut r = Rng(71);
-    let roller = cu64::roller_from();
-    let sizes = [DENSE_MIN - 1, DENSE_MIN, DENSE_MIN + 1, 10_000, roller - 1, roller, roller + 1];
+    let large = cu64::split_from();
+    let sizes = [DENSE_MIN - 1, DENSE_MIN, DENSE_MIN + 1, 10_000, large - 1, large, large + 1];
     for n in sizes {
         let log = log_uniform64(&mut r, n);
         let late: Vec<u64> =
@@ -1456,10 +1466,10 @@ fn sort_chunk_magnitude_branches() {
             let magnitude = steps.contains(&"magnitude");
             assert_eq!(magnitude, steps_i.contains(&"magnitude"), "u64 / i64 {} n={}", what, n);
             match what {
-                // The first branch from `roller_from()`; the clustered
+                // The first branch from `split_from()`; the clustered
                 // sample's from 10 000 keys (at 4096-4097 the sample is not
                 // clustered: the DLSD), none below `DENSE_MIN`.
-                "log" | "late" if n >= roller => assert!(magnitude, "{} n={}", what, n),
+                "log" | "late" if n >= large => assert!(magnitude, "{} n={}", what, n),
                 "log" if n >= 10_000 => assert!(magnitude, "n={}: {:?}", n, steps),
                 "uniform" | "clusters" => assert!(!magnitude, "{} n={}", what, n),
                 _ if n < DENSE_MIN => assert!(!magnitude, "{} n={}", what, n),
@@ -1470,8 +1480,8 @@ fn sort_chunk_magnitude_branches() {
             if what == "clusters" && n <= 10_000 {
                 assert_eq!(lsd, n >= DENSE_MIN, "n={}: {:?}", n, steps);
             }
-            if what == "uniform" && n >= roller {
-                assert!(steps.contains(&"roller"), "n={}: {:?}", n, steps);
+            if what == "uniform" && n >= large {
+                assert!(steps.contains(&"pantagruel"), "n={}: {:?}", n, steps);
             }
         }
     }

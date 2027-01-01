@@ -105,8 +105,9 @@ endif
 BENCH_RUN = cargo run --release $(BENCH_VORA) --bin bench_cpu
 BENCH_SIZES_ALL = 1000,10000,30000,50000,100000,200000,600000,1000000,3000000,10000000
 BENCH_SIZES_RECORDS = 500,1000,5000,10000,20000,50000,80000,100000,200000,500000,1000000,2000000,5000000,10000000
-# Key types: up to 30M as well (beyond the last cache level of every machine).
-BENCH_SIZES_TYPE = $(BENCH_SIZES_RECORDS),30000000
+# Key types: small arrays, sorted in registers; up to 30M as well (beyond the last cache level of every
+# machine); and a power of two, 2^20, where the places that a radix pass writes to may evict each other.
+BENCH_SIZES_TYPE = 50,100,200,$(BENCH_SIZES_RECORDS),30000000,1048576
 # 8-bit keys: the tiny arrays too (Axelle, 2026-12-12: byte arrays are often
 # short; the rank sort serves 32-64 keys).
 BENCH_SIZES_TINY = 32,48,64,
@@ -137,7 +138,7 @@ bench-type: export BENCH_MIN_SORTS = $(BENCH_MIN_SORTS_TYPE)
 bench-type: export BENCH_COLD = 1
 bench-type: export FRESH = 1
 bench-type: export BENCH_REPS = 11
-bench-type: ## one key type, 500 to 30M keys, cold, fresh pages (median of 11): make bench-type T=u32 (u8 ... i128, f32, f64, char)
+bench-type: ## one key type, 50 to 30M keys, cold, fresh pages (median of 11): make bench-type T=u32 (u8 ... i128, f32, f64, char)
 	@test -n "$(T)" || (echo "usage: make bench-type T=u32" && exit 1)
 	@$(BENCH_RUN)
 
@@ -145,7 +146,9 @@ bench-type: ## one key type, 500 to 30M keys, cold, fresh pages (median of 11): 
 # bench_mt.rs: types, sizes, shapes, rivals), generic build. Every type up to 30 million keys
 # first, then all of them further: stopped early, the run leaves whole tables. Started again with
 # the same stamp, it goes on where it was: make bench-mt BENCH_STAMP=202612311030.
-BENCH_MT_TYPES = u32 u64 f32 f64 i32 i64 char arrays
+# A file per type; `u32x2`: the arrays `[u32; 2]`.
+BENCH_MT_TYPES = u32 u64 f32 f64 i32 i64 char u32x2 i32x2 f32x2 u64x2 i64x2 f64x2 u32x3 f32x3 u32x4 \
+  i32x4 u8x16 u16x8 u64x3 f64x3 i64x4 f64x4 u8x32
 BENCH_MT_UP_TO = 30000000 200000000 1000000000 10000000000
 bench-mt: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
 bench-mt: export FRESH = 1

@@ -7,6 +7,13 @@
 #[inline(always)]
 fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
     let n = bits.len();
+    if profile::BLOCKS && n >= blocks_from() {
+        trace!("pantagruel");
+        // SAFETY: `Key` is `u32`, or `i32`, whose bits these are; same borrow.
+        let keys = unsafe { &mut *(bits as *mut [u32] as *mut [Key]) };
+        crate::engines::pantagruel::sort(keys, crate::cache::bucket_bytes());
+        return;
+    }
     if crate::engines::vquick::available() && !(TWO_DIGITS.contains(&n) && two_digits(bits)) {
         trace!("vquick");
         crate::engines::vquick::sort(bits, codec(0));
@@ -53,6 +60,12 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
         trace!("lsd");
         ls_eng::lsd(bits);
     }
+}
+
+/// Where the integers go to the split by blocks (`pantagruel`).
+fn blocks_from() -> usize {
+    use crate::cache::{large_pages, largest_bytes, small_l2};
+    crate::engines::pantagruel::from_32(largest_bytes(), small_l2(), large_pages())
 }
 
 /// Whether two digits seem to hold all that tells `bits` apart, on a sample of them: at most

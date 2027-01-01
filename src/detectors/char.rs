@@ -247,7 +247,9 @@ macro_rules! char_detectors {
                 return true;
             }
             trace!("short32_dups");
-            arr.sort_unstable();
+            if !tiny(arr, BLOCKS_LOG) {
+                arr.sort_unstable();
+            }
             true
         }
 

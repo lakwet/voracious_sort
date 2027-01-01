@@ -204,7 +204,9 @@ macro_rules! chain32_detectors {
                 return true;
             }
             trace!("short32_dups");
-            arr.sort_unstable();
+            if !tiny(arr, BLOCKS_LOG) {
+                arr.sort_unstable();
+            }
             true
         }
 
@@ -213,11 +215,28 @@ macro_rules! chain32_detectors {
         /// that need it in order are reached). `equal_pairs`: equal pairs among the
         /// probes of the near-sorted repair.
         pub(crate) fn detect(arr: &mut [Key], equal_pairs: usize) -> bool {
+            detect_by(arr, equal_pairs, detectors::range)
+        }
+
+        /// `detect` where the caller's engine, of several threads most often, sorts what it leaves:
+        /// the widest ranges go to it (`range_beside`).
+        #[allow(dead_code)] // as `sort_with`
+        pub(crate) fn detect_beside(arr: &mut [Key], equal_pairs: usize) -> bool {
+            detect_by(arr, equal_pairs, detectors::range_beside)
+        }
+
+        /// The detectors of `detect`, `range` the one of the ranges.
+        #[inline(always)]
+        fn detect_by(
+            arr: &mut [Key],
+            equal_pairs: usize,
+            range: impl Fn(&mut [Key], &[Key; crate::detectors::special::SAMPLE]) -> bool,
+        ) -> bool {
             let mut sample = spread(arr);
             chain! {
                 return true;
                 "few4" => try few4(arr, &sample);
-                "range" => try detectors::range(arr, &sample);
+                "range" => try range(arr, &sample);
                 "plateaus" => try plateaus(arr, equal_pairs);
                 // One dominant value among spread ones, short array: the std
                 // partition settles the keys equal to its pivot in one pass.

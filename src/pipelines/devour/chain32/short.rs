@@ -26,6 +26,9 @@ pub(crate) fn short32(arr: &mut [Key]) {
         if probe8(arr) {
             return;
         }
+        if tiny(arr, BLOCKS_LOG) {
+            return;
+        }
         trace!("short32_dlsd");
         small_dlsd(bits_of(arr));
         return;
@@ -50,7 +53,7 @@ pub(crate) fn short32(arr: &mut [Key]) {
     }
     // 8 spread probes only here (wide keys): Binary, Sparse, Few 4
     // 1.4-2.1x faster at 300-500 keys.
-    if probe8(arr) {
+    if probe8(arr) || tiny(arr, BLOCKS_LOG) {
         return;
     }
     // ARM: no networks here (the NEON merges of blocks lose to the

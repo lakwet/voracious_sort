@@ -5,11 +5,11 @@
 
 /// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
 pub(crate) fn sort(arr: &mut [Key]) {
-    if arr.len() <= NETWORK_MAX {
+    if arr.len() > NETWORK_MAX {
+        sort_large(arr);
+    } else if !tiny(arr, 0) {
         trace!("network");
         network_sort(bits_of(arr), codec, codec);
-    } else {
-        sort_large(arr);
     }
 }
 
@@ -26,7 +26,7 @@ pub(crate) fn sort_with(arr: &mut [Key], engine: &dyn Fn(&mut [Key])) {
 pub(crate) fn sort_merging(arr: &mut [Key], most: usize, engine: &dyn Fn(&mut [Key])) {
     let Some(known) = order_steps(arr) else { return };
     if !profile::hook(arr, false) {
-        path(arr, known, &detect, (false, most), engine);
+        path(arr, known, &detect_beside, (false, most), engine);
     }
 }
 
@@ -44,32 +44,54 @@ pub(crate) fn sort_before_crowd(arr: &mut [Key], most: usize, engine: &dyn Fn(&m
     }
 }
 
+/// At most `1 << blocks_log` blocks sorted by the networks, then merged (`engines::tiny`): false,
+/// nothing done, when the array is not small enough.
+#[inline(always)]
+fn tiny(arr: &mut [Key], blocks_log: u32) -> bool {
+    let sorted = crate::engines::tiny::sort32(bits_of(arr), codec(0), blocks_log);
+    if sorted {
+        trace!("tiny");
+    }
+    sorted
+}
+
 /// Arrays beyond the sorting network.
 #[inline(never)]
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
     chain! {
-        "merge_small" if MERGED_FIRST && n <= MERGE_MAX => do {
+        "merge_small" if MERGED_FIRST
+            && n <= MERGE_MAX
+            && !crate::engines::tiny::available() => do {
             merge_sort(bits_of(arr), codec, codec)
         };
     }
     let Some(known) = order_steps(arr) else {
         return;
     };
-    // The type's own steps after the order steps (f32: signed
-    // zeros, integer values, the split by sign).
-    if profile::hook(arr, true) {
+    // A rise then a fall, a quarter of the keys each at least: one merge from both ends (a shorter
+    // tail goes in by itself; random keys: `ascending_prefix` is a few keys).
+    if n > most_keys(0) && merge::quarters(arr, known.ascending_prefix) {
+        trace!("organ");
         return;
     }
     // A sorted head of half the array: its tail first, then one
     // merge (the whole path).
     let head = known.ascending_prefix >= n / 2;
+    if tiny(arr, FEW_BLOCKS_LOG) || (!head && tiny(arr, FEW_BLOCKS_LOG + 1)) {
+        return;
+    }
+    // The type's own steps after the order steps (f32: signed
+    // zeros, integer values, the split by sign).
+    if profile::hook(arr, true) {
+        return;
+    }
     if n <= DIRECT_MAX && !head && simd::available() {
         direct(arr);
         return;
     }
     chain! {
-        "std_small" if n <= SMALL => do { arr.sort_unstable() };
+        "std_small" if n <= SMALL && !head => do { arr.sort_unstable() };
     }
     if n <= LIGHT_MAX && !head {
         if n <= SHORT32_MAX {
@@ -142,7 +164,8 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
     // values within a range narrower than n (Binary) left to the
     // range count (Ryzen: Binary 500 1.23-1.27 through few4).
     let probes = cfg!(target_arch = "aarch64") || n >= PROBES_X86_MIN;
-    if probes && n > 128 && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
+    let few_from = most_keys(FEW_BLOCKS_LOG).max(128);
+    if probes && n > few_from && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
         return None;
     }
     Some(known)
@@ -259,7 +282,10 @@ pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
             return;
         }
     }
-    if profile::small_engine(bits_of(arr)) {
+    // The type's own engine where the CPU has no vectorised quicksort, which takes less time (`f32`
+    // of both signs, 2000 to 8000 keys: 0.57 to 0.70, i5-4690K; 0.46, Core Ultra 185H).
+    let quick = crate::engines::vquick::available();
+    if tiny(arr, BLOCKS_LOG) || (!quick && profile::small_engine(bits_of(arr))) {
         return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
