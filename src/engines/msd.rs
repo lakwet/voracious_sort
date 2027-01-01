@@ -1,12 +1,8 @@
-//! In-place MSD radix sort.
-//!
-//! `msd`: records by a key, unstably (equal keys may come out in any
-//! order). What the freedom buys: an in-place MSD radix sort on the records
-//! (no buffer, no (key, index) pairs): each pass counts one byte of the
-//! key, then moves every record to its bucket by cycles of swaps (American
-//! flag sort, McIlroy, Bostic & McIlroy 1993; the cycle loop as in
-//! Skarupke's ska_sort 2016; Regions sort, Obeya et al. 2019, runs the same
-//! moves in parallel), and recurses in each bucket. Own code.
+//! In-place MSD radix sort of records by a key, unstably (equal keys may come out in any order):
+//! no buffer, no (key, index) pairs. Each pass counts one byte of the key, then moves every record
+//! to its bucket by cycles of swaps (American flag sort, McIlroy, Bostic & McIlroy 1993; the cycle
+//! loop as in Skarupke's ska_sort 2016; Regions sort, Obeya et al. 2019, runs the same moves in
+//! parallel), and recurses in each bucket.
 
 /// Buckets up to this many records: sorted by comparisons.
 const SMALL: usize = 64;

@@ -139,16 +139,11 @@ fn sort_tail_first(bits: &mut [u64], p: usize) {
     merge_tail(as_total64(bits), p);
 }
 
-/// Beyond `cf64::LIGHT_MAX` keys, a negative key at an end (an order
-/// across zero starts or ends there; arrays of positives leave at once),
-/// keys of both signs nearly ordered in the floats' order
-/// (`ordered_across_zero`): flipped, sorted by the chain without its float
-/// steps, flipped back (`sort_flipped`). False (keys unchanged) otherwise.
-/// The bound: the sample costs up to 0.2 us (cold, Ryzen 9 3950X, 64 cache
-/// lines and two disorders), 3-4 % of a 1000-key sort (1000 and 3000 keys
-/// lost 33 cells against the chain without it), under 1 % beyond the light
-/// chain's range (30 us and more); below it, the chain already beats the
-/// rivals on these shapes.
+/// Beyond `cf64::LIGHT_MAX` keys, a negative key at an end (an order across zero starts or ends
+/// there; arrays of positives leave at once), keys of both signs nearly ordered in the floats'
+/// order (`ordered_across_zero`): flipped, sorted by the chain without its float steps, flipped
+/// back (`sort_flipped`). False (keys unchanged) otherwise. The bound: the sample costs up to 0.2
+/// us, 3-4 % of a sort of 1000 keys, under 1 % beyond the light chain's range.
 fn ordered_flip(s: &mut [i64]) -> bool {
     let n = s.len();
     if n <= cf64::LIGHT_MAX || (s[0] | s[n - 1]) >= 0 || !ordered_across_zero(as_u64(s)) {
@@ -329,15 +324,11 @@ fn as_f64(b: &mut [u64]) -> &mut [f64] {
 /// 1.14-1.61x faster on 28 cells on the Snapdragon X.
 fn flip_pays() -> bool { cfg!(target_arch = "aarch64") && !crate::cache::large_pages() }
 
-/// Whether the flip pays, read on the shared spread sample (`SAMPLE` keys):
-/// both signs in it (else the gap, if any, holds few keys), and at least
-/// half of it distinct (repeated values go to the chain's few-values and
-/// heavy steps, not to the radix engine whose top digit the flip serves:
-/// the flip would only cost its two passes there). A wrong guess costs time
-/// only: both paths sort. Cold, 600k-3M keys, Snapdragon X, against a scan
-/// of every sign bit: one-sign arrays 1.03-1.06x faster (the scan was a
-/// pass), Few 16 / Sparse 90 % / Zeros +- 1.1-1.65x faster (not flipped),
-/// both-sign spread arrays the same.
+/// Whether the flip pays, read on the shared spread sample (`SAMPLE` keys): both signs in it, and
+/// at least half of it distinct (repeated values go to the chain's few-values and heavy steps, not
+/// to the radix engine whose top digit the flip serves). A wrong guess costs time only: both paths
+/// sort. Against a scan of every sign bit, which was a pass: 1.03-1.65x faster on one sign and on
+/// few values, the same on spread keys of both signs.
 fn flip_worth(s: &[i64]) -> bool {
     let mut sample = spread(s);
     if !(sample.iter().any(|&x| x < 0) && sample.iter().any(|&x| x >= 0)) {

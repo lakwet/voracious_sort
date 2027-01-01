@@ -3,19 +3,12 @@
 // Not a module of its own: it sees the module header of the macro
 // (imports, `Key`, the engines' aliases) and the other parts.
 
-/// The separate small sort (`SMALL` to `SEPARATE_MAX` keys, after
-/// the constant and presorted checks): from `PATH_FROM` keys the
-/// ordered shapes the light chain leaves to the path, when they
-/// also show a `global_trend`, go to the path; everything else to
-/// the small engine (`sort_small64.rs`), no other detector: its
-/// own min / max and sample count the spans below n and the few
-/// values. Built from the bare engine, detectors added while they
-/// pay (one sort per size band). Cold, against the
-/// best rival per cell (cells won of 62, 300 / 500 / 1000 / 2000 /
-/// 3000 keys), against the light chain: Ryzen 23 / 26-29 / 21-38
-/// / 36 / 34-38 (light chain 13-16 / 20 / 19 / 20 / 24), Surface
-/// 21 / 27 / 36 / 35 / 36 (11 / 20 / 19 / 32 / 40: ARM stops at
-/// 2048).
+/// The separate small sort (`SMALL` to `SEPARATE_MAX` keys, after the constant and presorted
+/// checks): from `PATH_FROM` keys the ordered shapes the light chain leaves to the path, when they
+/// also show a `global_trend`, go to the path; everything else to the small engine
+/// (`sort_small64.rs`), no other detector: its own min / max and sample count the spans below n
+/// and the few values. Against the light chain, cold, 300 to 3000 keys: up to twice as many cells
+/// won over the best other crate (Ryzen 9 3950X, Snapdragon X).
 fn separate(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     let engine = |c: &mut [Key]| sm_eng::dlsd(bits_of(c));

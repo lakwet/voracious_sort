@@ -146,15 +146,12 @@ fn distinct<const S: usize, const M: usize>(s: &[u32; S], flip: u32) -> Option<(
     Some((values, count))
 }
 
-/// Distinct values up to which a piece larger than the L2 is sorted by counting them: a
-/// cut of such a piece is paid in memory traffic, and its values take two cuts or more
-/// before the pieces are counted; one count reads it once. 8 and 16 are the two
-/// numbers the counting loop is compiled for (each register compared with all the values);
-/// more values were not measured. With 16, inputs of 16 values
-/// take x0.59 to x0.87 of the time from 1M keys to 10M (streaming stores included, see
-/// `fill_values`), other inputs the same (Core Ultra 185H, cold, two rounds). Smaller
-/// pieces are left to the cuts: looked at too, inputs with a few frequent values among
-/// many others took up to x1.4 of the time at 10k keys (the sample, then a count given up).
+/// Distinct values up to which a piece larger than the L2 is sorted by counting them: a cut of
+/// such a piece is paid in memory traffic, and its values take two cuts or more before the pieces
+/// are counted; one count reads it once. 8 and 16 are the two numbers the counting loop is
+/// compiled for (each register compared with all the values). With 16: 0.59 to 0.87 of the time on
+/// 16 values from 1M keys, other inputs the same (Core Ultra 185H). Smaller pieces are left to the
+/// cuts: a count given up cost up to 1.4x at 10k keys.
 #[cfg(target_arch = "x86_64")]
 const MANY: usize = 16;
 
@@ -836,15 +833,10 @@ mod avx512 {
     /// Keys of a round.
     const U: usize = ROUND * LANES;
 
-    /// Sorts `keys`; `depth` cuts left before the fallback. A piece of `WIDE` keys or fewer
-    /// goes to one network; a larger one is cut by a pivot: through `room` up to `TOP` keys,
-    /// in place beyond. `low`: a key that no key of the piece is under, when one is known.
-    ///
-    /// The keys equal to a pivot stay with the larger ones, whose smallest key is then known:
-    /// they are set in place, by one cut, only when a later pivot is that key (no key is
-    /// under it, so those that go first equal it). With 16 values this takes x0.86 to x0.93
-    /// of the time of a second cut after each pivot met several times in its sample (Core
-    /// Ultra 185H, 10k to 1M keys); other inputs the same.
+    /// Sorts `keys`; `depth` cuts left before the fallback. A piece of `WIDE` keys or fewer goes
+    /// to one network; a larger one is cut by a pivot: through `room` up to `TOP` keys, in place
+    /// beyond. `low`: a key that no key of the piece is under, when one is known. The keys equal
+    /// to a pivot: as in the AVX2 form's `quick`.
     ///
     /// # Safety
     /// The CPU has AVX-512F, AVX2 and POPCNT (`wide`); `room` holds `TOP` keys or more.
