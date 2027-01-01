@@ -13,6 +13,9 @@ make bench-16               # u16 and i16, generic then native build (4 runs)
 make bench-records          # structs sorted by key (T=u64: keys of one type)
 make bench-big              # 30 million elements and more, as far as the RAM allows
 make bench-big-type T=u64
+make bench-mt               # several threads, 50 000 to 10 billion keys, as far as the RAM allows (a day)
+make bench-mt T=u32         # one key type: u32 u64 f32 f64 i32 i64 char arrays
+make bench-mt-low           # large arrays with little memory beside them: the time, and the memory held
 NATIVE=1 make bench         # any of them, compiled for this CPU (see below)
 ```
 
@@ -141,6 +144,91 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
   distributions, a loss threshold, a CSV of the losses (`--help`).
 - `python tools/gen_networks.py`: generates the sorting networks of the small
   arrays (`src/engines/small/networks.rs`).
+
+## Results of 3.0.0, several threads
+
+**In short:** on an Apple M2 (8 cores), on the median cell, `voracious_mt()` sorts
+integers, floats and `char` **4.7 times faster than rayon's
+`par_sort_unstable`**, 4.0 times faster than rdst, 2.6 times faster than
+tessera-order and 3.2 times faster than the multithread sort of voracious 1.2.2.
+On arrays of a fixed length it is not there yet: about level with the best of
+the others, and behind on those of 96 and 128 bits.
+
+One processor for now: those of the others are added here as they are measured.
+The sort on one thread has not been measured again: its results are those of
+2.1.13, below.
+
+Each cell is one distribution of the keys at one size. **The counts are cells
+won / tied / lost** against the fastest of rayon 1.12.0, rdst 0.20.14 and
+tessera-order 0.2.0 (voracious 1.2.2 is measured too but left out of the
+counts), a tie within 3 % or under 2 ns per sort.
+
+- Sizes: 50 000 to 2 billion keys, as far as the 24 GiB of the machine allow.
+- Each crate as it is called by a user, in one pool of 8 threads; voracious
+  takes fewer of them on small arrays, by itself.
+- Fresh copies, no buffer kept from one sort to the next, 7 measurements (fewer
+  from 5 million keys on, one for the largest sizes), the median kept. Each
+  result is checked: its order and the sum of its keys.
+- A sort that does not take a type has no column there: rdst on `char`,
+  tessera-order and voracious 1.2.2 on the arrays of more than 128 bits.
+- voracious 1.2.2 has no time on the zeros of both signs in `f32` and `f64`: its
+  result does not pass the check there.
+
+| | Distributions | All sizes | 50 000 - 500 000 | 1 - 30 million | 50 million and more |
+|---|---|---|---|---|---|
+| `u32` | 49 | **732/19/41**<br>92 / 2 / 5 % | 218/7/20<br>89 / 3 / 8 % | 227/7/11<br>93 / 3 / 4 % | 287/5/10<br>95 / 2 / 3 % |
+| `i32` | 59 | **1060/19/33**<br>95 / 2 / 3 % | 317/8/20<br>92 / 2 / 6 % | 330/6/9<br>96 / 2 / 3 % | 413/5/4<br>98 / 1 / 1 % |
+| `u64` | 62 | **834/19/15**<br>96 / 2 / 2 % | 294/9/7<br>95 / 3 / 2 % | 298/8/4<br>96 / 3 / 1 % | 242/2/4<br>98 / 1 / 2 % |
+| `i64` | 71 | **1095/22/17**<br>97 / 2 / 1 % | 379/13/13<br>94 / 3 / 3 % | 396/7/2<br>98 / 2 / 0 % | 320/2/2<br>99 / 1 / 1 % |
+| `f32` | 57 | **1232/17/39**<br>96 / 1 / 3 % | 387/5/8<br>97 / 1 / 2 % | 385/3/12<br>96 / 1 / 3 % | 460/9/19<br>94 / 2 / 4 % |
+| `f64` | 68 | **1284/16/16**<br>98 / 1 / 1 % | 460/2/8<br>98 / 0 / 2 % | 456/7/7<br>97 / 1 / 1 % | 368/7/1<br>98 / 2 / 0 % |
+| `char` | 32 | **352/6/26**<br>92 / 2 / 7 % | 140/4/16<br>88 / 2 / 10 % | 149/1/10<br>93 / 1 / 6 % | 63/1/0<br>98 / 2 / 0 % |
+
+Arrays of a fixed length:
+
+| | Distributions | All sizes | 50 000 - 500 000 | 1 - 30 million | 50 million and more |
+|---|---|---|---|---|---|
+| `[u32; 2]` | 17 | **157/11/36**<br>77 / 5 / 18 % | 67/8/10<br>79 / 9 / 12 % | 64/3/18<br>75 / 4 / 21 % | 26/0/8<br>76 / 0 / 24 % |
+| `[i32; 2]` | 17 | **170/12/22**<br>83 / 6 / 11 % | 75/4/6<br>88 / 5 / 7 % | 68/4/13<br>80 / 5 / 15 % | 27/4/3<br>79 / 12 / 9 % |
+| `[f32; 2]` | 17 | **123/11/70**<br>60 / 5 / 34 % | 63/3/19<br>74 / 4 / 22 % | 45/4/36<br>53 / 5 / 42 % | 15/4/15<br>44 / 12 / 44 % |
+| `[u32; 3]` | 17 | **58/3/143**<br>28 / 1 / 70 % | 19/2/64<br>22 / 2 / 75 % | 29/1/55<br>34 / 1 / 65 % | 10/0/24<br>29 / 0 / 71 % |
+| `[f32; 3]` | 17 | **84/3/117**<br>41 / 1 / 57 % | 35/1/49<br>41 / 1 / 58 % | 36/2/47<br>42 / 2 / 55 % | 13/0/21<br>38 / 0 / 62 % |
+| `[u64; 2]` | 17 | **85/10/109**<br>42 / 5 / 53 % | 26/5/54<br>31 / 6 / 64 % | 40/3/42<br>47 / 4 / 49 % | 19/2/13<br>56 / 6 / 38 % |
+| `[i64; 2]` | 17 | **83/10/111**<br>41 / 5 / 54 % | 27/4/54<br>32 / 5 / 64 % | 39/3/43<br>46 / 4 / 51 % | 17/3/14<br>50 / 9 / 41 % |
+| `[f64; 2]` | 17 | **156/9/39**<br>76 / 4 / 19 % | 51/4/30<br>60 / 5 / 35 % | 74/4/7<br>87 / 5 / 8 % | 31/1/2<br>91 / 3 / 6 % |
+| `[u32; 4]` | 17 | **67/25/112**<br>33 / 12 / 55 % | 21/9/55<br>25 / 11 / 65 % | 34/10/41<br>40 / 12 / 48 % | 12/6/16<br>35 / 18 / 47 % |
+| `[i32; 4]` | 17 | **68/20/116**<br>33 / 10 / 57 % | 19/10/56<br>22 / 12 / 66 % | 33/9/43<br>39 / 11 / 51 % | 16/1/17<br>47 / 3 / 50 % |
+| `[u16; 8]` | 17 | **110/25/69**<br>54 / 12 / 34 % | 33/14/38<br>39 / 16 / 45 % | 53/8/24<br>62 / 9 / 28 % | 24/3/7<br>71 / 9 / 21 % |
+| `[u8; 16]` | 17 | **46/2/156**<br>23 / 1 / 76 % | 18/1/66<br>21 / 1 / 78 % | 19/1/65<br>22 / 1 / 76 % | 9/0/25<br>26 / 0 / 74 % |
+| `[u64; 3]` | 17 | **96/92/16**<br>47 / 45 / 8 % | 16/66/3<br>19 / 78 / 4 % | 52/24/9<br>61 / 28 / 11 % | 28/2/4<br>82 / 6 / 12 % |
+| `[f64; 3]` | 17 | **109/86/9**<br>53 / 42 / 4 % | 21/63/1<br>25 / 74 / 1 % | 57/21/7<br>67 / 25 / 8 % | 31/2/1<br>91 / 6 / 3 % |
+| `[i64; 4]` | 17 | **97/91/16**<br>48 / 45 / 8 % | 17/66/2<br>20 / 78 / 2 % | 55/21/9<br>65 / 25 / 11 % | 25/4/5<br>74 / 12 / 15 % |
+| `[f64; 4]` | 17 | **98/92/14**<br>48 / 45 / 7 % | 19/66/0<br>22 / 78 / 0 % | 53/21/11<br>62 / 25 / 13 % | 26/5/3<br>76 / 15 / 9 % |
+| `[u8; 32]` | 17 | **86/83/35**<br>42 / 41 / 17 % | 20/61/4<br>24 / 72 / 5 % | 46/20/19<br>54 / 24 / 22 % | 20/2/12<br>59 / 6 / 35 % |
+
+Where it still loses:
+
+- the arrays of 96 and 128 bits (`[u32; 3]`, `[u8; 16]`, `[u64; 2]`...): 53 % of
+  their cells, three times out of four to tessera-order;
+- the arrays of 64 bits: 21 % of their cells, mostly to tessera-order too;
+- the other keys: 3 % of the cells, near 500 000 keys above all (sensor readings
+  in `f32`, every value of a range once, tight clusters, `char` nearly sorted).
+
+**With little memory**, `low_memory(true)`: the median of 8 distributions, one
+billion keys; the memory is what the sort holds beside the slice at its highest.
+To run it: `make bench-mt-low`.
+
+| | `u64`, time per key | `u64`, memory | `u32`, time per key | `u32`, memory |
+|---|---|---|---|---|
+| voracious, `low_memory(true)` | 1.93 ns | 135 MiB | 1.00 ns | 105 MiB |
+| voracious, default | 1.80 ns | 627 MiB | 0.96 ns | 347 MiB |
+| tessera-order | 2.58 ns | 340 MiB | 1.21 ns | 126 MiB |
+| voracious 1.2.2 | 2.82 ns | 6 MiB | 1.54 ns | 2 MiB |
+| rdst, its low memory tuner | 3.73 ns | 2 MiB | 1.65 ns | 2 MiB |
+| rayon | 6.87 ns | none | 5.93 ns | none |
+
+The files are in [`resultsbenchs/benchmark_3_0_0/`](resultsbenchs/benchmark_3_0_0/),
+one per key type; the bench viewer reads them.
 
 ## Results of 2.1.13
 

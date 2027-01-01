@@ -1,4 +1,4 @@
-# Version **3.0.0** (date to be set)
+# Version **3.0.0** (2027-01-01)
 
 A new multithread sort and a new way to call every sort: options first,
 then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
@@ -116,6 +116,8 @@ then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
   window of values being counted are no longer taken for one of its values
   (their place was narrowed to 32 bits before it was compared); the square
   of a slice's length is computed in 64 bits.
+- Benchmarks: the multithread sort on an Apple M2, one file per key type, in
+  `resultsbenchs/benchmark_3_0_0/`, summed up in `BENCHMARKS.md`.
 - **Minimum Rust version: 1.89** (it was 1.88).
 - Tests: the multithread sort on stacks of 512 KiB and 1 MiB with keys of
   8 to 64 bytes built to make it go as deep as it can, elements of 8 KiB,

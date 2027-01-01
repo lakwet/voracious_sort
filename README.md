@@ -97,7 +97,20 @@ on some short arrays (1 000 keys or fewer). Where, by how much, and how it is
 measured: [BENCHMARKS.md](BENCHMARKS.md), or cell by cell in the
 [viewer](https://voracioussort.fr/viewer.html).
 
-<!-- 3.0.0: the results of the multithread sort here, after the official benchmarks. -->
+**Several threads**, voracious 3.0.0, median of 6 894 comparisons: integers of
+32 and 64 bits, `f32`, `f64` and `char`, 32 to 71 distributions, 50 000 to 2
+billion keys, on the 8 cores of an Apple M2 (other processors to follow).
+
+| Against | Version | `voracious_mt()` is faster by |
+|---|---|---|
+| rayon (`par_sort_unstable`) | 1.12.0 | 4.7 times |
+| rdst | 0.20.14 | 4.0 times |
+| tessera-order | 0.2.0 | 2.6 times |
+| voracious 1.2.2 (`voracious_mt_sort`) | 1.2.2 | 3.2 times |
+
+It wins or ties against the best of the first three in 97 cases out of 100. On
+arrays of a fixed length (`[u32; 3]`, `[u8; 16]`...) it is not there yet: 66
+cases out of 100.
 
 ## Good to know
 
