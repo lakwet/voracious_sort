@@ -42,13 +42,15 @@ fn lie(keys: &mut [u128], mut at: Vec<usize>, most: u128, r: &mut Rng) {
     let mut value = most;
     while at.len() > 256 {
         value -= 1 + r.below(step);
-        let looked: Vec<usize> = (0..9).map(|i| i * at.len() / 16).collect();
-        looked.iter().for_each(|&i| keys[at[i]] = value);
-        let mut i = 0;
-        at.retain(|_| {
-            i += 1;
-            !looked.contains(&(i - 1))
-        });
+        // The places looked at go, the others close up in their order.
+        let (n, mut kept) = (at.len(), 0);
+        for i in 0..9 {
+            let (looked, next) = (i * n / 16, if i < 8 { (i + 1) * n / 16 } else { n });
+            keys[at[looked]] = value;
+            at.copy_within(looked + 1..next, kept);
+            kept += next - looked - 1;
+        }
+        at.truncate(kept);
     }
     at.into_iter().for_each(|i| keys[i] = r.below(value));
 }

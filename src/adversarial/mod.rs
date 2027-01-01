@@ -150,7 +150,10 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.push(("pivots smallest", pivots_smallest(n, width)));
     out.push(("low outliers", low_outliers(n, width, seed ^ 27)));
     out.extend(counted_traps(n, width, seed ^ 28));
-    out.extend(sixteen_liars(n, width, seed ^ 29));
+    // The places close up at each of its turns: quadratic, a second for a million keys and more.
+    if n <= 1 << 17 {
+        out.extend(sixteen_liars(n, width, seed ^ 29));
+    }
     if width >= 64 {
         out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
         out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));

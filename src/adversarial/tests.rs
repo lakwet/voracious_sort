@@ -879,6 +879,26 @@ fn misled_words_mislead() {
     assert!(misled_words(0, 9, 1).iter().all(|(_, arrays)| arrays.is_empty()));
 }
 
+/// `sixteen_liars`: at each turn, nine of the sixteen places hold a value that no other key has; the
+/// keys of its second array are in packets, half of them in one.
+#[test]
+fn sixteen_liars_lie() {
+    let arrays = sixteen_liars(5000, 64, 4);
+    let mut left = arrays[0].1.clone();
+    while left.len() > 256 {
+        let n = left.len();
+        let value = left[0];
+        assert!((0..9).all(|i| left[i * n / 16] == value));
+        left.retain(|&key| key != value);
+        assert_eq!(left.len(), n - 9);
+    }
+    let mut packets: Vec<u128> = arrays[1].1.iter().map(|key| key >> 32).collect();
+    packets.sort_unstable();
+    let largest = packets.chunk_by(|a, b| a == b).map(|packet| packet.len()).max().unwrap();
+    assert!((2000..3000).contains(&largest));
+    assert!(sixteen_liars(1000, 64, 4).is_empty() && sixteen_liars(5000, 16, 4).is_empty());
+}
+
 /// The traps of the counts: within `n` values, but for the far key, that no sample reads; the
 /// values where the sample looks all different; as many copies of each value as said.
 #[test]
