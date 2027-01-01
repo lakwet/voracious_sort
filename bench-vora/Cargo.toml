@@ -12,8 +12,13 @@ description = "Benchmarks of voracious_radix_sort against the rival sorts (not p
 name = "bench_cpu"
 path = "src/main.rs"
 
+[[bin]]
+name = "bench_mt"
+path = "src/main_mt.rs"
+required-features = ["mt"]
+
 [dependencies]
-voracious_radix_sort = { path = "..", features = ["voracious_multithread", "bench_api"] }
+voracious_radix_sort = { path = "..", features = ["multithread_all", "bench_api"] }
 # The rival sorts: dependencies of the benchmarks only, never of the library.
 voracious_v1 = { package = "voracious_radix_sort", version = "=1.2.2", default-features = false }
 blazing-radix = "0.1.0"
@@ -21,6 +26,7 @@ radsort = "0.1.1"
 rdst = { version = "0.20.14", default-features = false }
 turbosort = "0.2.2"
 glidesort = "0.1.2"
+tessera-order = "0.2.0"
 # The input generators (src/generators of the library, included by path).
 rayon = "1.12.0"
 rand = "0.10.3"
@@ -31,9 +37,15 @@ rand_distr = "0.6.0"
 ab = ["voracious_radix_sort/ab"]
 # Decision traces (ab_u32 built with it prints the labels of each cell).
 v2_trace = ["voracious_radix_sort/v2_trace"]
+# The multithread rivals (examples mt_*): the 1.x multithread sort, rdst's.
+mt = ["voracious_v1/voracious_multithread", "rdst/multi-threaded", "tessera-order/rayon"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("rdrand"))', 'cfg(target_pointer_width, values("8", "128"))'] }
+
+[[example]]
+name = "mt_smoke"
+required-features = ["mt"]
 
 [[example]]
 name = "ab_u16"
@@ -49,4 +61,32 @@ required-features = ["ab"]
 
 [[example]]
 name = "small_prof"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_time"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_dist"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_big"
+required-features = ["ab"]
+
+[[example]]
+name = "giant_mt"
+required-features = ["mt"]
+
+[[example]]
+name = "garg_giant"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_rec"
+required-features = ["ab"]
+
+[[example]]
+name = "garg_mem"
 required-features = ["ab"]

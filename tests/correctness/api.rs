@@ -1,8 +1,7 @@
-//! The public API called as a user calls it: every method of `RadixSort`
-//! on slices and `Vec`, the free functions, the edge sizes, a key type of
-//! the user (`SortKey`).
+//! The public API called as a user calls it: the sorts set up by options (`Voracious`),
+//! on slices and `Vec`, the edge sizes, a key type of the user (`SortKey`).
 
-use voracious_radix_sort::{devour_sort, ravenous_sort, RadixSort, SortKey};
+use voracious_radix_sort::{SortKey, Voracious};
 
 /// A small deterministic generator (xorshift).
 fn values(n: usize, seed: u64) -> Vec<u64> {
@@ -17,31 +16,86 @@ fn values(n: usize, seed: u64) -> Vec<u64> {
         .collect()
 }
 
+/// The sorts set up by options, on `Vec` and on slices: each option, each way to start.
 #[test]
-fn every_method_on_vec_and_slice() {
-    for n in [0usize, 1, 2, 3, 31, 32, 33, 64, 65, 1000, 100_000] {
-        let base = values(n, 7);
+fn every_builder_on_vec_and_slice() {
+    for n in [0usize, 1, 2, 3, 31, 32, 33, 64, 65, 1000, 100_000, 400_000] {
+        let base = values(n, 5);
         let mut expected = base.clone();
         expected.sort_unstable();
+        let rows: Vec<(u64, usize)> = base.iter().map(|&x| x % 1000).zip(0..).collect();
+        let mut stable = rows.clone();
+        stable.sort_by_key(|row| row.0);
 
         let mut v = base.clone();
-        v.voracious_sort();
-        assert_eq!(v, expected, "Vec voracious_sort n={}", n);
-
+        v.voracious().sort();
+        assert_eq!(v, expected, "voracious().sort() n={}", n);
         let mut v = base.clone();
-        v.as_mut_slice().voracious_stable_sort();
-        assert_eq!(v, expected, "slice voracious_stable_sort n={}", n);
-
+        v.as_mut_slice().voracious().stable().sort();
+        assert_eq!(v, expected, "slice voracious().stable().sort() n={}", n);
         let mut v = base.clone();
-        devour_sort(&mut v);
-        assert_eq!(v, expected, "devour_sort n={}", n);
+        v.voracious().in_place().sort();
+        assert_eq!(v, expected, "voracious().in_place().sort() n={}", n);
 
-        #[cfg(feature = "voracious_multithread")]
-        {
-            let mut v = base.clone();
-            v.voracious_mt_sort(4);
-            assert_eq!(v, expected, "voracious_mt_sort n={}", n);
+        let mut r = rows.clone();
+        r.voracious().stable().sort_by_key(|row| row.0);
+        assert_eq!(r, stable, "voracious().stable().sort_by_key n={}", n);
+        for in_place in [false, true] {
+            let mut r = rows.clone();
+            match in_place {
+                false => r.voracious().sort_by_key(|row| row.0),
+                true => r.voracious().in_place().sort_by_key(|row| row.0),
+            }
+            assert!(r.is_sorted_by_key(|row| row.0), "sort_by_key n={} in place {}", n, in_place);
+            r.sort_unstable();
+            let mut all = rows.clone();
+            all.sort_unstable();
+            assert_eq!(r, all, "sort_by_key elements n={} in place {}", n, in_place);
         }
+
+        #[cfg(feature = "multithread_all")]
+        {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+            let mut v = base.clone();
+            v.voracious_mt().sort();
+            assert_eq!(v, expected, "voracious_mt().sort() n={}", n);
+            let mut v = base.clone();
+            v.as_mut_slice().voracious_mt().threads(3).low_memory(true).stable().sort();
+            assert_eq!(v, expected, "voracious_mt() threads low_memory stable n={}", n);
+            let mut v = base.clone();
+            v.voracious_mt().with_pool(&pool).sort();
+            assert_eq!(v, expected, "voracious_mt().with_pool n={}", n);
+            for low in [false, true] {
+                let mut r = rows.clone();
+                r.voracious_mt().threads(4).low_memory(low).stable().sort_by_key(|row| row.0);
+                assert_eq!(r, stable, "voracious_mt().sort_by_key n={} low {}", n, low);
+            }
+            let mut r = rows.clone();
+            r.voracious_mt().with_pool(&pool).stable().sort_by_key(|row| row.0);
+            assert_eq!(r, stable, "voracious_mt().with_pool().sort_by_key n={}", n);
+            let mut r = rows.clone();
+            r.voracious_mt().sort_by_key(|row| row.0);
+            assert!(
+                r.is_sorted_by_key(|row| row.0),
+                "voracious_mt().sort_by_key, in order n={}",
+                n
+            );
+            r.sort_unstable();
+            let mut all = rows.clone();
+            all.sort_unstable();
+            assert_eq!(r, all, "voracious_mt().sort_by_key, the same rows n={}", n);
+        }
+    }
+}
+
+#[test]
+fn sort_on_vec() {
+    for n in [0usize, 1, 2, 3, 31, 32, 33, 64, 65, 1000, 100_000] {
+        let mut v = values(n, 7);
+        let mut expected = v.clone();
+        expected.sort_unstable();
+        v.voracious().sort();
+        assert_eq!(v, expected, "n={}", n);
     }
 }
 
@@ -53,7 +107,7 @@ fn every_primitive_type() {
             let mut v: Vec<$t> = base.iter().map(|&x| x as $t).collect();
             let mut expected = v.clone();
             expected.sort_unstable();
-            v.voracious_sort();
+            v.voracious().sort();
             assert_eq!(v, expected, stringify!($t));
         )*};
     }
@@ -62,31 +116,28 @@ fn every_primitive_type() {
     let mut b: Vec<bool> = base.iter().map(|&x| x & 1 == 1).collect();
     let mut expected = b.clone();
     expected.sort_unstable();
-    b.voracious_sort();
+    b.voracious().sort();
     assert_eq!(b, expected, "bool");
 
     let mut c: Vec<char> =
         base.iter().map(|&x| char::from_u32((x % 0xD000) as u32).unwrap()).collect();
     let mut expected = c.clone();
     expected.sort_unstable();
-    c.voracious_sort();
+    c.voracious().sort();
     assert_eq!(c, expected, "char");
 
     let mut f: Vec<f64> = base.iter().map(|&x| (x as i64) as f64 / 3.0).collect();
     f.extend([f64::NAN, -f64::NAN, -0.0, 0.0, f64::INFINITY, f64::NEG_INFINITY]);
     let mut expected = f.clone();
     expected.sort_unstable_by(|a, b| a.total_cmp(b));
-    let mut g = f.clone();
-    f.voracious_sort();
-    ravenous_sort(&mut g);
+    f.voracious().sort();
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&f), bits(&expected), "f64 voracious_sort");
-    assert_eq!(bits(&g), bits(&expected), "f64 ravenous_sort");
+    assert_eq!(bits(&f), bits(&expected), "f64 voracious");
 
     let mut h: Vec<f32> = base.iter().map(|&x| (x as i32) as f32 / 3.0).collect();
     let mut expected = h.clone();
     expected.sort_unstable_by(|a, b| a.total_cmp(b));
-    h.voracious_sort();
+    h.voracious().sort();
     assert_eq!(
         h.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
         expected.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
@@ -117,17 +168,17 @@ fn records_by_key() {
         let mut expected = base.clone();
         expected.sort_by_key(|e| e.time);
         let mut v = base.clone();
-        v.voracious_sort_by_key(|e| e.time);
+        v.voracious().stable().sort_by_key(|e| e.time);
         assert_eq!(v, expected, "stable by i64 key n={}", n);
 
         let mut expected = base.clone();
         expected.sort_by(|a, b| a.weight.total_cmp(&b.weight));
         let mut v = base.clone();
-        v.voracious_sort_by_key(|e| e.weight);
+        v.voracious().stable().sort_by_key(|e| e.weight);
         assert_eq!(v, expected, "stable by f32 key n={}", n);
 
         let mut v = base.clone();
-        v.voracious_sort_unstable_by_key(|e| e.time);
+        v.voracious().sort_by_key(|e| e.time);
         assert!(v.windows(2).all(|w| w[0].time <= w[1].time), "unstable order n={}", n);
         let mut ids: Vec<u32> = v.iter().map(|e| e.id).collect();
         ids.sort_unstable();
@@ -174,6 +225,6 @@ fn key_type_of_the_user() {
     let mut expected = base.clone();
     expected.sort_by_key(|(d, _)| (d.year, d.month, d.day));
     let mut v = base;
-    v.voracious_sort_by_key(|(d, _)| *d);
+    v.voracious().stable().sort_by_key(|(d, _)| *d);
     assert!(v.iter().map(|x| x.1).eq(expected.iter().map(|x| x.1)));
 }

@@ -1,3 +1,4 @@
+#[allow(dead_code)] pub mod arrays;
 #[allow(dead_code)] pub mod boolean;
 #[allow(dead_code)] pub mod char;
 #[allow(dead_code)] pub mod float_32;
@@ -32,7 +33,8 @@ use rayon::prelude::*;
 pub struct GenRng(Option<rand::rngs::ThreadRng>);
 
 thread_local! {
-    static SEEDED: std::cell::RefCell<Option<rand::rngs::Xoshiro256PlusPlus>> = const { std::cell::RefCell::new(None) };
+    static SEEDED: std::cell::RefCell<Option<rand::rngs::Xoshiro256PlusPlus>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// From now on, the generators of this thread draw from `seed`.

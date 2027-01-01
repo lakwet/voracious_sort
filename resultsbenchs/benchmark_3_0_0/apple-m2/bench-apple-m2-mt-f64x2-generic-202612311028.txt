@@ -1,0 +1,330 @@
+voracious_radix_sort 3.0.0: bench-mt-arrays, [f64; 2] mt
+
+How to read this report
+-----------------------
+For each key type and array size, one line per distribution of the keys
+and one column per sort. Each cell gives the duration of one sort, the ns
+per key, and the ratio of that sort to voracious (> 1: voracious is
+faster). The last lines of each table: the geometric mean and the median
+over the distributions, and on how many of them voracious is faster (a
+tie: within 3 %, or 2 ns per sort).
+
+The sorts, all on several threads: voracious (`voracious_mt().sort()`),
+rayon (`par_sort_unstable`), rdst, tessera-order, and voracious 1.2.2 (v1).
+
+How it is measured:
+  - one pool of as many threads as the machine has physical cores, for
+    every sort; voracious takes fewer of them on small arrays, by itself;
+  - every sort sorts the same arrays, on fresh copies made outside the
+    timer; over a billion keys, the array is made again for each sort;
+  - no buffer is kept from one sort to the next: each pays its own memory;
+  - the order of the sorts changes at each measurement, the median is kept;
+  - each result is checked: a sort that fails, or panics, has no time (NaN);
+  - the crates are compiled as a user compiles them (release, no
+    CPU-specific flags).
+
+Machine
+-------
+  cpu              Apple M2
+  cpu details      8 physical cores
+  power            lowpowermode         0
+  arch             aarch64
+  os               macos (macOS 14.0)
+  threads          8
+  ram              24.0 GiB
+  l2               16384 KiB used (reported: 16384 KiB)
+  caches           L1d 128 KiB, L2 16384 KiB, L3 ?
+  page             16384 B
+  target features  neon
+  rustc            rustc 1.100.1 (20ddd0171 2026-11-25)
+  sorts            voracious 3.0.0; voracious 1.2.2 (crates.io); std (rustc 1.100.1); rayon 1.12.0
+  commit           3b8d77d
+  settings         multithread, a pool of 8 threads, fresh copies, 7 to 1 measurements by size, fresh pages (every buffer of 128 KiB or more)
+
+[f64; 2] mt, arrays of 50 000 keys: each sort timed on 240 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    487 us    9.73   1.00 |    390 us    7.80   0.80 |   1.05 ms   21.07   2.16 |    442 us    8.83   0.91 |    932 us   18.65   1.92
+First 100        |   1.01 ms   20.20   1.00 |    512 us   10.25   0.51 |   1.16 ms   23.20   1.15 |    878 us   17.56   0.87 |   3.41 ms   68.15   3.37
+Small 100        |   1.02 ms   20.36   1.00 |    524 us   10.48   0.51 |   1.37 ms   27.50   1.35 |    716 us   14.32   0.70 |   3.29 ms   65.87   3.24
+Last             |    384 us    7.67   1.00 |    429 us    8.58   1.12 |   1.50 ms   30.01   3.91 |    405 us    8.10   1.05 |   1.76 ms   35.13   4.58
+Almost           |    183 us    3.66   1.00 |    168 us    3.35   0.92 |   1.13 ms   22.52   6.16 |   93.1 us    1.86   0.51 |   2.01 ms   40.23  11.00
+Equal            |   21.4 us    0.43   1.00 |   45.7 us    0.91   2.13 |   1.85 ms   37.07  86.53 |   33.8 us    0.68   1.58 |   33.1 us    0.66   1.54
+Sorted           |   53.3 us    1.07   1.00 |   51.8 us    1.04   0.97 |    968 us   19.35  18.16 |   30.1 us    0.60   0.56 |   41.6 us    0.83   0.78
+Reversed         |   69.1 us    1.38   1.00 |    290 us    5.81   4.20 |   1.45 ms   28.93  20.94 |    139 us    2.79   2.02 |    130 us    2.59   1.88
+Events           |    608 us   12.16   1.00 |    507 us   10.13   0.83 |   1.33 ms   26.54   2.18 |    565 us   11.30   0.93 |   2.31 ms   46.14   3.80
+Edges            |    904 us   18.08   1.00 |    499 us    9.98   0.55 |   1.45 ms   28.93   1.60 |    750 us   14.99   0.83 |   2.12 ms   42.38   2.34
+Log              |    429 us    8.58   1.00 |    404 us    8.08   0.94 |   1.34 ms   26.84   3.13 |    538 us   10.77   1.26 |    686 us   13.73   1.60
+Points           |    497 us    9.93   1.00 |    374 us    7.48   0.75 |    992 us   19.84   2.00 |    517 us   10.34   1.04 |    913 us   18.26   1.84
+Normal           |    487 us    9.74   1.00 |    379 us    7.57   0.78 |    986 us   19.72   2.03 |    442 us    8.84   0.91 |    947 us   18.94   1.95
+Dates            |    280 us    5.60   1.00 |    438 us    8.75   1.56 |   1.51 ms   30.21   5.39 |    611 us   12.23   2.18 |   5.66 ms  113.25  20.22
+Linked           |    637 us   12.74   1.00 |    391 us    7.82   0.61 |   1.29 ms   25.84   2.03 |    626 us   12.52   0.98 |    994 us   19.88   1.56
+Prefix           |   1.04 ms   20.89   1.00 |    522 us   10.45   0.50 |   1.04 ms   20.78   0.99 |   1.10 ms   21.92   1.05 |   2.54 ms   50.89   2.44
+Counts           |    766 us   15.32   1.00 |    402 us    8.04   0.52 |   1.31 ms   26.23   1.71 |    514 us   10.29   0.67 |   2.35 ms   47.04   3.07
+geo. mean        |    355 us    7.10   1.00 |    313 us    6.26   0.88 |   1.26 ms   25.16   3.54 |    349 us    6.97   0.98 |    975 us   19.49   2.75
+median           |    487 us    9.74   1.00 |    402 us    8.04   0.80 |   1.31 ms   26.23   2.16 |    517 us   10.34   0.93 |   1.76 ms   35.13   2.34
+voracious faster |                           |                    4 / 17 |                   16 / 17 |                    7 / 17 |                   16 / 17
+
+[f64; 2] mt, arrays of 100 000 keys: each sort timed on 120 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    513 us    5.13   1.00 |    678 us    6.78   1.32 |   1.98 ms   19.75   3.85 |   1.23 ms   12.27   2.39 |   1.73 ms   17.26   3.36
+First 100        |    855 us    8.55   1.00 |    927 us    9.27   1.08 |   2.31 ms   23.08   2.70 |   2.18 ms   21.77   2.55 |   5.84 ms   58.43   6.84
+Small 100        |    877 us    8.77   1.00 |    917 us    9.17   1.05 |   2.74 ms   27.41   3.13 |   1.93 ms   19.27   2.20 |   5.72 ms   57.23   6.53
+Last             |    800 us    8.00   1.00 |    828 us    8.28   1.03 |   2.84 ms   28.41   3.55 |   1.22 ms   12.19   1.52 |   3.33 ms   33.31   4.16
+Almost           |    197 us    1.97   1.00 |    316 us    3.16   1.60 |   2.26 ms   22.58  11.45 |   1.44 ms   14.41   7.30 |   5.10 ms   50.98  25.84
+Equal            |   37.6 us    0.38   1.00 |   92.0 us    0.92   2.45 |   3.49 ms   34.93  92.95 |   67.5 us    0.68   1.80 |   66.5 us    0.67   1.77
+Sorted           |    106 us    1.06   1.00 |    101 us    1.01   0.96 |   1.40 ms   14.03  13.26 |   60.2 us    0.60   0.57 |   80.6 us    0.81   0.76
+Reversed         |    142 us    1.42   1.00 |    513 us    5.13   3.62 |   2.88 ms   28.78  20.34 |    262 us    2.62   1.85 |    232 us    2.32   1.64
+Events           |    841 us    8.41   1.00 |    890 us    8.90   1.06 |   2.62 ms   26.23   3.12 |   1.54 ms   15.41   1.83 |   4.51 ms   45.06   5.36
+Edges            |    916 us    9.16   1.00 |    909 us    9.09   0.99 |   2.58 ms   25.80   2.82 |   2.11 ms   21.08   2.30 |   4.37 ms   43.72   4.77
+Log              |    644 us    6.44   1.00 |    726 us    7.26   1.13 |   2.64 ms   26.43   4.11 |   1.37 ms   13.73   2.13 |   1.45 ms   14.51   2.25
+Points           |    529 us    5.29   1.00 |    681 us    6.81   1.29 |   1.97 ms   19.74   3.73 |   1.40 ms   14.04   2.65 |   1.75 ms   17.46   3.30
+Normal           |    442 us    4.42   1.00 |    673 us    6.73   1.52 |   1.96 ms   19.64   4.44 |   1.18 ms   11.83   2.68 |   1.69 ms   16.92   3.83
+Dates            |    566 us    5.66   1.00 |    752 us    7.52   1.33 |   2.93 ms   29.28   5.17 |    550 us    5.50   0.97 |   8.77 ms   87.73  15.50
+Linked           |    775 us    7.75   1.00 |    697 us    6.97   0.90 |   2.56 ms   25.60   3.30 |   1.75 ms   17.55   2.26 |   2.04 ms   20.36   2.63
+Prefix           |    710 us    7.10   1.00 |    920 us    9.20   1.30 |   2.08 ms   20.80   2.93 |   1.65 ms   16.48   2.32 |   5.26 ms   52.64   7.41
+Counts           |    557 us    5.57   1.00 |    701 us    7.01   1.26 |   2.61 ms   26.15   4.69 |   1.61 ms   16.12   2.89 |   4.63 ms   46.33   8.32
+geo. mean        |    434 us    4.34   1.00 |    567 us    5.67   1.31 |   2.41 ms   24.13   5.56 |    905 us    9.05   2.09 |   1.88 ms   18.78   4.33
+median           |    566 us    5.66   1.00 |    701 us    7.01   1.26 |   2.58 ms   25.80   3.85 |   1.40 ms   14.04   2.26 |   3.33 ms   33.31   4.16
+voracious faster |                           |                   14 / 17 |                   17 / 17 |                   15 / 17 |                   16 / 17
+
+[f64; 2] mt, arrays of 200 000 keys: each sort timed on 60 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    911 us    4.55   1.00 |   1.24 ms    6.22   1.36 |   4.05 ms   20.25   4.45 |   1.54 ms    7.69   1.69 |   2.00 ms   10.02   2.20
+First 100        |   1.84 ms    9.19   1.00 |   1.78 ms    8.91   0.97 |   4.70 ms   23.51   2.56 |   3.37 ms   16.84   1.83 |   4.40 ms   21.99   2.39
+Small 100        |   1.82 ms    9.08   1.00 |   1.60 ms    8.00   0.88 |   5.49 ms   27.47   3.03 |   2.92 ms   14.62   1.61 |   4.25 ms   21.27   2.34
+Last             |   1.67 ms    8.37   1.00 |   1.46 ms    7.28   0.87 |   5.53 ms   27.67   3.30 |   1.51 ms    7.54   0.90 |   5.35 ms   26.75   3.20
+Almost           |    296 us    1.48   1.00 |    550 us    2.75   1.86 |   4.62 ms   23.08  15.62 |   1.65 ms    8.24   5.57 |   2.58 ms   12.90   8.73
+Equal            |   59.3 us    0.30   1.00 |    185 us    0.93   3.12 |   6.59 ms   32.93 111.17 |    135 us    0.68   2.28 |    222 us    1.11   3.74
+Sorted           |    138 us    0.69   1.00 |    204 us    1.02   1.48 |   2.13 ms   10.65  15.45 |    120 us    0.60   0.87 |    256 us    1.28   1.85
+Reversed         |    169 us    0.85   1.00 |    894 us    4.47   5.29 |   5.73 ms   28.64  33.89 |    510 us    2.55   3.02 |    534 us    2.67   3.16
+Events           |   1.60 ms    8.00   1.00 |   1.72 ms    8.59   1.07 |   5.11 ms   25.57   3.20 |   2.47 ms   12.37   1.55 |   7.05 ms   35.26   4.41
+Edges            |   1.83 ms    9.13   1.00 |   1.72 ms    8.59   0.94 |   5.48 ms   27.38   3.00 |   1.28 ms    6.38   0.70 |   3.83 ms   19.17   2.10
+Log              |   1.19 ms    5.93   1.00 |   1.36 ms    6.79   1.15 |   5.35 ms   26.74   4.51 |   2.25 ms   11.23   1.89 |   2.33 ms   11.66   1.97
+Points           |    860 us    4.30   1.00 |   1.24 ms    6.18   1.44 |   4.02 ms   20.09   4.68 |   1.75 ms    8.73   2.03 |   1.94 ms    9.70   2.26
+Normal           |    785 us    3.93   1.00 |   1.26 ms    6.28   1.60 |   4.00 ms   19.98   5.09 |   1.83 ms    9.13   2.32 |   1.90 ms    9.51   2.42
+Dates            |   1.03 ms    5.14   1.00 |   1.40 ms    6.99   1.36 |   5.76 ms   28.80   5.60 |    851 us    4.26   0.83 |   4.31 ms   21.57   4.20
+Linked           |   1.47 ms    7.34   1.00 |   1.32 ms    6.60   0.90 |   5.04 ms   25.21   3.43 |   3.10 ms   15.52   2.11 |   2.47 ms   12.35   1.68
+Prefix           |   1.49 ms    7.44   1.00 |   1.80 ms    9.02   1.21 |   4.24 ms   21.18   2.85 |   3.57 ms   17.87   2.40 |   6.73 ms   33.65   4.52
+Counts           |   1.02 ms    5.10   1.00 |   1.29 ms    6.47   1.27 |   5.25 ms   26.23   5.14 |   2.35 ms   11.77   2.31 |   6.24 ms   31.22   6.12
+geo. mean        |    767 us    3.84   1.00 |   1.06 ms    5.29   1.38 |   4.76 ms   23.81   6.21 |   1.35 ms    6.73   1.75 |   2.32 ms   11.60   3.02
+median           |   1.03 ms    5.14   1.00 |   1.32 ms    6.60   1.27 |   5.11 ms   25.57   4.51 |   1.75 ms    8.73   1.89 |   2.58 ms   12.90   2.42
+voracious faster |                           |                   12 / 17 |                   17 / 17 |                   13 / 17 |                   17 / 17
+
+[f64; 2] mt, arrays of 400 000 keys: each sort timed on 30 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   1.74 ms    4.36   1.00 |   2.45 ms    6.12   1.40 |   5.44 ms   13.59   3.12 |   3.24 ms    8.10   1.86 |   3.24 ms    8.09   1.86
+First 100        |   2.70 ms    6.74   1.00 |   3.48 ms    8.70   1.29 |   5.35 ms   13.38   1.98 |   6.65 ms   16.61   2.46 |   7.37 ms   18.43   2.73
+Small 100        |   2.82 ms    7.05   1.00 |   3.01 ms    7.52   1.07 |   4.79 ms   11.98   1.70 |   5.76 ms   14.40   2.04 |   7.32 ms   18.29   2.60
+Last             |   2.73 ms    6.81   1.00 |   2.92 ms    7.30   1.07 |   5.48 ms   13.71   2.01 |   3.11 ms    7.78   1.14 |   9.80 ms   24.49   3.59
+Almost           |    366 us    0.91   1.00 |   1.01 ms    2.52   2.76 |   6.87 ms   17.18  18.78 |   2.92 ms    7.31   7.99 |   4.66 ms   11.65  12.73
+Equal            |   78.2 us    0.20   1.00 |    373 us    0.93   4.76 |   3.57 ms    8.93  45.66 |    271 us    0.68   3.46 |    360 us    0.90   4.60
+Sorted           |    170 us    0.42   1.00 |    409 us    1.02   2.41 |   2.45 ms    6.13  14.45 |    242 us    0.61   1.43 |    415 us    1.04   2.44
+Reversed         |    225 us    0.56   1.00 |   1.60 ms    3.99   7.08 |   4.90 ms   12.26  21.76 |    998 us    2.49   4.43 |    945 us    2.36   4.19
+Events           |   3.38 ms    8.45   1.00 |   3.34 ms    8.35   0.99 |   5.02 ms   12.55   1.48 |   4.58 ms   11.45   1.35 |   13.1 ms   32.64   3.86
+Edges            |   3.69 ms    9.23   1.00 |   3.35 ms    8.38   0.91 |   3.79 ms    9.47   1.03 |   5.04 ms   12.60   1.37 |   6.38 ms   15.95   1.73
+Log              |   2.64 ms    6.59   1.00 |   2.61 ms    6.53   0.99 |   5.15 ms   12.87   1.95 |   4.07 ms   10.18   1.54 |   3.97 ms    9.92   1.51
+Points           |   1.72 ms    4.30   1.00 |   2.43 ms    6.07   1.41 |   5.63 ms   14.09   3.28 |   3.52 ms    8.79   2.04 |   2.74 ms    6.86   1.59
+Normal           |   1.84 ms    4.61   1.00 |   2.46 ms    6.16   1.34 |   5.46 ms   13.64   2.96 |   3.63 ms    9.08   1.97 |   3.19 ms    7.98   1.73
+Dates            |   2.48 ms    6.19   1.00 |   2.72 ms    6.79   1.10 |   3.03 ms    7.57   1.22 |   1.47 ms    3.67   0.59 |   8.17 ms   20.42   3.30
+Linked           |   2.91 ms    7.27   1.00 |   2.61 ms    6.53   0.90 |   5.17 ms   12.91   1.78 |   3.83 ms    9.58   1.32 |   4.26 ms   10.65   1.46
+Prefix           |   3.22 ms    8.05   1.00 |   3.54 ms    8.85   1.10 |   5.65 ms   14.11   1.75 |   5.10 ms   12.75   1.58 |   6.95 ms   17.37   2.16
+Counts           |   1.74 ms    4.34   1.00 |   2.46 ms    6.15   1.42 |   4.82 ms   12.05   2.78 |   4.49 ms   11.22   2.59 |   11.6 ms   28.92   6.67
+geo. mean        |   1.35 ms    3.38   1.00 |   2.05 ms    5.12   1.52 |   4.72 ms   11.81   3.50 |   2.60 ms    6.50   1.93 |   3.85 ms    9.63   2.85
+median           |   2.48 ms    6.19   1.00 |   2.61 ms    6.53   1.29 |   5.15 ms   12.87   2.01 |   3.63 ms    9.08   1.86 |   4.66 ms   11.65   2.60
+voracious faster |                           |                   13 / 17 |                   16 / 17 |                   16 / 17 |                   17 / 17
+
+[f64; 2] mt, arrays of 500 000 keys: each sort timed on 24 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   2.07 ms    4.14   1.00 |   3.06 ms    6.12   1.48 |   6.46 ms   12.92   3.12 |   3.95 ms    7.90   1.91 |   3.96 ms    7.92   1.91
+First 100        |   3.36 ms    6.72   1.00 |   4.38 ms    8.75   1.30 |   6.41 ms   12.83   1.91 |   9.04 ms   18.08   2.69 |   10.2 ms   20.31   3.02
+Small 100        |   3.98 ms    7.97   1.00 |   3.63 ms    7.26   0.91 |   5.68 ms   11.37   1.43 |   7.91 ms   15.83   1.99 |   9.33 ms   18.66   2.34
+Last             |   3.32 ms    6.64   1.00 |   3.60 ms    7.21   1.09 |   6.15 ms   12.30   1.85 |   3.82 ms    7.64   1.15 |   12.3 ms   24.62   3.71
+Almost           |    459 us    0.92   1.00 |   1.23 ms    2.46   2.68 |   8.13 ms   16.26  17.71 |   3.25 ms    6.49   7.07 |   5.41 ms   10.83  11.79
+Equal            |   91.0 us    0.18   1.00 |    465 us    0.93   5.10 |   4.15 ms    8.30  45.59 |    339 us    0.68   3.72 |    421 us    0.84   4.63
+Sorted           |    209 us    0.42   1.00 |    510 us    1.02   2.44 |   3.67 ms    7.34  17.54 |    303 us    0.61   1.45 |    488 us    0.98   2.33
+Reversed         |    276 us    0.55   1.00 |   1.92 ms    3.85   6.98 |   5.83 ms   11.65  21.13 |   1.27 ms    2.55   4.62 |   1.17 ms    2.35   4.26
+Events           |   3.92 ms    7.84   1.00 |   4.18 ms    8.36   1.07 |   5.95 ms   11.89   1.52 |   5.57 ms   11.14   1.42 |   15.6 ms   31.14   3.97
+Edges            |   4.78 ms    9.55   1.00 |   4.36 ms    8.72   0.91 |   6.03 ms   12.06   1.26 |   9.38 ms   18.76   1.96 |   9.48 ms   18.96   1.99
+Log              |   3.50 ms    7.01   1.00 |   3.28 ms    6.55   0.94 |   6.10 ms   12.20   1.74 |   5.20 ms   10.41   1.49 |   5.04 ms   10.08   1.44
+Points           |   2.04 ms    4.08   1.00 |   3.04 ms    6.08   1.49 |   6.60 ms   13.20   3.24 |   4.33 ms    8.66   2.12 |   3.34 ms    6.68   1.64
+Normal           |   2.26 ms    4.52   1.00 |   3.04 ms    6.07   1.34 |   6.44 ms   12.88   2.85 |   3.72 ms    7.43   1.65 |   4.24 ms    8.49   1.88
+Dates            |   3.01 ms    6.02   1.00 |   3.37 ms    6.75   1.12 |   3.74 ms    7.48   1.24 |   1.78 ms    3.56   0.59 |   10.0 ms   20.00   3.32
+Linked           |   3.52 ms    7.04   1.00 |   3.28 ms    6.57   0.93 |   6.09 ms   12.18   1.73 |   6.93 ms   13.86   1.97 |   5.41 ms   10.82   1.54
+Prefix           |   4.01 ms    8.02   1.00 |   4.26 ms    8.51   1.06 |   6.73 ms   13.45   1.68 |   6.13 ms   12.27   1.53 |   9.38 ms   18.75   2.34
+Counts           |   2.19 ms    4.38   1.00 |   3.10 ms    6.20   1.42 |   5.75 ms   11.51   2.63 |   5.41 ms   10.83   2.48 |   14.0 ms   28.05   6.41
+geo. mean        |   1.67 ms    3.34   1.00 |   2.55 ms    5.09   1.52 |   5.76 ms   11.53   3.45 |   3.34 ms    6.69   2.00 |   4.85 ms    9.70   2.90
+median           |   3.01 ms    6.02   1.00 |   3.28 ms    6.55   1.30 |   6.09 ms   12.18   1.91 |   4.33 ms    8.66   1.96 |   5.41 ms   10.83   2.34
+voracious faster |                           |                   13 / 17 |                   17 / 17 |                   16 / 17 |                   17 / 17
+
+[f64; 2] mt, arrays of 1 000 000 keys: each sort timed on 12 arrays per measurement, 7 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   3.54 ms    3.54   1.00 |   6.13 ms    6.13   1.73 |   15.5 ms   15.47   4.36 |   7.12 ms    7.12   2.01 |   6.10 ms    6.10   1.72
+First 100        |   7.63 ms    7.63   1.00 |   8.80 ms    8.80   1.15 |   13.9 ms   13.88   1.82 |   17.8 ms   17.79   2.33 |   15.4 ms   15.37   2.02
+Small 100        |   7.38 ms    7.38   1.00 |   7.05 ms    7.05   0.96 |   10.9 ms   10.90   1.48 |   15.5 ms   15.54   2.11 |   15.0 ms   15.02   2.04
+Last             |   6.99 ms    6.99   1.00 |   7.41 ms    7.41   1.06 |   8.78 ms    8.78   1.26 |   7.05 ms    7.05   1.01 |   17.0 ms   17.05   2.44
+Almost           |    814 us    0.81   1.00 |   2.35 ms    2.35   2.89 |   16.7 ms   16.71  20.53 |   5.04 ms    5.04   6.19 |   7.84 ms    7.84   9.64
+Equal            |    194 us    0.19   1.00 |    934 us    0.93   4.82 |   7.04 ms    7.04  36.27 |    679 us    0.68   3.50 |    766 us    0.77   3.95
+Sorted           |    347 us    0.35   1.00 |   1.09 ms    1.09   3.13 |   6.82 ms    6.82  19.66 |    609 us    0.61   1.75 |    897 us    0.90   2.59
+Reversed         |    538 us    0.54   1.00 |   3.54 ms    3.54   6.57 |   11.1 ms   11.11  20.65 |   2.51 ms    2.51   4.66 |   2.19 ms    2.19   4.07
+Events           |   6.94 ms    6.94   1.00 |   8.26 ms    8.26   1.19 |   12.8 ms   12.77   1.84 |   10.8 ms   10.84   1.56 |   12.6 ms   12.64   1.82
+Edges            |   10.4 ms   10.42   1.00 |   8.30 ms    8.30   0.80 |   10.9 ms   10.86   1.04 |   18.9 ms   18.88   1.81 |   15.3 ms   15.30   1.47
+Log              |   6.08 ms    6.08   1.00 |   6.55 ms    6.55   1.08 |   12.0 ms   11.96   1.97 |   10.6 ms   10.63   1.75 |   7.18 ms    7.18   1.18
+Points           |   3.64 ms    3.64   1.00 |   6.07 ms    6.07   1.67 |   15.7 ms   15.68   4.31 |   8.08 ms    8.08   2.22 |   5.60 ms    5.60   1.54
+Normal           |   3.22 ms    3.22   1.00 |   6.15 ms    6.15   1.91 |   15.8 ms   15.75   4.89 |   6.77 ms    6.77   2.10 |   6.29 ms    6.29   1.95
+Dates            |   5.42 ms    5.42   1.00 |   6.24 ms    6.24   1.15 |   7.68 ms    7.68   1.42 |   3.52 ms    3.52   0.65 |   16.8 ms   16.77   3.10
+Linked           |   6.46 ms    6.46   1.00 |   6.62 ms    6.62   1.03 |   12.8 ms   12.78   1.98 |   13.7 ms   13.67   2.12 |   7.57 ms    7.57   1.17
+Prefix           |   9.17 ms    9.17   1.00 |   8.75 ms    8.75   0.95 |   15.9 ms   15.86   1.73 |   10.8 ms   10.75   1.17 |   17.0 ms   17.02   1.86
+Counts           |   4.00 ms    4.00   1.00 |   5.69 ms    5.69   1.42 |   11.7 ms   11.72   2.93 |   10.3 ms   10.32   2.58 |   18.7 ms   18.74   4.68
+geo. mean        |   3.13 ms    3.13   1.00 |   5.02 ms    5.02   1.60 |   11.7 ms   11.66   3.72 |   6.36 ms    6.36   2.03 |   7.37 ms    7.37   2.35
+median           |   5.42 ms    5.42   1.00 |   6.24 ms    6.24   1.19 |   12.0 ms   11.96   1.98 |   8.08 ms    8.08   2.10 |   7.84 ms    7.84   2.02
+voracious faster |                           |                   13 / 17 |                   17 / 17 |                   15 / 17 |                   17 / 17
+
+[f64; 2] mt, arrays of 5 000 000 keys: each sort timed on 2 arrays per measurement, 5 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   17.6 ms    3.53   1.00 |   33.2 ms    6.63   1.88 |   40.5 ms    8.09   2.29 |   41.1 ms    8.21   2.33 |   23.8 ms    4.76   1.35
+First 100        |   29.6 ms    5.92   1.00 |   45.1 ms    9.02   1.52 |   41.6 ms    8.32   1.41 |   90.5 ms   18.09   3.06 |   40.6 ms    8.11   1.37
+Small 100        |   27.4 ms    5.49   1.00 |   33.9 ms    6.78   1.24 |   39.4 ms    7.88   1.44 |   74.5 ms   14.91   2.72 |   65.0 ms   12.99   2.37
+Last             |   35.9 ms    7.18   1.00 |   38.4 ms    7.69   1.07 |   50.0 ms   10.01   1.39 |   39.0 ms    7.81   1.09 |   41.0 ms    8.21   1.14
+Almost           |   3.66 ms    0.73   1.00 |   11.9 ms    2.38   3.25 |   44.4 ms    8.88  12.14 |   21.1 ms    4.21   5.76 |   20.8 ms    4.16   5.69
+Equal            |   1.40 ms    0.28   1.00 |   4.71 ms    0.94   3.36 |   33.8 ms    6.77  24.19 |   3.43 ms    0.69   2.45 |   3.60 ms    0.72   2.57
+Sorted           |   1.55 ms    0.31   1.00 |   4.92 ms    0.98   3.17 |   55.7 ms   11.13  35.86 |   3.05 ms    0.61   1.97 |   3.90 ms    0.78   2.51
+Reversed         |   2.36 ms    0.47   1.00 |   17.2 ms    3.43   7.26 |   38.7 ms    7.75  16.39 |   13.2 ms    2.65   5.61 |   11.0 ms    2.20   4.65
+Events           |   33.4 ms    6.68   1.00 |   44.0 ms    8.79   1.32 |   37.3 ms    7.45   1.12 |   62.1 ms   12.41   1.86 |   55.6 ms   11.12   1.66
+Edges            |   45.5 ms    9.10   1.00 |   42.0 ms    8.41   0.92 |   43.2 ms    8.65   0.95 |    117 ms   23.31   2.56 |   58.2 ms   11.63   1.28
+Log              |   29.1 ms    5.81   1.00 |   34.7 ms    6.95   1.20 |   37.8 ms    7.57   1.30 |   59.2 ms   11.83   2.04 |   19.1 ms    3.82   0.66
+Points           |   21.2 ms    4.24   1.00 |   33.0 ms    6.60   1.56 |   40.6 ms    8.12   1.91 |   46.0 ms    9.19   2.17 |   24.0 ms    4.79   1.13
+Normal           |   14.8 ms    2.96   1.00 |   33.6 ms    6.73   2.27 |   38.4 ms    7.67   2.59 |   37.6 ms    7.51   2.54 |   22.6 ms    4.53   1.53
+Dates            |   18.5 ms    3.69   1.00 |   30.6 ms    6.13   1.66 |   40.2 ms    8.05   2.18 |   19.9 ms    3.99   1.08 |   31.6 ms    6.32   1.71
+Linked           |   30.5 ms    6.10   1.00 |   36.0 ms    7.19   1.18 |   39.9 ms    7.98   1.31 |   25.6 ms    5.12   0.84 |   27.9 ms    5.58   0.91
+Prefix           |   38.4 ms    7.69   1.00 |   48.6 ms    9.73   1.27 |   45.3 ms    9.07   1.18 |   56.6 ms   11.33   1.47 |   69.9 ms   13.99   1.82
+Counts           |   20.9 ms    4.17   1.00 |   30.2 ms    6.04   1.45 |   52.8 ms   10.56   2.53 |   56.5 ms   11.30   2.71 |   40.3 ms    8.07   1.93
+geo. mean        |   14.6 ms    2.91   1.00 |   25.9 ms    5.18   1.78 |   42.0 ms    8.40   2.88 |   32.0 ms    6.39   2.19 |   25.2 ms    5.05   1.73
+median           |   21.2 ms    4.24   1.00 |   33.6 ms    6.73   1.52 |   40.5 ms    8.09   1.91 |   41.1 ms    8.21   2.33 |   27.9 ms    5.58   1.66
+voracious faster |                           |                   16 / 17 |                   16 / 17 |                   16 / 17 |                   15 / 17
+
+[f64; 2] mt, arrays of 10 000 000 keys: each sort timed on 1 array per measurement, 5 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   33.5 ms    3.35   1.00 |   68.4 ms    6.84   2.04 |   81.8 ms    8.18   2.44 |   91.6 ms    9.16   2.73 |   51.3 ms    5.13   1.53
+First 100        |   82.9 ms    8.29   1.00 |   96.2 ms    9.62   1.16 |   80.2 ms    8.02   0.97 |    197 ms   19.74   2.38 |   77.3 ms    7.73   0.93
+Small 100        |   42.9 ms    4.29   1.00 |   69.6 ms    6.96   1.62 |   74.0 ms    7.40   1.72 |    159 ms   15.90   3.71 |    114 ms   11.44   2.67
+Last             |   70.6 ms    7.06   1.00 |   82.9 ms    8.29   1.18 |   90.7 ms    9.07   1.29 |   87.6 ms    8.76   1.24 |   80.5 ms    8.05   1.14
+Almost           |   7.83 ms    0.78   1.00 |   25.5 ms    2.55   3.25 |   76.8 ms    7.68   9.80 |   40.7 ms    4.07   5.20 |   40.7 ms    4.07   5.19
+Equal            |   2.66 ms    0.27   1.00 |   9.54 ms    0.95   3.58 |   62.4 ms    6.24  23.41 |   6.80 ms    0.68   2.55 |   7.04 ms    0.70   2.64
+Sorted           |   2.87 ms    0.29   1.00 |   9.65 ms    0.97   3.37 |   80.8 ms    8.08  28.18 |   6.07 ms    0.61   2.12 |   7.64 ms    0.76   2.66
+Reversed         |   4.36 ms    0.44   1.00 |   34.7 ms    3.47   7.95 |   73.8 ms    7.38  16.92 |   26.5 ms    2.65   6.08 |   22.0 ms    2.20   5.04
+Events           |   61.5 ms    6.15   1.00 |   91.4 ms    9.14   1.49 |   79.1 ms    7.91   1.29 |    130 ms   13.00   2.11 |    107 ms   10.69   1.74
+Edges            |   80.1 ms    8.01   1.00 |   93.4 ms    9.34   1.17 |   80.0 ms    8.00   1.00 |    246 ms   24.63   3.07 |    111 ms   11.11   1.39
+Log              |   57.6 ms    5.76   1.00 |   71.2 ms    7.12   1.24 |   61.1 ms    6.11   1.06 |    131 ms   13.08   2.27 |   35.7 ms    3.57   0.62
+Points           |   40.9 ms    4.09   1.00 |   70.8 ms    7.08   1.73 |   74.1 ms    7.41   1.81 |   93.8 ms    9.38   2.29 |   47.1 ms    4.71   1.15
+Normal           |   29.8 ms    2.98   1.00 |   71.6 ms    7.16   2.40 |   79.0 ms    7.90   2.65 |   84.9 ms    8.49   2.84 |   47.3 ms    4.73   1.59
+Dates            |   36.0 ms    3.60   1.00 |   61.8 ms    6.18   1.72 |   72.3 ms    7.23   2.01 |   43.4 ms    4.34   1.20 |   63.6 ms    6.36   1.77
+Linked           |   61.1 ms    6.11   1.00 |   72.3 ms    7.23   1.18 |   74.1 ms    7.41   1.21 |    183 ms   18.25   2.99 |   55.2 ms    5.52   0.90
+Prefix           |   72.5 ms    7.25   1.00 |   94.5 ms    9.45   1.30 |   93.8 ms    9.38   1.29 |    116 ms   11.60   1.60 |    135 ms   13.50   1.86
+Counts           |   42.4 ms    4.24   1.00 |   57.1 ms    5.71   1.35 |   83.8 ms    8.38   1.98 |    116 ms   11.58   2.73 |   80.0 ms    8.00   1.89
+geo. mean        |   28.4 ms    2.84   1.00 |   53.3 ms    5.33   1.88 |   77.1 ms    7.71   2.71 |   72.2 ms    7.22   2.54 |   49.4 ms    4.94   1.74
+median           |   42.4 ms    4.24   1.00 |   70.8 ms    7.08   1.62 |   79.0 ms    7.90   1.81 |   93.8 ms    9.38   2.55 |   55.2 ms    5.52   1.74
+voracious faster |                           |                   17 / 17 |                   15 / 17 |                   17 / 17 |                   14 / 17
+
+[f64; 2] mt, arrays of 20 000 000 keys: each sort timed on 1 array per measurement, 5 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   63.0 ms    3.15   1.00 |    149 ms    7.43   2.36 |    155 ms    7.76   2.46 |    193 ms    9.63   3.06 |   98.8 ms    4.94   1.57
+First 100        |    154 ms    7.71   1.00 |    195 ms    9.74   1.26 |    172 ms    8.61   1.12 |    394 ms   19.70   2.55 |    157 ms    7.84   1.02
+Small 100        |   70.7 ms    3.54   1.00 |    137 ms    6.86   1.94 |    154 ms    7.69   2.18 |    318 ms   15.88   4.49 |    155 ms    7.76   2.20
+Last             |    146 ms    7.28   1.00 |    174 ms    8.72   1.20 |    164 ms    8.20   1.13 |    179 ms    8.97   1.23 |    153 ms    7.67   1.05
+Almost           |   13.3 ms    0.66   1.00 |   52.0 ms    2.60   3.92 |    145 ms    7.27  10.96 |   81.1 ms    4.05   6.11 |    138 ms    6.88  10.37
+Equal            |   5.35 ms    0.27   1.00 |   18.8 ms    0.94   3.52 |    109 ms    5.46  20.42 |   13.5 ms    0.67   2.52 |   14.3 ms    0.71   2.67
+Sorted           |   5.42 ms    0.27   1.00 |   19.1 ms    0.96   3.53 |    128 ms    6.40  23.61 |   12.1 ms    0.60   2.23 |   15.0 ms    0.75   2.76
+Reversed         |   8.76 ms    0.44   1.00 |   70.4 ms    3.52   8.03 |    148 ms    7.38  16.85 |   53.2 ms    2.66   6.07 |   44.0 ms    2.20   5.02
+Events           |    122 ms    6.11   1.00 |    184 ms    9.19   1.50 |    164 ms    8.18   1.34 |    264 ms   13.22   2.16 |    201 ms   10.06   1.65
+Edges            |    159 ms    7.96   1.00 |    182 ms    9.11   1.14 |    162 ms    8.08   1.01 |    512 ms   25.62   3.22 |    218 ms   10.91   1.37
+Log              |    118 ms    5.88   1.00 |    143 ms    7.15   1.22 |    122 ms    6.12   1.04 |    275 ms   13.73   2.34 |   70.0 ms    3.50   0.60
+Points           |   78.8 ms    3.94   1.00 |    147 ms    7.37   1.87 |    148 ms    7.41   1.88 |    198 ms    9.89   2.51 |   99.6 ms    4.98   1.26
+Normal           |   59.0 ms    2.95   1.00 |    146 ms    7.32   2.48 |    158 ms    7.92   2.68 |    181 ms    9.03   3.06 |   95.3 ms    4.77   1.62
+Dates            |   66.4 ms    3.32   1.00 |    125 ms    6.27   1.89 |    140 ms    7.02   2.11 |   89.6 ms    4.48   1.35 |    240 ms   11.99   3.61
+Linked           |    120 ms    5.98   1.00 |    150 ms    7.50   1.25 |    147 ms    7.35   1.23 |    381 ms   19.04   3.18 |    108 ms    5.40   0.90
+Prefix           |    156 ms    7.82   1.00 |    188 ms    9.41   1.20 |    190 ms    9.51   1.22 |    255 ms   12.73   1.63 |    232 ms   11.58   1.48
+Counts           |   86.4 ms    4.32   1.00 |    114 ms    5.71   1.32 |    161 ms    8.07   1.87 |    231 ms   11.53   2.67 |    149 ms    7.45   1.73
+geo. mean        |   55.0 ms    2.75   1.00 |    108 ms    5.41   1.97 |    150 ms    7.49   2.73 |    148 ms    7.41   2.70 |    101 ms    5.07   1.84
+median           |   78.8 ms    3.94   1.00 |    146 ms    7.32   1.87 |    154 ms    7.69   1.88 |    198 ms    9.89   2.55 |    138 ms    6.88   1.62
+voracious faster |                           |                   17 / 17 |                   16 / 17 |                   17 / 17 |                   14 / 17
+
+[f64; 2] mt, arrays of 30 000 000 keys: each sort timed on 1 array per measurement, 5 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |   97.3 ms    3.24   1.00 |    224 ms    7.47   2.30 |    227 ms    7.58   2.34 |    279 ms    9.31   2.87 |    146 ms    4.88   1.51
+First 100        |    235 ms    7.83   1.00 |    295 ms    9.84   1.26 |    268 ms    8.94   1.14 |    596 ms   19.87   2.54 |    234 ms    7.81   1.00
+Small 100        |    107 ms    3.56   1.00 |    202 ms    6.72   1.89 |    243 ms    8.12   2.28 |    477 ms   15.89   4.47 |    218 ms    7.28   2.05
+Last             |    223 ms    7.42   1.00 |    267 ms    8.89   1.20 |    239 ms    7.96   1.07 |    265 ms    8.84   1.19 |    227 ms    7.56   1.02
+Almost           |   19.6 ms    0.65   1.00 |   79.1 ms    2.64   4.04 |    216 ms    7.20  11.04 |    112 ms    3.74   5.73 |    203 ms    6.78  10.39
+Equal            |   7.66 ms    0.26   1.00 |   28.6 ms    0.95   3.73 |    158 ms    5.26  20.59 |   20.1 ms    0.67   2.63 |   21.0 ms    0.70   2.74
+Sorted           |   7.94 ms    0.26   1.00 |   28.8 ms    0.96   3.63 |    176 ms    5.86  22.15 |   18.1 ms    0.60   2.27 |   22.4 ms    0.75   2.82
+Reversed         |   13.9 ms    0.46   1.00 |    107 ms    3.56   7.66 |    241 ms    8.02  17.29 |   80.2 ms    2.67   5.77 |   67.5 ms    2.25   4.85
+Events           |    184 ms    6.12   1.00 |    278 ms    9.27   1.52 |    247 ms    8.24   1.35 |    387 ms   12.91   2.11 |    292 ms    9.75   1.59
+Edges            |    243 ms    8.10   1.00 |    283 ms    9.45   1.17 |    255 ms    8.49   1.05 |    779 ms   25.98   3.21 |    317 ms   10.55   1.30
+Log              |    173 ms    5.76   1.00 |    219 ms    7.31   1.27 |    189 ms    6.31   1.09 |    410 ms   13.66   2.37 |    110 ms    3.66   0.63
+Points           |    117 ms    3.89   1.00 |    220 ms    7.33   1.89 |    229 ms    7.65   1.97 |    302 ms   10.06   2.59 |    152 ms    5.07   1.30
+Normal           |   91.4 ms    3.05   1.00 |    228 ms    7.59   2.49 |    226 ms    7.53   2.47 |    267 ms    8.91   2.92 |    146 ms    4.87   1.60
+Dates            |    100 ms    3.34   1.00 |    184 ms    6.13   1.84 |    265 ms    8.83   2.65 |    141 ms    4.72   1.41 |    236 ms    7.87   2.36
+Linked           |    178 ms    5.93   1.00 |    226 ms    7.53   1.27 |    231 ms    7.69   1.30 |    574 ms   19.12   3.23 |    163 ms    5.43   0.92
+Prefix           |    241 ms    8.02   1.00 |    296 ms    9.87   1.23 |    284 ms    9.47   1.18 |    381 ms   12.70   1.58 |    321 ms   10.69   1.33
+Counts           |    131 ms    4.38   1.00 |    168 ms    5.61   1.28 |    242 ms    8.07   1.84 |    344 ms   11.48   2.62 |    226 ms    7.54   1.72
+geo. mean        |   82.9 ms    2.76   1.00 |    164 ms    5.46   1.98 |    229 ms    7.64   2.76 |    221 ms    7.38   2.67 |    147 ms    4.90   1.77
+median           |    117 ms    3.89   1.00 |    220 ms    7.33   1.84 |    239 ms    7.96   1.97 |    302 ms   10.06   2.62 |    203 ms    6.78   1.59
+voracious faster |                           |                   17 / 17 |                   17 / 17 |                   17 / 17 |                   13 / 17
+
+[f64; 2] mt, arrays of 50 000 000 keys: each sort timed on 1 array per measurement, 3 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    203 ms    4.05   1.00 |    489 ms    9.78   2.41 |    443 ms    8.86   2.19 |    501 ms   10.01   2.47 |    295 ms    5.89   1.45
+First 100        |    503 ms   10.06   1.00 |    679 ms   13.59   1.35 |    505 ms   10.09   1.00 |    1.08 s   21.69   2.16 |    460 ms    9.20   0.92
+Small 100        |    226 ms    4.52   1.00 |    451 ms    9.02   2.00 |    481 ms    9.62   2.13 |    877 ms   17.54   3.88 |    447 ms    8.94   1.98
+Last             |    451 ms    9.02   1.00 |    590 ms   11.79   1.31 |    491 ms    9.81   1.09 |    481 ms    9.61   1.07 |    474 ms    9.49   1.05
+Almost           |   41.1 ms    0.82   1.00 |    147 ms    2.93   3.56 |    473 ms    9.46  11.50 |    195 ms    3.91   4.75 |    458 ms    9.15  11.13
+Equal            |   13.0 ms    0.26   1.00 |   53.4 ms    1.07   4.11 |    343 ms    6.85  26.37 |   38.6 ms    0.77   2.97 |   39.2 ms    0.78   3.02
+Sorted           |   13.6 ms    0.27   1.00 |   54.4 ms    1.09   3.99 |    401 ms    8.02  29.41 |   34.3 ms    0.69   2.52 |   42.3 ms    0.85   3.10
+Reversed         |   25.1 ms    0.50   1.00 |    211 ms    4.22   8.40 |    532 ms   10.65  21.19 |    147 ms    2.93   5.84 |    116 ms    2.32   4.62
+Events           |    361 ms    7.21   1.00 |    573 ms   11.46   1.59 |    486 ms    9.72   1.35 |    725 ms   14.51   2.01 |    536 ms   10.72   1.49
+Edges            |    472 ms    9.44   1.00 |    564 ms   11.29   1.20 |    493 ms    9.87   1.05 |    1.41 s   28.16   2.98 |    606 ms   12.11   1.28
+Log              |    328 ms    6.55   1.00 |    432 ms    8.65   1.32 |    377 ms    7.54   1.15 |    731 ms   14.63   2.23 |    196 ms    3.91   0.60
+Points           |    227 ms    4.54   1.00 |    454 ms    9.08   2.00 |    440 ms    8.80   1.94 |    535 ms   10.69   2.35 |    280 ms    5.60   1.23
+Normal           |    175 ms    3.51   1.00 |    449 ms    8.97   2.56 |    413 ms    8.25   2.35 |    469 ms    9.37   2.67 |    262 ms    5.25   1.50
+Dates            |    197 ms    3.93   1.00 |    356 ms    7.12   1.81 |    522 ms   10.44   2.65 |    260 ms    5.20   1.32 |    424 ms    8.49   2.16
+Linked           |    360 ms    7.21   1.00 |    470 ms    9.41   1.30 |    455 ms    9.10   1.26 |    304 ms    6.08   0.84 |    317 ms    6.33   0.88
+Prefix           |    441 ms    8.83   1.00 |    603 ms   12.05   1.37 |    533 ms   10.66   1.21 |    610 ms   12.21   1.38 |    536 ms   10.72   1.21
+Counts           |    242 ms    4.83   1.00 |    322 ms    6.45   1.33 |    450 ms    8.99   1.86 |    660 ms   13.20   2.73 |    413 ms    8.26   1.71
+geo. mean        |    161 ms    3.21   1.00 |    332 ms    6.65   2.07 |    458 ms    9.16   2.85 |    373 ms    7.45   2.32 |    278 ms    5.56   1.73
+median           |    227 ms    4.54   1.00 |    451 ms    9.02   1.81 |    473 ms    9.46   1.94 |    501 ms   10.01   2.47 |    413 ms    8.26   1.49
+voracious faster |                           |                   17 / 17 |                   16 / 17 |                   16 / 17 |                   14 / 17
+
+[f64; 2] mt, arrays of 100 000 000 keys: each sort timed on 1 array per measurement, 3 measurements, median kept
+distribution     | voracious                 | rayon                     | rdst                      | tessera                   | v1                       
+                 |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio |  duration  ns/key  ratio
+Unif             |    375 ms    3.75   1.00 |    915 ms    9.15   2.44 |    872 ms    8.72   2.33 |    947 ms    9.47   2.52 |    566 ms    5.66   1.51
+First 100        |    969 ms    9.69   1.00 |    1.21 s   12.13   1.25 |    1.06 s   10.56   1.09 |    2.10 s   21.02   2.17 |    882 ms    8.82   0.91
+Small 100        |    406 ms    4.06   1.00 |    813 ms    8.13   2.00 |    1.12 s   11.19   2.76 |    1.74 s   17.41   4.29 |    843 ms    8.43   2.08
+Last             |    885 ms    8.85   1.00 |    1.22 s   12.25   1.38 |    995 ms    9.95   1.12 |    924 ms    9.24   1.04 |    940 ms    9.40   1.06
+Almost           |   77.3 ms    0.77   1.00 |    288 ms    2.88   3.72 |    895 ms    8.95  11.58 |    365 ms    3.65   4.72 |    1.01 s   10.09  13.06
+Equal            |   25.8 ms    0.26   1.00 |    103 ms    1.03   4.00 |    657 ms    6.57  25.43 |   75.0 ms    0.75   2.90 |   75.2 ms    0.75   2.91
+Sorted           |   26.3 ms    0.26   1.00 |    105 ms    1.05   3.98 |    702 ms    7.02  26.67 |   66.2 ms    0.66   2.52 |   80.3 ms    0.80   3.05
+Reversed         |   47.7 ms    0.48   1.00 |    425 ms    4.25   8.91 |    1.25 s   12.48  26.16 |    356 ms    3.56   7.45 |    232 ms    2.32   4.87
+Events           |    794 ms    7.94   1.00 |    1.31 s   13.06   1.64 |    1.03 s   10.26   1.29 |    1.48 s   14.83   1.87 |    1.26 s   12.58   1.58
+Edges            |    1.09 s   10.88   1.00 |    1.42 s   14.16   1.30 |    1.11 s   11.10   1.02 |    806 ms    8.06   0.74 |    1.53 s   15.35   1.41
+Log              |    747 ms    7.47   1.00 |    984 ms    9.84   1.32 |    868 ms    8.68   1.16 |    1.52 s   15.18   2.03 |    439 ms    4.39   0.59
+Points           |    504 ms    5.04   1.00 |    1.02 s   10.18   2.02 |    969 ms    9.69   1.93 |    1.08 s   10.76   2.14 |    593 ms    5.93   1.18
+Normal           |    367 ms    3.67   1.00 |    931 ms    9.31   2.54 |    859 ms    8.59   2.34 |    910 ms    9.10   2.48 |    541 ms    5.41   1.48
+Dates            |    385 ms    3.85   1.00 |    693 ms    6.93   1.80 |    1.10 s   10.97   2.85 |    579 ms    5.79   1.51 |    824 ms    8.24   2.14
+Linked           |    767 ms    7.67   1.00 |    1.05 s   10.47   1.37 |    905 ms    9.05   1.18 |    2.14 s   21.45   2.80 |    669 ms    6.69   0.87
+Prefix           |    960 ms    9.60   1.00 |    1.38 s   13.78   1.44 |    1.10 s   11.03   1.15 |    1.36 s   13.65   1.42 |    1.09 s   10.88   1.13
+Counts           |    538 ms    5.38   1.00 |    745 ms    7.45   1.39 |    967 ms    9.67   1.80 |    1.43 s   14.33   2.66 |    921 ms    9.21   1.71
+geo. mean        |    328 ms    3.28   1.00 |    691 ms    6.91   2.11 |    955 ms    9.55   2.91 |    758 ms    7.58   2.31 |    576 ms    5.76   1.75
+median           |    504 ms    5.04   1.00 |    931 ms    9.31   1.80 |    969 ms    9.69   1.93 |    947 ms    9.47   2.48 |    824 ms    8.24   1.51
+voracious faster |                           |                   17 / 17 |                   16 / 17 |                   16 / 17 |                   14 / 17

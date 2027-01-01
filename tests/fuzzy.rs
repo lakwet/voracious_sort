@@ -5,7 +5,7 @@
 //! seconds (default 60). Each case has its own seed: a failure prints it,
 //! `FUZZ_SEED=<seed>` replays that case alone.
 
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 // Tests only, never the benchmarks.
 #[path = "../src/adversarial/mod.rs"] mod adversarial;
@@ -152,7 +152,7 @@ fn check_case(seed: u64) {
                     ]);
                     let mut e = a.clone();
                     e.sort_unstable();
-                    a.voracious_sort();
+                    a.voracious().sort();
                     assert!(a == e, "{}", fail(stringify!($t)));
                 }
                 i += 1;
@@ -179,7 +179,7 @@ fn check_case(seed: u64) {
             ]);
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(
                 a.iter().map(|x| x.to_bits()).eq(e.iter().map(|x| x.to_bits())),
                 "{}",
@@ -202,7 +202,7 @@ fn check_case(seed: u64) {
             ]);
             let mut e = a.clone();
             e.sort_unstable_by(|x, y| x.total_cmp(y));
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(
                 a.iter().map(|x| x.to_bits()).eq(e.iter().map(|x| x.to_bits())),
                 "{}",
@@ -216,12 +216,12 @@ fn check_case(seed: u64) {
             edges(&mut r, &mut a, &['\0', 'a', '\u{D7FF}', '\u{E000}', '\u{10FFFF}']);
             let mut e = a.clone();
             e.sort_unstable();
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(a == e, "{}", fail("char"));
             let mut b: Vec<bool> = v.iter().map(|&x| x & 1 == 1).collect();
             let mut e = b.clone();
             e.sort_unstable();
-            b.voracious_sort();
+            b.voracious().sort();
             assert!(b == e, "{}", fail("bool"));
         },
         6 => {
@@ -232,11 +232,11 @@ fn check_case(seed: u64) {
             let mut u: Vec<u128> = a.iter().map(|&x| x as u128).collect();
             let mut e = a.clone();
             e.sort_unstable();
-            a.voracious_sort();
+            a.voracious().sort();
             assert!(a == e, "{}", fail("i128 wide"));
             let mut e = u.clone();
             e.sort_unstable();
-            u.voracious_sort();
+            u.voracious().sort();
             assert!(u == e, "{}", fail("u128 wide"));
         },
         7 => {
@@ -246,7 +246,7 @@ fn check_case(seed: u64) {
                 v.iter().enumerate().map(|(i, &x)| (x as i32, i as u16)).collect();
             let mut e = a.clone();
             e.sort_by_key(|x| x.0);
-            a.voracious_sort_by_key(|x| x.0);
+            a.voracious().stable().sort_by_key(|x| x.0);
             assert!(a == e, "{}", fail("records (i32, u16) stable"));
             let mut w: Vec<(i128, u32)> = v
                 .iter()
@@ -255,7 +255,7 @@ fn check_case(seed: u64) {
                 .collect();
             let mut e = w.clone();
             e.sort_by_key(|x| x.0);
-            w.voracious_sort_by_key(|x| x.0);
+            w.voracious().stable().sort_by_key(|x| x.0);
             assert!(w == e, "{}", fail("records (i128, u32) stable"));
         },
         _ => {
@@ -267,9 +267,9 @@ fn check_case(seed: u64) {
             let mut e = a.clone();
             e.sort_by_key(|x| x.0);
             let mut u = a.clone();
-            a.voracious_sort_by_key(|x| x.0);
+            a.voracious().stable().sort_by_key(|x| x.0);
             assert!(a == e, "{}", fail("records stable"));
-            u.voracious_sort_unstable_by_key(|x| x.0);
+            u.voracious().sort_by_key(|x| x.0);
             u.sort_by_key(|x| (x.0, x.1));
             e.sort_by_key(|x| (x.0, x.1));
             assert!(u == e, "{}", fail("records unstable"));

@@ -21,16 +21,20 @@ mod dlsd;
 mod few;
 mod heavy;
 mod order;
+mod pivot;
 mod runs;
 mod text;
+mod words;
 
 pub use bounds::*;
 pub use dlsd::*;
 pub use few::*;
 pub use heavy::*;
 pub use order::*;
+pub use pivot::*;
 pub use runs::*;
 pub use text::*;
+pub use words::*;
 
 /// splitmix64: one seed gives the whole array.
 pub struct Rng(pub u64);
@@ -139,6 +143,8 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.extend(engine_sample_repeats(n, width, seed ^ 24));
     out.extend(float_order_plant(n, width, seed ^ 25));
     out.extend(float_half_prefix(n, width, seed ^ 26));
+    out.push(("pivots smallest", pivots_smallest(n, width)));
+    out.push(("low outliers", low_outliers(n, width, seed ^ 27)));
     if width >= 64 {
         out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
         out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));

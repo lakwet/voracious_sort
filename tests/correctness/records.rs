@@ -1,8 +1,8 @@
-//! Records sorted by key: `voracious_sort_by_key` (stable) and
-//! `voracious_sort_unstable_by_key`.
+//! Records sorted by key: `voracious().stable().sort_by_key` and
+//! `voracious().sort_by_key`.
 
 use rayon::slice::ParallelSliceMut;
-use voracious_radix_sort::RadixSort;
+use voracious_radix_sort::Voracious;
 
 use crate::{quick_max, BENCH_SIZES};
 
@@ -40,7 +40,7 @@ fn same_records<T: PartialEq + std::fmt::Debug>(a: &[T], b: &[T]) -> bool {
         && a.iter().zip(b).all(|(x, y)| x == y || format!("{:?}", x) == format!("{:?}", y))
 }
 
-/// `famished_sort_by_key` checked against the stable `sort_by` on the key
+/// `voracious().stable().sort_by_key` checked against the stable `sort_by` on the key
 /// (records carry their original index, so any reordering of equal keys
 /// fails).
 fn check_by_key<T: Clone + PartialEq + std::fmt::Debug + Send, K: voracious_radix_sort::SortKey>(
@@ -54,7 +54,7 @@ fn check_by_key<T: Clone + PartialEq + std::fmt::Debug + Send, K: voracious_radi
             let mut arr = gen(size);
             let mut expected = arr.clone();
             expected.par_sort_by(|a, b| key(a).encode().cmp(&key(b).encode()));
-            arr.voracious_sort_by_key(key);
+            arr.voracious().stable().sort_by_key(key);
             assert!(same_records(&arr, &expected), "{} {} size {}", ty, name, size);
         }
     }
@@ -89,10 +89,10 @@ fn check_records<
             let mut expected = arr.clone();
             expected.par_sort_by(|a, b| key(a).encode().cmp(&key(b).encode()));
             let mut stable = arr.clone();
-            stable.voracious_sort_by_key(key);
+            stable.voracious().stable().sort_by_key(key);
             assert!(same_records(&stable, &expected), "stable {} {} size {}", ty, name, size);
             let mut unstable = arr;
-            unstable.voracious_sort_unstable_by_key(key);
+            unstable.voracious().sort_by_key(key);
             assert!(
                 unstable.windows(2).all(|w| key(&w[0]).encode() <= key(&w[1]).encode()),
                 "unstable order {} {} size {}",
@@ -390,9 +390,9 @@ fn key_fn_run<R>(
     };
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if unstable {
-            v.voracious_sort_unstable_by_key(k)
+            v.voracious().sort_by_key(k)
         } else {
-            v.voracious_sort_by_key(k)
+            v.voracious().stable().sort_by_key(k)
         }
     }))
     .is_ok();

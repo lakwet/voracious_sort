@@ -7,6 +7,6 @@
 #[path = "../../src/generators/mod.rs"]
 mod generators;
 
-mod bench;
+#[allow(dead_code)] mod bench;
 
 fn main() { bench::bench_cpu::run(); }

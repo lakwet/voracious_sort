@@ -56,8 +56,8 @@
 //! default half the RAM), `BENCH_TYPES` (filter), `BENCH_OUT` (output
 //! directory, default the repository root), `BENCH_PIN=0` (do not pin the
 //! thread to a fast core on hybrid CPUs; `slow`: pin it to a slow one),
-//! `BENCH_SIZES` (these sizes instead of the list, any value, e.g. `500,10000`; `BENCH_BIG_SIZES` for `big`), `BENCH_SORTS`
-//! (only these sorts besides v2, e.g. `std,glidesort,blazing`),
+//! `BENCH_SIZES` (these sizes instead of the list, any value, e.g. `500,10000`; `BENCH_BIG_SIZES`
+//! for `big`), `BENCH_SORTS` (only these sorts besides v2, e.g. `std,glidesort,blazing`),
 //! `BENCH_MIN_ARRAYS` (arrays sorted per measurement at least, default 5),
 //! `BENCH_MIN_SORTS` (arrays sorted at least at given sizes, over the
 //! repetitions, e.g. `2000000:8,10000000:5`), `BENCH_AB=1` (integers: a
@@ -76,10 +76,23 @@ use voracious_radix_sort::bench_api::{
     l2_bytes, page_bytes, reported_l2, reported_levels, Budget, BUDGETS, BUDGET_OVERRIDE,
     L2_OVERRIDE, VERSION,
 };
-use voracious_radix_sort::{devour_sort, ravenous_sort};
+use voracious_radix_sort::Voracious;
 use voracious_v1::RadixSort;
 
-type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
+/// The library's sorts as functions, for the tables of the variants.
+fn ours<T: voracious_radix_sort::Sortable>(a: &mut [T]) { a.voracious().sort() }
+
+/// The library's stable sort by a key, as a function.
+fn ours_by_key<T, K: voracious_radix_sort::SortKey>(a: &mut [T], key: impl Fn(&T) -> K) {
+    a.voracious().stable().sort_by_key(key)
+}
+
+/// The library's sort by a key, equal keys in any order, as a function.
+fn ours_unstable_by_key<T, K: voracious_radix_sort::SortKey>(a: &mut [T], key: impl Fn(&T) -> K) {
+    a.voracious().sort_by_key(key)
+}
+
+pub(super) type Gens<T> = Vec<(&'static dyn Fn(usize) -> Vec<T>, &'static str)>;
 
 const SIZES: [usize; 13] = [
     1_000,
@@ -192,20 +205,42 @@ impl Config {
 /// The output file, every line also printed.
 /// The two output files: the raw lines (CSV, read by `tools/*.py`) and the
 /// report for humans (also printed).
-struct Report {
+pub(super) struct Report {
     file: std::fs::File,
     human: std::fs::File,
+    path: std::path::PathBuf,
+    /// The raw lines of the run that this one goes on with, if any.
+    before: Vec<String>,
 }
 
+#[cfg_attr(not(feature = "mt"), allow(dead_code))]
 impl Report {
     /// A raw line.
-    fn line(&mut self, text: &str) {
+    pub(super) fn line(&mut self, text: &str) {
         writeln!(self.file, "{}", text).unwrap();
         self.file.flush().unwrap();
     }
 
+    /// Whether this run goes on with a file of one that was stopped.
+    pub(super) fn resumed(&self) -> bool { !self.before.is_empty() }
+
+    /// Whether the run before wrote this line.
+    pub(super) fn has(&self, line: &str) -> bool { self.before.iter().any(|l| l == line) }
+
+    /// Whether the run before measured this size to its end, or left it out.
+    pub(super) fn holds(&self, label: &str, size: usize) -> bool {
+        let of = [format!("iter,{},{},", label, size), format!("skip,{},{},", label, size)];
+        self.before.iter().any(|l| of.iter().any(|start| l.starts_with(start)))
+    }
+
+    /// The last lines of a run.
+    pub(super) fn done(&mut self, started: std::time::Instant) {
+        self.line(&format!("== done in {:.0} min", started.elapsed().as_secs_f64() / 60.0));
+        println!("\nResults written to {}", self.path.display());
+    }
+
     /// A line of the report for humans.
-    fn text(&mut self, text: &str) {
+    pub(super) fn text(&mut self, text: &str) {
         println!("{}", text);
         writeln!(self.human, "{}", text).unwrap();
         self.human.flush().unwrap();
@@ -261,39 +296,43 @@ struct Variant<'a, T> {
 }
 
 /// The two fastest rivals of each type (geometric mean over every
-/// distribution and size, benchbilan of 2026-11-17 on the Ryzen 3950X, Core
+/// distribution and size, measured on 2026-11-17 on the Ryzen 3950X, Core
 /// Ultra 185H and Core i5-4690K), and a third
 /// one where it beats the v2 on cases the two do not
 /// (in brackets its strongest case, time over
 /// v2's). char: blazing on the code points, then the two rivals that sort
 /// it. Records without measures:
-/// as the measured record of their size class.
+/// as the measured record of their size class. And tessera (30/12/2026: one thread, a Core
+/// i5-4690K, an Apple M2, a Snapdragon X): faster than the v2 on uniform integers from 100 000
+/// keys on an old CPU, and on most stable sorts of records. Not measured on 8 and 16 bits.
 fn best_rivals(label: &str) -> &'static [&'static str] {
     match label {
         // glidesort: Runs 8 10M 0.63, Sparse 90 % 1k 0.63-0.66.
-        "u32" | "i32" => &["blazing", "turbosort", "glidesort"],
+        "u32" | "i32" => &["blazing", "turbosort", "glidesort", "tessera"],
         // glidesort: Sparse 90 % / Zeros +- 1k 0.73-0.76.
-        "f32" => &["blazing", "turbosort", "glidesort"],
+        "f32" => &["blazing", "turbosort", "glidesort", "tessera"],
         "u16" | "u8" => &["blazing", "turbosort"],
         // rdst: Clusters 10M 0.84.
-        "u64" => &["blazing", "glidesort", "rdst"],
+        "u64" => &["blazing", "glidesort", "rdst", "tessera"],
         // turbosort: Asc / Desc 0.89-0.91.
-        "i64" => &["blazing", "glidesort", "turbosort"],
+        "i64" => &["blazing", "glidesort", "turbosort", "tessera"],
         // glidesort: Asc Saw 100k 0.79.
         "i16" => &["blazing", "radsort", "glidesort"],
         "i8" => &["blazing", "radsort"],
         // radsort: Timestamps 50k 0.71.
-        "f64" => &["turbosort", "glidesort", "radsort"],
-        "u128" | "i128" => &["radsort", "rdst"],
+        "f64" => &["turbosort", "glidesort", "radsort", "tessera"],
+        "u128" | "i128" => &["radsort", "rdst", "tessera"],
         // blazing on the code points (u32).
         "char" => &["blazing", "radsort", "glidesort"],
         // The only rivals taking bool.
         "bool" => &["glidesort", "radsort"],
         l if l.starts_with("records bool") => &["glidesort", "radsort"],
         // glidesort: Asc / Desc Saw 5M 0.35-0.38 (139 cases).
-        l if l.starts_with("records") && l.ends_with(" 8B") => &["radsort", "rdst", "glidesort"],
+        l if l.starts_with("records") && l.ends_with(" 8B") => {
+            &["radsort", "rdst", "glidesort", "tessera"]
+        },
         // rdst: Unif / Composite 1M-10M 0.59-0.61 (54 cases).
-        l if l.starts_with("records") => &["glidesort", "radsort", "rdst"],
+        l if l.starts_with("records") => &["glidesort", "radsort", "rdst", "tessera"],
         _ => &[],
     }
 }
@@ -333,7 +372,7 @@ fn variant<'a, T>(name: &'a str, sort: impl Fn(&mut [T]) + 'a) -> Variant<'a, T>
     Variant { name, sort: Box::new(sort) }
 }
 
-fn short_name(name: &str) -> String {
+pub(super) fn short_name(name: &str) -> String {
     name.trim_start_matches("-- ").trim_end_matches(':').trim().replace(',', ";")
 }
 
@@ -345,7 +384,7 @@ fn geo(values: &[f64]) -> f64 {
 /// so that every sort pays the page faults of its buffers as in an isolated
 /// call. Only glibc keeps freed memory (already touched pages, then no
 /// fault); Windows pays them on every allocation anyway.
-fn trim_heap() {
+pub(super) fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         extern "C" {
@@ -374,7 +413,7 @@ fn iterations<T>(cfg: &Config, size: usize) -> (usize, usize) {
 }
 
 /// One distribution: its name and, per sort, the median time in ns per key.
-type Row = (String, Vec<f64>);
+pub(super) type Row = (String, Vec<f64>);
 
 /// How the bench checks each sort's result (`BENCH_CHECK`): `std` (default)
 /// against a copy of the input sorted by the standard unstable sort, which
@@ -411,7 +450,8 @@ pub(super) fn sorted_copy_of<T: Clone + PartialOrd>(
     };
     let mut want = input.to_vec();
     want.sort_unstable_by(cmp);
-    if out.len() != want.len() || !out.iter().zip(&want).all(|(a, b)| cmp(a, b) == Ordering::Equal) {
+    let same = |(a, b): (&_, &_)| cmp(a, b) == Ordering::Equal;
+    if out.len() != want.len() || !out.iter().zip(&want).all(same) {
         return false;
     }
     same_elements_per_key(out, &want, cmp)
@@ -503,8 +543,7 @@ fn measure<T: Clone + PartialOrd>(
                 }
                 let elapsed = start.elapsed().as_nanos() as f64 / count as f64;
                 // Checked before the time is kept (first repetition).
-                if rep == 0
-                    && !work.iter().zip(&batch).all(|(a, b)| sorted_copy_of(a, b, ordered))
+                if rep == 0 && !work.iter().zip(&batch).all(|(a, b)| sorted_copy_of(a, b, ordered))
                 {
                     failed[v] = true;
                     times[v].push(f64::NAN);
@@ -680,43 +719,56 @@ fn bench_sizes<T: Clone + PartialOrd>(
         }
         let started = std::time::Instant::now();
         let rows = measure(report, cfg, label, gens, size, variants, ordered);
-        for (gen, ns) in rows.iter() {
-            let ns: Vec<String> = ns.iter().map(|x| format!("{:.3}", x)).collect();
-            report.line(&format!("row,{},{},{},{}", label, size, gen, ns.join(",")));
-        }
-        let plan = iterations::<T>(cfg, size);
-        report.line(&format!("iter,{},{},{},{}", label, size, plan.0, plan.1));
-        human_table(report, label, size, &names, &rows, plan);
-        let first: Vec<f64> = rows.iter().map(|r| r.1[0]).collect();
+        write_rows(report, label, size, &names, &rows, iterations::<T>(cfg, size), started);
+    }
+}
+
+/// The rows of one type and size: the raw lines, the table, a summary per sort; `plan`: arrays
+/// per measurement, measurements.
+pub(super) fn write_rows(
+    report: &mut Report,
+    label: &str,
+    size: usize,
+    names: &[&str],
+    rows: &[Row],
+    plan: (usize, usize),
+    started: std::time::Instant,
+) {
+    for (gen, ns) in rows.iter() {
+        let ns: Vec<String> = ns.iter().map(|x| format!("{:.3}", x)).collect();
+        report.line(&format!("row,{},{},{},{}", label, size, gen, ns.join(",")));
+    }
+    report.line(&format!("iter,{},{},{},{}", label, size, plan.0, plan.1));
+    human_table(report, label, size, names, rows, plan);
+    let first: Vec<f64> = rows.iter().map(|r| r.1[0]).collect();
+    report.line(&format!(
+        "sum,{},{},{} geo {:.2} ns ({:.0} s)",
+        label,
+        size,
+        names[0],
+        geo(&first),
+        started.elapsed().as_secs_f64()
+    ));
+    for (v, name) in names.iter().enumerate().skip(1) {
+        let mut ratios: Vec<f64> = rows.iter().map(|r| r.1[v] / r.1[0]).collect();
+        let wins = ratios.iter().filter(|&&x| x > 1.0).count();
+        ratios.sort_by(|a, b| a.total_cmp(b));
         report.line(&format!(
-            "sum,{},{},{} geo {:.2} ns ({:.0} s)",
+            "sum,{},{},{} geo {:.2} med {:.2} p10 {:.2} wins {}/{}",
             label,
             size,
-            names[0],
-            geo(&first),
-            started.elapsed().as_secs_f64()
+            name,
+            geo(&ratios),
+            ratios[ratios.len() / 2],
+            ratios[ratios.len() / 10],
+            wins,
+            ratios.len()
         ));
-        for (v, name) in names.iter().enumerate().skip(1) {
-            let mut ratios: Vec<f64> = rows.iter().map(|r| r.1[v] / r.1[0]).collect();
-            let wins = ratios.iter().filter(|&&x| x > 1.0).count();
-            ratios.sort_by(|a, b| a.total_cmp(b));
-            report.line(&format!(
-                "sum,{},{},{} geo {:.2} med {:.2} p10 {:.2} wins {}/{}",
-                label,
-                size,
-                name,
-                geo(&ratios),
-                ratios[ratios.len() / 2],
-                ratios[ratios.len() / 10],
-                wins,
-                ratios.len()
-            ));
-        }
     }
 }
 
 /// `n` with a space every three digits (10 000 000).
-fn thousands(n: usize) -> String {
+pub(super) fn thousands(n: usize) -> String {
     let d = n.to_string();
     let mut out = String::new();
     for (i, c) in d.chars().enumerate() {
@@ -757,7 +809,7 @@ fn human_table(
     (count, reps): (usize, usize),
 ) {
     const CELL: usize = 25;
-    let gen_width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0).max(12);
+    let gen_width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0).max(names[0].len() + 7);
     let arrays = if count == 1 { "1 array".to_string() } else { format!("{} arrays", count) };
     report.text(&format!(
         "{}, arrays of {} keys: each sort timed on {} per measurement, {}",
@@ -787,7 +839,7 @@ fn human_table(
     }
     let mut geo_line = format!("{:<w$}", "geo. mean", w = gen_width);
     let mut med_line = format!("{:<w$}", "median", w = gen_width);
-    let mut win_line = format!("{:<w$}", "v2 faster", w = gen_width);
+    let mut win_line = format!("{:<w$}", format!("{} faster", names[0]), w = gen_width);
     for v in 0..names.len() {
         let mut keys: Vec<f64> = rows.iter().map(|r| r.1[v]).collect();
         let mut ratios: Vec<f64> = rows.iter().map(|r| r.1[v] / r.1[0]).collect();
@@ -805,7 +857,8 @@ fn human_table(
         );
         // Won by v2 beyond a tie (within 3 % or under 2 ns per sort, the
         // viewer's and the articles' rule).
-        let tie = |a: f64, b: f64| (a - b).abs() * (size as f64) < 2.0 || (a / b - 1.0).abs() <= 0.03;
+        let tie =
+            |a: f64, b: f64| (a - b).abs() * (size as f64) < 2.0 || (a / b - 1.0).abs() <= 0.03;
         let wins = rows.iter().filter(|r| r.1[v] > r.1[0] && !tie(r.1[v], r.1[0])).count();
         let cell = if v == 0 { String::new() } else { format!("{} / {}", wins, rows.len()) };
         win_line += &format!(" | {:>w$}", cell, w = CELL);
@@ -837,7 +890,7 @@ fn tune_variants<'a, T: 'a>(b: Budget, sort: impl Fn(&mut [T]) + Copy + 'a) -> V
     variants
 }
 
-fn all<T>(mut a: Gens<T>, b: Gens<T>) -> Gens<T> {
+pub(super) fn all<T>(mut a: Gens<T>, b: Gens<T>) -> Gens<T> {
     a.extend(b);
     a
 }
@@ -861,7 +914,9 @@ fn sort_versions() -> String {
         "voracious 1.2.2 (crates.io)".to_string(),
         format!("std ({})", rustc.split(" (").next().unwrap_or(&rustc)),
     ];
-    for name in ["blazing-radix", "glidesort", "radsort", "rdst", "turbosort"] {
+    for name in
+        ["blazing-radix", "glidesort", "radsort", "rayon", "rdst", "tessera-order", "turbosort"]
+    {
         if let Some(v) = locked(name) {
             parts.push(format!("{} {}", name, v));
         }
@@ -923,7 +978,7 @@ fn cpu_name() -> String {
 
 /// Details of the CPU beyond its name: vendor, family / model / stepping,
 /// physical cores, maximum clock; "unknown" parts left out.
-fn cpu_details() -> String {
+pub(super) fn cpu_details() -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Ok(info) = std::fs::read_to_string("/proc/cpuinfo") {
         let field = |name: &str| {
@@ -1119,7 +1174,7 @@ fn target_features() -> String {
 }
 
 /// Physical memory in bytes.
-fn total_ram() -> Option<usize> {
+pub(super) fn total_ram() -> Option<usize> {
     if let Ok(info) = std::fs::read_to_string("/proc/meminfo") {
         let line = info.lines().find(|l| l.starts_with("MemTotal:"))?;
         let kib: usize = line.split_whitespace().nth(1)?.parse().ok()?;
@@ -1136,7 +1191,33 @@ fn total_ram() -> Option<usize> {
     command("sysctl", &["-n", "hw.memsize"])?.trim().parse().ok()
 }
 
-fn machine(report: &mut Report, cfg: &Config) {
+/// The settings of a run, for the machine's lines.
+fn settings(cfg: &Config) -> String {
+    format!(
+        "sizes {} to {} reps {} memory budget {} MiB parts {}{}{}",
+        cfg.min,
+        cfg.max,
+        cfg.reps,
+        cfg.memory >> 20,
+        cfg.parts.join(" "),
+        if super::cold::enabled() {
+            ", cold (fresh copies, inputs beyond the caches)"
+        } else {
+            ""
+        },
+        fresh_pages()
+    )
+}
+
+/// What the settings say of `FRESH`.
+pub(super) fn fresh_pages() -> &'static str {
+    match std::env::var("FRESH").is_ok_and(|v| v == "1") {
+        true => ", fresh pages (every buffer of 128 KiB or more)",
+        false => "",
+    }
+}
+
+pub(super) fn machine(report: &mut Report, settings: &str) {
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
     let reported = reported_l2().map_or("not read".to_string(), |b| format!("{} KiB", b >> 10));
     let lines = [
@@ -1159,29 +1240,8 @@ fn machine(report: &mut Report, cfg: &Config) {
         format!("target features,{}", target_features()),
         format!("rustc,{}", command("rustc", &["--version"]).unwrap_or_else(|| "unknown".into())),
         format!("sorts,{}", sort_versions()),
-        format!(
-            "commit,{}",
-            command("git", &["describe", "--always", "--dirty"])
-                .unwrap_or_else(|| "unknown".into())
-        ),
-        format!(
-            "settings,sizes {} to {} reps {} memory budget {} MiB parts {}{}{}",
-            cfg.min,
-            cfg.max,
-            cfg.reps,
-            cfg.memory >> 20,
-            cfg.parts.join(" "),
-            if super::cold::enabled() {
-                ", cold (fresh copies, inputs beyond the caches)"
-            } else {
-                ""
-            },
-            if std::env::var("FRESH").is_ok_and(|v| v == "1") {
-                ", fresh pages (every buffer of 128 KiB or more)"
-            } else {
-                ""
-            }
-        ),
+        commit_line(),
+        format!("settings,{}", settings),
     ];
     report.line("== machine");
     report.text("Machine");
@@ -1204,12 +1264,19 @@ macro_rules! ordered_by_key {
     };
 }
 
-/// The benchmark run (settings by environment variables, see the top).
-pub fn run() {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
-    let cfg = Config::from_env();
-    // A wrong `BENCH_CHECK` stops the bench now, not after its first sort.
-    check_with_std();
+/// The version of the code measured, as a line of the report.
+fn commit_line() -> String {
+    // `BENCH_COMMIT`: of sources sent without their repository.
+    let commit = std::env::var("BENCH_COMMIT")
+        .ok()
+        .or_else(|| command("git", &["describe", "--always", "--dirty"]));
+    format!("commit,{}", commit.unwrap_or_else(|| "unknown".into()))
+}
+
+/// The two files of a run, their first lines written: its name (`BENCH_NAME`, else `default`),
+/// how to read it. `goes_on`: a file already there is one of a run that was stopped, which this
+/// one goes on with; it must have measured the same code. Else it is written over.
+pub(super) fn open_report(default: &str, explained: &str, goes_on: bool) -> Report {
     // `BENCH_OUT`, else resultsbenchs/<cpu>/; `BENCH_NAME`: the bench
     // (bench, bench-type-u32, bench-big...).
     let dir: std::path::PathBuf = std::env::var("BENCH_OUT").map(Into::into).unwrap_or_else(|_| {
@@ -1219,20 +1286,39 @@ pub fn run() {
             .join(cpu_slug())
     });
     std::fs::create_dir_all(&dir).unwrap();
-    let name = std::env::var("BENCH_NAME").unwrap_or_else(|_| "bench-cpu".into());
+    let name = std::env::var("BENCH_NAME").unwrap_or_else(|_| default.into());
     // `BENCH_FILE`: the whole file name without extension (make bench-type:
     // bench-<cpu>-<type>-<generic|native>-<YYYYMMDDHHMM>).
     let stem = std::env::var("BENCH_FILE")
         .unwrap_or_else(|_| format!("{}-{}-{}", name, cpu_slug(), utc_stamp()));
     let path = dir.join(format!("{}.csv", stem));
     let human = dir.join(format!("{}.txt", stem));
-    let mut report = Report {
-        file: std::fs::File::create(&path).unwrap(),
-        human: std::fs::File::create(&human).unwrap(),
+    let before = match goes_on {
+        true => std::fs::read_to_string(&path).unwrap_or_default(),
+        false => String::new(),
     };
-    report.text(&format!("voracious_radix_sort {}: {}", VERSION, name));
-    report.text("");
-    report.text(EXPLAINED);
+    let commit = commit_line();
+    let other = before.lines().find(|line| line.starts_with("commit,") && **line != commit);
+    if let Some(other) = other {
+        panic!("{}: {}, not {}: give another stamp", path.display(), other, commit);
+    }
+    let open = |path: &std::path::Path| {
+        if !goes_on {
+            std::fs::File::create(path).unwrap();
+        }
+        std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap()
+    };
+    let mut report = Report {
+        file: open(&path),
+        human: open(&human),
+        path: path.clone(),
+        before: before.lines().map(String::from).collect(),
+    };
+    if !report.resumed() {
+        report.text(&format!("voracious_radix_sort {}: {}", VERSION, name));
+        report.text("");
+        report.text(explained);
+    }
     // A panic (a sort failing, out of memory...) is written to the file too.
     let panic_path = path.clone();
     let default_hook = std::panic::take_hook();
@@ -1242,9 +1328,19 @@ pub fn run() {
         }
         default_hook(info);
     }));
+    report
+}
+
+/// The benchmark run (settings by environment variables, see the top).
+pub fn run() {
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
+    let cfg = Config::from_env();
+    // A wrong `BENCH_CHECK` stops the bench now, not after its first sort.
+    check_with_std();
+    let mut report = open_report("bench-cpu", EXPLAINED, false);
     let started = std::time::Instant::now();
     let core = pin::pin_fastest();
-    machine(&mut report, &cfg);
+    machine(&mut report, &settings(&cfg));
     report.line(&format!("core,{}", core));
     report.text(&format!("  {:<16} {}", "core", core));
     report.text("");
@@ -1258,10 +1354,7 @@ pub fn run() {
             &cfg,
             "aa u64",
             &u64s,
-            &[
-                variant("v2", |a: &mut [u64]| devour_sort(a)),
-                variant("v2 again", |a: &mut [u64]| devour_sort(a)),
-            ],
+            &[variant("v2", |a: &mut [u64]| ours(a)), variant("v2 again", |a: &mut [u64]| ours(a))],
             |a, b| a <= b,
             0,
         );
@@ -1270,10 +1363,7 @@ pub fn run() {
             &cfg,
             "aa f64",
             &g::float_64::generators_f64(),
-            &[
-                variant("v2", |a: &mut [f64]| ravenous_sort(a)),
-                variant("v2 again", |a: &mut [f64]| ravenous_sort(a)),
-            ],
+            &[variant("v2", |a: &mut [f64]| ours(a)), variant("v2 again", |a: &mut [f64]| ours(a))],
             ord_total_f64,
             0,
         );
@@ -1286,14 +1376,16 @@ pub fn run() {
             ($t:ty, $gens:expr, [$($extra:expr),*]) => {
                 if cfg.wants("int", stringify!($t)) {
                     let variants: Vec<Variant<$t>> = vec![
-                        variant("v2", |a: &mut [$t]| devour_sort(a)),
-                        variant("v2 new", |a: &mut [$t]| ab_new(|| devour_sort(a))),
+                        variant("v2", |a: &mut [$t]| ours(a)),
+                        variant("v2 new", |a: &mut [$t]| ab_new(|| ours(a))),
                         variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("glidesort", |a: &mut [$t]| glidesort::sort(a)),
+                        variant("tessera", |a: &mut [$t]| tessera_order::sort(a)),
                         $($extra),*
                     ];
-                    bench(r, &cfg, stringify!($t), &$gens, &keep_sorts(stringify!($t), variants), |a, b| a <= b, 0);
+                    let sorts = keep_sorts(stringify!($t), variants);
+                    bench(r, &cfg, stringify!($t), &$gens, &sorts, |a, b| a <= b, 0);
                 }
             };
         }
@@ -1378,14 +1470,15 @@ pub fn run() {
     // Floats.
     if cfg.wants("float", "f32") {
         let variants: Vec<Variant<f32>> = vec![
-            variant("v2", |a: &mut [f32]| ravenous_sort(a)),
-            variant("v2 new", |a: &mut [f32]| ab_new(|| ravenous_sort(a))),
+            variant("v2", |a: &mut [f32]| ours(a)),
+            variant("v2 new", |a: &mut [f32]| ab_new(|| ours(a))),
             variant("std unstable", |a: &mut [f32]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f32]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f32]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
             variant("blazing", |a: &mut [f32]| blazing_radix::radix_sort::<f32>(a)),
             variant("radsort", |a: &mut [f32]| radsort::sort(a)),
             variant("turbosort", |a: &mut [f32]| turbosort::sort(a)),
+            variant("tessera", |a: &mut [f32]| tessera_order::sort(a)),
         ];
         bench(
             r,
@@ -1399,13 +1492,14 @@ pub fn run() {
     }
     if cfg.wants("float", "f64") {
         let variants: Vec<Variant<f64>> = vec![
-            variant("v2", |a: &mut [f64]| ravenous_sort(a)),
-            variant("v2 new", |a: &mut [f64]| ab_new(|| ravenous_sort(a))),
+            variant("v2", |a: &mut [f64]| ours(a)),
+            variant("v2 new", |a: &mut [f64]| ab_new(|| ours(a))),
             variant("std unstable", |a: &mut [f64]| a.sort_unstable_by(|x, y| x.total_cmp(y))),
             variant("v1", |a: &mut [f64]| a.voracious_sort()),
             variant("glidesort", |a: &mut [f64]| glidesort::sort_by(a, |x, y| x.total_cmp(y))),
             variant("radsort", |a: &mut [f64]| radsort::sort(a)),
             variant("turbosort", |a: &mut [f64]| turbosort::sort(a)),
+            variant("tessera", |a: &mut [f64]| tessera_order::sort(a)),
         ];
         bench(
             r,
@@ -1425,11 +1519,12 @@ pub fn run() {
             ($t:ty, $gens:expr) => {
                 if cfg.wants("wide", stringify!($t)) {
                     let variants: Vec<Variant<$t>> = vec![
-                        variant("v2", |a: &mut [$t]| devour_sort(a)),
+                        variant("v2", |a: &mut [$t]| ours(a)),
                         variant("std unstable", |a: &mut [$t]| a.sort_unstable()),
                         variant("v1", |a: &mut [$t]| a.voracious_sort()),
                         variant("radsort", |a: &mut [$t]| radsort::sort(a)),
                         variant("rdst", |a: &mut [$t]| a.radix_sort_unstable()),
+                        variant("tessera", |a: &mut [$t]| tessera_order::sort(a)),
                     ];
                     bench(
                         r,
@@ -1457,7 +1552,7 @@ pub fn run() {
     // The v2 boolean sort (`devour::bool`, a copy of the v1's) is the reference.
     if cfg.wants("int", "bool") {
         let variants: Vec<Variant<bool>> = vec![
-            variant("v2", |a: &mut [bool]| devour_sort(a)),
+            variant("v2", |a: &mut [bool]| ours(a)),
             variant("v1", |a: &mut [bool]| a.voracious_sort()),
             variant("std", |a: &mut [bool]| a.sort()),
             variant("std unstable", |a: &mut [bool]| a.sort_unstable()),
@@ -1483,9 +1578,7 @@ pub fn run() {
             ($label:expr, $ty:ty, $gens:expr) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                        }),
+                        variant("v2", |a: &mut [$ty]| ours_by_key(a, |x| x.key)),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("std cached", |a: &mut [$ty]| a.sort_by_cached_key(|x| x.key)),
@@ -1493,11 +1586,12 @@ pub fn run() {
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("rdst", |a: &mut [$ty]| a.radix_sort_unstable()),
                         variant("turbosort", |a: &mut [$ty]| turbosort::sort_by_key(a, |x| x.key)),
+                        variant("tessera", |a: &mut [$ty]| {
+                            tessera_order::sort_by_key(a, |x| x.key)
+                        }),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
                         // Like for like: unstable against unstable, stable against stable.
-                        variant("v2 unstable", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
-                        }),
+                        variant("v2 unstable", |a: &mut [$ty]| ours_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     bench(
@@ -1517,17 +1611,13 @@ pub fn run() {
             ($label:expr, $ty:ty) => {
                 if cfg.wants("records", $label) {
                     let variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                        }),
+                        variant("v2", |a: &mut [$ty]| ours_by_key(a, |x| x.key)),
                         variant("std", |a: &mut [$ty]| a.sort_by_key(|x| x.key)),
                         variant("std unstable", |a: &mut [$ty]| a.sort_unstable_by_key(|x| x.key)),
                         variant("glidesort", |a: &mut [$ty]| glidesort::sort_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
-                        variant("v2 unstable", |a: &mut [$ty]| {
-                            voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)
-                        }),
+                        variant("v2 unstable", |a: &mut [$ty]| ours_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     let gens = wrap(
@@ -1554,14 +1644,18 @@ pub fn run() {
             ($label:expr, $ty:ty, $gens:expr, $ordered:expr, [$($extra:expr),* $(,)?]) => {
                 if cfg.wants("records", $label) {
                     let mut variants: Vec<Variant<$ty>> = vec![
-                        variant("v2", |a: &mut [$ty]| voracious_radix_sort::famished_sort_by_key(a, |x| x.key)),
+                        variant("v2", |a: &mut [$ty]| ours_by_key(a, |x| x.key)),
                         variant("radsort", |a: &mut [$ty]| radsort::sort_by_key(a, |x| x.key)),
+                        variant("tessera", |a: &mut [$ty]| {
+                            tessera_order::sort_by_key(a, |x| x.key)
+                        }),
                         variant("v1", |a: &mut [$ty]| a.voracious_sort()),
-                        variant("v2 unstable", |a: &mut [$ty]| voracious_radix_sort::famished_sort_unstable_by_key(a, |x| x.key)),
+                        variant("v2 unstable", |a: &mut [$ty]| ours_unstable_by_key(a, |x| x.key)),
                         variant("v1 stable", |a: &mut [$ty]| a.voracious_stable_sort()),
                     ];
                     variants.extend(vec![$($extra),*]);
-                    bench(r, &cfg, concat!("records ", $label), &$gens, &keep_sorts(concat!("records ", $label), variants), $ordered, 0);
+                    let sorts = keep_sorts(concat!("records ", $label), variants);
+                    bench(r, &cfg, concat!("records ", $label), &$gens, &sorts, $ordered, 0);
                 }
             };
         }
@@ -1675,21 +1769,21 @@ pub fn run() {
                     let variants: Vec<Variant<$ty>> = vec![
                         variant("4-way from 32B", move |a: &mut [$ty]| {
                             w32();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                         }),
                         variant("4-way from 16B", move |a: &mut [$ty]| {
                             w16();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("4-way from 64B", move |a: &mut [$ty]| {
                             w64();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                         variant("2-way only", move |a: &mut [$ty]| {
                             wnever();
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                            ours_by_key(a, |x| x.key);
                             FOUR_WAY_MIN.store(32, Relaxed);
                         }),
                     ];
@@ -1739,11 +1833,11 @@ pub fn run() {
             let variants: Vec<Variant<R>> = vec![
                 variant("LSD 11 bits", |a: &mut [R]| {
                     LSD11.store(true, Relaxed);
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                 }),
                 variant("LSD 8 bits", |a: &mut [R]| {
                     LSD11.store(false, Relaxed);
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     LSD11.store(true, Relaxed);
                 }),
             ];
@@ -1803,58 +1897,29 @@ pub fn run() {
                 |v: Gens<u64>| -> Gens<u64> { v.into_iter().filter(|(_, n)| runs(n)).collect() };
             match b {
                 Budget::Lsd11 | Budget::Roller32 => {
-                    tune!(
-                        u32,
-                        "u32",
-                        u32s(),
-                        |a: &mut [u32]| devour_sort(a),
-                        |a: &u32, b: &u32| a <= b
-                    );
+                    tune!(u32, "u32", u32s(), |a: &mut [u32]| ours(a), |a: &u32, b: &u32| a <= b);
                 },
                 Budget::Roller64 | Budget::AliasInt => {
-                    tune!(
-                        u64,
-                        "u64",
-                        u64s(),
-                        |a: &mut [u64]| devour_sort(a),
-                        |a: &u64, b: &u64| a <= b
-                    );
+                    tune!(u64, "u64", u64s(), |a: &mut [u64]| ours(a), |a: &u64, b: &u64| a <= b);
                 },
                 Budget::CountLanes | Budget::WideCount => {
-                    tune!(
-                        u32,
-                        "u32",
-                        u32s(),
-                        |a: &mut [u32]| devour_sort(a),
-                        |a: &u32, b: &u32| a <= b
-                    );
-                    tune!(
-                        u64,
-                        "u64",
-                        u64s(),
-                        |a: &mut [u64]| devour_sort(a),
-                        |a: &u64, b: &u64| a <= b
-                    );
+                    tune!(u32, "u32", u32s(), |a: &mut [u32]| ours(a), |a: &u32, b: &u32| a <= b);
+                    tune!(u64, "u64", u64s(), |a: &mut [u64]| ours(a), |a: &u64, b: &u64| a <= b);
                 },
                 Budget::Roller128 => {
                     let gens = all(
                         g::unsigned_u128::generators_u128(),
                         g::int128_extra::extra_u128::generators(),
                     );
-                    tune!(
-                        u128,
-                        "u128",
-                        gens,
-                        |a: &mut [u128]| devour_sort(a),
-                        |a: &u128, b: &u128| a <= b
-                    );
+                    tune!(u128, "u128", gens, |a: &mut [u128]| ours(a), |a: &u128, b: &u128| a
+                        <= b);
                 },
                 Budget::MergeTwoWay | Budget::PingPong => {
                     tune!(
                         u64,
                         "u64",
                         only_runs(u64s()),
-                        |a: &mut [u64]| devour_sort(a),
+                        |a: &mut [u64]| ours(a),
                         |a: &u64, b: &u64| a <= b
                     );
                 },
@@ -1863,9 +1928,8 @@ pub fn run() {
                         type R8 = Rec<u32, 1>;
                         type R16 = Rec<u64, 2>;
                         type R32 = Rec<u64, 6>;
-                        let v8: Vec<Variant<R8>> = tune_variants(b, |a: &mut [R8]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                        });
+                        let v8: Vec<Variant<R8>> =
+                            tune_variants(b, |a: &mut [R8]| ours_by_key(a, |x| x.key));
                         bench(
                             r,
                             &cfg,
@@ -1875,9 +1939,8 @@ pub fn run() {
                             ordered_by_key!(R8),
                             10_000,
                         );
-                        let v16: Vec<Variant<R16>> = tune_variants(b, |a: &mut [R16]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                        });
+                        let v16: Vec<Variant<R16>> =
+                            tune_variants(b, |a: &mut [R16]| ours_by_key(a, |x| x.key));
                         bench(
                             r,
                             &cfg,
@@ -1887,9 +1950,8 @@ pub fn run() {
                             ordered_by_key!(R16),
                             10_000,
                         );
-                        let v32: Vec<Variant<R32>> = tune_variants(b, |a: &mut [R32]| {
-                            voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                        });
+                        let v32: Vec<Variant<R32>> =
+                            tune_variants(b, |a: &mut [R32]| ours_by_key(a, |x| x.key));
                         bench(
                             r,
                             &cfg,
@@ -1981,18 +2043,18 @@ pub fn run() {
             u32,
             all(g::unsigned_u32::generators_u32(), g::int_extra::extra_u32::generators()),
             B::Roller32,
-            devour_sort,
+            ours,
             |a: &u32, b: &u32| a <= b
         );
         big!(
             u64,
             all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
             B::Roller64,
-            devour_sort,
+            ours,
             |a: &u64, b: &u64| a <= b
         );
-        big!(f32, g::float_32::generators_f32(), B::Roller32, ravenous_sort, ord_total_f32);
-        big!(f64, g::float_64::generators_f64(), B::Roller64, ravenous_sort, ord_total_f64);
+        big!(f32, g::float_32::generators_f32(), B::Roller32, ours, ord_total_f32);
+        big!(f64, g::float_64::generators_f64(), B::Roller64, ours, ord_total_f64);
     }
 
     // Thresholds derived from the L2: detected size against half and twice.
@@ -2042,42 +2104,40 @@ pub fn run() {
         l2!(
             u32,
             all(g::unsigned_u32::generators_u32(), g::int_extra::extra_u32::generators()),
-            devour_sort,
+            ours,
             |a: &u32, b: &u32| a <= b
         );
         l2!(
             u64,
             all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
-            devour_sort,
+            ours,
             |a: &u64, b: &u64| a <= b
         );
-        l2!(f64, g::float_64::generators_f64(), ravenous_sort, ord_total_f64);
+        l2!(f64, g::float_64::generators_f64(), ours, ord_total_f64);
         if cfg.types.as_ref().is_none_or(|t| t.iter().any(|x| x == "records")) {
             let (half, double, quad, arm) =
                 (with_l2(l2 / 2), with_l2(l2 * 2), with_l2(l2 * 4), with_l2(ARM_L2));
             type R = Rec<u64, 6>;
             let variants: Vec<Variant<R>> = vec![
-                variant("detected L2", |a: &mut [R]| {
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key)
-                }),
+                variant("detected L2", |a: &mut [R]| ours_by_key(a, |x| x.key)),
                 variant("L2 / 2", move |a: &mut [R]| {
                     half();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 2", move |a: &mut [R]| {
                     double();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 x 4", move |a: &mut [R]| {
                     quad();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
                 variant("L2 12 MiB", move |a: &mut [R]| {
                     arm();
-                    voracious_radix_sort::famished_sort_by_key(a, |x| x.key);
+                    ours_by_key(a, |x| x.key);
                     L2_OVERRIDE.store(0, Relaxed);
                 }),
             ];
@@ -2096,8 +2156,7 @@ pub fn run() {
     report.line("");
     #[cfg(windows)]
     report.line(&format!("core,ended on processor {}", pin::current()));
-    report.line(&format!("== done in {:.0} min", started.elapsed().as_secs_f64() / 60.0));
-    println!("\nResults written to {}", path.display());
+    report.done(started);
 }
 
 /// Pins the bench thread to one core of the fastest kind on hybrid CPUs

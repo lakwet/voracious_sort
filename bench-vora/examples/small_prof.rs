@@ -25,7 +25,7 @@ fn main() {
     for r in 0..rounds {
         work.copy_from_slice(&arrays[r % ARRAYS]);
         match sort.as_str() {
-            "v2" => voracious_radix_sort::devour_sort(&mut work),
+            "v2" => voracious_radix_sort::Voracious::voracious(&mut work[..]).sort(),
             "blz" => blazing_radix::radix_sort(&mut work),
             e => voracious_radix_sort::ab_u64_engine(e, &mut work),
         }

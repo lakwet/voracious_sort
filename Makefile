@@ -1,6 +1,6 @@
 # `make` alone lists the targets.
 
-FEATURES = --features "voracious_multithread"
+FEATURES = --features "multithread_all"
 # The benchmarks also build the rival sorts (feature `bench`, off for `make test`).
 # The benchmarks and the A/B examples live in bench-vora/ (own crate, the rival
 # sorts as its dependencies; the library depends on rayon only).
@@ -31,11 +31,14 @@ test-miri-be: ## test-miri on s390x, a big-endian target (interpreted on any hos
 	@rustup component add miri rust-src --toolchain nightly
 	@cargo +nightly miri test --target s390x-unknown-linux-gnu --lib $(FEATURES) miri_
 
-kani: ## Kani model-checker proofs (src/v2/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
-	@cargo kani --lib
+kani: ## Kani model-checker proofs (src/kani.rs; Linux / macOS, `cargo install --locked kani-verifier && cargo kani setup`; ~6 min)
+	@cargo kani --lib --features kani_proofs
 
 test-scalar: ## correctness tests with the x86 SIMD never detected (the scalar paths of targets without AVX2)
 	@RUSTFLAGS="--cfg voracious_scalar" cargo test --release $(FEATURES)
+
+test-docs: ## the examples of docs/ (en, fr) compiled and run
+	@RUSTFLAGS="--cfg voracious_docs" RUSTDOCFLAGS="--cfg voracious_docs" cargo test --doc --features "multithread_all argsort"
 
 test-small-stack: ## correctness tests with every test thread on a 1 MiB stack (RUST_MIN_STACK; the main thread of Windows)
 	@cargo test --release $(FEATURES) --lib --tests --no-run
@@ -62,12 +65,12 @@ build: ## build the library (release)
 	@cargo build --release $(FEATURES)
 
 check: ## compile everything (library, tests, benchmarks) without running it
-	@cargo check --tests --features voracious_multithread
+	@cargo check --tests --features multithread_all
 	@cargo check $(BENCH_VORA) --features ab --bins --examples
 
 lint: ## clippy on the library, the tests and the trace
 	@rustup component add clippy
-	@cargo clippy --lib --tests --features "voracious_multithread v2_trace"
+	@cargo clippy --lib --tests --features "multithread_all v2_trace"
 	@cargo clippy $(BENCH_VORA) --features ab --bins --examples
 
 fmt: ## format the code (nightly rustfmt, as the CI checks it)
@@ -137,6 +140,37 @@ bench-type: export BENCH_REPS = 11
 bench-type: ## one key type, 500 to 30M keys, cold, fresh pages (median of 11): make bench-type T=u32 (u8 ... i128, f32, f64, char)
 	@test -n "$(T)" || (echo "usage: make bench-type T=u32" && exit 1)
 	@$(BENCH_RUN)
+
+# The multithread sort against the crates that sort on several threads (bench-vora/src/bench/
+# bench_mt.rs: types, sizes, shapes, rivals), generic build. Every type up to 30 million keys
+# first, then all of them further: stopped early, the run leaves whole tables. Started again with
+# the same stamp, it goes on where it was: make bench-mt BENCH_STAMP=202612311030.
+BENCH_MT_TYPES = u32 u64 f32 f64 i32 i64 char arrays
+BENCH_MT_UP_TO = 30000000 200000000 1000000000 10000000000
+bench-mt: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+bench-mt: export FRESH = 1
+bench-mt: ## the multithread sort, 50k to 10G keys as the RAM allows (a day): make bench-mt [T=u32]
+	@cargo build --release $(BENCH_VORA) --bin bench_mt --features mt
+	@for most in $(BENCH_MT_UP_TO); do for t in $(if $(T),$(T),$(BENCH_MT_TYPES)); do \
+	  BENCH_MAX=$$most BENCH_TYPES=$$t BENCH_NAME=bench-mt-$$t \
+	  BENCH_FILE=bench-$(CPU_SLUG)-mt-$$t-generic-$(BENCH_STAMP) \
+	  cargo run --release $(BENCH_VORA) --bin bench_mt --features mt \
+	  || echo "bench-mt $$t up to $$most: stopped"; done; done
+
+# Large arrays with little memory beside them: the time, and the memory held. As bench-mt: goes
+# on where it was with the same stamp.
+BENCH_LOW_TYPES = u64 u32 f64 f32 u64x2 f64x2 u128
+BENCH_LOW_UP_TO = 100000000 1000000000 10000000000
+bench-mt-low: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
+bench-mt-low: export FRESH = 1
+bench-mt-low: export BENCH_LOW = 1
+bench-mt-low: ## large arrays in low memory, their time and their memory: make bench-mt-low [T=u64]
+	@cargo build --release $(BENCH_VORA) --bin bench_mt --features mt
+	@for most in $(BENCH_LOW_UP_TO); do for t in $(if $(T),$(T),$(BENCH_LOW_TYPES)); do \
+	  BENCH_MAX=$$most BENCH_TYPES=$$t BENCH_NAME=bench-mt-low-$$t \
+	  BENCH_FILE=bench-$(CPU_SLUG)-mt-low-$$t-generic-$(BENCH_STAMP) \
+	  cargo run --release $(BENCH_VORA) --bin bench_mt --features mt \
+	  || echo "bench-mt-low $$t up to $$most: stopped"; done; done
 
 # The bench of one type over several code placements of the same source
 # (PLACEMENTS="align:units ...", as abench-align): one build and one file
@@ -237,10 +271,10 @@ AB_U32 = ./bench-vora/target/release/examples/ab_u32
 endif
 
 abench-oracle: export RUSTFLAGS = $(BENCH_RUSTFLAGS)
-abench-oracle: ## cold oracle of the 32-bit engines: the chain, the LSD, the stack DLSD and the rollercoaster alone, against blazing, turbosort, glidesort (u32, i32; NATIVE=1)
+abench-oracle: ## cold oracle of the 32-bit engines: the chain, the LSD, the DLSD and the rollercoaster alone, against blazing, turbosort, glidesort (u32, i32; NATIVE=1)
 	@mkdir -p bench_work/$(ABENCH_HOST)
 	cargo build -q --release --example ab_u32 $(BENCH_VORA) --features ab
-	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  CHECK=1 FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 oracle, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/oracle-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=1000,5000,20000,100000,200000,1000000 SORTS=v2,lsd,dlsds,roller,blz,turbo,glide 	  $(AB_U32) > bench_work/$(ABENCH_HOST)/oracle-$$t-$(BUILD_KIND).txt || exit 1; done
+	@d=$$(date +%Y%m%d%H%M); for t in u32 i32; do 	  CHECK=1 FRESH=1 COLD=1 TOTAL=8000000 REPS=7 T=$$t CPU="$(ABENCH_CPU) (ab_u32 oracle, cold, fresh pages$(if $(filter 1,$(NATIVE)), native))" 	  CSV=bench_work/$(ABENCH_HOST)/oracle-$(CPU_SLUG)-$$t-$(BUILD_KIND)-$$d.csv 	  DOM_SIZES=1000,5000,20000,100000,200000,1000000 SORTS=v2,lsd,dlsd,roller,blz,turbo,glide 	  $(AB_U32) > bench_work/$(ABENCH_HOST)/oracle-$$t-$(BUILD_KIND).txt || exit 1; done
 
 # Measurements of the reduced-buffer paper (bench-vora/examples/reduced_buffer.rs, idea of
 # Axelle Piot): 8 builds (LLVM auto-vectorisation on / off x 4 code placements),
@@ -316,15 +350,15 @@ bench-big-type: ## one key type, 30M keys up to what the RAM holds: make bench-b
 
 # ---------------------------------------------------------------------------
 # Development: a change goes trace-ab (which cells it moves) -> sentinel
-# (time those cells and controls) -> tests -> trace-write (see README).
+# (time those cells and controls) -> tests -> trace-write (see CONTRIBUTING.md).
 
-TRACE_RUN = cargo test --release --lib --features "voracious_multithread v2_trace" tests::tools::trace -- --ignored --nocapture --test-threads=1
+TRACE_RUN = cargo test --release --lib --features "multithread_all v2_trace" tests::tools::trace -- --ignored --nocapture --test-threads=1
 
 trace: ## decision trace against the reference of this CPU (no timing; TRACE_MAX=10M: faster)
 	@$(TRACE_RUN)
 
 trace-ab: export TRACE_AB = 1
-trace-ab: ## cells moved by the rule under test (src/v2/dev/ab.rs), listed in traces/moved.txt
+trace-ab: ## cells moved by the rule under test (src/dev/ab.rs), listed in traces/moved.txt
 	@$(TRACE_RUN)
 
 trace-write: export TRACE_WRITE = 1

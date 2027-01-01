@@ -13,7 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-# The single-thread v2 public API only (no feature voracious_multithread).
+# The single-thread v2 public API only (no feature multithread).
 voracious_radix_sort = { path = ".." }
 
 # One target per key type: `cargo +nightly fuzz run sort_u32`.

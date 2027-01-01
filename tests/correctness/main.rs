@@ -14,6 +14,7 @@ mod generators;
 
 mod adversarial_cases;
 mod api;
+mod arrays;
 mod floats;
 mod keys;
 mod records;

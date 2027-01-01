@@ -1,4 +1,4 @@
-//! Generators of GUID / UUID columns for the argsort (`voracious_argsort`):
+//! Generators of GUID / UUID columns for the argsort (`voracious_arg().sort()`):
 //! `16 * size` bytes, each key written big-endian, as Arrow stores a
 //! `FixedSizeBinary(16)` (canonical `arrow.uuid`) and as a database compares
 //! them (byte order, `memcmp`).

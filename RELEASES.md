@@ -1,3 +1,129 @@
+# Version **3.0.0** (2027-01-01)
+
+A new multithread sort and a new way to call every sort: options first,
+then `sort()`. **Breaking change**: the methods of 1.x and 2.x are removed
+(what to call instead is below). The minimum Rust version becomes 1.89.
+
+- **The trait `Voracious`**, implemented for slices (`Vec` and arrays too),
+  with three methods: `voracious()`, the sort on the calling thread,
+  `voracious_mt()`, the sort on several threads (feature `multithread`), and
+  `voracious_arg()`, the order of the elements without moving them (feature
+  `argsort`). The first two return a sort to set up, started by `sort()` or
+  `sort_by_key(key)`:
+  - `voracious()`: `stable()` (equal keys keep their order, for the sorts by
+    key), `in_place()` (no buffer);
+  - `voracious_mt()`: `threads(n)` (default: one per physical core),
+    `with_pool(&pool)` (a rayon pool of yours), `low_memory(true)` (little
+    memory beside the slice: under 1 % of a large one).
+  - `voracious_arg()`, experimental: `sort()` returns the indices; slices of
+    `[u8; 16]` for now.
+- **Arrays of arrays**: `sort()` takes slices of arrays of a fixed length of
+  `u8`, `u16`, `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` or `f64`
+  (`[u64; 2]`, `[i32; 4]`, `[f64; 3]`...), in dictionary order, each element in
+  its type's order. On the calling thread, those of more than 128 bits go to
+  the standard library's sort.
+- **In development**, said so in the documentation: their results are
+  right, their speed and their defaults may change from one release to the
+  next.
+  - `voracious().in_place()`: for now the standard library's unstable sort,
+    slower than the default on most inputs. With `stable()` it does not
+    compile: it is not stable.
+  - `voracious_mt()` as a whole, and above all `voracious_mt().sort_by_key`:
+    right, not yet as fast as it will be.
+- **Removed**: the trait `RadixSort` and its methods, and the functions of 2.x
+  that did the same.
+
+  | Method or function | Call instead |
+  |---|---|
+  | `voracious_sort()` | `voracious().sort()` |
+  | `voracious_stable_sort()` | `voracious().sort()` |
+  | `voracious_sort_by_key(key)` | `voracious().stable().sort_by_key(key)` |
+  | `voracious_sort_unstable_by_key(key)` | `voracious().sort_by_key(key)` |
+  | `voracious_mt_sort(threads)` | `voracious_mt().threads(threads).low_memory(true).sort()` |
+  | `devour_sort(&mut v)`, `ravenous_sort(&mut v)` | `v.voracious().sort()` |
+  | `famished_sort_by_key(&mut v, key)` | `v.voracious().stable().sort_by_key(key)` |
+  | `famished_sort_unstable_by_key(&mut v, key)` | `v.voracious().sort_by_key(key)` |
+  | `voracious_argsort(bytes)` | `v.voracious_arg().sort()`, on a slice of `[u8; 16]` |
+
+  The multithread sort that `voracious_mt_sort` ran worked in place: with
+  `low_memory(true)` the new one takes little memory beside the slice (under
+  1 % of a large one); without it, it is faster on many slices.
+- **Cargo features by use.** `multithread` (`voracious_multithread` still
+  works, as another name for it) has `voracious_mt()` for the integers of 32
+  and 64 bits, `char`, `f32`, `f64`, the arrays of a fixed length and the
+  sorts by key; `multithread_small` adds `bool` and the integers of 8 and 16
+  bits, `multithread_128` adds `u128` and `i128`, `multithread_all` both.
+- **A new multithread sort.** A radix sort on 8-bit digits whose buckets
+  are chains of slots of the slice itself, put back in order at the end;
+  the buckets too large for a thread's caches are split again by all the
+  threads, the others sorted one per thread. In front of it, the checks of
+  the single-thread sorts that pay on several threads: sorted and reversed
+  slices, long sorted runs, nearly sorted slices, plateaus, few values,
+  dense values counted, keys far apart. It replaces the multithread sort of
+  1.x.
+  - Types of `sort()`: those of `voracious().sort()`, the arrays of a fixed
+    length included.
+  - Threads: the calling thread and threads of the rayon pool it is called
+    in (or of the pool given); it never starts a thread. The calling
+    thread alone sorts the slices of fewer than 65 536 keys of 32 or 64 bits
+    (262 144 of `f32` on Intel processors with cores of two kinds), those
+    under 1 MiB of other keys, and elements of more than 64 bytes.
+  - Memory beside the slice, for the time of the call: with
+    `low_memory(true)` 8 to 20 MiB per thread and 0.6 % of the slice (0.5 GB
+    for 80 GB of `u64` on 16 threads), and the keys set aside when a few are out
+    of place or far from the others (about 1/8 of the slice); by default a share of the slice that
+    depends on the number of threads (about 5 % on 8 threads and 9 % on 16 for
+    4 to 8 GB of evenly spread keys, more of a smaller slice, less of a larger
+    one). Neither mode is a sort in place.
+  - Stack: plan for 512 KiB per thread, the pool's included (128 KiB is not
+    enough). A thread goes down a bounded number of levels of the keys,
+    whatever they are.
+  - `sort_by_key(key)`: any element by a key (equal keys keep their order with
+    `stable()` only); beside the slice, 8 or
+    16 bytes per element and by default a room as large as the slice (with
+    `low_memory(true)`, 8 more bytes per element instead). The key function
+    is called from several threads.
+  - Arrays of a fixed length: by digits, or by comparing where that is faster
+    (up to a million arrays of more than 8 or 16 bytes, by processor, and
+    those that mostly start alike).
+- **32-bit keys on one thread, on x86-64 with AVX2** (`u32`, `i32`, `f32`, and
+  the wider keys that 32 bits hold): what the checks leave in disorder is
+  sorted by a quicksort that partitions whole SIMD registers, in place,
+  instead of a radix sort; the
+  radix sort keeps the slices of 2000 to 32 000 keys that 22 bits tell apart.
+  Over all shapes from 500 to 10 million keys, 9 to 12 % less time on average;
+  on random keys, about a quarter less from 100 000 keys to 10 million.
+- **Small slices of 32-bit keys on one thread, on ARM** (`u32`, `i32`, `f32`,
+  and `char` from 80 keys): 33 to 128 keys are sorted by networks that work on
+  whole NEON registers. From 40 keys on, 53 to 76 % of the time of 2.1.13 on
+  a Snapdragon X. The sample that a radix sort of fewer than 4096 keys looks
+  at first is sorted the same way.
+- **Few values and short ranges on one thread** (32-bit keys): four values at
+  most are counted a whole register at a time; a counted range that holds two
+  keys per value or fewer is written back without a test per value.
+- **Small slices of arrays of a fixed length**: arrays of 4 or 8 bytes are
+  sorted as integers from 24 of them on, 40 to 90 % of the time when they were
+  compared; those of 9 to 16 bytes are compared up to 256 of them, 50 to 90 %
+  of the time. Slower, up to 1.7 times on one processor: `[u32; 4]` of few
+  values, 64 of them or about 200.
+- **A narrow range with a few keys far outside** (from 4096 keys): the range
+  is confirmed on 128 to 1024 more keys before anything moves. A slice whose
+  first look misled the check no longer pays for a split that gives nothing.
+- **The 1.x code is removed** from the crate (the single-thread sorts of
+  1.x were no longer reachable since 2.0; its multithread sort is the one
+  replaced here). Version 1.2.2 stays on crates.io.
+- **32-bit targets**, the multithread sort: keys of 64 bits far from the
+  window of values being counted are no longer taken for one of its values
+  (their place was narrowed to 32 bits before it was compared); the square
+  of a slice's length is computed in 64 bits.
+- Benchmarks: the multithread sort on an Apple M2, one file per key type, in
+  `resultsbenchs/benchmark_3_0_0/`, summed up in `BENCHMARKS.md`.
+- **Minimum Rust version: 1.89** (it was 1.88).
+- Tests: the multithread sort on stacks of 512 KiB and 1 MiB with keys of
+  8 to 64 bytes built to make it go as deep as it can, elements of 8 KiB,
+  every option of the new API; the 32-bit job of the CI now runs the
+  multithread engine with overflow checks.
+
 # Version **2.1.13** (December 22<sup>nd</sup> 2026)
 
 A performance release for the primitive types (all but 128-bit keys), above

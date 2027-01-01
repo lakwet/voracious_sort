@@ -124,6 +124,26 @@ pub fn both_ends(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128
     vec![("both ends", a), ("both ends and middle", b)]
 }
 
+/// Nearly all the keys in one bucket of their top byte, one in 100 at the bottom of the domain,
+/// and so again on each byte of the upper half of the key. Attacks the groups of buckets of the
+/// multithread sort (`light::groups_of`): the few low keys share the large bucket's group, which
+/// is then all the array, split again with nothing gained.
+pub fn low_outliers(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let mut key = || {
+        let (mut key, mut left) = (0u128, width);
+        while left > width / 2 {
+            if r.next().is_multiple_of(100) {
+                return key;
+            }
+            left -= 8.min(left);
+            key |= 0x17 << left;
+        }
+        key | (r.next() as u128 & ((1 << left) - 1))
+    };
+    (0..n).map(|_| key()).collect()
+}
+
 /// Keys that are multiples of 2^k (the low bits equal), then the same with
 /// one odd key at a position no sample reads. Attacks the shifted count
 /// (`shifted_count`: counts `key >> tz` when the sample's low bits agree).
@@ -230,4 +250,129 @@ pub fn signs_at_spread(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Ve
         }
     }
     vec![("signs at spread", a)]
+}
+
+/// 1000 values where a sample of 256 keys reads (`spread_position`), one key in
+/// 40 anywhere in the domain elsewhere: from the start, then only in the last
+/// half. Attacks a count of the values that a sample spans: most of the array is
+/// read before the others prove too many.
+pub fn out_of_window(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 1024 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let m = mask(width);
+    let mut made = |from: usize| -> Vec<u128> {
+        let mut a: Vec<u128> = (0..n)
+            .map(|i| if i >= from && r.below(40) == 0 { r.below(m) } else { r.below(1000) })
+            .collect();
+        (0..256).for_each(|i| a[spread_position(i, n)] = r.below(1000));
+        a
+    };
+    vec![("out of window", made(0)), ("out of window late", made(n / 2))]
+}
+
+/// Values below 600 where a sample of 256 keys reads (`spread_position`), below 1000
+/// elsewhere. Attacks a count of the values that a sample spans: too narrow a
+/// window, on an array whose own span is as easily counted.
+pub fn narrow_sampled(n: usize, width: u32, seed: u64) -> Vec<u128> {
+    let mut r = Rng(seed | 1);
+    let mut a: Vec<u128> = (0..n).map(|_| r.below(1000) & mask(width)).collect();
+    (0..256.min(n)).for_each(|i| a[spread_position(i, n)] %= 600);
+    a
+}
+
+/// Floats of `width` bits (their raw bits) with 3000 magnitudes a power of two apart, and both
+/// zeros, where a sample of 256 keys reads (`spread_position`); elsewhere the same; or one key in
+/// 200, or in 20, between two of these, or far under them. Attacks a count of the values a
+/// sample shows, without the low bits that are 0 in it nor the magnitudes under its own.
+pub fn float_grid(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let mut r = Rng(seed | 1);
+    let step = 1u128 << (if width == 32 { 12 } else { 40 });
+    let mut made = |rare: u128, far: &dyn Fn(u128) -> u128| -> Vec<u128> {
+        let mut key = |sampled: bool| {
+            let on = (200_000 + r.below(3000)) * step;
+            let far = match r.below(rare) {
+                0 if !sampled => far(on),
+                _ if r.below(500) == 0 => 0,
+                _ => on,
+            };
+            r.below(2) << (width - 1) | far
+        };
+        let mut a: Vec<u128> = (0..n).map(|_| key(false)).collect();
+        (0..256.min(n)).for_each(|i| a[spread_position(i, n)] = key(true));
+        a
+    };
+    let (off, small) = (|far: u128| far + 1, |far: u128| (far / step % 3000 + 1) * step);
+    vec![
+        ("float grid", made(1 << 40, &off)),
+        ("float grid, few between", made(200, &off)),
+        ("float grid, between", made(20, &off)),
+        ("float grid, few small", made(200, &small)),
+        ("float grid, small", made(20, &small)),
+    ]
+}
+
+/// Exponents of one step down of `float_exponents_nested`.
+const EXPONENT_GROUP: u128 = 16;
+
+/// Floats of `width` bits (32 or 64, their raw bits) whose exponents nest: from the largest
+/// finite one, 49 keys in 50 are 16 exponents lower, and so on down to the smallest; of one
+/// sign, of both, or with 256 values per exponent only (the keys of an exponent share their
+/// high mantissa bits); then with the keys where a sample of 256 reads (`spread_position`)
+/// under all the others, or over them (infinities, NaN, the largest exponent). Attacks a
+/// digit of the floats' magnitude whose window comes from a sample: the keys out of the
+/// window share one of its values, and are split again on a sample of their own, level
+/// after level.
+pub fn float_exponents_nested(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    let (exponents, mantissa) = if width == 32 { (8, 23) } else { (11, 52) };
+    let top = (1u128 << exponents) - 2;
+    let mut r = Rng(seed | 1);
+    let mut made = |signs: bool, low: u32, sampled: &dyn Fn(&mut Rng, usize) -> Option<u128>| {
+        let key = |r: &mut Rng| {
+            let mut exponent = top;
+            while exponent > EXPONENT_GROUP && r.below(50) != 0 {
+                exponent -= EXPONENT_GROUP;
+            }
+            let exponent = exponent.saturating_sub(r.below(EXPONENT_GROUP)).max(1);
+            let sign = if signs { r.below(2) } else { 0 };
+            sign << (width - 1) | exponent << mantissa | r.below(1 << low)
+        };
+        let mut a: Vec<u128> = (0..n).map(|_| key(&mut r)).collect();
+        for i in 0..256.min(n) {
+            if let Some(k) = sampled(&mut r, i) {
+                a[spread_position(i, n)] = k;
+            }
+        }
+        a
+    };
+    let under = |r: &mut Rng, _: usize| Some(1 << mantissa | r.below(1 << mantissa));
+    let over = |r: &mut Rng, i: usize| Some((top + (i % 2) as u128) << mantissa | r.below(2));
+    vec![
+        ("exponents nested", made(false, mantissa, &|_, _| None)),
+        ("exponents nested, both signs", made(true, mantissa, &|_, _| None)),
+        ("exponents nested, few values each", made(true, 8, &|_, _| None)),
+        ("exponents nested, sample under", made(false, mantissa, &under)),
+        ("exponents nested, sample over", made(false, mantissa, &over)),
+    ]
+}
+
+/// Keys over every order of magnitude where a sample of 256 keys reads
+/// (`spread_position`), all of one magnitude elsewhere, then the reverse. Attacks a
+/// split on the magnitude chosen on that sample: most keys stay in a few
+/// buckets of it, or of the split it was left for.
+pub fn magnitude_sampled(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> {
+    if n < 1024 {
+        return Vec::new();
+    }
+    let mut r = Rng(seed | 1);
+    let any = |r: &mut Rng| (mask(width) >> r.below(width as u128)) & r.below(mask(width));
+    let one = |r: &mut Rng| 1 << (width - 1) | r.below(1 << (width - 1));
+    let mut made = |spread: bool| -> Vec<u128> {
+        let mut key = |sampled: bool| if sampled == spread { any(&mut r) } else { one(&mut r) };
+        let mut a: Vec<u128> = (0..n).map(|_| key(false)).collect();
+        (0..256).for_each(|i| a[spread_position(i, n)] = key(true));
+        a
+    };
+    vec![("magnitudes in the sample", made(true)), ("magnitudes out of it", made(false))]
 }

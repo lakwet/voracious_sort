@@ -2,13 +2,13 @@
 //! type in `fuzz_targets/`). The fuzzer's bytes become an array of one key
 //! type, small (the bytes themselves) or large (a shape grown from them:
 //! few distinct values, narrow ranges at any offset, sorted or reversed with
-//! a few swaps); it is sorted by `voracious_sort`, `voracious_sort_by_key`
-//! and `voracious_sort_unstable_by_key`, and each result must be sorted and
+//! a few swaps); it is sorted by `voracious()`: `sort`, `stable().sort_by_key`
+//! and `sort_by_key`, and each result must be sorted and
 //! a permutation of the input (floats in `total_cmp` order).
 
 use std::cmp::Ordering;
 use std::fmt::Debug;
-use voracious_radix_sort::{RadixSort, SortKey, Sortable};
+use voracious_radix_sort::{SortKey, Sortable, Voracious};
 
 /// Largest array built from one input (large enough to leave the small
 /// sorts and the in-cache paths).
@@ -161,8 +161,8 @@ pub fn check<T: Key>(data: &[u8]) {
     expected.sort_by(T::order);
 
     let mut keys = input.clone();
-    keys.voracious_sort();
-    same(&keys, &expected, "voracious_sort");
+    keys.voracious().sort();
+    same(&keys, &expected, "sort");
 
     // Records (key, position): the stable sort keeps the positions of equal
     // keys in order, so it must give exactly the reference's records.
@@ -171,28 +171,24 @@ pub fn check<T: Key>(data: &[u8]) {
     reference.sort_by(|a, b| a.0.order(&b.0));
 
     let mut stable = records.clone();
-    stable.voracious_sort_by_key(|r| r.0);
+    stable.voracious().stable().sort_by_key(|r| r.0);
     let keys: Vec<T> = stable.iter().map(|r| r.0).collect();
-    same(&keys, &expected, "voracious_sort_by_key");
+    same(&keys, &expected, "stable().sort_by_key");
     assert!(
         stable.iter().zip(&reference).all(|(a, b)| a.1 == b.1),
-        "voracious_sort_by_key: equal keys out of their order"
+        "stable().sort_by_key: equal keys out of their order"
     );
 
     // The unstable sort: keys sorted, every record still whole and present once.
     let mut unstable = records.clone();
-    unstable.voracious_sort_unstable_by_key(|r| r.0);
+    unstable.voracious().sort_by_key(|r| r.0);
     let keys: Vec<T> = unstable.iter().map(|r| r.0).collect();
-    same(&keys, &expected, "voracious_sort_unstable_by_key");
+    same(&keys, &expected, "sort_by_key");
     let mut seen = vec![false; input.len()];
     for r in &unstable {
         let pos = r.1 as usize;
-        assert!(!seen[pos], "voracious_sort_unstable_by_key: record {} twice", pos);
+        assert!(!seen[pos], "sort_by_key: record {} twice", pos);
         seen[pos] = true;
-        assert!(
-            r.0.order(&input[pos]) == Ordering::Equal,
-            "voracious_sort_unstable_by_key: record {} changed",
-            pos
-        );
+        assert!(r.0.order(&input[pos]) == Ordering::Equal, "sort_by_key: record {} changed", pos);
     }
 }

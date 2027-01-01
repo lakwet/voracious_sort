@@ -179,6 +179,21 @@ fn both_ends_hold_the_ends() {
     }
 }
 
+/// One key in 100 or so at the bottom, the others under one top byte, and so again on the next one.
+#[test]
+fn low_outliers_share_their_top_bytes() {
+    for width in [8u32, 16, 32, 64, 128] {
+        let keys = low_outliers(100_000, width, 3);
+        let low = keys.iter().filter(|&&k| k == 0).count();
+        assert!((500..2000).contains(&low), "width {}: {}", width, low);
+        assert!(keys.iter().all(|&k| k == 0 || k >> (width - 8) == 0x17), "width {}", width);
+        if width >= 32 {
+            let next = keys.iter().filter(|&&k| k == 0x17 << (width - 8)).count();
+            assert!((500..2000).contains(&next), "width {}: {}", width, next);
+        }
+    }
+}
+
 /// Aligned keys share their low bits; one odd key in the second array.
 #[test]
 fn aligned_plus_odd_breaks_the_alignment_once() {
@@ -627,4 +642,239 @@ fn float_half_prefix_stops_short_of_half() {
     }
     assert!(float_half_prefix(1000, 16, 7).is_empty());
     assert!(float_half_prefix(3, 64, 7).is_empty());
+}
+
+/// `halves_apart`: each half has one value in one key of two, and the keys with
+/// their own values in the other half are nearly all different.
+#[test]
+fn halves_apart_counts() {
+    for (n, width, half) in [(2, 24, 12), (1000, 24, 10), (5000, 64, 40)] {
+        let a = halves_apart(n, width, half, 3);
+        assert!(a.len() == n && a.iter().all(|&k| k <= mask(width)), "{} keys", n);
+        let high = a.iter().skip(1).step_by(2).all(|&k| k >> half == a[1] >> half);
+        let under = |k: u128| k & mask(half);
+        assert!(high && a.iter().step_by(2).all(|&k| under(k) == under(a[0])), "{} keys", n);
+        let mut b = a.clone();
+        b.sort_unstable();
+        b.dedup();
+        assert!(b.len() >= n / 2, "{} keys, {} values", n, b.len());
+    }
+}
+
+/// `tight_sampled`: the keys at the sample's positions and the others are of
+/// opposite kinds: in groups sharing their bits from `low` up, or far apart.
+#[test]
+fn tight_sampled_deceives_the_sample() {
+    let (n, low, step) = (6400, 10, 100);
+    for &crowd in &[false, true] {
+        let a = tight_sampled(n, 64, low, step, crowd, 5);
+        assert!(a.len() == n && a.iter().all(|&k| k <= mask(64)));
+        let prefixes = |sampled: bool| {
+            let of = (0..n).filter(|i| (i % step == step / 2) == sampled);
+            let of: Vec<u128> = of.map(|i| a[i] >> low).collect();
+            (of.len(), distinct(&of).len())
+        };
+        let ((read, read_groups), (rest, rest_groups)) = (prefixes(true), prefixes(false));
+        assert_eq!((read, rest), (n / step, n - n / step));
+        if crowd {
+            assert_eq!((read_groups, rest_groups), (1, rest));
+        } else {
+            assert!(read_groups == read && rest_groups <= n / 200);
+        }
+    }
+}
+
+/// `plateau_probes`: plateaus of 100 keys until the last tenth, of 2 there;
+/// or 16 plateaus of 16 keys at most, among random keys.
+#[test]
+fn plateau_probes_hold_what_they_say() {
+    let n = 100_000;
+    let changes = |a: &[u128]| a.windows(2).filter(|w| w[0] != w[1]).count();
+    for (name, a) in plateau_probes(n, 64, 9) {
+        assert_eq!(a.len(), n);
+        assert!(a.iter().all(|&k| k <= mask(64)));
+        let (head, tail) = (changes(&a[..n - n / 10]), changes(&a[n - n / 10..]));
+        if name == "plateaus short at the end" {
+            assert!(head <= n / 100 && tail >= n / 20 - 100, "{} {}", head, tail);
+        } else {
+            let same = n - 1 - head - tail;
+            assert!((200..=241).contains(&same), "{} equal neighbours", same);
+        }
+    }
+}
+
+#[test]
+fn deceptive_parts_hold_what_they_say() {
+    for (n, parts) in [(20_000usize, 8usize), (300_001, 32)] {
+        let part = n.div_ceil(parts);
+        let cases = deceptive_parts(n, parts, 32, 9);
+        let breaks = |keys: &[u128]| keys.windows(2).filter(|w| w[0] > w[1]).count();
+        for start in (0..n).step_by(part) {
+            let end = n.min(start + part);
+            let (len, run) = (end - start, (part / 8).min(1000));
+            let of = |i: usize| &cases[i].1[start..end];
+            assert!(of(0)[..run].is_sorted() && breaks(of(0)) > (len - run) / 3);
+            assert!(of(1)[..run].is_sorted() && (5..=41).contains(&breaks(of(1))));
+            assert!(of(1)[(run + 40).min(len)..].is_sorted());
+            let (flat, quarter) = (of(2), len / 4);
+            assert!(flat[quarter] > flat[len - 1 - quarter]);
+            assert!(flat.iter().filter(|&&k| k == u128::from(u32::MAX / 2)).count() > len * 9 / 10);
+        }
+    }
+    assert!(deceptive_parts(0, 8, 32, 9).iter().all(|(_, keys)| keys.is_empty()));
+}
+
+#[test]
+fn out_of_window_holds_what_it_says() {
+    for n in [5000, 100_000] {
+        let cases = out_of_window(n, 32, 3);
+        for (name, a) in &cases {
+            assert!((0..256).all(|i| a[spread_position(i, n)] < 1000), "{} n {}", name, n);
+            let far = a.iter().filter(|&&k| k >= 1000).count();
+            assert!((n / 120..n / 30).contains(&far), "{} n {}: {}", name, n, far);
+        }
+        assert!(cases[1].1[..n / 2].iter().all(|&k| k < 1000));
+    }
+    assert!(out_of_window(1023, 32, 3).is_empty());
+}
+
+#[test]
+fn magnitude_sampled_holds_what_it_says() {
+    let n = 100_000;
+    let cases = magnitude_sampled(n, 64, 3);
+    let top = |a: &[u128]| a.iter().filter(|&&k| k >> 63 == 1).count();
+    let sample = |a: &[u128]| (0..256).map(|i| a[spread_position(i, n)]).collect::<Vec<_>>();
+    let [(_, sampled), (_, out)] = &cases[..] else { panic!("two cases") };
+    assert!(top(sampled) >= n - 256 && top(&sample(sampled)) < 16);
+    assert!(top(out) < n / 16 && top(&sample(out)) == 256);
+    assert!(magnitude_sampled(1023, 64, 3).is_empty());
+}
+
+/// `narrow_sampled`: the sampled keys all under 600, four keys in ten over it.
+#[test]
+fn narrow_sampled_misses_the_top() {
+    for n in [2000usize, 100_000] {
+        let a = narrow_sampled(n, 32, 7);
+        assert_eq!(a.len(), n);
+        assert!((0..256).all(|i| a[spread_position(i, n)] < 600));
+        let over = a.iter().filter(|&&k| k >= 600).count();
+        assert!(3 * over > n - 256 && a.iter().all(|&k| k < 1000), "n {} over {}", n, over);
+    }
+    assert!(narrow_sampled(0, 64, 7).is_empty());
+}
+
+/// `float_grid`: the sampled keys all multiples of the step, 0 or large; the others as named.
+#[test]
+fn float_grid_hides_others() {
+    for (width, step) in [(32, 1u128 << 12), (64, 1 << 40)] {
+        for (n, sampled) in [(100_000usize, 256), (0, 0)] {
+            let made = float_grid(n, width, 7);
+            let rare = [0, n / 200, n / 20, n / 200, n / 20];
+            assert_eq!(made.len(), rare.len());
+            for ((name, a), rare) in made.iter().zip(rare) {
+                let far = |k: u128| k & ((1 << (width - 1)) - 1);
+                let on = |k: u128| far(k) == 0 || far(k) % step == 0 && far(k) >= 200_000 * step;
+                assert!((0..sampled).all(|i| on(a[spread_position(i, n)])), "{}", name);
+                let others = a.iter().filter(|&&k| !on(k)).count();
+                assert!(others <= 2 * rare && others >= rare / 2, "{} {}", name, others);
+                assert!(a.len() == n && a.iter().all(|&k| k >> width == 0));
+            }
+        }
+    }
+}
+
+/// `float_exponents_nested`: finite keys but the sampled ones of the last case, half of them
+/// 16 exponents under the top or lower and some at the bottom, many exponents; the signs, the
+/// values per exponent and the sampled keys as each case says.
+#[test]
+fn float_exponents_nest() {
+    for (width, exponents, mantissa) in [(32u32, 8u32, 23u32), (64, 11, 52)] {
+        let n = 100_000;
+        let made = float_exponents_nested(n, width, 7);
+        assert_eq!(made.len(), 5);
+        let exponent = |k: u128| (k >> mantissa) & ((1 << exponents) - 1);
+        let top = (1u128 << exponents) - 2;
+        let sample = |a: &[u128]| (0..256).map(|i| a[spread_position(i, n)]).collect::<Vec<_>>();
+        for (i, (name, a)) in made.iter().enumerate() {
+            assert!(a.len() == n && a.iter().all(|&k| k >> width == 0), "{}", name);
+            let lower = a.iter().filter(|&&k| exponent(k) <= top - 16).count();
+            let bottom = a.iter().filter(|&&k| exponent(k) <= 16).count();
+            assert!(lower > n / 2 && bottom > 0, "{} {} {}", name, lower, bottom);
+            let mut seen: Vec<u128> = a.iter().map(|&k| exponent(k)).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            assert!(seen.len() > 100 && seen[0] >= 1, "{} {} exponents", name, seen.len());
+            let negative = a.iter().filter(|&&k| k >> (width - 1) == 1).count();
+            assert_eq!(negative > n / 3, i == 1 || i == 2, "{}", name);
+            let low = a.iter().all(|&k| k & ((1 << mantissa) - 1) < 256);
+            assert_eq!(low, i == 2, "{}", name);
+            let sampled = sample(a);
+            let least = a.iter().map(|&k| exponent(k)).min().unwrap();
+            match i {
+                3 => assert!(sampled.iter().all(|&k| exponent(k) == 1) && least == 1),
+                4 => assert!(sampled.iter().all(|&k| exponent(k) >= top), "{}", name),
+                _ => assert!(a.iter().all(|&k| exponent(k) <= top), "{}", name),
+            }
+        }
+        assert!(float_exponents_nested(0, width, 7).iter().all(|(_, a)| a.is_empty()));
+    }
+}
+
+/// `far_words`: the spans of the last word, the key elsewhere out of the sample, the groups.
+#[test]
+fn far_words_hide_in_the_last_ones() {
+    for n in [1000usize, 50_000] {
+        let cases = far_words(n, 5);
+        let of = |name: &str| &cases.iter().find(|c| c.0 == name).expect("a case").1;
+        assert!(cases.len() == 8 && cases.iter().all(|(_, a)| a.len() == n));
+        let away = |a: &[[u64; 4]]| a.iter().filter(|k| k[..3] != [9, 9, 9]).count();
+        for (name, others) in
+            [("last word", 0), ("last word, one under", 1), ("last word, one over", 1)]
+        {
+            let a = of(name);
+            assert_eq!(away(a), others, "{}", name);
+            assert!((0..256).all(|i| a[spread_position(i, n)][..3] == [9, 9, 9]));
+        }
+        let mut firsts: Vec<_> = of("groups").iter().map(|k| [k[0], k[1], k[2]]).collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        assert_eq!(firsts.len(), 5);
+        assert!(of("groups, one bit").iter().all(|k| k[3] == 0 || k[3] == 1 << 40));
+        let carry = of("carry");
+        assert!(carry.iter().any(|k| k[2] == 6) && carry.iter().any(|k| k[2] == 7));
+    }
+    assert!(far_words(0, 5).iter().all(|(_, a)| a.is_empty()));
+}
+
+/// `pivots_smallest`: nine keys under all the others, in the middle of the ninths; no array too
+/// short for them.
+#[test]
+fn pivots_are_the_smallest() {
+    for n in [0usize, 8, 9, 10, 1000, 20_000] {
+        let keys = pivots_smallest(n, 32);
+        let low: Vec<usize> = (0..n).filter(|&i| keys[i] < 9).collect();
+        let step = n / 9;
+        let want: Vec<usize> = (0..9 * step.min(1)).map(|i| i * step + step / 2).collect();
+        assert_eq!((keys.len(), low), (n, want));
+    }
+    assert!(pivots_smallest(5000, 8).iter().all(|&k| k < 256));
+}
+
+/// `misled_words`: the sampled places and the others hold what each case says.
+#[test]
+fn misled_words_mislead() {
+    let (n, sampled) = (30_000, 256);
+    let cases = misled_words(n, sampled, 3);
+    let seen: Vec<usize> = (0..sampled).map(|i| spread_position(i, n)).collect();
+    let first = |case: usize| {
+        let arrays = &cases[case].1;
+        let there = seen.iter().filter(|&&i| arrays[i][0] == 7).count();
+        let all = arrays.iter().filter(|a| a[0] == 7).count();
+        (there == sampled, there == 0, all > n / 2)
+    };
+    assert!(cases.iter().all(|(_, arrays)| arrays.len() == n));
+    let (alike, apart) = ((true, false, false), (false, true, true));
+    assert_eq!([0, 1, 2, 3, 4].map(first), [alike, apart, alike, alike, apart]);
+    assert!(seen.iter().all(|&i| cases[2].1[i][2] >> 32 == 0 && cases[3].1[i] == [7; 3]));
+    assert!(misled_words(0, 9, 1).iter().all(|(_, arrays)| arrays.is_empty()));
 }

@@ -10,14 +10,16 @@
   <link rel="stylesheet" href="site.css">
   <!-- The old addresses of the bench viewer (?article=, ?file=...) go on to viewer.html. -->
   <script src="js/home.js"></script>
+  <script src="js/highlight.js"></script>
 </head>
-<body>
+<body class="site-page">
   <header class="top site-top">
     <div class="brand">
       <a class="brand-name site-home" href="index.html">Voracious</a>
       <nav class="site-nav">
         <a class="current" href="index.html">Home</a>
         <a href="docs.html">Docs</a>
+        <a href="speed.html">Benchmarks</a>
         <a id="nav-bench" href="viewer.html">Bench viewer</a>
         <a id="nav-articles" href="publications.html">Publications</a>
         <a href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener">GitHub</a>
@@ -25,26 +27,35 @@
     </div>
   </header>
   <main class="home">
-    <div class="home-title">
-      <img class="mascot" src="img/mascot.svg" alt="A round fluffy creature nibbling a radish" width="88" height="88">
-      <h1>voracious_radix_sort</h1>
-    </div>
-    <p class="lead">A state-of-the-art sort for Rust: integers, floats, <code>char</code>, <code>bool</code>, and structs by key.
+    <section class="hero">
+      <div class="home-title">
+        <img class="mascot" src="img/mascot.svg" alt="A round fluffy creature nibbling a radish" width="96" height="96">
+        <h1>voracious<wbr>_radix<wbr>_sort</h1>
+      </div>
+      <p class="lead">A state-of-the-art sort for Rust: integers, floats, <code>char</code>, <code>bool</code>, and structs by key.
       Pure Rust, every platform, the SIMD of the processor chosen at run time; floats in the
       <code>total_cmp</code> order with their bits untouched.</p>
-    <pre><code>[dependencies]
-voracious_radix_sort = "2.1"</code></pre>
-    <pre><code>use voracious_radix_sort::RadixSort;
+    </section>
+    <h2 class="home-sec">Use it</h2>
+    <div class="code" data-lang="toml"><pre><code data-lang="toml">[dependencies]
+voracious_radix_sort = "2.1"</code></pre></div>
+    <div class="code" data-lang="rust"><pre><code data-lang="rust">use voracious_radix_sort::RadixSort;
 
 let mut v = vec![5u32, 3, 12, 0, 40];
-v.voracious_sort();</code></pre>
+v.voracious_sort();</code></pre></div>
+    <h2 class="home-sec">How fast</h2>
+    <section class="speed-card" data-speed="fixed"></section>
+    <p class="speed-more"><a href="speed.html">Try other types, sizes and processors</a></p>
+    <h2 class="home-sec">Go further</h2>
     <div class="cards">
       <a class="card" href="docs.html"><h2>Docs</h2><p>How to use the API: which function for what, what it guarantees, your own keys. In English and in French.</p></a>
-      <a class="card" href="viewer.html"><h2>Bench viewer</h2><p>Every benchmark result, case by case, on five machines.</p></a>
+      <a class="card" href="speed.html"><h2>Benchmarks</h2><p>How fast it is on your kind of data, against the other sorts.</p></a>
       <a class="card" href="publications.html"><h2>Publications</h2><p>Articles on how the sort is measured and tested, and research papers.</p></a>
       <a class="card" href="https://crates.io/crates/voracious_radix_sort" target="_blank" rel="noopener"><h2>crates.io</h2><p>The crate, its versions and the reference of every item on docs.rs.</p></a>
       <a class="card" href="https://github.com/lakwet/voracious_sort" target="_blank" rel="noopener"><h2>GitHub</h2><p>The source, the release notes, the issues.</p></a>
     </div>
   </main>
+  <script src="js/speed-data.js"></script>
+  <script src="js/speed.js"></script>
 </body>
 </html>

@@ -1,11 +1,10 @@
-//! Integers and `char`: `devour_sort` and `RadixSort::voracious_sort`
-//! against the standard sort.
+//! Integers and `char`: `voracious().sort()` against the standard sort.
 
 use rayon::slice::ParallelSliceMut;
 
 use crate::{quick_max, BENCH_SIZES, THRESHOLD_SIZES};
 
-/// `devour_sort` and `voracious_sort` on one integer type or `char`: every
+/// `voracious().sort()` on one integer type or `char`: every
 /// generator and the extra ones, the thresholds and the benchmark sizes,
 /// extreme values.
 fn check_integers<T>(
@@ -14,9 +13,9 @@ fn check_integers<T>(
     extremes: &[T],
     ty: &str,
 ) where
-    T: voracious_radix_sort::DevourSort + voracious_radix_sort::Sortable + std::fmt::Debug + Send,
+    T: voracious_radix_sort::Sortable + Copy + Ord + std::fmt::Debug + Send,
 {
-    use voracious_radix_sort::{devour_sort, RadixSort};
+    use voracious_radix_sort::Voracious;
     gens.extend(extra);
     let sizes: Vec<usize> = (0..=70)
         .chain(THRESHOLD_SIZES.iter().copied())
@@ -27,18 +26,15 @@ fn check_integers<T>(
             let mut arr = gen(size);
             let mut expected = arr.clone();
             expected.par_sort_unstable();
-            let mut by_trait = arr.clone();
-            devour_sort(&mut arr);
+            arr.voracious().sort();
             assert!(arr == expected, "{} {} size {}", ty, name, size);
-            by_trait.voracious_sort();
-            assert!(by_trait == expected, "voracious_sort {} {} size {}", ty, name, size);
         }
         let mut arr: Vec<T> = (0..size)
             .map(|i| extremes[((i as u64 * 7919) % extremes.len() as u64) as usize])
             .collect();
         let mut expected = arr.clone();
         expected.par_sort_unstable();
-        devour_sort(&mut arr);
+        arr.voracious().sort();
         assert!(arr == expected, "{} extremes size {}", ty, size);
     }
 }
@@ -114,7 +110,7 @@ integers!(
     "char"
 );
 
-/// `devour_sort` on 128-bit keys: every generator, the sizes of the other
+/// `voracious().sort()` on 128-bit keys: every generator, the sizes of the other
 /// integer tests (thresholds and benchmarks), extreme values.
 #[test]
 fn integers_u128() {

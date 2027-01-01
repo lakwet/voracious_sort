@@ -5,11 +5,13 @@ server, no build, no dependency: open them in a browser (double click), or
 host the folder as it is (any static hosting).
 - `index.html`: the home page (and the old addresses of the viewer, any
   `?…` query, sent on to `viewer.html`);
-- `docs.html`: the documentation, the Markdown files of `docs/<en|fr>/` on the
-  branch `master` by default (the published version; a select of the header
-  shows `dev`, the version in progress, as `?branch=dev`) (one page per file, in the order of their names; the menu
-  lists each page and its `##` sections, filtered by the search box);
-  addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`;
+- `docs.html`: the documentation, the Markdown files of `docs/<en|fr>/`, one page per file in
+  the order of their names; the menu lists each page and its `##` sections, filtered by the
+  search box; addresses `docs.html?lang=<en|fr>&page=<file name>#<section>`. The select of the
+  header gives the version: the last published one of each major version, found in the
+  repository's tags (`?version=v2`; the latest one without it), and the one in development, the
+  branch `dev` (`?version=dev`). The docs of 1.2.2, written since, are in `docs/v1/<en|fr>/` on
+  `dev`. `?branch=<name>` shows any branch, to proofread it;
 - `publications.html`: the Markdown files of `articles/` (group Articles) and
   of `papers/` (group Publications: the research papers, none yet) on the
   branch `dev`, each group in the order of its file names (`01-`, `02-`...):
@@ -19,10 +21,14 @@ host the folder as it is (any static hosting).
   publication has a fixed address, `publications.html?article=<file name
   without its order prefix and .md>` (reordering keeps the addresses); links between them stay in the page, links to other files
   of the repository open them on GitHub;
+- `speed.html`: how fast the sort is, for a reader in a hurry: one chart, four choices
+  (`js/speed.js`); the home page shows one of its charts. Its figures, `js/speed-data.js`, are
+  written from the published benchmark files, to do again at each release that has new ones:
+  `python tools/speed_data.py resultsbenchs/benchmark_<version> "<version>" > website/js/speed-data.js`;
 - `viewer.html`: the bench viewer, below.
 
-The site reads the repository: the docs from `master` (the published
-version only, online at the release), the articles and the benchmark files
+The site reads the repository: the docs from the tag of each version (online at the
+release), the articles and the benchmark files
 from `dev` (online once merged there); only a change of these pages, scripts
 or styles needs an upload.
 
@@ -72,5 +78,6 @@ Files: `viewer.html`, `style.css`, `js/parse.js` (the file format),
 Files of the other pages: `index.html`, `docs.html`, `publications.html`,
 `site.css` (the links between the pages, the docs, the home page),
 `js/markdown.js` (the Markdown formatter of the docs and the publications),
-`js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
+`js/highlight.js` (the colours of the code blocks: Rust, TOML and shell),
+`js/speed.js`, `js/speed-data.js`, `js/docs.js`, `js/publications.js`, `js/home.js` (old addresses: `?article=`
 to `publications.html`, any other query to `viewer.html`), `img/mascot.svg`.

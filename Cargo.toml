@@ -1,10 +1,11 @@
 [package]
 name = "voracious_radix_sort"
-version = "2.1.13"
+version = "3.0.0"
 authors = ["Axelle Piot <axelle.piot@lyart.fr>"]
 edition = "2018"
-# Minimum Rust: 1.88 (std::hint::select_unpredictable in the v2 merges; 1.87 fails).
-rust-version = "1.88"
+# Minimum Rust: 1.89 (the AVX-512 target features and intrinsics; 1.88 for
+# std::hint::select_unpredictable in the v2 merges).
+rust-version = "1.89"
 description = "State of the art radix sort algorithms. Single thread and multi thread versions."
 license = "MIT"
 readme = "README.md"
@@ -18,24 +19,44 @@ categories = ["algorithms", "science", "concurrency"]
 # readme and the license.
 include = [
     "src/lib.rs",
-    "src/v1/**/*.rs",
-    "src/v2/**/*.rs",
-    "!src/v2/testing.rs",
+    "src/api.rs",
+    "src/api/**/*.rs",
+    "src/cache/**/*.rs",
+    "src/cpu.rs",
+    "src/detectors/**/*.rs",
+    "src/dev/**/*.rs",
+    "src/engines/**/*.rs",
+    "src/pipelines/**/*.rs",
     "!src/**/tests.rs",
+    "!src/**/tests_*.rs",
+    "!src/**/*_tests.rs",
     # Dev only (feature `ab`, declared under it): the A/B copies, the trials'
     # switches and the entry points of bench-vora's examples.
     "!src/**/ab_copy*.rs",
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
-    "!src/v2/dev/ab_api.rs",
-    "!src/v2/engines/dlsd/sort_stack32x64.rs",
+    "!src/dev/ab_api.rs",
+    # An engine on trial, declared under `cfg(any(test, feature = "ab"))`.
+    "!src/engines/pantagruel.rs",
     "/README.md",
     "/LICENSE",
 ]
 
+# What docs.rs shows: the sorts on several threads and the argsort too.
+[package.metadata.docs.rs]
+features = ["multithread_all", "argsort"]
+
 [features]
+# The sort on several threads (`voracious_mt()`): the integers of 32 and 64 bits, `char`, `f32`,
+# `f64`, the arrays of a fixed length (compiled where they are sorted) and the sorts by key. The
+# other types on demand: with them, the crate takes twice as long to compile.
+multithread = ["voracious_multithread"]
+multithread_small = ["multithread"]
+multithread_128 = ["multithread"]
+multithread_all = ["multithread_small", "multithread_128"]
+# Its name in 1.x and 2.x: the same as `multithread`.
 voracious_multithread = ["rayon"]
-# Decision trace of the v2 sorts (tests only, see src/v2/trace.rs).
+# Decision trace of the v2 sorts (tests only, see src/dev/trace.rs).
 v2_trace = []
 # Development only (no dependency): the cache sizes and budgets the
 # benchmarks of bench-vora/ report and override (`bench_api`), as the unit
@@ -44,25 +65,41 @@ bench_api = []
 # Development only: the A/B copies of the chains and the trial switches, for
 # the measuring examples of bench-vora/ (ab_u16, ab_i16, ab_u32...).
 ab = ["argsort"]
-# Experimental, not part of the stable API yet: `voracious_argsort` (indices of
+# Experimental, not part of the stable API yet: `voracious_arg().sort()` (indices of
 # 16-byte keys, GUID / UUID columns). Its options (descending, nulls, limit,
 # stability) are still being designed.
 argsort = []
+# Development only: the proofs for the Kani model checker (`make kani`), which are not in the
+# published package.
+kani_proofs = []
 
 [lints.rust]
 # The v1 also covers 8- and 128-bit pointer widths (no such target yet).
-# `kani`: set by the Kani model checker (`cargo kani`, proofs in src/v2/kani.rs).
-# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/v2/cpu.rs).
+# `kani`: set by the Kani model checker (`make kani`, proofs in src/kani.rs).
+# `voracious_scalar`: x86 SIMD never detected (CI: the scalar paths, src/cpu.rs).
+# `voracious_docs`: the examples of docs/ compiled and run (`make test-docs`, src/lib.rs).
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(target_pointer_width, values("8", "128"))',
     'cfg(kani)',
     'cfg(voracious_scalar)',
+    'cfg(voracious_docs)',
 ] }
 
 [dependencies]
-# The only dependency: the multithread sort (feature voracious_multithread).
+# The only dependency: the multithread sort (feature multithread).
 # The rival sorts of the benchmarks are dependencies of bench-vora/ only.
 rayon = { version = "1.12.0", optional = true }
+
+# The unit tests while developing (`cargo test --profile quicktest`). The release
+# build of the tests spends 15 of its 17 minutes in LLVM (Core Ultra 185H, time per
+# compiler pass): 7 in its optimisation passes, 8 in the thin LTO done between the
+# codegen units of the crate; so: no LTO, more units compiled side by side, one
+# level of optimisation less. Never for benchmarks.
+[profile.quicktest]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 64
 
 # Release speed with the checks of a debug build (integer overflow, debug
 # assertions): the "Checked arithmetic" job of the deep CI runs the tests with it.
