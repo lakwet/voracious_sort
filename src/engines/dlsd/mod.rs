@@ -342,23 +342,13 @@ dlsd_width_stack32!(u32, wu32, s32u_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
-/// x86-64 generic builds: whether the BMI2 twins run: the CPU has BMI2 and
-/// is an Intel core (read once). Its shifts by a register (`shrx`) cost 1
-/// uop where `shr r, cl` costs 3 on Intel cores, and the DLSD's digits are
-/// shifted by run-time amounts
-/// (i5-4690K, generic build: 18-27 % of the DLSD's and LSD's hot-loop
-/// samples on them). With the twin, lost cells against blazing at 1k keys:
-/// i5-4690K f32 27 -> 16, u32 36 -> 20, i32 39 -> 26 (10k u32 12 -> 4);
-/// Core Ultra 185H u32 25 -> 15, i32 25 -> 18, f32 16 -> 13; Ryzen 9 3950X
-/// (AMD: `shr r, cl` is 1 uop) neutral. The 64-bit DLSD's twins (`du64_bmi2`,
-/// `di64_bmi2`): i5-4690K i64 / u64, two code placements, won 26-37 of 61-62
-/// shapes per size from 5k to 1M keys, none lost; without them, the hot
-/// loops came from the legacy decoder in three placements out of four (10 G
-/// uops against 0.9 G with the twin, i64 10k), the 2.1.9 loss on that CPU.
-/// AMD cores (Zen: `shr r, cl` is 1 uop) keep the plain modules: there the
-/// twin gains nothing and only moves the code (Ryzen 9 3950X, 500 / 1k
-/// 64-bit keys: 9-14 shapes lost by 3-23 % in each code placement; u32
-/// Timestamps 1M, 4 % since the 32-bit LSD's twin).
+/// x86-64 generic builds: whether the BMI2 twins run: the CPU has BMI2 and is an Intel core (read
+/// once). Its shifts by a register (`shrx`) cost 1 uop where `shr r, cl` costs 3 on Intel cores,
+/// and the DLSD's digits are shifted by run-time amounts. On an i5-4690K, those shifts were 18-27
+/// % of the hot loops' samples, and the 64-bit twins won 26-37 of 61-62 shapes per size from 5k to
+/// 1M keys in two code placements, none lost; 32-bit keys gain on a Core Ultra 185H too. AMD cores
+/// (`shr r, cl` is 1 uop) keep the plain modules: the twin gains nothing there and only moves the
+/// code.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
 pub(crate) fn bmi2() -> bool {

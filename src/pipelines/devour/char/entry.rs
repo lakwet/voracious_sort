@@ -70,16 +70,10 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         trace!("equal_xor");
         return None;
     }
-    // An array ending lower than it starts scanned descending
-    // first, reversed when sorted so, before the
-    // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
-    // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
-    // 0.94; the probes first avoid a long failed scan there).
-    // With SIMD (ARM, x86 AVX2), the 32-bit chain's rule: the
-    // check fused with the reversal from 1024 keys below 262 144,
-    // and in `presorted`'s probes branch from 262 144 (cold Sorted
-    // desc 10k-10M: Ryzen 0.38-0.66, Haswell 0.55-0.63, Surface
-    // 0.53-0.90).
+    // The 32-bit chain's rule (`chain32`): an array ending lower than it starts scanned descending
+    // first, before the spread probes of `presorted`, below 262 144 keys; with SIMD the check
+    // fused with the reversal, from 1024 keys here and in `presorted`'s probes branch from 262
+    // 144.
     let simd = crate::detectors::inspect::presorted::simd_desc();
     if simd && (1024..262_144).contains(&n) && arr[0] > arr[n - 1]
         && crate::detectors::inspect::presorted::reversed_if_desc(arr)

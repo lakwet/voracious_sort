@@ -252,19 +252,11 @@ macro_rules! dlsd_stack_parts {
             passes_and_finish::<RAW>(keys, scratch, tables, min, layout);
         }
 
-        /// Whether an inexact prefix's last pass writes the keys decoded (the
-        /// finish then compares them encoded again): only when the codec is a
-        /// constant XOR (the integers: one instruction to re-encode a key), not
-        /// for the floats (a sign test per key in every comparison of the
-        /// finish). f64 with the decoded finish against the decoding pass, cold,
-        /// 1000-10k: M2 1.04-1.08 slower on 22-25 shapes per size (2 rounds), the
-        /// decoding pass back: 0.93-0.97 there, 102 cells faster, none slower
-        /// (i64 level); f32 level (Surface). 32-bit integers, against the
-        /// decoding pass, cold, u32 / i32 500-100k: level (Snapdragon X 0-2
-        /// cells faster and 0-2 slower per size; Core Ultra 9 185H, 3 rounds,
-        /// 0-5 and 0-8, none in every round).
-        /// 128-bit keys keep the decoding pass (outside the 2.1.13 measures:
-        /// 53-55 cells of 160 moved by 1-4 % in instructions, i5-4690K).
+        /// Whether an inexact prefix's last pass writes the keys decoded (the finish then compares
+        /// them encoded again): only when the codec is a constant XOR (the integers: one
+        /// instruction to re-encode a key), not for the floats (a sign test per key in every
+        /// comparison of the finish: `f64` 1.04-1.08x slower on an Apple M2, `f32` and 32-bit
+        /// integers level). 128-bit keys keep the decoding pass.
         #[inline(always)]
         pub(crate) fn dec_pays() -> bool {
             let (z, all) = (w::encode_key(0 as $uint), <$uint>::MAX);

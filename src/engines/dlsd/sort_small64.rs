@@ -1,36 +1,22 @@
-//! The engine of the separate small sort of 64-bit integer keys (150 to
-//! 3000 keys; `chain64`): the stack DLSD (`dlsd_stack_parts!`: min / max,
-//! the prefix from its sample, histograms, finishes, the groups' recursion)
-//! with its own top level. Its choices (bits of a mode, fixed per
-//! architecture in `library_mode`):
-//! - 1: a prefix of at most two digits sorted on two byte digits whose mask
-//!   is a constant, the bucket heads in an array local to the pass (the
-//!   stack DLSD's pass reloads its table pointer, `min` and the mask from
-//!   the stack every 4 keys on x86: 45 instructions per 4 keys against 37
-//!   for blazing's); 2: those digits read on the encoded key itself (no
-//!   `- min` per key and per pass) when every key shares the bits above.
-//!   Cold, random keys against blazing: Ryzen 1.01-1.04 at 500-3000 (the
-//!   stack DLSD 1.23-1.31), Haswell 1.16-1.24 (1.49-1.57);
-//! - 4: 16-bit counters and heads (ARM and older Intel cores, `small_l2`:
-//!   Haswell 27-37 cells of 62 faster at 300-3000, none slower beyond 1.09,
-//!   two code placements; the Ryzen 1.3-1.5x slower on ordered inputs);
-//! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max,
-//!   counted; 16: at most 4 values in the prefix's sample, each seen twice,
-//!   counted (one pass checks every key, else the DLSD goes on): Binary /
-//!   Few 4 / TwoDup / EightDup / Alt16 0.24-0.48;
-//! - 32: one histogram lane per byte (x86: half the counters to zero,
-//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10);
-//! - 128: the few values of `16` from a sample that saw one of them once
-//!   (16 keys: one of 4 values missed or seen once a fifth of the time), the
-//!   count learning the values the sample missed (`few_count_learning`):
-//!   Few 4 500-3000 0.57-0.88 (Surface, Ryzen), its adversary (a fifth
-//!   value last) 1.04-1.05;
-//! - 256: the count of a short span (mode 8) with its tables on the stack
-//!   (`exact_count_stack`: the heap table was zeroed and freed every call):
-//!   counted shapes 0.92-0.97 on the Surface, level on the Ryzen;
-//! - 64: two byte digits placed on the varying bits across a constant run of
-//!   `GAP_MIN` bits or more (`gapped_bytes`, the small sizes' gapped digits:
-//!   Snowflake 500-1000 0.58-0.83 on the Surface, two lanes of counters).
+//! The engine of the separate small sort of 64-bit integer keys (150 to 3000 keys; `chain64`): the
+//! stack DLSD (`dlsd_stack_parts!`: min / max, the prefix from its sample, histograms, finishes,
+//! the groups' recursion) with its own top level. Its choices, the bits of a mode fixed per
+//! architecture in `library_mode`, each measured cold on three machines:
+//! - 1: a prefix of two digits at most sorted on two byte digits whose mask is a constant, the
+//!   bucket heads in an array local to the pass (the stack DLSD's pass reads its table pointer,
+//!   `min` and the mask again from the stack every 4 keys on x86); 2: those digits read on the
+//!   encoded key itself when every key shares the bits above;
+//! - 4: 16-bit counters and heads (ARM and the Intel cores of `small_l2`; slower on the Ryzen);
+//! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max, counted; 16: at most 4
+//!   values in the prefix's sample, each seen twice, counted (one pass checks every key, else the
+//!   DLSD goes on);
+//! - 32: one histogram lane per byte (x86: half the counters to zero; slower on ARM);
+//! - 64: two byte digits placed on the varying bits across a constant run of `GAP_MIN` bits or
+//!   more (`gapped_bytes`);
+//! - 128: the few values of `16` from a sample that saw one of them once (one of 4 values is
+//!   missed or seen once by 16 keys a fifth of the time), the count learning the values that the
+//!   sample missed (`few_count_learning`);
+//! - 256: the count of a short span (mode 8) with its tables on the stack (`exact_count_stack`).
 
 macro_rules! dlsd_sort_small {
     ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
