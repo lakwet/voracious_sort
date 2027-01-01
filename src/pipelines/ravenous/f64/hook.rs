@@ -9,11 +9,13 @@ use super::{
     split,
 };
 use crate::detectors::special::floats::detect64;
+use crate::pipelines::devour::chain64::cf64;
 use crate::pipelines::ravenous::f64_bits;
 
-/// Below this many keys the signed zeros are set aside (the f32 chain's
-/// bound: from 4096 its heavy path does better).
-const ZEROS_ASIDE_MAX: usize = 4096;
+/// Up to this many keys the signed zeros are set aside: all those of the light chain, over which
+/// the heavy values are looked for. 5000 keys, half of them zeros: 0.31 of the time (i5-4690K),
+/// 0.36 (Core Ultra 185H, Apple M2).
+const ZEROS_ASIDE_MAX: usize = cf64::LIGHT_MAX;
 
 /// Signed zeros among the 64 sample keys from which they are set aside (one
 /// in 8, as f32).
@@ -21,7 +23,7 @@ const SAMPLE_ZEROS: usize = 8;
 
 /// The float steps; true when one of them sorted the keys. On the whole
 /// slice of raw bits only: a part the chain sorts again keeps the i64 order. The flip of
-/// the negatives serves the chain's own rollercoaster: only if it follows (`own`).
+/// the negatives serves the chain's own engine of large arrays: only if it follows (`own`).
 pub(super) fn float_steps(a: &mut [i64], own: bool) -> bool {
     if !is_top(a) {
         return false;
@@ -62,7 +64,7 @@ fn integers(u: &mut [u64]) -> bool {
 /// step brings together (Zeros +- 500-3000: 1.44-3.0x faster).
 pub(super) fn zeros_aside(u: &mut [u64]) -> bool {
     let n = u.len();
-    if !(64..ZEROS_ASIDE_MAX).contains(&n) {
+    if !(64..=ZEROS_ASIDE_MAX).contains(&n) {
         return false;
     }
     let step = n / 64;

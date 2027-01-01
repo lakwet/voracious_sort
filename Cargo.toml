@@ -1,6 +1,6 @@
 [package]
 name = "voracious_radix_sort"
-version = "3.0.0"
+version = "3.0.1"
 authors = ["Axelle Piot <axelle.piot@lyart.fr>"]
 edition = "2018"
 # Minimum Rust: 1.89 (the AVX-512 target features and intrinsics; 1.88 for
@@ -36,8 +36,6 @@ include = [
     "!src/**/*_ab.rs",
     "!src/**/ab_flags.rs",
     "!src/dev/ab_api.rs",
-    # An engine on trial, declared under `cfg(any(test, feature = "ab"))`.
-    "!src/engines/pantagruel.rs",
     "/README.md",
     "/LICENSE",
 ]

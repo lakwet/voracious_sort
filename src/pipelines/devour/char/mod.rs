@@ -30,6 +30,10 @@ macro_rules! chain_char {
             use crate::engines::merge::{self, merge_runs};
             use crate::engines::simd32 as simd;
             use crate::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
+            use crate::engines::tiny::{
+                most_keys_32 as most_keys, BLOCKS_LOG_32 as BLOCKS_LOG,
+                FEW_BLOCKS_LOG_32 as FEW_BLOCKS_LOG,
+            };
             use crate::pipelines::devour::keys::*;
             use crate::pipelines::devour::DevourSort;
             use crate::pipelines::path::{can_skip_verge, merges_unpredictable};

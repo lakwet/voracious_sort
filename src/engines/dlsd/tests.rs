@@ -259,6 +259,12 @@ fn layout_rule() {
     // The whole key would take more passes: the prefix stays.
     let l = du32::Layout::new(12, 32, 100_000);
     assert!((l.digits, l.width, l.base, l.exact) == (1, 12, 20, false));
+    // Two passes: both of the width that the number of keys asks for.
+    for &n in &[3000usize, 7000, 10_000, 100_000] {
+        let filled = super::filled_digit(usize::BITS - n.leading_zeros());
+        let l = du64::Layout::new(2 * filled - 1, 64, n);
+        assert!((l.digits, l.width, l.base) == (2, filled, 64 - 2 * filled), "n {}", n);
+    }
     // 128-bit keys: never widened.
     let l = du128::Layout::new(40, 100, 100_000);
     assert!(!l.exact && l.base > 0);
@@ -512,13 +518,13 @@ fn few_learned_rules() {
 }
 
 /// The small engine's declines (`dlsd_unless_dups`, the separate sort's
-/// flags): one value on half the sample, or a prefix of 6 digits or more,
-/// declined with nothing done; other keys sorted.
+/// flags): a prefix of 6 digits or more declined with nothing done; other keys sorted, one value
+/// on most of them or not.
 #[test]
 fn small_engine_declines() {
-    use super::mu64::{dlsd_unless_dups, DECLINE_DOMINANT, DECLINE_PREFIX};
+    use super::mu64::{dlsd_unless_dups, DECLINE_PREFIX};
     let mut r = Rng(47);
-    let flags = 6 * DECLINE_PREFIX + 2 * DECLINE_DOMINANT;
+    let flags = 6 * DECLINE_PREFIX;
     for n in [500usize, 1024, 3000] {
         // Random 64-bit keys: two byte digits, sorted.
         let unif: Vec<u64> = (0..n).map(|_| r.next()).collect();
@@ -527,10 +533,11 @@ fn small_engine_declines() {
         let mut want = unif.clone();
         want.sort_unstable();
         assert!(got == want, "n={}", n);
-        // One value on 60 % of the keys: declined.
+        // One value on 60 % of the keys: set aside, the others sorted.
         let dom: Vec<u64> = (0..n).map(|i| if i % 5 < 3 { 99 } else { r.next() }).collect();
-        let mut got = dom.clone();
-        assert!(!dlsd_unless_dups(&mut got, flags) && got == dom, "n={}", n);
+        let (mut got, mut want) = (dom.clone(), dom);
+        want.sort_unstable();
+        assert!(dlsd_unless_dups(&mut got, flags) && got == want, "n={}", n);
     }
     // Clusters of 200 keys within 1024, centres far apart: a long prefix;
     // declined untouched, or sorted, never anything else.
@@ -721,13 +728,13 @@ fn finish_groups_both_codings() {
     }
 }
 
-/// The small engine's two bytes (`two_bytes`): each byte digit passed or
+/// The small engine's two bytes (`two_digits`): each byte digit passed or
 /// not (both, the low only, the high only, neither), the prefix exact or
 /// finished, from `key - min` or the encoded key, both counter types: i64
 /// keys sorted in their order.
 #[test]
 fn small_two_bytes_every_pass() {
-    use super::mi64::{two_bytes, Scratch};
+    use super::mi64::{two_digits, Scratch};
     let mut r = Rng(101);
     let mut stack = [MaybeUninit::<u64>::uninit(); 4096];
     let mut heap = Vec::new();
@@ -752,18 +759,118 @@ fn small_two_bytes_every_pass() {
             for one_lane in [false, true] {
                 let mut s = Scratch { stack: &mut stack, heap: &mut heap };
                 let mut got = a.clone();
-                two_bytes::<true, u16>(&mut got, &mut s, min, base, one_lane);
+                two_digits::<true, u16, 256>(&mut got, &mut s, min, base, one_lane);
                 assert!(got == want, "u16 n={} mask={:x} base={}", n, mask, base);
                 let mut got = a.clone();
-                two_bytes::<true, u32>(&mut got, &mut s, min, base, one_lane);
+                two_digits::<true, u32, 256>(&mut got, &mut s, min, base, one_lane);
                 assert!(got == want, "u32 n={} mask={:x} base={}", n, mask, base);
             }
         }
         let a: Vec<u64> = (0..n).map(|_| r.next()).collect();
         let mut s = Scratch { stack: &mut stack, heap: &mut heap };
         let mut got = a.clone();
-        two_bytes::<false, u32>(&mut got, &mut s, 0, 48, false);
+        two_digits::<false, u32, 256>(&mut got, &mut s, 0, 48, false);
         assert!(got == i64_order(&a), "encoded n={}", n);
+    }
+}
+
+/// One value on a quarter of the keys to nearly all, or two, among random keys, near ones or keys
+/// on both of its sides; the smallest key, the largest: set aside or not, sorted.
+#[test]
+fn small_heavy_value() {
+    let mut r = Rng(25);
+    for n in [170usize, 256, 501, 1000, 2047] {
+        for share in [20, 26, 40, 70, 95, 99] {
+            for shape in 0..5 {
+                let (first, second) = (r.next(), r.next());
+                let value = [first, first, 0, u64::MAX, 1 << 63][shape];
+                let a: Vec<u64> = (0..n)
+                    .map(|_| match r.next() % 100 {
+                        x if x < share && (shape != 1 || x % 2 == 0) => value,
+                        x if x < share => second,
+                        _ if share == 40 => value.wrapping_add(r.next() >> 50),
+                        _ => r.next(),
+                    })
+                    .collect();
+                let mut got = a.clone();
+                super::mi64::dlsd(&mut got);
+                assert!(got == i64_order(&a), "i64, {} keys, {} %, {}", n, share, shape);
+                let (mut got, mut want) = (a.clone(), a);
+                super::mu64::dlsd(&mut got);
+                want.sort_unstable();
+                assert!(got == want, "u64, {} keys, {} %, {}", n, share, shape);
+            }
+        }
+    }
+}
+
+/// Heavy values one under the other, each on `share` % of the keys left (a geometric law): set aside
+/// in a loop, as many as there are, and put back in order; the caller's detectors decline nothing
+/// once keys have moved.
+#[test]
+fn small_heavy_values_in_levels() {
+    let mut r = Rng(31);
+    for n in [65usize, 170, 300, 1000, 3000, 4096] {
+        for share in [26, 30, 50, 75] {
+            let mut a: Vec<u64> = Vec::new();
+            while n - a.len() > 1 {
+                let (value, count) = (r.next(), ((n - a.len()) * share / 100).max(1));
+                a.extend(std::iter::repeat_n(value, count));
+            }
+            a.push(0);
+            (1..n).rev().for_each(|i| a.swap(i, r.next() as usize % (i + 1)));
+            let mut want = a.clone();
+            want.sort_unstable();
+            let (mut got, mut signed) = (a.clone(), a.clone());
+            super::mu64::dlsd(&mut got);
+            assert!(got == want, "{} keys, {} %", n, share);
+            super::mi64::dlsd(&mut signed);
+            assert!(signed == i64_order(&a), "i64, {} keys, {} %", n, share);
+            let mut asked = a.clone();
+            let sorted = super::mu64::dlsd_unless_dups(&mut asked, usize::MAX >> 8);
+            assert!(asked == if sorted { want } else { a }, "asked, {} keys, {} %", n, share);
+        }
+    }
+}
+
+/// Two digits of 5, 6 and 7 bits: keys of at most twice as many bits, every remainder of the counts
+/// taken from four places; then the sizes that choose them, through the engine.
+#[test]
+fn small_two_narrow_digits() {
+    use super::mi64::{dlsd, two_digits, Scratch};
+    let mut r = Rng(14);
+    let mut stack = [MaybeUninit::<u64>::uninit(); 4096];
+    let mut heap = Vec::new();
+    for n in (2..40).chain(300..310) {
+        for bits in 9..=16u32 {
+            let near = r.next() >> 1;
+            let a: Vec<u64> =
+                (0..n).map(|_| (near + (r.next() >> (64 - bits))) ^ 1 << 63).collect();
+            let min = a.iter().map(|&k| k ^ 1 << 63).min().unwrap();
+            let want = i64_order(&a);
+            for one_lane in [false, true] {
+                let mut s = Scratch { stack: &mut stack, heap: &mut heap };
+                let mut got = a.clone();
+                match bits {
+                    9 | 10 => two_digits::<true, u16, 32>(&mut got, &mut s, min, 0, one_lane),
+                    11 | 12 => two_digits::<true, u16, 64>(&mut got, &mut s, min, 0, one_lane),
+                    13 | 14 => two_digits::<true, u16, 128>(&mut got, &mut s, min, 0, one_lane),
+                    _ => two_digits::<true, u16, 256>(&mut got, &mut s, min, 0, one_lane),
+                }
+                assert!(got == want, "n={} bits={}", n, bits);
+            }
+        }
+    }
+    for n in [150usize, 301, 500, 1000, 1023, 2000] {
+        for bits in 1..=20u32 {
+            for near in [r.next() >> 1, 0, (1 << 63) - (1 << (bits - 1))] {
+                let a: Vec<u64> =
+                    (0..n).map(|_| (near + (r.next() >> (64 - bits))) ^ 1 << 63).collect();
+                let mut got = a.clone();
+                dlsd(&mut got);
+                assert!(got == i64_order(&a), "engine: n={} bits={} near={:x}", n, bits, near);
+            }
+        }
     }
 }
 
@@ -1004,4 +1111,26 @@ fn sorted_u64(keys: &[u64]) -> Vec<u64> {
     let mut want = keys.to_vec();
     want.sort_unstable();
     want
+}
+
+/// The small engine for Miri: narrow digits, a heavy value, far keys.
+#[test]
+fn miri_small_engine() {
+    let mut r = Rng(6);
+    for n in [170usize, 300] {
+        for shape in 0..4 {
+            let a: Vec<u64> = (0..n)
+                .map(|_| match shape {
+                    0 => r.next() >> 52,
+                    1 if r.next().is_multiple_of(2) => 7,
+                    2 => 1 << 60 | r.next() >> 48,
+                    _ => r.next(),
+                })
+                .collect();
+            let (mut got, mut want) = (a.clone(), a);
+            super::mu64::dlsd(&mut got);
+            want.sort_unstable();
+            assert!(got == want, "{} keys, shape {}", n, shape);
+        }
+    }
 }

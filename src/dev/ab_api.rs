@@ -262,7 +262,24 @@ pub fn ab_vquick_f64(keys: &mut [f64]) {
 
 /// Dev only (feature `ab`): pantagruel alone on u32 keys.
 #[doc(hidden)]
-pub fn ab_pantagruel_u32(keys: &mut [u32]) { crate::engines::pantagruel::sort(keys, 0) }
+pub fn ab_pantagruel_u32(keys: &mut [u32]) {
+    crate::engines::pantagruel::sort(keys, crate::cache::bucket_bytes())
+}
+
+/// Dev only (feature `ab`): pantagruel alone on u64 keys; `plan`: its sizes, given other values
+/// (`block:finish:aim:most:widest`, empty: its own).
+#[doc(hidden)]
+pub fn ab_pantagruel_u64(keys: &mut [u64], plan: &str) {
+    use crate::engines::pantagruel::{sort, sort_with, Plan};
+    let sizes: Vec<usize> = plan.split(':').filter_map(|x| x.parse().ok()).collect();
+    match sizes[..] {
+        [block, finish, aim, most, widest] => {
+            let (most, widest) = (most as u32, widest as u32);
+            sort_with(keys, Plan { block, finish, aim, most, widest })
+        },
+        _ => sort(keys, crate::cache::bucket_bytes()),
+    }
+}
 
 /// Dev only (feature `ab`): the vectorised quicksort alone on u64 keys (the standard sort
 /// where the CPU has no such registers).
@@ -291,7 +308,7 @@ pub fn ab_u32_engine(name: &str, keys: &mut [u32]) {
             simd32::sort(keys, 0);
         },
         // pantagruel alone.
-        "panta" => crate::engines::pantagruel::sort(keys, 0),
+        "panta" => crate::engines::pantagruel::sort(keys, crate::cache::bucket_bytes()),
         // The multithread engine's passes on one thread (buckets as chains of slots, no
         // count before a pass): its default form, and the splitter of the multithread sort.
         "garg" => crate::engines::gargantua::sort(keys),
@@ -447,14 +464,14 @@ pub fn ab_i32_engine(name: &str, keys: &mut [i32]) {
 }
 
 /// Dev only (feature `ab`): u64 engines alone (`ab_bits64_engine`): `lsd` the
-/// library's LSD, `dlsd`, `dlsds`, `sm`, `roller`, `std`.
+/// library's LSD, `dlsd`, `dlsds`, `sm`, `std`.
 #[doc(hidden)]
 pub fn ab_u64_engine(name: &str, keys: &mut [u64]) { ab_bits64_engine(name, keys, false) }
 
-/// The engines of `ab_u64_engine` on encoded bits (`signed`: i64 keys, the
-/// roller and the LSD of i64 decode them themselves).
+/// The engines of `ab_u64_engine` on encoded bits (`signed`: i64 keys,
+/// which the LSD of i64 decodes itself).
 fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
-    use crate::engines::{dlsd, lsd, roller};
+    use crate::engines::{dlsd, lsd};
     use std::sync::atomic::Ordering::Relaxed;
     match (name, signed) {
         ("lsd", false) => lsd::wu64::lsd(bits),
@@ -473,8 +490,6 @@ fn ab_bits64_engine(name: &str, bits: &mut [u64], signed: bool) {
         ("dlsds", true) => dlsd::si64::dlsd(bits),
         ("std", false) => bits.sort_unstable(),
         ("std", true) => bits.sort_unstable_by_key(|&k| k ^ (1 << 63)),
-        ("roller", false) => roller::ru64::roller(bits),
-        ("roller", true) => roller::ri64::roller(bits),
         (other, _) => panic!("ab_bits64_engine: unknown engine {}", other),
     }
 }

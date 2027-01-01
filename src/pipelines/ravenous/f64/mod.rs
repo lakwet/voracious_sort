@@ -18,17 +18,11 @@
 //!    signed zeros of both signs set aside, integer-valued keys and grids (`detect64`),
 //!    the split by sign (`split`), on ARM with 4 KiB pages the negatives
 //!    flipped next to the positives;
-//! 4. the chain (its rollercoaster with the float digit width), the
-//!    negative block reversed unless a float step sorted the keys.
+//! 4. the chain, the negative block reversed unless a float step sorted the keys.
 //!
-//! The raw chain (2.1.13), cold, against the f64 chain it replaced (encoded keys, NaNs set aside,
-//! the float detectors and the radix path), 500-1M keys, 59 shapes: Ryzen 9
-//! 3950X 298 cells faster, 40 slower (two rounds), Core Ultra 9 185H 299 /
-//! 26, Apple M2 285 / 45 (one round); the slower ones are few values at
-//! 500-3000 (Few 16 1.5-2.4x) and short sawtooths. Against blazing-radix on
-//! the keys encoded to u64 (both passes timed): 336 / 10 / 8, 336 / 7 / 11,
-//! 332 / 14 / 8 cells won / tied / lost (the replaced chain: 266-282 won,
-//! 59-81 lost).
+//! The raw chain against the one that encoded the keys: about 290 cells faster and 40 slower on
+//! each of a Ryzen 9 3950X, a Core Ultra 9 185H and an Apple M2 (59 shapes, 500 to 1M keys, cold);
+//! the slower ones are few values at 500-3000 keys and short sawtooths.
 
 use crate::detectors::special::{spread, SAMPLE};
 use crate::detectors::verge::scan::{explore_forward_asc, explore_forward_desc};
@@ -51,11 +45,13 @@ pub(crate) fn sort(arr: &mut [f64]) { sort_bits(f64_bits::bits(arr)) }
 /// f64 raw bits sorted in the total order: a sorting network up to
 /// `NETWORK_MAX` keys, else the steps of the module comment.
 pub(super) fn sort_bits(bits: &mut [u64]) {
-    if bits.len() <= NETWORK_MAX {
+    if crate::engines::tiny::block64(bits, f64_bits::encode, f64_bits::decode) {
+        trace!("tiny");
+    } else if bits.len() > NETWORK_MAX {
+        sort_large(bits);
+    } else {
         trace!("network");
         network_sort(bits, f64_bits::encode, f64_bits::decode);
-    } else {
-        sort_large(bits);
     }
 }
 
@@ -224,13 +220,13 @@ fn raw_i64_chain(bits: &mut [u64], chain: impl Fn(&mut [i64])) {
     }
 }
 
-/// From the chain's rollercoaster size, on ARM with 4 KiB pages
+/// From the size of the chain's engine of large arrays, on ARM with 4 KiB pages
 /// (`flip_pays`), keys of both signs spread enough (`flip_worth`): flipped
 /// (`flip_negatives`), sorted by the chain without its float steps (the keys
 /// are no longer raw bits), flipped back: the float order. False (keys
 /// unchanged) otherwise.
 fn flip_step(s: &mut [i64]) -> bool {
-    if s.len() < cf64::roller_from() || !flip_pays() || !flip_worth(s) {
+    if s.len() < cf64::split_from() || !flip_pays() || !flip_worth(s) {
         return false;
     }
     trace!("flip_negatives");
@@ -312,16 +308,10 @@ fn as_f64(b: &mut [u64]) -> &mut [f64] {
     unsafe { std::slice::from_raw_parts_mut(b.as_mut_ptr().cast::<f64>(), b.len()) }
 }
 
-/// Whether the flip runs: on ARM with 4 KiB pages only. Cold, flipped
-/// against raw, Snapdragon X, both signs (Normale, Unif +-, Small, F16 /
-/// BF16, Inf subn, NaN 5 %): 600k-3M 1.36-1.65x faster, 10M 1.2-1.3x; F32
-/// up 1.15-1.29x. Cold, flipped
-/// against raw at 300k-3M keys, the x86 cores lose (Ryzen 9 3950X 10 / 13 /
-/// 17 cells 1.04-1.16x slower, Core Ultra 9 185H 9 / 10 / 15 cells
-/// 1.04-1.17x, none faster): their 18-bit rollercoaster digit already splits
-/// the two signs, and the flip adds two passes; so does the Apple M2 (16 KiB
-/// pages: 1M / 3M 8 / 13 cells faster without it, none slower), against
-/// 1.14-1.61x faster on 28 cells on the Snapdragon X.
+/// Whether the flip runs: on ARM with 4 KiB pages only. Cold, both signs, 600k-10M keys:
+/// 1.15-1.65x faster on a Snapdragon X. It adds two passes, and loses where the first digit splits
+/// the two signs as well by itself: 1.04-1.17x slower on x86 (Ryzen 9 3950X, Core Ultra 9 185H),
+/// and no faster on an Apple M2 (16 KiB pages).
 fn flip_pays() -> bool { cfg!(target_arch = "aarch64") && !crate::cache::large_pages() }
 
 /// Whether the flip pays, read on the shared spread sample (`SAMPLE` keys): both signs in it, and
@@ -344,7 +334,7 @@ fn flip_worth(s: &[i64]) -> bool {
 /// right below the non-negatives: the span of an array of both signs is
 /// that of its magnitudes, not the whole 64-bit range, which the raw bits
 /// cover (negatives in the lower half, the others in the upper half) so
-/// that a rollercoaster's top digit falls on the empty middle.
+/// that a top digit falls on the empty middle.
 pub(crate) fn flip_negatives(s: &mut [i64]) {
     for x in s.iter_mut() {
         *x ^= ((*x >> 63) as u64 >> 1) as i64;

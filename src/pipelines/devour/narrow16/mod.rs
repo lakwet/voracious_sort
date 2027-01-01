@@ -52,13 +52,16 @@ macro_rules! narrow16 {
             fn roller_min() -> usize { usize::MAX }
 
             /// Sorts the bits `arr` of keys `K`: a sorting network up to `NETWORK_MAX`
-            /// keys, blocks and a merge up to `MERGE_MAX`, the short sort up to
+            /// keys, one block of the networks in SIMD registers (`tiny`) or, where this CPU has
+            /// none, blocks and a merge up to `MERGE_MAX`, the short sort up to
             /// `SHORT_SORT_MAX`, the light chain up to `LIGHT_MAX`, else the chain.
             pub(crate) fn sort(arr: &mut [u16]) {
                 let n = arr.len();
                 if n <= NETWORK_MAX {
                     trace!("network");
                     network_sort(arr, $enc, $enc);
+                } else if n <= MERGE_MAX && crate::engines::tiny::blocks16(arr, $enc, $enc) {
+                    trace!("tiny");
                 } else if n <= MERGE_MAX {
                     trace!("merge_small");
                     merge_sort(arr, $enc, $enc);

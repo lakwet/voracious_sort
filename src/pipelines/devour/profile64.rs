@@ -4,15 +4,14 @@
 
 /// u64 / i64.
 pub(crate) mod int64 {
-    /// ARM: the rollercoaster from this size (L2 / 12 put it beyond 1M keys
-    /// on the Surface). Cold, against the best rival per cell, 400k / 500k /
-    /// 600k / 800k / 1M: u64 +3 / +4 / +3 / +3 / +13, i64 +2 / +9 / 0 / +5 /
-    /// +10 (A/A control balanced); 262144 lost at 300k.
-    pub(crate) const ROLLER_FROM_ARM: usize = 5 << 16;
+    /// ARM: pantagruel from this size (L2 / 12 would put it beyond 1M keys on the
+    /// Snapdragon X). There, the shapes that no detector settles, against the DLSD:
+    /// 2 won, 10 tied, 16 lost at 200 000 keys, 19 / 6 / 3 at 300 000.
+    pub(crate) const SPLIT_FROM_ARM: usize = 5 << 16;
 
-    /// `ROLLER_FROM_ARM`.
+    /// `SPLIT_FROM_ARM`.
     #[inline(always)]
-    pub(crate) fn roller_from_arm() -> usize { ROLLER_FROM_ARM }
+    pub(crate) fn split_from_arm() -> usize { SPLIT_FROM_ARM }
 
     /// Steps after the order steps; true when they sorted the keys. The flag: whether the
     /// chain's own engines follow (false: another one does, `sort_with`).

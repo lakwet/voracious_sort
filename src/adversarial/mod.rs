@@ -17,22 +17,26 @@
 #![allow(dead_code)]
 
 mod bounds;
+mod counts;
 mod dlsd;
 mod few;
 mod heavy;
 mod order;
 mod pivot;
 mod runs;
+mod samples;
 mod text;
 mod words;
 
 pub use bounds::*;
+pub use counts::*;
 pub use dlsd::*;
 pub use few::*;
 pub use heavy::*;
 pub use order::*;
 pub use pivot::*;
 pub use runs::*;
+pub use samples::*;
 pub use text::*;
 pub use words::*;
 
@@ -145,6 +149,8 @@ pub fn cases(n: usize, width: u32, seed: u64) -> Vec<(&'static str, Vec<u128>)> 
     out.extend(float_half_prefix(n, width, seed ^ 26));
     out.push(("pivots smallest", pivots_smallest(n, width)));
     out.push(("low outliers", low_outliers(n, width, seed ^ 27)));
+    out.extend(counted_traps(n, width, seed ^ 28));
+    out.extend(sixteen_liars(n, width, seed ^ 29));
     if width >= 64 {
         out.push(("gap filled", gap_filled(n, width, seed ^ 17)));
         out.push(("straddle gap 5", straddle_gap(n, width, 5, seed ^ 18)));

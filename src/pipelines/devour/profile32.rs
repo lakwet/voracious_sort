@@ -22,6 +22,8 @@ pub(crate) mod int32 {
     /// 0.65-0.67 of the time, lost -> won; 500 0.83-0.85), instead of
     /// `sort_unstable`.
     pub(crate) const DOM_ASIDE: bool = true;
+    /// The split by blocks for the large arrays (`blocks_from`).
+    pub(crate) const BLOCKS: bool = true;
     /// The rollercoaster for every chunk from this many keys.
     pub(crate) const ROLLER_MIN: usize = usize::MAX;
     /// `ROLLER_MIN` (the f32 profile may vary it in dev builds).

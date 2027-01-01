@@ -75,6 +75,8 @@ macro_rules! dlsd_sort {
 
         /// Sorts already encoded keys and writes them back decoded.
         $(#[target_feature(enable = $tf)])?
+        // The leaves of the rollercoaster, which has no width of 64 bits.
+        #[allow(dead_code)]
         pub(crate) fn dlsd_encoded(keys: &mut [$uint], scratch: &mut Vec<MaybeUninit<$uint>>) {
             $(
                 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]

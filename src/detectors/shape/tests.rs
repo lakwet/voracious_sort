@@ -38,3 +38,20 @@ fn clusters() {
     groups.sort_unstable();
     assert!(clustered(&groups));
 }
+
+/// Packets and fields of a few values are seen; random keys, narrow ones and a bell are not.
+#[test]
+fn packed_shapes() {
+    let mut r = Rng(64);
+    let mut sample = |key: &mut dyn FnMut(&mut Rng) -> u64| {
+        let mut keys: Vec<u64> = (0..256).map(|_| key(&mut r)).collect();
+        keys.sort_unstable();
+        packed(&keys)
+    };
+    assert!(!sample(&mut |r| r.next()));
+    assert!(!sample(&mut |r| 1 << 60 | r.next() >> 40));
+    assert!(!sample(&mut |r| (0..8).map(|_| r.next() >> 4).sum()));
+    assert!(sample(&mut |r| ((r.next() % 64) * 0x0400_0000_0000_0001) | (r.next() >> 32)));
+    assert!(sample(&mut |r| ((r.next() % 9) << 60) | (r.next() >> 44)));
+    assert!(!packed(&[1, 2, 3]), "too few keys to tell");
+}

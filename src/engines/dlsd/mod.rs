@@ -38,6 +38,21 @@ pub(crate) const MAX_DIGIT_BITS: u32 = 12;
 /// 0.80 of the time (Snapdragon X), Composite 0.88-0.90 (Ryzen); from every
 /// size, 2 000 keys lost up to 1.3x (2 048 buckets for 2 000 keys).
 pub(crate) const WHOLE_KEY_MIN: usize = crate::engines::lsd::WIDE_MIN;
+/// The bits of each of the two digits that sort `n` random keys in the least time, `log_n` the bits
+/// of `n`: six bits more than it takes to count the keys, in all. Narrower, the keys left to the
+/// finish cost more than wider tables do. Random `u64`, a bare sort of two digits (Snapdragon X /
+/// Core Ultra 185H, ns a key): 5000 keys, 8 bits 2.40 / 3.08, 9 bits 2.11 / 2.85; 10 000, 9 bits
+/// 2.21 / 2.98, 10 bits 2.07 / 2.99; 50 000, 10 bits 2.51 / 3.42, 11 bits 2.50 / 3.20. In the sort,
+/// 3000 keys of 62 shapes: 51 faster, none slower (Snapdragon X). With a small L2, which the keys,
+/// their buffer and 1024 write streams overflow, no wider than 8 bits past 4096 keys: the sample
+/// decides alone (i5-4690K, 10 000 keys: 10 bits 1.09 of the time of 9).
+pub(crate) fn filled_digit(log_n: u32) -> u32 {
+    match crate::cache::small_l2() && log_n > 12 {
+        true => 8,
+        false => ((log_n + 6) / 2).clamp(8, 11),
+    }
+}
+
 /// Widest digit of the whole-key layout: the fused LSD's (2048 buckets).
 /// With `MAX_DIGIT_BITS` (12) the 64-bit leaves of 1M-2M keys took 5 passes
 /// of 12 bits instead of 6 of 11 (Clusters, Composite 1.07-1.17x slower on
@@ -87,7 +102,7 @@ const BYTES_MIN: usize = 1000;
 /// 64-bit keys: a prefix beyond this many bits when the sample missed an
 /// outlier (its span 12 bits short of the range) becomes one top digit, the
 /// groups then sorted on their own range (`prefix_from_sample`); up to
-/// `TOP_DIGIT_KEYS` keys (the rollercoaster's leaves lost 14 cells at 100M).
+/// `TOP_DIGIT_KEYS` keys.
 const TOP_DIGIT_BITS: u32 = 32;
 const TOP_DIGIT_KEYS: usize = 8192;
 // The last prefix was forced to one top digit (`passes_and_finish` then
@@ -100,15 +115,12 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a
-/// constant run of `GAP_BITS` bits or more take digits placed on the
-/// varying bits (`sort_gapped`). Cold, Fields 64 against the plain prefix:
-/// Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen 4096-100k
-/// 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k 0.69-0.96
-/// (500-4096 1.08-1.29). No upper bound since its digits are placed by the
-/// rules of `gapped_digits` (Snowflake 150 000-262 144 0.65-0.70 of the
-/// plain prefix on the Surface, which the fixed `GAPPED_MAX` of 131 072
-/// left to it).
+/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a constant run of `GAP_BITS`
+/// bits or more take digits placed on the varying bits (`sort_gapped`). Cold, bit fields and
+/// Snowflake identifiers of 2048 (x86: 4096) to 262 144 keys: 0.39-0.96 of the plain prefix's time
+/// on a Snapdragon X, a Ryzen 9 3950X, an i5-4690K and a Core Ultra 185H. On x86 they gain from 2048
+/// keys too, but the bits that vary may leave many keys together: records sorted by rounded floats
+/// took twice the time from 2048 to 4096 (Ryzen 9 3950X).
 const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
 /// Shortest constant run inside the varying bits that `sort_gapped` skips:
 /// half a byte digit, a size of the digits, not of an input. A skipped run

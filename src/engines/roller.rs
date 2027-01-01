@@ -18,38 +18,13 @@ const MAX_BUCKETS: usize = 1024;
 /// MSD digit width bounds (the width grows with the array, within these).
 const MIN_BITS: u32 = 8;
 const MAX_BITS: u32 = 18;
-/// The same for the 64-bit integers: a 12-bit digit keeps the histogram's
-/// lanes and the table digit -> bucket in the L2 (18 bits: 4 MiB of lanes,
-/// a 1 MiB table, one cache miss per key in the permutation on a 512 KiB
-/// L2). Cold, 3M-100M keys, against 18 bits: Ryzen 18-25 cells of 62 faster
-/// per size (random keys 0.58-0.67 at 10M-30M), Surface 21-27 (0.74-0.84);
-/// lost: Exponential (Ryzen 1.10, Surface 1.20-1.28: 81 % of its keys share
-/// the top digit), Snowflake / Normale 10 at 100M on the Surface.
-const MAX_BITS_INT64: u32 = 12;
 /// log2 of the average number of keys per digit value.
 const KEYS_PER_DIGIT_LOG: u32 = 7;
 
-/// The spread pass (x86-64, 64-bit integer keys; `spread_pass`): from this
-/// many times the largest cache (2^22 u64 keys on the Ryzen's 16 MiB L3,
-/// 1.5M on the Haswell's 6 MiB), its digit width (1024 buckets), its sample
-/// and its block of keys. Two caches instead of four, cold, 3 rounds, won /
-/// tied / lost against the best rival: Haswell u64 2M-3M lost 23 -> 9, i64
-/// 17 -> 7, nothing lost elsewhere; Ryzen u64 / i64 1M-5M unchanged (within
-/// one cell); Core Ultra 185H neutral.
-const SPREAD_CACHES: usize = 2;
-const SPREAD_BITS: u32 = 10;
-const SPREAD_SAMPLE: usize = 1024;
-const SPREAD_BLOCK: usize = 256;
-
-/// Whether the spread pass may run: x86-64.
-#[inline(always)]
-fn spread_on() -> bool { cfg!(target_arch = "x86_64") }
-
 /// The rollercoaster of one key width and codec, in module `$m` (DLSD
-/// leaves `$d`, codec of the LSD module `$w`; `$spread`: the spread pass
-/// allowed, 64-bit integer keys).
+/// leaves `$d`, codec of the LSD module `$w`).
 macro_rules! roller_width {
-    ($uint:ty, $w:ident, $d:ident, $m:ident, $max_bits:expr, $spread:expr) => {
+    ($uint:ty, $w:ident, $d:ident, $m:ident, $max_bits:expr) => {
         pub(crate) mod $m {
             use std::mem::MaybeUninit;
 
@@ -92,9 +67,6 @@ macro_rules! roller_width {
                     keys.iter_mut().for_each(|k| *k = w::decode_key(*k));
                     return;
                 }
-                if $spread && spread_on() && spread_pass(keys, min, range, scratch) {
-                    return;
-                }
                 // `key - min` fits in `top` bits; the digit takes the top `width`.
                 let top = <$uint>::BITS - range.leading_zeros();
                 let log_n = usize::BITS - keys.len().leading_zeros();
@@ -119,95 +91,6 @@ macro_rules! roller_width {
                         msd(bucket, lo, hi, scratch);
                     }
                 }
-            }
-
-            /// The MSD pass of large spread keys (x86-64): no histogram, the
-            /// top `SPREAD_BITS` bits of `key - min` as the bucket, the keys
-            /// distributed in place by blocks of `SPREAD_BLOCK`
-            /// (`msd::distribute_blocks`: whole blocks scattered instead of
-            /// single keys, the buckets counted on the way; the idea of
-            /// IPS²Ra), then the leaves or one more level as `msd`. From
-            /// `SPREAD_CACHES` times the largest cache, when `looks_spread`:
-            /// key by key, ~1000 buckets spread over the array miss the TLB
-            /// (Ryzen 100M uniform keys: permutation 6.2 ns per key, by
-            /// blocks 3.4, page walks 3x fewer; and the histogram pass is
-            /// saved). Cold against the key-by-key pass, 62 distributions,
-            /// two code placements: Ryzen 10M 9-10 cells faster, 30M 13,
-            /// 100M 14-15, none slower (uniform 0.64-0.98); Haswell 5M-30M
-            /// 12-14 (0.78-0.81), 100M 20, TwoDup / EightDup 1.05. ARM level
-            /// (Surface 10M-100M: 0.96-1.03, Clusters 1.15 at 10M): x86-64
-            /// only. `false`: not taken, nothing done.
-            pub(super) fn spread_pass(
-                keys: &mut [$uint],
-                min: $uint,
-                range: $uint,
-                scratch: &mut Vec<MaybeUninit<$uint>>,
-            ) -> bool {
-                let n = keys.len();
-                if n * std::mem::size_of::<$uint>() < SPREAD_CACHES * crate::cache::largest_bytes()
-                {
-                    return false;
-                }
-                let top = <$uint>::BITS - range.leading_zeros();
-                let width = SPREAD_BITS.min(top);
-                let shift = top - width;
-                let mask = ((1usize << width) - 1) as $uint;
-                let digit = |k: &$uint| ((k.wrapping_sub(min) >> shift) & mask) as usize;
-                if !looks_spread(keys, &digit, width) {
-                    return false;
-                }
-                trace!("roller_spread");
-                // SAFETY: the digit is masked to `width` bits.
-                let ends = unsafe {
-                    super::super::msd::distribute_blocks::<SPREAD_BLOCK, $uint, _>(
-                        keys,
-                        1 << width,
-                        digit,
-                    )
-                };
-                let mut start = 0;
-                for &end in ends.iter() {
-                    let bucket = &mut keys[start..end];
-                    if bucket.len() <= LEAF_SLACK * LEAF_KEYS {
-                        if !bucket.is_empty() {
-                            d::dlsd_encoded(bucket, scratch);
-                        }
-                    } else {
-                        let (lo, hi) = min_max(bucket);
-                        msd(bucket, lo, hi, scratch);
-                    }
-                    start = end;
-                }
-                true
-            }
-
-            /// Whether `SPREAD_SAMPLE` spread keys look spread over the
-            /// `width`-bit digit: at least half the distinct values uniform
-            /// keys would give (concentrated keys: Normale, Exponential, few
-            /// full buckets), no value holding more than 1 / 64 of them
-            /// (Zipf's heavy values), no order trend (ascending neighbour
-            /// pairs within 25-75 %: Timestamps, runs, which the key-by-key
-            /// permutation serves better). It only picks the pass: both sort.
-            fn looks_spread(keys: &[$uint], digit: &impl Fn(&$uint) -> usize, width: u32) -> bool {
-                let n = keys.len();
-                let s = SPREAD_SAMPLE;
-                let mut seen = [0u16; 1 << SPREAD_BITS];
-                let (mut distinct, mut asc, mut most) = (0usize, 0usize, 0u16);
-                let mut prev = keys[0];
-                for i in 0..s {
-                    let k = keys[i * (n / s)];
-                    let d = digit(&k);
-                    distinct += (seen[d] == 0) as usize;
-                    seen[d] += 1;
-                    most = most.max(seen[d]);
-                    asc += (i > 0 && k > prev) as usize;
-                    prev = k;
-                }
-                let buckets = (1usize << width) as f64;
-                let uniform = buckets * (1.0 - (-(s as f64) / buckets).exp());
-                distinct as f64 >= uniform / 2.0
-                    && (most as usize) * 64 <= s
-                    && (s / 4..=3 * s / 4).contains(&asc)
             }
 
             /// Consecutive digit values grouped into buckets of about
@@ -288,27 +171,13 @@ macro_rules! roller_width {
     };
 }
 
-// The float encoded-key rollercoasters: tests and dev measures only (f32 and
-// f64 sort their raw bits through the i32 / i64 engines).
-#[cfg(test)]
-roller_width!(u64, w64, d64, r64, MAX_BITS, false);
+// The float encoded-key rollercoaster: tests and dev measures only (f32 sorts its raw
+// bits through the i32 engine).
 #[cfg(any(test, feature = "ab"))]
-roller_width!(u32, w32, d32, r32, MAX_BITS, false);
-roller_width!(u64, wu64, du64, ru64, MAX_BITS_INT64, true);
-roller_width!(u32, wu32, du32, ru32, MAX_BITS, false);
-roller_width!(u64, wi64, di64, ri64, MAX_BITS_INT64, true);
-// The raw bits of f64 keys read as i64 (`chain64::cf64`): digits up to
-// `MAX_BITS`. Their top bits are the sign and the exponent, so the keys
-// gather on a few values of a 12-bit top digit (as Exponential for the
-// integers, see `MAX_BITS_INT64`) and the wider digit splits them in one
-// pass. Cold, against `MAX_BITS_INT64`, 1M-3M keys: Core Ultra 9 185H
-// 1.1-1.4x faster on 13 spread shapes of 21, the others tied; on the
-// Snapdragon X only once the negatives are flipped next to the positives
-// (`ravenous::f64`), as the top digit then no longer falls on the empty gap
-// between the two signs.
-roller_width!(u64, wi64, di64, rf64, MAX_BITS, true);
-roller_width!(u32, wi32, di32, ri32, MAX_BITS, false);
-roller_width!(u128, wu128, du128, ru128, MAX_BITS, false);
-roller_width!(u128, wi128, di128, ri128, MAX_BITS, false);
+roller_width!(u32, w32, d32, r32, MAX_BITS);
+roller_width!(u32, wu32, du32, ru32, MAX_BITS);
+roller_width!(u32, wi32, di32, ri32, MAX_BITS);
+roller_width!(u128, wu128, du128, ru128, MAX_BITS);
+roller_width!(u128, wi128, di128, ri128, MAX_BITS);
 
 #[cfg(test)] mod tests;

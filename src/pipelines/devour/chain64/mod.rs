@@ -16,8 +16,9 @@
 //! 5. beyond: the radix path (`path`: a sorted half then its tail, merged,
 //!    a descending tail merged without its reversal), with the detectors
 //!    (`detect`, among them keys over many magnitudes sorted by magnitude)
-//!    and the engine of each chunk (`sort_chunk`): the DLSD, the
-//!    rollercoaster from `roller_from()` keys (x86: 2^18 and L2 / 12; ARM:
+//!    and the engine of each chunk (`sort_chunk`): the DLSD,
+//!    pantagruel from `split_from()` keys (x86: 2^18, 2^17 on
+//!    the Intel CPUs with a large L2, and L2 / 12; ARM:
 //!    the profile's threshold); from 2^22 keys whose span fits 32 bits, or
 //!    from 4096 keys with a global trend under local noise, the keys
 //!    narrowed in place and sorted by the u32 chain (`narrow64`).
@@ -26,16 +27,16 @@
 //! engines in `engines/chain64.rs` (macros invoked in the module, on its aliases).
 
 macro_rules! chain64 {
-    ($m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $r:ident, $sm:ident) => {
+    ($m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $sm:ident) => {
         chain64!(
-            @chain $m, $t, $enc, $d, $s, $w, $r, $sm,
+            @chain $m, $t, $enc, $d, $s, $w, $sm,
             crate::pipelines::devour::profile64::int64
         );
     };
     // `$p`: the profile of the instance (`profile64`): the choices proper to
     // a key type (the integers' profile changes nothing; f64 on raw bits:
     // `ravenous::f64::profile`).
-    (@chain $m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $r:ident, $sm:ident,
+    (@chain $m:ident, $t:ty, $enc:ident, $d:ident, $s:ident, $w:ident, $sm:ident,
      $($p:ident)::+) => {
         // Lints that macro code hid and the included parts now show: casts that are
         // needed in the other instance of the macro (u32 / i32, u64 / i64), and index
@@ -51,14 +52,15 @@ macro_rules! chain64 {
             use crate::detectors::inspect::presorted::{
                 presorted, presorted_by, probe_pairs, repair_nearly_sorted_clear, Unsorted,
             };
-            use crate::detectors::shape::clustered;
+            use crate::detectors::shape::{clustered, packed};
             use crate::detectors::special::heavy::{dominant, heavy_sorted_by, HEAVY_MIN};
             use crate::detectors::special::plateaus::plateaus;
             use crate::detectors::special::{spread, DENSE_MIN, SAMPLE};
             use crate::detectors::verge::verge_sort_preprocessing_fast;
             use crate::engines::merge::{self, merge_runs};
+            use crate::engines::tiny::MERGED_MOST;
             use crate::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
-            use crate::engines::{dlsd::$d as dd, lsd::$w as ww, magnitude, roller::$r as rr};
+            use crate::engines::{dlsd::$d as dd, lsd::$w as ww, magnitude, pantagruel};
             use crate::pipelines::devour::keys::*;
             use crate::pipelines::devour::DevourSort;
             use crate::pipelines::path::{
@@ -97,25 +99,35 @@ macro_rules! chain64 {
             /// and nearly sorted shapes than its engine).
             const PATH_FROM: usize = 1000;
 
-            /// The rollercoaster from this size (L2 / 12: where it equals the
-            /// DLSD on ARM; on x86 the DLSD stays faster up to `ROLLER_KEYS_MIN`
+            /// Pantagruel from this size (L2 / 12: where it equals the
+            /// DLSD on ARM; on x86 the DLSD stays faster up to `SPLIT_KEYS_MIN`
             /// keys: Haswell 100k 1.4x, Ryzen cold 50k-100k 43 cells faster of
             /// 62).
-            fn roller_min() -> usize { budget(Budget::Roller64) / 12 }
+            fn roller_min() -> usize { budget(Budget::Split64) / 12 }
 
-            /// Where the engine step takes the rollercoaster.
-            pub(crate) fn roller_from() -> usize {
+            /// Where the engine step takes pantagruel.
+            pub(crate) fn split_from() -> usize {
                 if cfg!(target_arch = "aarch64") {
-                    return profile::roller_from_arm();
+                    return profile::split_from_arm();
                 }
-                roller_min().max(ROLLER_KEYS_MIN)
+                roller_min().max(if large_l2_intel() { 1 << 17 } else { SPLIT_KEYS_MIN })
             }
 
-            /// Fewest keys for the rollercoaster (Ryzen cold: the DLSD faster
-            /// up to 200k keys, even at 262k, the rollercoaster from 350k,
-            /// 0.65-0.75 of its time at 1M; from 2^20 keys it lost 28 cells of
-            /// 62 at 500k-1M).
-            const ROLLER_KEYS_MIN: usize = 1 << 18;
+            /// Fewest keys for it (Ryzen cold: the DLSD faster than the engine of large
+            /// arrays up to 200k keys, even at 262k, slower from 350k).
+            const SPLIT_KEYS_MIN: usize = 1 << 18;
+
+            /// The Intel CPUs with an L2 of 1 MiB at least: once the DLSD's two arrays are
+            /// over it, its passes wait for a slower L3 than AMD's, and the split pays as soon
+            /// as `roller_min` says (Core Ultra 185H, 200k and 250k keys, 227 cells each:
+            /// 91 and 96 faster, 26 and 30 slower, `f64` the most; Ryzen 9 3950X: the other
+            /// way round).
+            fn large_l2_intel() -> bool {
+                #[cfg(target_arch = "x86_64")]
+                return crate::engines::vendor::intel() && crate::cache::l2_bytes() >= 1 << 20;
+                #[cfg(not(target_arch = "x86_64"))]
+                return false;
+            }
 
             /// Fewest keys narrowed to 32 bits in the engine step (1M-3M:
             /// mixed, the u32 chain no faster).
@@ -167,12 +179,11 @@ pub(crate) fn prefix_refusal_capped(n: usize) -> bool {
 /// Exponential pull opposite ways, 0.87-0.95 against 1.09-1.19).
 const PREFIX_REFUSAL_X86_MAX: usize = 1024;
 
-chain64!(cu64, u64, id64, du64, su64, wu64, ru64, mu64);
-chain64!(ci64, i64, flip64, di64, si64, wi64, ri64, mi64);
-// The raw bits of f64 keys as i64 (`ravenous::f64`): the i64 chain with the
-// float digit width in its rollercoaster (`roller::rf64`) and the float
+chain64!(cu64, u64, id64, du64, su64, wu64, mu64);
+chain64!(ci64, i64, flip64, di64, si64, wi64, mi64);
+// The raw bits of f64 keys as i64 (`ravenous::f64`): the i64 chain with the float
 // profile.
 chain64!(
-    @chain cf64, i64, flip64, di64, si64, wi64, rf64, mi64,
+    @chain cf64, i64, flip64, di64, si64, wi64, mi64,
     crate::pipelines::ravenous::f64::profile
 );

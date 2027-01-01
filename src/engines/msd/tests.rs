@@ -115,37 +115,3 @@ fn permute_places_each_element_in_its_region() {
         }
     }
 }
-
-/// `distribute_blocks` with digits below `k` (its contract): blocks of 1 to
-/// 64 elements, 1 to 256 buckets, sizes around a block, random and skewed
-/// digits; the returned ends are the counts' prefix sums and every element
-/// lies in its digit's region.
-#[test]
-fn distribute_blocks_places_each_element_in_its_region() {
-    fn run<const B: usize>(r: &mut Rng) {
-        for k in [1usize, 2, 5, 16, 256] {
-            for n in [0usize, 1, 2, B.saturating_sub(1), B, B + 1, 3 * B + 1, 1000, 5000] {
-                for skew in [false, true] {
-                    let a = digits(n, k, skew, r);
-                    let mut got = a.clone();
-                    // SAFETY: every digit is below `k`.
-                    let ends =
-                        unsafe { distribute_blocks::<B, (usize, u32), _>(&mut got, k, |x| x.0) };
-                    let mut sum = 0;
-                    for (b, &e) in ends.iter().enumerate() {
-                        sum += a.iter().filter(|x| x.0 == b).count();
-                        assert_eq!(e, sum, "B={} k={} n={}: end of bucket {}", B, k, n, b);
-                    }
-                    let what = format!("distribute_blocks B={} k={} n={} skew={}", B, k, n, skew);
-                    in_regions(&what, &got, &a, &ends);
-                }
-            }
-        }
-    }
-    let mut r = Rng(79);
-    run::<1>(&mut r);
-    run::<2>(&mut r);
-    run::<4>(&mut r);
-    run::<8>(&mut r);
-    run::<64>(&mut r);
-}

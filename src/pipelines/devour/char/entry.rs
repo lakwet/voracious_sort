@@ -5,12 +5,23 @@
 
 /// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
 pub(crate) fn sort(arr: &mut [Key]) {
-    if arr.len() <= NETWORK_MAX {
+    if arr.len() > NETWORK_MAX {
+        sort_large(arr);
+    } else if !tiny(arr, 0) {
         trace!("network");
         network_sort(bits_of(arr), codec, codec);
-    } else {
-        sort_large(arr);
     }
+}
+
+/// At most `1 << blocks_log` blocks sorted by the networks, then merged (`engines::tiny`): false,
+/// nothing done, when the array is not small enough.
+#[inline(always)]
+fn tiny(arr: &mut [Key], blocks_log: u32) -> bool {
+    let sorted = crate::engines::tiny::sort32(bits_of(arr), codec(0), blocks_log);
+    if sorted {
+        trace!("tiny");
+    }
+    sorted
 }
 
 /// Arrays beyond the sorting network.
@@ -18,7 +29,9 @@ pub(crate) fn sort(arr: &mut [Key]) {
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
     chain! {
-        "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec, codec) };
+        "merge_small" if n <= MERGE_MAX && !crate::engines::tiny::available() => do {
+            merge_sort(bits_of(arr), codec, codec)
+        };
     }
     let Some(known) = order_steps(arr) else {
         return;
@@ -26,12 +39,15 @@ fn sort_large(arr: &mut [Key]) {
     // A sorted head of half the array: its tail first, then one
     // merge (the whole path).
     let head = known.ascending_prefix >= n / 2;
+    if tiny(arr, FEW_BLOCKS_LOG) || (!head && tiny(arr, FEW_BLOCKS_LOG + 1)) {
+        return;
+    }
     if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
         direct(arr);
         return;
     }
     chain! {
-        "std_small" if n <= SMALL => do { arr.sort_unstable() };
+        "std_small" if n <= SMALL && !head => do { arr.sort_unstable() };
     }
     if n <= LIGHT_MAX && !head {
         if n <= SHORT32_MAX {
@@ -125,7 +141,8 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
     // values within a range narrower than n (Binary) left to the
     // range count (Ryzen: Binary 500 1.23-1.27 through few4).
     let probes = cfg!(target_arch = "aarch64") || n >= PROBES_X86_MIN;
-    if probes && n > 128 && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
+    let few_from = most_keys(FEW_BLOCKS_LOG).max(128);
+    if probes && n > few_from && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
         return None;
     }
     Some(known)
@@ -219,6 +236,9 @@ pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
             trace!("light_dense");
             return;
         }
+    }
+    if tiny(arr, BLOCKS_LOG) {
+        return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
 }
