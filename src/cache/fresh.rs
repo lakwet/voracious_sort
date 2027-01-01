@@ -24,8 +24,10 @@ pub(crate) fn dear_pages<T: Copy>(buffer: &mut Vec<MaybeUninit<T>>, n: usize) ->
         return forced;
     }
     let page = super::page_bytes() / size_of::<T>();
-    if cfg!(target_family = "wasm") || n < 2 * PAGES * page {
-        // No clock there, or too few pages to tell.
+    // The systems whose clock is sure: on others, asking for the time may panic.
+    let clock = cfg!(any(unix, windows)) && !cfg!(target_family = "wasm");
+    if !clock || n < 2 * PAGES * page {
+        // No time to read, or too few pages to tell.
         return false;
     }
     buffer.clear();

@@ -55,7 +55,8 @@ fn long_runs_end_where_they_break() {
                 // The second run starts under the first key.
                 let at =
                     |i: usize| if i < broken { i as i64 } else { i as i64 - broken as i64 - 1 };
-                let key = |i: usize| ($low + at(i)) as $t;
+                // (Wrapping: `u64` keys go on over 2^63.)
+                let key = |i: usize| i64::wrapping_add($low, at(i)) as $t;
                 let up: Vec<$t> = (0..n).map(key).collect();
                 let down: Vec<$t> = up.iter().rev().copied().collect();
                 for start in [0, 1, 63, 64, 65, 300] {
