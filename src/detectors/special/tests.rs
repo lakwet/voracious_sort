@@ -168,6 +168,15 @@ fn plateaus() {
         let a: Vec<u32> = (0..n).map(|_| r.next() as u32).collect();
         assert!(!plateaus::plateaus(&mut a.clone(), 0));
     }
+    // The fewest keys looked at.
+    for n in [999usize, 1000] {
+        let mut got: Vec<u64> = (0..n).map(|i| (i / 40) as u64 * 0x9E37_79B9 % 1000).collect();
+        let values = got.clone();
+        let done = plateaus::plateaus(&mut got, 32);
+        assert_eq!(done, n == 1000);
+        assert!(if done { sorted_by(&got, |x| x) } else { got == values });
+        assert!(same_values(&got, &values));
+    }
 }
 
 /// Heavy hitters: half the keys on one value, a fifth on another, the

@@ -288,6 +288,12 @@ fn few_keys_counted_in_bytes() {
             want.sort_unstable();
             exact_count(&mut keys, 0, width, |k| k, |k| k);
             assert!(keys == want, "{} keys, {} values", n, width);
+            // A value on half of them: its counter of one byte starts again many times.
+            keys.iter_mut().step_by(2).for_each(|key| *key = width as u32 - 3);
+            let mut want = keys.clone();
+            want.sort_unstable();
+            exact_count(&mut keys, 0, width, |k| k, |k| k);
+            assert!(keys == want, "{} keys, {} values, one on half", n, width);
         }
     }
 }

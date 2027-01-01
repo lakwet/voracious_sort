@@ -71,7 +71,7 @@ impl Cut {
             };
         }
         let bits = keys.div_ceil(plan.aim).next_power_of_two().trailing_zeros();
-        // Fewer than 32 buckets: a read and a write of the keys for too little.
+        // Fewer buckets than `LEAST` says: a read and a write of the keys for too little.
         let bits = bits
             .clamp(LEAST[usize::from(plan.few)].min(plan.most), plan.most)
             .min(vary.count_ones());

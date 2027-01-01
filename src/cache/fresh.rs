@@ -36,7 +36,7 @@ pub(crate) fn dear_pages<T: Copy>(buffer: &mut Vec<MaybeUninit<T>>, n: usize) ->
     let start = std::time::Instant::now();
     for i in 0..PAGES {
         let place = std::hint::black_box(&mut room[(2 * i + 1) * n / (2 * PAGES)]);
-        // SAFETY: a place of the room; a byte that nothing reads.
+        // SAFETY: a place of the room; a value that nothing reads.
         unsafe { std::ptr::write_bytes(place, 0, 1) };
         std::hint::black_box(place);
     }

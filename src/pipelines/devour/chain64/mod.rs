@@ -16,7 +16,9 @@
 //! 5. beyond: the radix path (`path`: a sorted half then its tail, merged,
 //!    a descending tail merged without its reversal), with the detectors
 //!    (`detect`, among them keys over many magnitudes sorted by magnitude)
-//!    and the engine of each chunk (`sort_chunk`): the DLSD,
+//!    and the engine of each chunk (`sort_chunk`): the DLSD, or from
+//!    `pantagruel::FEW_FROM` keys pantagruel with little memory when the
+//!    pages of a buffer are new and cost more than it (`cache::fresh`);
 //!    pantagruel from `split_from()` keys (x86: 2^18, 2^17 on
 //!    the Intel CPUs with a large L2, and L2 / 12; ARM:
 //!    the profile's threshold); from 2^22 keys whose span fits 32 bits, or

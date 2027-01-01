@@ -4,10 +4,11 @@
 // (imports, `Key`, the engines' aliases) and the other parts.
 
 /// The separate small sort (`SMALL` to `SEPARATE_MAX` keys, after the constant and presorted
-/// checks): from `PATH_FROM` keys the ordered shapes the light chain leaves to the path, when they
-/// also show a `global_trend`, go to the path; everything else to the small engine
-/// (`sort_small64.rs`), no other detector: its own min / max and sample count the spans below n
-/// and the few values. Against the light chain, cold, 300 to 3000 keys: up to twice as many cells
+/// checks): from `PATH_FROM` keys the long runs of one key are set in order as runs, and the
+/// ordered shapes the light chain leaves to the path, when they also show a `global_trend`, go to
+/// the path; up to `MERGED_MOST` keys, those within a narrow range are counted; everything else to
+/// the small engine (`sort_small64.rs`): its own min / max and sample count the spans up to n and
+/// the few values. Against the light chain, cold, 300 to 3000 keys: up to twice as many cells
 /// won over the best other crate (Ryzen 9 3950X, Snapdragon X).
 fn separate(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();

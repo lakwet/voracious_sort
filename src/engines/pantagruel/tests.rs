@@ -223,13 +223,19 @@ fn pantagruel_sixteen_liars() {
 /// next cut is an even one. Few cuts, where one that trusts the sample takes 2049 keys away.
 #[test]
 fn pantagruel_cut_by_liars() {
-    let (n, block, mut r) = (200_000, LARGE.block / size_of::<u64>(), Rng(8));
-    let plan = Plan { finish: 32 << 10, aim: 1000, ..LARGE };
+    cut_by_liars(Plan { finish: 32 << 10, aim: 1000, ..LARGE }, 30);
+    // Its even cuts take 3 bits away at least, not 5.
+    cut_by_liars(Plan { finish: 32 << 10, aim: 1000, ..FEW }, 60);
+}
+
+/// The array of `pantagruel_cut_by_liars` against `plan`: fewer cuts than `most`.
+fn cut_by_liars(plan: Plan, most: usize) {
+    let (n, block, mut r) = (200_000, plan.block / size_of::<u64>(), Rng(8));
     let mut keys = vec![0u64; n];
     let (space, mut value) = (Space::new(&mut keys, plan), u64::MAX);
     let (head, blocks, tail) = space.ends();
     let (start, end) = (head.end, head.end + blocks * block);
-    let step = |keys: usize| keys.div_ceil(super::cut::looks(keys, false));
+    let step = |keys: usize| keys.div_ceil(super::cut::looks(keys, plan.few));
     // The places in the order that the keys go to their bucket: the ends, then the blocks.
     let mut at: Vec<usize> = head.chain(tail).chain(start..end).collect();
     drop(space);
@@ -251,7 +257,7 @@ fn pantagruel_cut_by_liars() {
     space.sort_lists(lists, 0, vary);
     let cuts = space.cuts;
     assert!(keys == want);
-    assert!(cuts < 30, "{} cuts", cuts);
+    assert!(cuts < most, "{} cuts", cuts);
 }
 
 /// `varying`: every bit that differs, wherever its key is.
@@ -329,7 +335,7 @@ fn packets(sizes: &[u64], widths: &[u32]) {
 #[test]
 fn miri_pantagruel_packets() { packets(&[5, 40], &[22]) }
 
-/// Once and a half the cache, in keys of 4 bytes; never with a small L2 or large pages.
+/// Once and a half the cache, in keys of 4 bytes; never with a small L2.
 #[test]
 fn pantagruel_from_32() {
     assert_eq!(from_32(12 << 20, false), 4_718_592);

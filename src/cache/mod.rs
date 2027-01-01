@@ -188,14 +188,14 @@ thread_local! {
 #[inline]
 pub(crate) fn small_l2() -> bool {
     // The proofs hold for both answers; the system files that tell, they would read for ever.
-    #[cfg(kani)]
+    #[cfg(all(kani, feature = "kani_proofs"))]
     return kani::any();
-    #[cfg(not(kani))]
+    #[cfg(not(all(kani, feature = "kani_proofs")))]
     small_l2_read()
 }
 
 /// `small_l2`, as the tests or the system say.
-#[cfg(not(kani))]
+#[cfg(not(all(kani, feature = "kani_proofs")))]
 #[inline]
 fn small_l2_read() -> bool {
     #[cfg(test)]

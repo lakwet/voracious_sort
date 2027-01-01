@@ -255,3 +255,28 @@ fn few_values_counted_or_refused() {
         assert!(got == want, "{} keys, {:x}..", keys.len(), keys[0]);
     }
 }
+
+/// `counted64`, whose answer depends on the spread of the keys alone: from `least` values to one
+/// less than the keys, the first and the last key (looked at both) at the ends of the range.
+#[test]
+fn counted_from_least_values() {
+    let mut r = Rng(43);
+    for n in [151usize, 300, 2048] {
+        for values in [1u64, 2, 4, 5, 6, 100, n as u64, n as u64 + 1, 1 << 40] {
+            for least in [1usize, 5] {
+                let mut keys: Vec<u64> = (0..n).map(|_| (1 << 50) + r.next() % values).collect();
+                keys[0] = 1 << 50;
+                keys[n - 1] = (1 << 50) + values - 1;
+                for flip in [0, 1 << 63, u64::MAX] {
+                    let (mut got, mut want) = (keys.clone(), keys.clone());
+                    let done = counted64(&mut got, |key| key ^ flip, |code| code ^ flip, least);
+                    assert_eq!(done, (least..=n).contains(&(values as usize)), "{} {}", n, values);
+                    if done {
+                        want.sort_unstable_by_key(|&key| key ^ flip);
+                    }
+                    assert!(got == want, "{} keys, {} values", n, values);
+                }
+            }
+        }
+    }
+}

@@ -152,7 +152,8 @@ fn scan_forward_by<const B: usize, T, F: Fn(&T, &T) -> bool>(
     n
 }
 
-/// `explore_forward_asc` with `B` pairs per block.
+/// `explore_forward_asc` with `B` pairs per block; on x86-64 with AVX2, over `LONGER` keys, by
+/// `asc_long` whatever `B` is.
 #[inline]
 pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
@@ -162,7 +163,7 @@ pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: u
     scan_forward_by::<B, T, _>(arr, start, |a, b| a <= b)
 }
 
-/// `explore_forward_desc` with `B` pairs per block (x86-64: as above).
+/// `explore_forward_desc` with `B` pairs per block; over `LONGER` keys as `explore_forward_asc_by`.
 #[inline]
 pub fn explore_forward_desc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
