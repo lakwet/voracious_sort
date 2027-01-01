@@ -91,7 +91,7 @@ fn shared_bits_counted_as_sorted() {
                 1 => (next() % packets).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (next() >> low),
                 2 => next() % packets,
                 _ if next() % 10 == 0 => next(),
-                _ => (next() % packets) << 40 | next() % 1000,
+                _ => ((next() % packets) << 40) | (next() % 1000),
             })
             .collect();
         sample.sort_unstable();
