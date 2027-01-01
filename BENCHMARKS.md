@@ -8,7 +8,7 @@ heatmaps, losses, one type across machines.
 
 ```sh
 make bench                  # every key type, 1 000 to 10 000 000 elements
-make bench-type T=u64       # one key type (u8 ... i128, f32, f64, char), 500 to 30 000 000, cold
+make bench-type T=u64       # one key type (u8 ... i128, f32, f64, char), 50 to 30 000 000, cold
 make bench-16               # u16 and i16, generic then native build (4 runs)
 make bench-records          # structs sorted by key (T=u64: keys of one type)
 make bench-big              # 30 million elements and more, as far as the RAM allows
@@ -42,34 +42,36 @@ the rival sorts as its dependencies: the library itself depends on nothing but
   random tail). Floats add NaNs, infinities and signed zeros; records add
   sizes from 8 to 128 bytes. Each family and why it is there:
   [The data we sort](articles/03-generators.md).
-- **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 500 to
-  30 000 000 for one type (`make bench-type`, `make bench-16`), 500 to
-  10 000 000 for the records, and from 30 million up to what the memory
-  holds for the large benchmarks
-  (the array, its copy and a buffer within half the RAM; a size that does
-  not fit is written as skipped).
-- **Very small arrays are not my focus**, even though there is code for
-  them: below a few hundred elements, the sort is mostly no longer a radix
-  sort but other techniques, another kind of engineering, and the results
-  at these sizes say little about the radix sort. Even a ratio of 2
-  between two sorts is, at these sizes, a gap of a few microseconds, and
-  sometimes only nanoseconds: a single interrupt, a context switch, a page
-  fault or a burst of cache misses elsewhere in the program costs as much or
-  more. In real use, such a gap is lost in the noise, which is of another
-  order of magnitude. By key type:
-  - integers up to 64 bits, `char` and floats: sorting networks up to 32
-    elements; integers and `char`: then small blocks merged together up to
-    64;
-  - 32-, 64- and 128-bit integers, `char` and floats: then a check for
-    sorted or reversed input and the standard library's `sort_unstable`, up
-    to 96 elements for 32-bit keys, 150 for 64-bit keys, 64 for 128-bit
-    keys, 200 for `char`, 350 for `f32` and 700 for `f64`;
+- **The sizes**: 1 000 to 10 000 000 elements for `make bench`, 50 to
+  30 000 000 for one type (`make bench-type`, `make bench-16`), with a power
+  of two among them, 1 048 576 (a common size, at which the writes of a radix
+  pass may evict each other from the cache), 500 to 10 000 000 for the
+  records, and from 30 million up to what the memory holds for the large
+  benchmarks (the array, its copy and a buffer within half the RAM; a size
+  that does not fit is written as skipped).
+- **Small arrays count too**: since 3.0.1, from 50 keys. They were long left
+  aside here, below a few hundred keys the sort being mostly no longer a radix
+  sort; but programs sort far more small arrays than large ones. Arrays of
+  less than 32 keys go through the same networks, but nothing is optimised
+  for them in particular. Two things to keep in mind when reading these
+  sizes: reading the clock takes some tens of ns per sort, the same for every
+  sort, so that the ratios look smaller than they are; and a ratio of 2 is a
+  gap of some tens or hundreds of ns, which shows in a program that sorts
+  small arrays all day long, not in one that sorts a few. By key type:
+  - integers up to 64 bits, `char` and floats, with AVX2 or NEON: sorting
+    networks in the vector registers, up to 128 keys of 32 bits and 64 keys of
+    64 bits (112 and 56 on ARM64); integers and `char`: then such blocks
+    merged two by two, up to about 1 000 keys of 32 bits and 170 to 260 keys
+    of 64 bits;
+  - the same types without AVX2 or NEON, and 128-bit integers: networks or
+    small blocks merged, up to 64 elements, then the standard library's
+    `sort_unstable`, up to 64 to 700 elements according to the type;
   - `u8` / `i8`: one counting pass (256 counters) right after the merge;
     `u16` / `i16`: a short byte LSD with its buffer on the stack; `bool`: one
     counting pass and two fills;
   - records: their own path at every size, except large records sorted
     unstably, which take the standard library's quicksort below 32 768.
-- **The sorts**: voracious 2.1.x, voracious 1.x, the standard library sort
+- **The sorts**: voracious, the standard library sort
   (stable or unstable, as the case) and the best other crates of each type:
   the two fastest on that type, and a third one where it beats voracious on
   cases the two others do not (chosen on an earlier full benchmark over three
