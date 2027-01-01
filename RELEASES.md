@@ -1,4 +1,4 @@
-# Version **3.0.1** (date to be set)
+# Version **3.0.1** (2027-01-01)
 
 The sort on one thread, faster, above all on small arrays. Nothing changes in
 the API, nor in the order of the results.
