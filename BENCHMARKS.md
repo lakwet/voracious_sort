@@ -149,8 +149,8 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 
 ## Results of 3.0.1, one thread
 
-For now `u32` on an Apple M2 and a Core Ultra 9 185H, and `u64` on the M2; the
-other types are added here as they are measured. 50 to 30 million keys, cold.
+`u32`, `u64` and `f32` on an Apple M2 and a Core Ultra 9 185H; other types may be
+added here as they are measured. 50 to 30 million keys, cold.
 Against the best other crate of each cell (tessera-order among them, which the
 results of 2.1.13 below did not have):
 
@@ -159,9 +159,13 @@ results of 2.1.13 below did not have):
 | `u32`, Apple M2 | 693 | 128 | 110 (12 %) |
 | `u32`, Core Ultra 9 185H | 729 | 54 | 148 (16 %) |
 | `u64`, Apple M2 | 920 | 118 | 140 (12 %) |
+| `u64`, Core Ultra 9 185H | 752 | 144 | 282 (24 %) |
+| `f32`, Apple M2 | 940 | 57 | 86 (8 %) |
+| `f32`, Core Ultra 9 185H | 993 | 24 | 66 (6 %) |
 
-Mostly lost: arrays already in order (x86-64), permutations of 0..n, and some
-shapes of 200 to 1 000 keys. The files are in
+Mostly lost: arrays already in order (x86-64), permutations of 0..n, some shapes
+of 200 to 1 000 keys, and `u64` of 10 000 to 200 000 keys on the Core Ultra 9
+(27 to 34 % of the cells of each size). The files are in
 [`resultsbenchs/benchmark_3_0_1/`](resultsbenchs/benchmark_3_0_1/).
 
 ## Results of 3.0.0, several threads
