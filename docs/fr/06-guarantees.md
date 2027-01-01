@@ -32,8 +32,8 @@ lent pour l'instant). Les tableaux de longueur fixe jusqu'à 16 octets, sauf de
 chacun.
 
 Certaines voies utilisent la pile : jusqu'à environ 260 Kio pour des
-tableaux `u16` / `i16` de 65 536 clés ou plus, au plus environ 50 Kio pour
-des clés de 32 bits, 60 Kio pour des entiers de 64 bits et 80 Kio pour des
+tableaux `u16` / `i16` de 65 536 clés ou plus, au plus environ 75 Kio pour
+des clés de 32 bits et pour des entiers de 64 bits et 90 Kio pour des
 `f64`, à toute taille ; environ 14 Kio par octet de clé pour le tri
 instable par clé d'enregistrements de 64 octets ou plus (environ 300 Kio
 avec des clés de 128 bits, 120 Kio avec des clés de 64 bits). Les piles par
