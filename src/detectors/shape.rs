@@ -39,7 +39,14 @@ pub(crate) fn packed(sample: &[u64]) -> bool {
     // Eight packets or more: two or three are sorted as well by the digits that skip what is
     // between.
     let jumps = shared.iter().filter(|&&s| s + 11 < median).count();
-    jumps >= 8 && median - all > shared.len().ilog2() + 11
+    // No packet of an eighth of the keys: set apart from the others, it is still to be sorted, and
+    // each of its keys has waited for the place of the one before.
+    let (mut run, mut largest) = (1, 1);
+    for p in sample.windows(2) {
+        run = if (p[0] ^ p[1]).leading_zeros() + 11 < median { 1 } else { run + 1 };
+        largest = largest.max(run);
+    }
+    jumps >= 8 && median - all > shared.len().ilog2() + 11 && largest < (sample.len() / 8).max(8)
 }
 
 /// Tight clusters (many groups of nearby keys spread over the whole
