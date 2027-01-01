@@ -147,6 +147,23 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 - `python tools/gen_networks.py`: generates the sorting networks of the small
   arrays (`src/engines/small/networks.rs`).
 
+## Results of 3.0.1, one thread
+
+For now `u32` on an Apple M2 and a Core Ultra 9 185H, and `u64` on the M2; the
+other types are added here as they are measured. 50 to 30 million keys, cold.
+Against the best other crate of each cell (tessera-order among them, which the
+results of 2.1.13 below did not have):
+
+| Type, processor | Won | Tied | Lost |
+|---|---|---|---|
+| `u32`, Apple M2 | 693 | 128 | 110 (12 %) |
+| `u32`, Core Ultra 9 185H | 729 | 54 | 148 (16 %) |
+| `u64`, Apple M2 | 920 | 118 | 140 (12 %) |
+
+Mostly lost: arrays already in order (x86-64), permutations of 0..n, and some
+shapes of 200 to 1 000 keys. The files are in
+[`resultsbenchs/benchmark_3_0_1/`](resultsbenchs/benchmark_3_0_1/).
+
 ## Results of 3.0.0, several threads
 
 **In short:** on an Apple M2 (8 cores), on the median cell, `voracious_mt()` sorts
