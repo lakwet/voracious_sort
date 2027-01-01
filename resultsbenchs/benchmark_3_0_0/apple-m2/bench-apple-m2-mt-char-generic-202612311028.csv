@@ -1,0 +1,464 @@
+== machine
+cpu,Apple M2
+cpu details,8 physical cores
+power,lowpowermode         0
+arch,aarch64
+os,macos (macOS 14.0)
+threads,8
+ram,24.0 GiB
+l2,16384 KiB used (reported: 16384 KiB)
+caches,L1d 128 KiB, L2 16384 KiB, L3 ?
+page,16384 B
+target features,neon
+rustc,rustc 1.100.1 (20ddd0171 2026-11-25)
+sorts,voracious 3.0.0; voracious 1.2.2 (crates.io); std (rustc 1.100.1); rayon 1.12.0
+commit,3b8d77d
+settings,multithread, a pool of 8 threads, fresh copies, 7 to 1 measurements by size, fresh pages (every buffer of 128 KiB or more)
+
+== char mt (32 distributions; ns per key; ratios other / voracious, > 1: voracious faster)
+cols,char mt,size,gen,voracious,rayon,tessera,v1
+row,char mt,50000,Unif,1.556,6.038,2.760,6.107
+row,char mt,50000,Equal,0.045,0.421,0.059,0.418
+row,char mt,50000,Charset,0.395,3.160,0.619,3.131
+row,char mt,50000,Charset Den,0.509,3.151,2.907,3.122
+row,char mt,50000,Charset VDe,0.729,3.171,2.933,3.160
+row,char mt,50000,Sorted desc,0.113,2.170,0.842,2.162
+row,char mt,50000,Near sorted,0.528,2.221,2.120,2.153
+row,char mt,50000,Runs 8,0.469,4.960,2.179,4.961
+row,char mt,50000,Padded 90%,0.617,2.502,2.078,2.163
+row,char mt,50000,All planes,1.520,6.007,2.674,6.085
+row,char mt,50000,ASCII text,0.405,3.193,0.624,3.184
+row,char mt,50000,Latin text,0.414,3.231,0.634,3.252
+row,char mt,50000,Cyrillic,0.433,3.164,2.869,3.154
+row,char mt,50000,CJK text,1.111,4.394,3.992,4.346
+row,char mt,50000,Emoji,0.449,4.574,2.022,4.566
+row,char mt,50000,Mixed web,1.589,3.541,5.114,3.504
+row,char mt,50000,Digits CSV,0.407,3.059,0.644,3.019
+row,char mt,50000,Sorted text,0.072,0.419,0.347,0.416
+row,char mt,50000,Late emoji,0.432,3.169,4.046,3.152
+row,char mt,50000,BMP,1.592,6.000,2.051,6.150
+row,char mt,50000,DNA ACGT,0.465,3.505,1.051,3.435
+row,char mt,50000,Yes / No,0.173,1.761,1.993,1.770
+row,char mt,50000,Hex digest,0.406,2.994,0.639,2.983
+row,char mt,50000,Wide runs 8,2.186,10.229,4.255,10.306
+row,char mt,50000,Wide rnd runs,1.541,6.209,4.132,6.277
+row,char mt,50000,Wide near sorted,2.033,2.967,1.748,2.974
+row,char mt,50000,Wide sorted tail,1.820,6.762,4.760,7.685
+row,char mt,50000,Wide pipe organ,0.141,1.654,4.099,1.736
+row,char mt,50000,Wide jitter,2.356,4.523,4.316,4.527
+row,char mt,50000,Wide heavy 4,1.955,4.562,10.225,4.483
+row,char mt,50000,Wide sparse,0.883,3.401,5.038,3.113
+row,char mt,50000,Plateaus,0.490,3.044,2.131,3.058
+iter,char mt,50000,240,7
+sum,char mt,50000,voracious geo 0.59 ns (35 s)
+sum,char mt,50000,rayon geo 5.46 med 6.19 p10 2.33 wins 32/32
+sum,char mt,50000,tessera geo 3.22 med 3.37 p10 1.53 wins 31/32
+sum,char mt,50000,v1 geo 5.43 med 6.13 p10 2.29 wins 32/32
+row,char mt,100000,Unif,1.458,5.403,2.503,5.456
+row,char mt,100000,Equal,0.044,0.421,0.058,0.421
+row,char mt,100000,Charset,0.377,3.018,0.573,2.984
+row,char mt,100000,Charset Den,0.483,3.000,1.604,3.007
+row,char mt,100000,Charset VDe,0.663,3.063,3.648,3.054
+row,char mt,100000,Sorted desc,0.112,1.957,0.842,1.957
+row,char mt,100000,Near sorted,1.231,1.992,2.077,1.943
+row,char mt,100000,Runs 8,0.627,4.812,2.151,4.773
+row,char mt,100000,Padded 90%,0.674,2.198,2.038,1.917
+row,char mt,100000,All planes,1.477,5.380,2.495,5.468
+row,char mt,100000,ASCII text,0.391,3.064,0.578,3.062
+row,char mt,100000,Latin text,0.392,3.105,0.577,3.041
+row,char mt,100000,Cyrillic,0.401,3.073,1.178,3.021
+row,char mt,100000,CJK text,1.027,3.734,3.921,3.706
+row,char mt,100000,Emoji,0.430,3.817,1.721,3.835
+row,char mt,100000,Mixed web,1.643,3.433,4.613,3.385
+row,char mt,100000,Digits CSV,0.410,2.983,0.600,2.916
+row,char mt,100000,Sorted text,0.071,0.420,0.349,0.419
+row,char mt,100000,Late emoji,0.964,3.065,3.316,3.034
+row,char mt,100000,BMP,1.465,5.392,1.830,5.419
+row,char mt,100000,DNA ACGT,0.286,2.973,1.010,2.918
+row,char mt,100000,Yes / No,0.228,1.513,1.948,1.519
+row,char mt,100000,Hex digest,0.404,2.894,0.592,2.916
+row,char mt,100000,Wide runs 8,2.100,9.486,4.126,9.512
+row,char mt,100000,Wide rnd runs,1.607,5.486,3.908,5.587
+row,char mt,100000,Wide near sorted,2.341,2.822,1.868,2.786
+row,char mt,100000,Wide sorted tail,1.748,6.085,4.732,6.944
+row,char mt,100000,Wide pipe organ,0.157,1.399,4.164,1.419
+row,char mt,100000,Wide jitter,1.654,3.905,4.294,3.887
+row,char mt,100000,Wide heavy 4,1.918,4.214,6.199,4.196
+row,char mt,100000,Wide sparse,0.816,2.797,2.833,2.574
+row,char mt,100000,Plateaus,0.659,2.995,2.093,3.005
+iter,char mt,100000,120,7
+sum,char mt,100000,voracious geo 0.61 ns (32 s)
+sum,char mt,100000,rayon geo 4.83 med 4.62 p10 2.20 wins 32/32
+sum,char mt,100000,tessera geo 2.76 med 2.94 p10 1.47 wins 31/32
+sum,char mt,100000,v1 geo 4.80 med 4.61 p10 2.19 wins 32/32
+row,char mt,200000,Unif,1.409,4.947,2.425,4.998
+row,char mt,200000,Equal,0.044,0.420,0.058,0.422
+row,char mt,200000,Charset,0.376,2.787,0.556,2.782
+row,char mt,200000,Charset Den,0.432,2.830,2.715,2.818
+row,char mt,200000,Charset VDe,0.625,2.768,3.031,2.771
+row,char mt,200000,Sorted desc,0.112,1.905,0.839,1.910
+row,char mt,200000,Near sorted,1.207,1.965,2.057,1.952
+row,char mt,200000,Runs 8,0.623,4.507,2.121,4.503
+row,char mt,200000,Padded 90%,0.672,1.924,2.015,1.658
+row,char mt,200000,All planes,1.420,4.960,2.423,5.039
+row,char mt,200000,ASCII text,0.390,2.884,0.561,2.857
+row,char mt,200000,Latin text,0.389,2.893,0.562,2.890
+row,char mt,200000,Cyrillic,0.386,2.826,1.069,2.811
+row,char mt,200000,CJK text,0.791,3.284,3.338,3.243
+row,char mt,200000,Emoji,0.454,3.351,1.526,3.327
+row,char mt,200000,Mixed web,1.522,3.075,3.232,3.038
+row,char mt,200000,Digits CSV,0.408,2.901,0.586,2.867
+row,char mt,200000,Sorted text,0.073,0.412,0.354,0.413
+row,char mt,200000,Late emoji,0.939,2.888,3.619,2.893
+row,char mt,200000,BMP,1.127,4.892,1.716,4.963
+row,char mt,200000,DNA ACGT,0.286,2.894,0.987,2.841
+row,char mt,200000,Yes / No,0.218,1.352,1.926,1.345
+row,char mt,200000,Hex digest,0.400,2.760,0.582,2.775
+row,char mt,200000,Wide runs 8,2.104,9.014,4.186,9.106
+row,char mt,200000,Wide rnd runs,1.614,5.054,3.458,5.109
+row,char mt,200000,Wide near sorted,2.340,2.629,2.004,2.638
+row,char mt,200000,Wide sorted tail,1.743,5.588,4.792,6.434
+row,char mt,200000,Wide pipe organ,0.157,1.400,4.291,1.437
+row,char mt,200000,Wide jitter,1.647,3.532,4.363,3.579
+row,char mt,200000,Wide heavy 4,2.057,3.855,4.773,3.808
+row,char mt,200000,Wide sparse,0.807,2.430,2.666,2.166
+row,char mt,200000,Plateaus,0.645,2.829,2.067,2.792
+iter,char mt,200000,60,7
+sum,char mt,200000,voracious geo 0.59 ns (29 s)
+sum,char mt,200000,rayon geo 4.62 med 4.43 p10 2.02 wins 32/32
+sum,char mt,200000,tessera geo 2.76 med 2.75 p10 1.44 wins 31/32
+sum,char mt,200000,v1 geo 4.60 med 4.43 p10 2.00 wins 32/32
+row,char mt,400000,Unif,1.311,4.790,1.375,4.859
+row,char mt,400000,Equal,0.043,0.418,0.057,0.420
+row,char mt,400000,Charset,0.369,2.552,0.375,2.543
+row,char mt,400000,Charset Den,0.456,2.546,2.259,2.554
+row,char mt,400000,Charset VDe,0.608,2.597,3.090,2.603
+row,char mt,400000,Sorted desc,0.112,1.735,0.840,1.781
+row,char mt,400000,Near sorted,0.953,1.758,0.750,1.725
+row,char mt,400000,Runs 8,0.617,4.237,0.854,4.230
+row,char mt,400000,Padded 90%,0.664,1.792,0.767,1.524
+row,char mt,400000,All planes,1.303,4.787,1.357,4.880
+row,char mt,400000,ASCII text,0.382,2.805,0.412,2.783
+row,char mt,400000,Latin text,0.384,2.596,0.344,2.581
+row,char mt,400000,Cyrillic,0.379,2.732,1.676,2.725
+row,char mt,400000,CJK text,0.671,3.024,1.664,2.975
+row,char mt,400000,Emoji,0.393,3.095,1.164,3.039
+row,char mt,400000,Mixed web,1.494,2.886,4.105,2.860
+row,char mt,400000,Digits CSV,0.408,2.529,0.362,2.502
+row,char mt,400000,Sorted text,0.070,0.421,0.348,0.423
+row,char mt,400000,Late emoji,0.923,2.630,2.257,2.603
+row,char mt,400000,BMP,0.832,4.559,1.263,4.572
+row,char mt,400000,DNA ACGT,0.280,2.409,0.526,2.380
+row,char mt,400000,Yes / No,0.229,1.326,0.761,1.317
+row,char mt,400000,Hex digest,0.396,2.694,0.364,2.662
+row,char mt,400000,Wide runs 8,2.036,8.711,1.789,8.734
+row,char mt,400000,Wide rnd runs,1.420,4.887,1.425,4.961
+row,char mt,400000,Wide near sorted,2.386,2.567,1.738,2.554
+row,char mt,400000,Wide sorted tail,1.834,5.523,2.080,6.358
+row,char mt,400000,Wide pipe organ,0.155,1.269,1.782,1.293
+row,char mt,400000,Wide jitter,1.417,3.375,2.149,3.390
+row,char mt,400000,Wide heavy 4,1.991,3.345,3.434,3.302
+row,char mt,400000,Wide sparse,0.892,2.293,1.153,2.063
+row,char mt,400000,Plateaus,0.635,2.566,0.771,2.532
+iter,char mt,400000,30,7
+sum,char mt,400000,voracious geo 0.57 ns (25 s)
+sum,char mt,400000,rayon geo 4.51 med 5.48 p10 1.93 wins 32/32
+sum,char mt,400000,tessera geo 1.78 med 1.38 p10 0.89 wins 26/32
+sum,char mt,400000,v1 geo 4.49 med 5.50 p10 1.91 wins 32/32
+row,char mt,500000,Unif,1.166,4.810,1.210,4.838
+row,char mt,500000,Equal,0.043,0.411,0.057,0.425
+row,char mt,500000,Charset,0.369,2.553,0.313,2.565
+row,char mt,500000,Charset Den,0.433,2.595,2.034,2.625
+row,char mt,500000,Charset VDe,0.606,2.615,2.854,2.610
+row,char mt,500000,Sorted desc,0.112,1.691,0.849,1.721
+row,char mt,500000,Near sorted,0.989,1.726,0.722,1.704
+row,char mt,500000,Runs 8,0.618,4.147,0.800,4.122
+row,char mt,500000,Padded 90%,0.628,1.766,0.701,1.496
+row,char mt,500000,All planes,1.155,4.769,1.203,4.843
+row,char mt,500000,ASCII text,0.383,2.627,0.370,2.600
+row,char mt,500000,Latin text,0.381,2.622,0.330,2.582
+row,char mt,500000,Cyrillic,0.378,2.632,1.499,2.638
+row,char mt,500000,CJK text,0.641,3.003,1.586,2.992
+row,char mt,500000,Emoji,0.381,3.025,1.036,2.997
+row,char mt,500000,Mixed web,1.373,2.788,3.762,2.794
+row,char mt,500000,Digits CSV,0.400,2.593,0.404,2.572
+row,char mt,500000,Sorted text,0.070,0.419,0.347,0.413
+row,char mt,500000,Late emoji,0.922,2.787,2.184,2.756
+row,char mt,500000,BMP,0.781,4.355,1.129,4.404
+row,char mt,500000,DNA ACGT,0.279,2.799,0.501,2.750
+row,char mt,500000,Yes / No,0.219,1.243,0.693,1.235
+row,char mt,500000,Hex digest,0.392,2.497,0.361,2.467
+row,char mt,500000,Wide runs 8,2.022,8.706,1.605,8.769
+row,char mt,500000,Wide rnd runs,1.278,4.905,1.245,4.909
+row,char mt,500000,Wide near sorted,2.390,2.543,1.569,2.557
+row,char mt,500000,Wide sorted tail,1.764,5.523,1.926,6.339
+row,char mt,500000,Wide pipe organ,0.154,1.238,1.585,1.262
+row,char mt,500000,Wide jitter,1.343,3.355,2.018,3.369
+row,char mt,500000,Wide heavy 4,1.964,3.319,3.257,3.273
+row,char mt,500000,Wide sparse,0.827,2.293,1.023,2.035
+row,char mt,500000,Plateaus,0.637,2.701,0.725,2.671
+iter,char mt,500000,24,7
+sum,char mt,500000,voracious geo 0.55 ns (25 s)
+sum,char mt,500000,rayon geo 4.62 med 5.58 p10 2.03 wins 32/32
+sum,char mt,500000,tessera geo 1.70 med 1.31 p10 0.85 wins 24/32
+sum,char mt,500000,v1 geo 4.60 med 5.64 p10 2.04 wins 32/32
+row,char mt,1000000,Unif,0.963,4.835,0.951,1.449
+row,char mt,1000000,Equal,0.046,0.421,0.051,0.292
+row,char mt,1000000,Charset,0.221,2.491,0.294,1.106
+row,char mt,1000000,Charset Den,0.236,2.523,1.423,1.470
+row,char mt,1000000,Charset VDe,0.335,2.475,1.849,2.487
+row,char mt,1000000,Sorted desc,0.091,1.593,0.846,0.753
+row,char mt,1000000,Near sorted,0.265,1.640,0.571,1.462
+row,char mt,1000000,Runs 8,0.100,3.893,0.659,3.266
+row,char mt,1000000,Padded 90%,0.270,1.679,0.602,1.359
+row,char mt,1000000,All planes,0.961,4.788,0.932,1.366
+row,char mt,1000000,ASCII text,0.243,2.649,0.313,1.055
+row,char mt,1000000,Latin text,0.247,2.501,0.305,1.542
+row,char mt,1000000,Cyrillic,0.235,2.550,1.030,1.246
+row,char mt,1000000,CJK text,0.272,2.778,1.259,1.891
+row,char mt,1000000,Emoji,0.210,2.985,0.855,2.126
+row,char mt,1000000,Mixed web,0.755,2.516,2.288,2.477
+row,char mt,1000000,Digits CSV,0.251,2.458,0.312,0.835
+row,char mt,1000000,Sorted text,0.050,0.416,0.354,0.299
+row,char mt,1000000,Late emoji,0.242,2.501,2.607,2.136
+row,char mt,1000000,BMP,0.528,3.964,0.961,1.612
+row,char mt,1000000,DNA ACGT,0.269,2.532,0.399,0.882
+row,char mt,1000000,Yes / No,0.251,1.206,0.579,1.173
+row,char mt,1000000,Hex digest,0.246,2.550,0.300,0.822
+row,char mt,1000000,Wide runs 8,1.002,8.957,1.293,10.695
+row,char mt,1000000,Wide rnd runs,1.044,4.863,0.965,1.415
+row,char mt,1000000,Wide near sorted,1.767,2.567,1.253,2.050
+row,char mt,1000000,Wide sorted tail,0.968,5.668,1.619,2.171
+row,char mt,1000000,Wide pipe organ,0.121,1.170,1.449,2.348
+row,char mt,1000000,Wide jitter,1.485,3.313,1.761,1.920
+row,char mt,1000000,Wide heavy 4,0.678,3.166,2.883,3.079
+row,char mt,1000000,Wide sparse,0.519,2.219,0.911,3.381
+row,char mt,1000000,Plateaus,0.275,2.573,0.601,1.561
+iter,char mt,1000000,12,7
+sum,char mt,1000000,voracious geo 0.33 ns (20 s)
+sum,char mt,1000000,rayon geo 7.56 med 9.13 p10 4.28 wins 32/32
+sum,char mt,1000000,tessera geo 2.39 med 2.15 p10 0.99 wins 28/32
+sum,char mt,1000000,v1 geo 4.71 med 5.30 p10 1.42 wins 32/32
+row,char mt,5000000,Unif,0.985,4.921,0.791,1.065
+row,char mt,5000000,Equal,0.055,0.414,0.064,0.233
+row,char mt,5000000,Charset,0.146,2.209,0.244,0.664
+row,char mt,5000000,Charset Den,0.141,2.400,0.744,1.080
+row,char mt,5000000,Charset VDe,0.237,2.233,1.603,1.802
+row,char mt,5000000,Sorted desc,0.061,1.524,0.886,0.697
+row,char mt,5000000,Near sorted,0.164,1.533,0.494,0.978
+row,char mt,5000000,Runs 8,0.111,3.828,0.553,3.264
+row,char mt,5000000,Padded 90%,0.177,1.638,0.533,0.976
+row,char mt,5000000,All planes,0.989,4.780,0.778,1.019
+row,char mt,5000000,ASCII text,0.156,2.264,0.243,0.616
+row,char mt,5000000,Latin text,0.159,2.184,0.244,1.114
+row,char mt,5000000,Cyrillic,0.152,2.381,0.668,0.876
+row,char mt,5000000,CJK text,0.160,2.565,1.346,1.493
+row,char mt,5000000,Emoji,0.141,2.767,0.703,1.399
+row,char mt,5000000,Mixed web,0.370,2.490,2.052,1.782
+row,char mt,5000000,Digits CSV,0.159,2.240,0.243,0.525
+row,char mt,5000000,Sorted text,0.054,0.415,0.376,0.231
+row,char mt,5000000,Late emoji,0.157,2.518,1.878,1.347
+row,char mt,5000000,BMP,0.271,3.517,0.739,1.170
+row,char mt,5000000,DNA ACGT,0.162,1.597,0.297,0.588
+row,char mt,5000000,Yes / No,0.158,1.885,0.497,0.885
+row,char mt,5000000,Hex digest,0.164,2.389,0.260,0.542
+row,char mt,5000000,Wide runs 8,0.827,10.124,1.175,9.919
+row,char mt,5000000,Wide rnd runs,1.026,5.013,0.827,1.111
+row,char mt,5000000,Wide near sorted,1.664,2.790,1.389,2.034
+row,char mt,5000000,Wide sorted tail,0.768,5.794,1.727,1.796
+row,char mt,5000000,Wide pipe organ,0.095,1.155,1.200,1.835
+row,char mt,5000000,Wide jitter,0.756,3.268,1.447,1.836
+row,char mt,5000000,Wide heavy 4,0.449,3.074,3.276,2.119
+row,char mt,5000000,Wide sparse,0.500,2.300,0.846,2.771
+row,char mt,5000000,Plateaus,0.194,2.364,0.517,1.107
+iter,char mt,5000000,2,5
+sum,char mt,5000000,voracious geo 0.24 ns (11 s)
+sum,char mt,5000000,rayon geo 10.08 med 12.14 p10 4.83 wins 32/32
+sum,char mt,5000000,tessera geo 2.86 med 2.73 p10 0.83 wins 28/32
+sum,char mt,5000000,v1 geo 4.85 med 5.52 p10 1.22 wins 32/32
+row,char mt,10000000,Unif,0.770,4.628,0.822,1.089
+row,char mt,10000000,Equal,0.065,0.417,0.081,0.228
+row,char mt,10000000,Charset,0.134,2.074,0.253,0.614
+row,char mt,10000000,Charset Den,0.137,2.640,0.724,1.050
+row,char mt,10000000,Charset VDe,0.204,2.244,1.556,1.790
+row,char mt,10000000,Sorted desc,0.077,1.465,0.915,0.711
+row,char mt,10000000,Near sorted,0.160,1.496,0.491,0.914
+row,char mt,10000000,Runs 8,0.130,3.881,0.515,3.266
+row,char mt,10000000,Padded 90%,0.155,1.579,0.522,0.926
+row,char mt,10000000,All planes,0.780,4.686,0.824,1.056
+row,char mt,10000000,ASCII text,0.149,2.196,0.244,0.575
+row,char mt,10000000,Latin text,0.142,2.146,0.252,1.052
+row,char mt,10000000,Cyrillic,0.141,2.585,0.734,0.826
+row,char mt,10000000,CJK text,0.155,2.593,1.186,1.408
+row,char mt,10000000,Emoji,0.129,2.714,0.688,1.488
+row,char mt,10000000,Mixed web,0.327,2.219,2.062,1.649
+row,char mt,10000000,Digits CSV,0.151,2.199,0.263,0.500
+row,char mt,10000000,Sorted text,0.066,0.415,0.391,0.223
+row,char mt,10000000,Late emoji,0.143,2.636,1.741,1.307
+row,char mt,10000000,BMP,0.242,3.474,0.689,1.123
+row,char mt,10000000,DNA ACGT,0.163,3.004,0.313,0.556
+row,char mt,10000000,Yes / No,0.146,1.033,0.516,0.873
+row,char mt,10000000,Hex digest,0.152,2.239,0.259,0.478
+row,char mt,10000000,Wide runs 8,0.634,9.806,1.500,8.556
+row,char mt,10000000,Wide rnd runs,0.777,4.636,0.842,1.121
+row,char mt,10000000,Wide near sorted,1.453,2.867,1.072,2.363
+row,char mt,10000000,Wide sorted tail,0.636,5.395,2.190,1.749
+row,char mt,10000000,Wide pipe organ,0.101,1.155,1.057,1.487
+row,char mt,10000000,Wide jitter,0.593,2.903,1.761,2.041
+row,char mt,10000000,Wide heavy 4,0.422,2.935,2.223,1.944
+row,char mt,10000000,Wide sparse,0.334,2.219,0.839,2.673
+row,char mt,10000000,Plateaus,0.211,2.282,0.483,1.059
+iter,char mt,10000000,1,5
+sum,char mt,10000000,voracious geo 0.22 ns (11 s)
+sum,char mt,10000000,rayon geo 10.67 med 11.49 p10 6.00 wins 32/32
+sum,char mt,10000000,tessera geo 3.10 med 3.08 p10 1.08 wins 31/32
+sum,char mt,10000000,v1 geo 5.07 med 5.04 p10 1.63 wins 32/32
+row,char mt,20000000,Unif,0.626,4.320,0.813,0.990
+row,char mt,20000000,Equal,0.069,0.415,0.077,0.214
+row,char mt,20000000,Charset,0.137,2.248,0.241,0.556
+row,char mt,20000000,Charset Den,0.132,2.494,0.728,1.008
+row,char mt,20000000,Charset VDe,0.204,2.261,1.524,1.634
+row,char mt,20000000,Sorted desc,0.096,1.544,0.931,0.716
+row,char mt,20000000,Near sorted,0.155,1.543,0.573,0.810
+row,char mt,20000000,Runs 8,0.125,3.531,0.550,3.254
+row,char mt,20000000,Padded 90%,0.171,1.566,0.493,0.894
+row,char mt,20000000,All planes,0.629,4.273,0.807,0.998
+row,char mt,20000000,ASCII text,0.146,1.926,0.251,0.545
+row,char mt,20000000,Latin text,0.142,2.475,0.241,0.968
+row,char mt,20000000,Cyrillic,0.139,2.173,0.754,0.807
+row,char mt,20000000,CJK text,0.150,2.432,1.167,1.320
+row,char mt,20000000,Emoji,0.131,2.751,0.672,1.449
+row,char mt,20000000,Mixed web,0.292,2.554,2.074,1.539
+row,char mt,20000000,Digits CSV,0.151,2.566,0.256,0.458
+row,char mt,20000000,Sorted text,0.069,0.424,0.394,0.217
+row,char mt,20000000,Late emoji,0.143,2.023,1.628,1.233
+row,char mt,20000000,BMP,0.226,3.401,0.649,1.159
+row,char mt,20000000,DNA ACGT,0.154,2.996,0.319,0.530
+row,char mt,20000000,Yes / No,0.151,1.028,0.473,0.834
+row,char mt,20000000,Hex digest,0.149,1.974,0.243,0.467
+row,char mt,20000000,Wide runs 8,0.779,9.197,1.484,6.760
+row,char mt,20000000,Wide rnd runs,0.631,4.346,0.860,1.028
+row,char mt,20000000,Wide near sorted,1.244,2.929,1.026,2.258
+row,char mt,20000000,Wide sorted tail,0.683,5.264,1.970,1.672
+row,char mt,20000000,Wide pipe organ,0.116,1.125,0.998,1.314
+row,char mt,20000000,Wide jitter,0.797,2.505,1.724,1.947
+row,char mt,20000000,Wide heavy 4,0.394,2.196,7.048,1.850
+row,char mt,20000000,Wide sparse,0.310,2.227,1.845,2.573
+row,char mt,20000000,Plateaus,0.214,2.398,0.489,0.992
+iter,char mt,20000000,1,5
+sum,char mt,20000000,voracious geo 0.22 ns (22 s)
+sum,char mt,20000000,rayon geo 10.39 med 11.18 p10 6.04 wins 32/32
+sum,char mt,20000000,tessera geo 3.26 med 2.88 p10 1.30 wins 31/32
+sum,char mt,20000000,v1 geo 4.80 med 5.22 p10 1.82 wins 32/32
+row,char mt,30000000,Unif,0.581,4.231,0.763,1.073
+row,char mt,30000000,Equal,0.070,0.417,0.077,0.215
+row,char mt,30000000,Charset,0.136,2.161,0.229,0.533
+row,char mt,30000000,Charset Den,0.133,2.287,0.752,0.964
+row,char mt,30000000,Charset VDe,0.201,2.206,1.521,1.570
+row,char mt,30000000,Sorted desc,0.100,1.418,0.930,0.709
+row,char mt,30000000,Near sorted,0.153,1.514,0.482,0.809
+row,char mt,30000000,Runs 8,0.125,3.843,0.537,3.258
+row,char mt,30000000,Padded 90%,0.171,1.611,0.473,0.874
+row,char mt,30000000,All planes,0.571,4.167,0.776,1.062
+row,char mt,30000000,ASCII text,0.144,2.108,0.240,0.511
+row,char mt,30000000,Latin text,0.144,2.200,0.237,0.943
+row,char mt,30000000,Cyrillic,0.138,2.662,0.751,0.769
+row,char mt,30000000,CJK text,0.147,2.584,1.087,1.284
+row,char mt,30000000,Emoji,0.134,2.802,0.674,1.444
+row,char mt,30000000,Mixed web,0.281,2.611,2.118,1.527
+row,char mt,30000000,Digits CSV,0.148,1.961,0.246,0.465
+row,char mt,30000000,Sorted text,0.069,0.411,0.396,0.217
+row,char mt,30000000,Late emoji,0.142,2.050,1.598,1.199
+row,char mt,30000000,BMP,0.223,3.484,0.636,1.098
+row,char mt,30000000,DNA ACGT,0.159,2.472,0.342,0.518
+row,char mt,30000000,Yes / No,0.148,1.028,0.443,0.782
+row,char mt,30000000,Hex digest,0.148,2.573,0.235,0.448
+row,char mt,30000000,Wide runs 8,1.081,9.408,1.413,5.751
+row,char mt,30000000,Wide rnd runs,0.583,4.200,0.812,1.097
+row,char mt,30000000,Wide near sorted,1.158,2.946,1.006,2.217
+row,char mt,30000000,Wide sorted tail,0.684,4.902,1.874,1.584
+row,char mt,30000000,Wide pipe organ,0.122,1.104,0.977,1.283
+row,char mt,30000000,Wide jitter,1.002,2.336,1.733,1.956
+row,char mt,30000000,Wide heavy 4,0.426,3.632,3.014,1.851
+row,char mt,30000000,Wide sparse,0.299,2.230,1.925,2.782
+row,char mt,30000000,Plateaus,0.218,2.260,0.450,0.914
+iter,char mt,30000000,1,5
+sum,char mt,30000000,voracious geo 0.22 ns (32 s)
+sum,char mt,30000000,rayon geo 10.35 med 10.38 p10 5.99 wins 32/32
+sum,char mt,30000000,tessera geo 3.06 med 2.85 p10 1.31 wins 31/32
+sum,char mt,30000000,v1 geo 4.67 med 5.11 p10 1.91 wins 32/32
+row,char mt,50000000,Unif,0.560,4.101,0.739,1.055
+row,char mt,50000000,Equal,0.068,0.410,0.073,0.211
+row,char mt,50000000,Charset,0.146,2.117,0.225,0.518
+row,char mt,50000000,Charset Den,0.143,2.676,0.770,0.956
+row,char mt,50000000,Charset VDe,0.215,2.157,1.579,1.575
+row,char mt,50000000,Sorted desc,0.099,1.533,0.916,0.703
+row,char mt,50000000,Near sorted,0.154,1.500,0.554,0.814
+row,char mt,50000000,Runs 8,0.128,3.827,0.595,3.251
+row,char mt,50000000,Padded 90%,0.180,1.570,0.548,0.942
+row,char mt,50000000,All planes,0.560,4.512,0.734,1.024
+row,char mt,50000000,ASCII text,0.148,2.481,0.235,0.510
+row,char mt,50000000,Latin text,0.147,2.335,0.248,0.980
+row,char mt,50000000,Cyrillic,0.146,2.224,0.730,0.766
+row,char mt,50000000,CJK text,0.144,2.647,1.110,1.320
+row,char mt,50000000,Emoji,0.131,3.017,0.633,1.307
+row,char mt,50000000,Mixed web,0.262,2.564,2.204,1.592
+row,char mt,50000000,Digits CSV,0.156,2.622,0.242,0.450
+row,char mt,50000000,Sorted text,0.067,0.427,0.384,0.209
+row,char mt,50000000,Late emoji,0.149,2.315,1.643,1.204
+row,char mt,50000000,BMP,0.227,3.559,0.636,1.163
+row,char mt,50000000,DNA ACGT,0.152,3.000,0.333,0.499
+row,char mt,50000000,Yes / No,0.153,1.028,0.541,0.786
+row,char mt,50000000,Hex digest,0.151,2.338,0.233,0.443
+row,char mt,50000000,Wide runs 8,1.140,9.427,1.466,4.757
+row,char mt,50000000,Wide rnd runs,0.553,4.181,0.770,1.063
+row,char mt,50000000,Wide near sorted,1.144,3.269,1.142,2.519
+row,char mt,50000000,Wide sorted tail,0.777,5.657,2.030,1.505
+row,char mt,50000000,Wide pipe organ,0.128,1.121,1.084,1.218
+row,char mt,50000000,Wide jitter,1.109,2.415,1.920,2.145
+row,char mt,50000000,Wide heavy 4,0.447,2.457,5.048,2.167
+row,char mt,50000000,Wide sparse,0.357,2.328,2.430,3.516
+row,char mt,50000000,Plateaus,0.221,2.081,0.618,0.973
+iter,char mt,50000000,1,3
+sum,char mt,50000000,voracious geo 0.23 ns (37 s)
+sum,char mt,50000000,rayon geo 10.33 med 9.77 p10 6.06 wins 32/32
+sum,char mt,50000000,tessera geo 3.17 med 3.04 p10 1.31 wins 31/32
+sum,char mt,50000000,v1 geo 4.59 med 5.12 p10 1.93 wins 32/32
+row,char mt,100000000,Unif,0.573,5.039,0.814,1.175
+row,char mt,100000000,Equal,0.066,0.442,0.069,0.226
+row,char mt,100000000,Charset,0.152,2.239,0.246,0.545
+row,char mt,100000000,Charset Den,0.150,2.247,0.795,1.050
+row,char mt,100000000,Charset VDe,0.240,2.409,1.618,1.693
+row,char mt,100000000,Sorted desc,0.105,1.601,0.964,0.739
+row,char mt,100000000,Near sorted,0.176,1.594,0.526,0.844
+row,char mt,100000000,Runs 8,0.127,3.931,0.566,3.377
+row,char mt,100000000,Padded 90%,0.179,1.609,0.508,1.004
+row,char mt,100000000,All planes,0.570,4.613,0.840,1.153
+row,char mt,100000000,ASCII text,0.172,2.615,0.272,0.533
+row,char mt,100000000,Latin text,0.173,2.119,0.265,1.048
+row,char mt,100000000,Cyrillic,0.168,3.056,0.725,0.845
+row,char mt,100000000,CJK text,0.157,2.822,1.202,1.487
+row,char mt,100000000,Emoji,0.141,3.077,0.718,1.415
+row,char mt,100000000,Mixed web,0.285,2.612,2.330,1.733
+row,char mt,100000000,Digits CSV,0.167,2.469,0.279,0.474
+row,char mt,100000000,Sorted text,0.067,0.448,0.392,0.214
+row,char mt,100000000,Late emoji,0.173,2.300,1.687,1.330
+row,char mt,100000000,BMP,0.223,4.022,0.706,1.285
+row,char mt,100000000,DNA ACGT,0.186,3.128,0.392,0.533
+row,char mt,100000000,Yes / No,0.187,1.110,0.510,0.861
+row,char mt,100000000,Hex digest,0.181,2.889,0.267,0.477
+row,char mt,100000000,Wide runs 8,1.123,10.099,1.566,4.099
+row,char mt,100000000,Wide rnd runs,0.568,4.618,0.903,1.156
+row,char mt,100000000,Wide near sorted,1.108,3.278,1.275,2.424
+row,char mt,100000000,Wide sorted tail,0.812,5.106,1.953,1.420
+row,char mt,100000000,Wide pipe organ,0.403,1.122,0.970,1.194
+row,char mt,100000000,Wide jitter,1.101,2.318,1.870,2.059
+row,char mt,100000000,Wide heavy 4,0.389,2.885,2.864,2.124
+row,char mt,100000000,Wide sparse,0.337,2.401,2.341,3.423
+row,char mt,100000000,Plateaus,0.224,2.522,0.564,1.054
+iter,char mt,100000000,1,3
+sum,char mt,100000000,voracious geo 0.25 ns (76 s)
+sum,char mt,100000000,rayon geo 9.96 med 10.06 p10 5.94 wins 32/32
+sum,char mt,100000000,tessera geo 2.96 med 2.73 p10 1.42 wins 32/32
+sum,char mt,100000000,v1 geo 4.40 med 4.71 p10 2.03 wins 32/32
+== done in 0 min
