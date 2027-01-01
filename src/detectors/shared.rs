@@ -82,8 +82,10 @@ macro_rules! detectors_32_char {
             if p < n / 2 || p >= n {
                 return false;
             }
+            // Two keys at most where sorting everything takes the time of a few insertions.
+            let most = if n <= most_keys(FEW_BLOCKS_LOG) { 2 } else { TAIL_INSERT_MAX };
             let tail = &mut arr[p..];
-            if tail.len() <= TAIL_INSERT_MAX {
+            if tail.len() <= most {
                 if presorted(tail).is_err() {
                     tail.sort_unstable();
                 }

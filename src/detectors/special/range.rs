@@ -14,14 +14,21 @@ macro_rules! int_range {
         /// the exact min / max first, then the count. One wide outlier late
         /// in narrow keys costs a wasted counting pass.
         pub(crate) fn range(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
-            range_by(values, sample, None, true)
+            range_by(values, sample, None, true, true)
         }
 
-        /// `range`, only by counting: the keys at both ends of the domain, which `range`
+        /// `range` where several threads sort the array next: a wide range is left to them but
+        /// when four keys share each counter (`wide_range`).
+        #[allow(dead_code)] // as `range_counted`
+        pub(crate) fn range_beside(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
+            range_by(values, sample, None, true, false)
+        }
+
+        /// `range_beside`, only by counting: the keys at both ends of the domain, which `range`
         /// sorts by radix once rotated, are left to the caller's engine.
         #[allow(dead_code)] // the 32-bit chain, with the multithread sort
         pub(crate) fn range_counted(values: &mut [$t], sample: &[$t; SAMPLE]) -> bool {
-            range_by(values, sample, None, false)
+            range_by(values, sample, None, false, false)
         }
 
         /// 64-bit keys spanning at most n integers (and the counters within
@@ -99,6 +106,7 @@ macro_rules! int_range {
             sample: &[$t; SAMPLE],
             given: Option<&SampleBounds>,
             sorts: bool,
+            alone: bool,
         ) -> bool {
             let n = values.len();
             if n < FEW_MIN {
@@ -181,12 +189,12 @@ macro_rules! int_range {
                 {
                     return true;
                 }
-                // Wide range, counted all the same when its counters fit in
-                // half the L2 and enough keys share each counter: one read
-                // and one write against the radix passes.
+                // Wide range, counted all the same when its counters, of one byte, fit in the
+                // largest cache with the keys being read, and enough keys share each: one read
+                // and one write against the radix passes (`wide_range`). The sample's span is
+                // known: keys spread over more, random ones first, cost one comparison here.
                 if <$uint>::BITS >= 32 && n <= u32::MAX as usize {
-                    let wide =
-                        ((budget(Budget::WideCount) / 8).min(n / WIDE_KEYS_PER_COUNTER)) as u128;
+                    let wide = wide_range(n, (hi as i128 - lo as i128) as u128, sample, alone);
                     if ((hi as i128 - lo as i128) as u128) < wide {
                         let (lo, hi) =
                             values.iter().fold((lo, hi), |(l, h), &v| (l.min(v), h.max(v)));
@@ -204,6 +212,37 @@ macro_rules! int_range {
                     }
                 }
                 return false;
+            }
+
+            /// The widest range that counts beat the radix passes on, for `n` keys whose sample
+            /// spans `span`. A key for each counter is enough up to a quarter of the largest cache,
+            /// two up to half of it. Four are needed where some values come back over and over:
+            /// other detectors take these at less cost, counted each increment waits for the last
+            /// one.
+            ///
+            /// Identifiers 0..n, `u32`, against the radix passes: i5-4690K 10 000 keys 2.3 ns a key
+            /// for 4.7, 1 million 4.4 for 6.4; Snapdragon X 3 million 2.2 for 5.3; Core Ultra 185H
+            /// 1 million 2.6 for 3.4, 10 million over that quarter 5.6 for 3.3. Several threads sort
+            /// them in less time than one counts them (not `alone`: four keys for each counter;
+            /// Ryzen 9 3950X, 200 000 to 500 000 keys: 1.7 to 2.3 ns a key for 2.5 to 2.9).
+            fn wide_range(n: usize, span: u128, sample: &[$t; SAMPLE], alone: bool) -> u128 {
+                let cache = budget(Budget::WideCount);
+                let few = (n / WIDE_KEYS_PER_COUNTER).min(cache / 2) as u128;
+                let most = n.min(cache / 4).max((n / 2).min(cache / 2)) as u128;
+                match alone && span >= few && span < most && mostly_distinct(sample) {
+                    true => most,
+                    false => few,
+                }
+            }
+
+            /// Whether three quarters of the sample's values at least are different: those of a
+            /// wide range at random nearly all are.
+            #[inline(never)]
+            fn mostly_distinct(sample: &[$t; SAMPLE]) -> bool {
+                let mut sorted = *sample;
+                sorted.sort_unstable();
+                let different = sorted.windows(2).filter(|pair| pair[0] != pair[1]).count() + 1;
+                4 * different >= 3 * SAMPLE
             }
 
             /// Keys at both ends of the domain (small values and values just

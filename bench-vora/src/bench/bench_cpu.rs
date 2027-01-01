@@ -38,7 +38,7 @@
 //!   small L2 backed by a large L3 should count for more);
 //! - `big` (dev part, `BENCH_PARTS=big`): 30M to 1G keys (30M, 100M, 300M,
 //!   500M, 800M, 1G), one repetition by default, one array per
-//!   measurement, u32 / u64 / f32 / f64 on ten shapes in disorder: the
+//!   measurement, u32 / f32 on ten shapes in disorder: the
 //!   default against the LSD (or DLSD) forced and the rollercoaster forced;
 //! - `tune` (dev part, `BENCH_PARTS=tune`): one cache-derived decision at
 //!   a time (`v2::cache::Budget`), its budget forced to L2 / 4, L2 x 4,
@@ -265,11 +265,10 @@ The last lines of each table summarise each column: its geometric mean and
 median over the distributions, and the number of distributions where v2 is
 faster.
 
-The sorts: voracious v2 (this version), voracious v1 (1.2.2), the sort of
-the Rust standard library (stable or unstable, as the case) and the best
-rivals of each type: the two fastest other crates on that type, and a
-third one where it beats v2 on cases the two others do not (chosen on a
-previous full bench over three machines).
+The sorts: voracious v2 (this version), the sort of the Rust standard
+library (stable or unstable, as the case) and the best rivals of each
+type: the other crates that beat v2 on some cases, the fastest first
+(chosen on previous full benches over several machines).
 
 How it is measured, to be close to real use:
   - every sort sorts the same arrays, on fresh copies made outside the
@@ -304,26 +303,27 @@ struct Variant<'a, T> {
 /// it. Records without measures:
 /// as the measured record of their size class. And tessera (30/12/2026: one thread, a Core
 /// i5-4690K, an Apple M2, a Snapdragon X): faster than the v2 on uniform integers from 100 000
-/// keys on an old CPU, and on most stable sorts of records. Not measured on 8 and 16 bits.
+/// keys on an old CPU, and on most stable sorts of records; its figures on 8 bits, 16 bits and
+/// `char` start here.
 fn best_rivals(label: &str) -> &'static [&'static str] {
     match label {
         // glidesort: Runs 8 10M 0.63, Sparse 90 % 1k 0.63-0.66.
         "u32" | "i32" => &["blazing", "turbosort", "glidesort", "tessera"],
         // glidesort: Sparse 90 % / Zeros +- 1k 0.73-0.76.
         "f32" => &["blazing", "turbosort", "glidesort", "tessera"],
-        "u16" | "u8" => &["blazing", "turbosort"],
+        "u16" | "u8" => &["blazing", "turbosort", "tessera"],
         // rdst: Clusters 10M 0.84.
         "u64" => &["blazing", "glidesort", "rdst", "tessera"],
         // turbosort: Asc / Desc 0.89-0.91.
         "i64" => &["blazing", "glidesort", "turbosort", "tessera"],
         // glidesort: Asc Saw 100k 0.79.
-        "i16" => &["blazing", "radsort", "glidesort"],
-        "i8" => &["blazing", "radsort"],
+        "i16" => &["blazing", "radsort", "glidesort", "tessera"],
+        "i8" => &["blazing", "radsort", "tessera"],
         // radsort: Timestamps 50k 0.71.
         "f64" => &["turbosort", "glidesort", "radsort", "tessera"],
         "u128" | "i128" => &["radsort", "rdst", "tessera"],
         // blazing on the code points (u32).
-        "char" => &["blazing", "radsort", "glidesort"],
+        "char" => &["blazing", "radsort", "glidesort", "tessera"],
         // The only rivals taking bool.
         "bool" => &["glidesort", "radsort"],
         l if l.starts_with("records bool") => &["glidesort", "radsort"],
@@ -338,18 +338,15 @@ fn best_rivals(label: &str) -> &'static [&'static str] {
 }
 
 /// `BENCH_SORTS`: the sorts kept (the first one, v2, always: the reference);
-/// `best`: std, v1, v2 (stable and unstable for the records) and the best
-/// rivals of the type (`best_rivals`).
+/// `best`: std, v2 (stable and unstable for the records) and the best rivals of the
+/// type (`best_rivals`); voracious 1.x when asked by its name (`v1`).
 fn keep_sorts<'a, T>(label: &str, v: Vec<Variant<'a, T>>) -> Vec<Variant<'a, T>> {
     // "v2 new" (the rule under test, `v2::dev::ab`) only with BENCH_AB=1.
     let ab = std::env::var("BENCH_AB").is_ok_and(|v| v == "1");
     let v: Vec<_> = v.into_iter().filter(|x| ab || !x.name.starts_with("v2 new")).collect();
     let list = match std::env::var("BENCH_SORTS") {
         Ok(list) if list.trim() == "best" => {
-            format!(
-                "std,std unstable,v1,v1 stable,v2 unstable,v2 new,{}",
-                best_rivals(label).join(",")
-            )
+            format!("std,std unstable,v2 unstable,v2 new,{}", best_rivals(label).join(","))
         },
         Ok(list) => list,
         Err(_) => return v,
@@ -1899,7 +1896,7 @@ pub fn run() {
                 Budget::Lsd11 | Budget::Roller32 => {
                     tune!(u32, "u32", u32s(), |a: &mut [u32]| ours(a), |a: &u32, b: &u32| a <= b);
                 },
-                Budget::Roller64 | Budget::AliasInt => {
+                Budget::Split64 | Budget::AliasInt => {
                     tune!(u64, "u64", u64s(), |a: &mut [u64]| ours(a), |a: &u64, b: &u64| a <= b);
                 },
                 Budget::CountLanes | Budget::WideCount => {
@@ -2046,15 +2043,7 @@ pub fn run() {
             ours,
             |a: &u32, b: &u32| a <= b
         );
-        big!(
-            u64,
-            all(g::unsigned_u64::generators_u64(), g::int_extra::extra_u64::generators()),
-            B::Roller64,
-            ours,
-            |a: &u64, b: &u64| a <= b
-        );
         big!(f32, g::float_32::generators_f32(), B::Roller32, ours, ord_total_f32);
-        big!(f64, g::float_64::generators_f64(), B::Roller64, ours, ord_total_f64);
     }
 
     // Thresholds derived from the L2: detected size against half and twice.

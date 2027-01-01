@@ -1,36 +1,22 @@
-//! The engine of the separate small sort of 64-bit integer keys (150 to
-//! 3000 keys; `chain64`): the stack DLSD (`dlsd_stack_parts!`: min / max,
-//! the prefix from its sample, histograms, finishes, the groups' recursion)
-//! with its own top level. Its choices (bits of a mode, fixed per
-//! architecture in `library_mode`):
-//! - 1: a prefix of at most two digits sorted on two byte digits whose mask
-//!   is a constant, the bucket heads in an array local to the pass (the
-//!   stack DLSD's pass reloads its table pointer, `min` and the mask from
-//!   the stack every 4 keys on x86: 45 instructions per 4 keys against 37
-//!   for blazing's); 2: those digits read on the encoded key itself (no
-//!   `- min` per key and per pass) when every key shares the bits above.
-//!   Cold, random keys against blazing: Ryzen 1.01-1.04 at 500-3000 (the
-//!   stack DLSD 1.23-1.31), Haswell 1.16-1.24 (1.49-1.57);
-//! - 4: 16-bit counters and heads (ARM and older Intel cores, `small_l2`:
-//!   Haswell 27-37 cells of 62 faster at 300-3000, none slower beyond 1.09,
-//!   two code placements; the Ryzen 1.3-1.5x slower on ordered inputs);
-//! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max,
-//!   counted; 16: at most 4 values in the prefix's sample, each seen twice,
-//!   counted (one pass checks every key, else the DLSD goes on): Binary /
-//!   Few 4 / TwoDup / EightDup / Alt16 0.24-0.48;
-//! - 32: one histogram lane per byte (x86: half the counters to zero,
-//!   random keys 0.90-0.94 at 150-300 on the Ryzen; ARM 1.08-1.10);
-//! - 128: the few values of `16` from a sample that saw one of them once
-//!   (16 keys: one of 4 values missed or seen once a fifth of the time), the
-//!   count learning the values the sample missed (`few_count_learning`):
-//!   Few 4 500-3000 0.57-0.88 (Surface, Ryzen), its adversary (a fifth
-//!   value last) 1.04-1.05;
-//! - 256: the count of a short span (mode 8) with its tables on the stack
-//!   (`exact_count_stack`: the heap table was zeroed and freed every call):
-//!   counted shapes 0.92-0.97 on the Surface, level on the Ryzen;
-//! - 64: two byte digits placed on the varying bits across a constant run of
-//!   `GAP_MIN` bits or more (`gapped_bytes`, the small sizes' gapped digits:
-//!   Snowflake 500-1000 0.58-0.83 on the Surface, two lanes of counters).
+//! The engine of the separate small sort of 64-bit integer keys (150 to 3000 keys; `chain64`): the
+//! stack DLSD (`dlsd_stack_parts!`: min / max, the prefix from its sample, histograms, finishes,
+//! the groups' recursion) with its own top level. Its choices, the bits of a mode fixed per
+//! architecture in `library_mode`, each measured cold on three machines:
+//! - 1: a prefix of two digits at most sorted on two byte digits whose mask is a constant, the
+//!   bucket heads in an array local to the pass (the stack DLSD's pass reads its table pointer,
+//!   `min` and the mask again from the stack every 4 keys on x86); 2: those digits read on the
+//!   encoded key itself when every key shares the bits above;
+//! - 4: 16-bit counters and heads (ARM and the Intel cores of `small_l2`; slower on the Ryzen);
+//! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max, counted; 16: at most 4
+//!   values in the prefix's sample, each seen twice, counted (one pass checks every key, else the
+//!   DLSD goes on);
+//! - 32: one histogram lane per byte (x86: half the counters to zero; slower on ARM);
+//! - 64: two byte digits placed on the varying bits across a constant run of `GAP_MIN` bits or
+//!   more (`gapped_bytes`);
+//! - 128: the few values of `16` from a sample that saw one of them once (one of 4 values is
+//!   missed or seen once by 16 keys a fifth of the time), the count learning the values that the
+//!   sample missed (`few_count_learning`);
+//! - 256: the count of a short span (mode 8) with its tables on the stack (`exact_count_stack`).
 
 macro_rules! dlsd_sort_small {
     ($uint:ty, $alias_min:path $(; twin $twin:ident)? $(; tf $tf:literal)?) => {
@@ -55,6 +41,13 @@ macro_rules! dlsd_sort_small {
         /// The mode of this sort.
         #[inline(always)]
         fn mode() -> u32 { library_mode() }
+
+        /// Fewest keys among which a heavy value is looked for.
+        const HEAVY_FROM: usize = 64;
+
+        /// Heavy values set aside at most: each leaves three quarters of the keys at most, so that
+        /// `STACK_KEYS` keys are fewer than `HEAVY_FROM` before.
+        const HEAVY_MOST: usize = 16;
 
         /// The shortest constant run worth skipping between the two bytes:
         /// half a byte digit (the DLSD's `GAP_BITS`).
@@ -139,25 +132,25 @@ macro_rules! dlsd_sort_small {
             exclusive_sums(h1);
             let exact = lo == 0;
             let buf = scratch.slots(n);
-            // SAFETY: as `sort_on_bytes` (one pass per array, heads the
+            // SAFETY: as `sort_on_digits` (one pass per array, heads the
             // exclusive sums of its digit over the same keys).
             unsafe {
                 let bslice = || std::slice::from_raw_parts(buf, n);
                 match (p0, p1, exact) {
                     (true, true, true) => {
-                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
-                        pass::<false, true, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                        pass::<true, false, false, C, 256>(keys, buf, h0, 0, lo);
+                        pass::<false, true, false, C, 256>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
                     },
                     (true, true, false) => {
-                        pass::<true, false, false, C>(keys, buf, h0, 0, lo);
-                        pass::<false, false, false, C>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
+                        pass::<true, false, false, C, 256>(keys, buf, h0, 0, lo);
+                        pass::<false, false, false, C, 256>(bslice(), keys.as_mut_ptr(), h1, 0, hi);
                     },
                     (true, false, e) | (false, true, e) => {
                         let (heads, shift) = if p0 { (h0, lo) } else { (h1, hi) };
                         if e {
-                            pass::<true, true, false, C>(keys, buf, heads, 0, shift);
+                            pass::<true, true, false, C, 256>(keys, buf, heads, 0, shift);
                         } else {
-                            pass::<true, false, false, C>(keys, buf, heads, 0, shift);
+                            pass::<true, false, false, C, 256>(keys, buf, heads, 0, shift);
                         }
                         keys.copy_from_slice(bslice());
                     },
@@ -184,11 +177,6 @@ macro_rules! dlsd_sort_small {
         /// 17`; skewed keys: Clusters, Exponential, Bimodal take 7-8 at 500
         /// keys, a whole-key LSD, 1.5-1.9x `sort_unstable`; Unif 3).
         pub(crate) const DECLINE_PREFIX: usize = 1 << 17;
-
-        /// `dlsd_unless_dups`: also declined, the arrays whose
-        /// sorted sample has one value on 1 / `k` of its keys or more, `k` in
-        /// these bits (`k << 22`).
-        pub(crate) const DECLINE_DOMINANT: usize = 1 << 22;
 
         /// Sorts raw bits.
         $(#[target_feature(enable = $tf)])?
@@ -235,13 +223,15 @@ macro_rules! dlsd_sort_small {
             top_level(bits, &mut scratch, mode(), dups)
         }
 
-        /// The longest run of equal keys in the sorted `sample`.
+        /// The longest run of equal keys in the sorted `sample`, and its key.
         $(#[target_feature(enable = $tf)])?
-        fn longest_run(sample: &[$uint]) -> usize {
-            let (mut best, mut run) = (1, 1);
+        fn longest_run(sample: &[$uint]) -> (usize, $uint) {
+            let (mut best, mut run) = ((1, sample[0]), 1);
             for w in sample.windows(2) {
                 run = if w[0] == w[1] { run + 1 } else { 1 };
-                best = best.max(run);
+                if run > best.0 {
+                    best = (run, w[1]);
+                }
             }
             best
         }
@@ -250,39 +240,85 @@ macro_rules! dlsd_sort_small {
         #[inline(always)]
         fn repeats(sample: &[$uint]) -> usize { sample.windows(2).filter(|w| w[0] == w[1]).count() }
 
-        /// The top level of the DLSD on raw bits (`dups`: see
-        /// `dlsd_unless_dups`, 0: none; `false`: declined).
+        /// The other keys moved to the start, `value` (encoded) left out, and how many they are;
+        /// `None`, nothing done: under a quarter of the keys hold it. Out of `top_level`, which the
+        /// compiler then sets in its callers.
         $(#[target_feature(enable = $tf)])?
-        fn top_level(keys: &mut [$uint], scratch: &mut Scratch, mode: u32, dups: usize) -> bool {
-            let n = keys.len();
-            if n <= small_limit() {
-                sort_small::<true>(keys);
-                return true;
-            }
-            // The prefix's sorted sample, taken first: at most 4 values in it
-            // (each seen twice) propose a count of those values, one pass
-            // checking every key, before the min / max pass (Surface cold,
-            // Few 4 / Binary 2000-3000 keys: 1.55-2.0x the best rival with
-            // the count after min / max).
+        #[inline(never)]
+        fn heavy_apart(keys: &mut [$uint], value: $uint) -> Option<usize> {
+            let value = w::decode_key(value);
+            let heavy = 4 * keys.iter().filter(|&&k| k == value).count() >= keys.len();
+            heavy.then(|| pack_others(keys, value))
+        }
+
+        /// The top level of the DLSD on raw bits (`dups`: see `dlsd_unless_dups`, 0: none; `false`:
+        /// declined).
+        ///
+        /// A value on a quarter of the sample, then on a quarter of the keys, is set aside, the
+        /// others sorted alone, their own heavy value set aside too. Each pass over it would place
+        /// it a key after the other (Snapdragon X, 500 to 2000 keys, half of them one value: 0.85
+        /// of the time; nine in ten: 0.80). In a loop: a function that called itself would take
+        /// its tables on the stack again for each value of a geometric law.
+        $(#[target_feature(enable = $tf)])?
+        fn top_level(all: &mut [$uint], scratch: &mut Scratch, mode: u32, dups: usize) -> bool {
             let mut sst = [0 as $uint; STACK_SAMPLE];
             let mut sheap: Vec<$uint> = Vec::new();
-            let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
-            for (i, slot) in sample.iter_mut().enumerate() {
-                *slot = w::encode_key(keys[spread_position(i, n)]);
+            // The values set aside, and the keys there were before each.
+            let mut aside = [(0 as $uint, 0); HEAVY_MOST];
+            let (mut values, mut n) = (0, all.len());
+            let sorted = loop {
+                let keys = &mut all[..n];
+                if n <= small_limit() {
+                    sort_small::<true>(keys);
+                    break true;
+                }
+                // The prefix's sorted sample, taken first: at most 4 values in it
+                // (each seen twice) propose a count of those values, one pass
+                // checking every key, before the min / max pass (Surface cold,
+                // Few 4 / Binary 2000-3000 keys: 1.55-2.0x the best rival with
+                // the count after min / max).
+                let sample = sample_slots(&mut sst, &mut sheap, sample_size(n));
+                for (i, slot) in sample.iter_mut().enumerate() {
+                    *slot = w::encode_key(keys[spread_position(i, n)]);
+                }
+                sort_sample(sample);
+                if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
+                    break true;
+                }
+                // Nothing is declined once keys have moved.
+                let dups = if values == 0 { dups } else { 0 };
+                let prefix_out = (dups / DECLINE_PREFIX) & 15;
+                let dups = dups & (DECLINE_PREFIX - 1);
+                if dups != 0 && repeats(sample) >= dups {
+                    return false;
+                }
+                let (run, value) = longest_run(sample);
+                if 4 * run >= sample.len() && n >= HEAVY_FROM && values < HEAVY_MOST {
+                    if let Some(others) = heavy_apart(keys, value) {
+                        aside[values] = (w::decode_key(value), n);
+                        (values, n) = (values + 1, others);
+                        continue;
+                    }
+                }
+                break sort_sampled(keys, scratch, mode, sample, prefix_out);
+            };
+            for &(value, len) in aside[..values].iter().rev() {
+                put_back(&mut all[..len], n, value);
+                n = len;
             }
-            sort_sample(sample);
-            if mode & 16 != 0 && few_learned(keys, sample, mode & 128 != 0) {
-                return true;
-            }
-            let prefix_out = (dups / DECLINE_PREFIX) & 15;
-            let dominant = (dups / DECLINE_DOMINANT) & 7;
-            let dups = dups & (DECLINE_PREFIX - 1);
-            if dups != 0 && repeats(sample) >= dups {
-                return false;
-            }
-            if dominant != 0 && longest_run(sample) * dominant >= sample.len() {
-                return false;
-            }
+            sorted
+        }
+
+        /// The end of `top_level`: no heavy value in `keys`, whose sorted `sample` is given.
+        $(#[target_feature(enable = $tf)])?
+        fn sort_sampled(
+            keys: &mut [$uint],
+            scratch: &mut Scratch,
+            mode: u32,
+            sample: &mut [$uint],
+            prefix_out: usize,
+        ) -> bool {
+            let n = keys.len();
             // The sample's varying bits show a constant run first; only then
             // are all keys read for it (a sample that saw a run the keys do
             // not have costs that read, nothing else: the plain path follows).
@@ -293,9 +329,9 @@ macro_rules! dlsd_sort_small {
             if range == 0 {
                 return true;
             }
-            // A span below n / 2 (below n up to 1024 keys), known from min /
-            // max: counted (Surface cold: Int 0..n counted at 2000-3000 keys
-            // 1.36-1.53x the DLSD, as the light chain measured).
+            // A span below n / 2 (n up to 1024 keys: a value seen twice on the average is counted
+            // in half the time of two passes), known from min / max: counted (Surface cold: Int
+            // 0..n counted at 2000-3000 keys 1.36-1.53x the DLSD, as the light chain measured).
             let span_max = if n <= 1024 { n } else { n / 2 };
             // Mode 256: the count's tables on the stack when they fit.
             if mode & 8 != 0
@@ -323,7 +359,8 @@ macro_rules! dlsd_sort_small {
                 return true;
             }
             let top = <$uint>::BITS - range.leading_zeros();
-            let layout = Layout::new(prefix_bits::<true>(keys, min, top, Some(sample)), top, n);
+            let prefix = prefix_bits::<true>(keys, min, top, Some(sample));
+            let layout = Layout::new(prefix, top, n);
             // Dev trace: the generic prefix's layout (range bits, digits,
             // digit width, exact or with a finish).
             #[cfg(all(any(test, feature = "ab"), feature = "v2_trace"))]
@@ -361,16 +398,40 @@ macro_rules! dlsd_sort_small {
                 }
             }
             if mode & 1 != 0 && layout.digits == 2 && layout.width <= 8 && !gapped && !forced {
-                let ptop = layout.base + 2 * layout.width;
-                let base = ptop.saturating_sub(16);
-                let hi = base + 16;
+                let ptop = (layout.base + 2 * layout.width).min(top);
+                // Two digits of 8 bits; narrower ones, whose tables cost less to clear and to sum,
+                // when they hold the whole keys, or tell most of them apart: 5 bits more than count
+                // the keys leave one in 64 beside another with the same digits.
+                let whole = if ptop <= 14 { ptop } else { u32::MAX };
+                let apart = prefix.max(usize::BITS - n.leading_zeros() + 5);
+                let width = whole.min(apart).div_ceil(2).clamp(5, 8);
+                let base = ptop.saturating_sub(2 * width);
+                let hi = base + 2 * width;
                 let raw = mode & 2 != 0 && (hi >= <$uint>::BITS || (min ^ max) >> hi == 0);
                 let one = mode & 32 != 0;
-                match (raw, mode & 4 != 0) {
-                    (false, false) => two_bytes::<true, u32>(keys, scratch, min, base, one),
-                    (false, true) => two_bytes::<true, u16>(keys, scratch, min, base, one),
-                    (true, false) => two_bytes::<false, u32>(keys, scratch, min, base, one),
-                    (true, true) => two_bytes::<false, u16>(keys, scratch, min, base, one),
+                macro_rules! sort {
+                    ($values:literal) => {
+                        match (raw, mode & 4 != 0) {
+                            (false, false) => {
+                                two_digits::<true, u32, $values>(keys, scratch, min, base, one)
+                            },
+                            (false, true) => {
+                                two_digits::<true, u16, $values>(keys, scratch, min, base, one)
+                            },
+                            (true, false) => {
+                                two_digits::<false, u32, $values>(keys, scratch, min, base, one)
+                            },
+                            (true, true) => {
+                                two_digits::<false, u16, $values>(keys, scratch, min, base, one)
+                            },
+                        }
+                    };
+                }
+                match width {
+                    5 => sort!(32),
+                    6 => sort!(64),
+                    7 => sort!(128),
+                    _ => sort!(256),
                 }
                 return true;
             }
@@ -521,89 +582,113 @@ macro_rules! dlsd_sort_small {
             (if SUB { k.wrapping_sub(min) } else { k }) >> base
         }
 
-        /// Raw keys sorted on the two bytes from bit `base` of `key - min`
+        /// Raw keys sorted on two digits of `N` values from bit `base` of `key - min`
         /// (`SUB`) or of the encoded key, then finished when `base > 0`.
         /// Counters and heads of type `C` (u16 below 65536 keys).
         $(#[target_feature(enable = $tf)])?
-        pub(crate) fn two_bytes<const SUB: bool, C: SmallCounter>(
+        pub(crate) fn two_digits<const SUB: bool, C: SmallCounter, const N: usize>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             min: $uint,
             base: u32,
             one_lane: bool,
         ) {
-            let mut h = [[C::ZERO; 256]; 2];
+            let mut h = [[C::ZERO; N]; 2];
             if one_lane {
-                count_one::<SUB, C>(keys, min, base, &mut h);
+                count_one::<SUB, C, N>(keys, min, base, &mut h);
             } else {
-                count_two::<SUB, C>(keys, min, base, &mut h);
+                count_two::<SUB, C, N>(keys, min, base, &mut h);
             }
-            sort_on_bytes::<SUB, C>(keys, scratch, min, base, &mut h);
+            sort_on_digits::<SUB, C, N>(keys, scratch, min, base, &mut h);
         }
 
-        /// The two byte histograms in one read, one lane each.
+        /// The keys other than `value` moved to the start, in their order: how many.
+        fn pack_others(keys: &mut [$uint], value: $uint) -> usize {
+            let mut others = 0;
+            for i in 0..keys.len() {
+                let key = keys[i];
+                keys[others] = key;
+                others += (key != value) as usize;
+            }
+            others
+        }
+
+        /// `value` written after the smaller ones of the `others` first keys, sorted, as many times
+        /// as there are places left.
+        fn put_back(keys: &mut [$uint], others: usize, value: $uint) {
+            let order = w::encode_key(value);
+            let at = keys[..others].partition_point(|&k| w::encode_key(k) < order);
+            let count = keys.len() - others;
+            keys.copy_within(at..others, at + count);
+            keys[at..at + count].fill(value);
+        }
+
+        /// The digit of a key shifted to it.
         #[inline(always)]
-        fn count_one<const SUB: bool, C: SmallCounter>(
+        fn low_digit<const N: usize>(x: $uint) -> usize { x as usize & (N - 1) }
+
+        /// The histograms of both digits in one read, one lane each.
+        #[inline(always)]
+        fn count_one<const SUB: bool, C: SmallCounter, const N: usize>(
             keys: &[$uint],
             min: $uint,
             base: u32,
-            h: &mut [[C; 256]; 2],
+            h: &mut [[C; N]; 2],
         ) {
             let [a0, a1] = h;
             for &v in keys {
                 let x = above::<SUB>(w::encode_key(v), min, base);
-                a0[x as u8 as usize].inc();
-                a1[(x >> 8) as u8 as usize].inc();
+                a0[low_digit::<N>(x)].inc();
+                a1[low_digit::<N>(x >> N.trailing_zeros())].inc();
             }
         }
 
-        /// The two byte histograms in one read, two lanes each (summed).
+        /// The histograms of both digits in one read, two lanes each (summed). The keys are taken
+        /// from four places of the array in turn: neighbours often hold the same digit (dates), and
+        /// a counter waits for its last increment.
         #[inline(always)]
-        fn count_two<const SUB: bool, C: SmallCounter>(
+        fn count_two<const SUB: bool, C: SmallCounter, const N: usize>(
             keys: &[$uint],
             min: $uint,
             base: u32,
-            out: &mut [[C; 256]; 2],
+            out: &mut [[C; N]; 2],
         ) {
-            let mut h = [[C::ZERO; 256]; 2];
-            {
-                let [a0, a1] = out;
-                let [b0, b1] = &mut h;
-                let mut pairs = keys.chunks_exact(2);
-                for p in &mut pairs {
-                    let x = above::<SUB>(w::encode_key(p[0]), min, base);
-                    let y = above::<SUB>(w::encode_key(p[1]), min, base);
-                    a0[x as u8 as usize].inc();
-                    a1[(x >> 8) as u8 as usize].inc();
-                    b0[y as u8 as usize].inc();
-                    b1[(y >> 8) as u8 as usize].inc();
-                }
-                for &v in pairs.remainder() {
-                    let x = above::<SUB>(w::encode_key(v), min, base);
-                    a0[x as u8 as usize].inc();
-                    a1[(x >> 8) as u8 as usize].inc();
-                }
-                for i in 0..256 {
-                    a0[i] = a0[i].add(b0[i]);
-                    a1[i] = a1[i].add(b1[i]);
-                }
+            let mut other = [[C::ZERO; N]; 2];
+            let inc = |h: &mut [[C; N]; 2], key: $uint| {
+                let x = above::<SUB>(w::encode_key(key), min, base);
+                h[0][low_digit::<N>(x)].inc();
+                h[1][low_digit::<N>(x >> N.trailing_zeros())].inc();
+            };
+            let (first, last) = keys.split_at(keys.len() / 4 * 2);
+            let (a, b) = first.split_at(first.len() / 2);
+            let (c, last) = last.split_at(a.len());
+            let (d, rest) = last.split_at(a.len());
+            for (((&a, &b), &c), &d) in a.iter().zip(b).zip(c).zip(d) {
+                inc(out, a);
+                inc(&mut other, b);
+                inc(out, c);
+                inc(&mut other, d);
+            }
+            rest.iter().for_each(|&key| inc(out, key));
+            for (sums, more) in out.iter_mut().zip(&other) {
+                sums.iter_mut().zip(more).for_each(|(sum, &more)| *sum = sum.add(more));
             }
         }
 
-        /// The keys sorted on the two bytes counted in `h` (then finished
+        /// The keys sorted on the two digits counted in `h` (then finished
         /// when `base > 0`).
         #[inline(always)]
-        fn sort_on_bytes<const SUB: bool, C: SmallCounter>(
+        fn sort_on_digits<const SUB: bool, C: SmallCounter, const N: usize>(
             keys: &mut [$uint],
             scratch: &mut Scratch,
             min: $uint,
             base: u32,
-            h: &mut [[C; 256]; 2],
+            h: &mut [[C; N]; 2],
         ) {
-            let n = keys.len();
+            let (n, bits) = (keys.len(), N.trailing_zeros());
             let first = above::<SUB>(w::encode_key(keys[0]), min, base);
-            let p0 = h[0][first as u8 as usize].get() != n;
-            let p1 = h[1][(first >> 8) as u8 as usize].get() != n;
+            let p0 = h[0][low_digit::<N>(first)].get() != n;
+            let p1 = h[1][low_digit::<N>(first >> bits)].get() != n;
             let [h0, h1] = h;
             exclusive_sums(h0);
             exclusive_sums(h1);
@@ -619,12 +704,13 @@ macro_rules! dlsd_sort_small {
                 let bslice = || std::slice::from_raw_parts(buf, n);
                 match (p0, p1) {
                     (true, true) => {
-                        pass::<true, false, SUB, C>(keys, buf, h0, min, base);
-                        pass::<false, true, SUB, C>(bslice(), keys.as_mut_ptr(), h1, min, base + 8);
+                        pass::<true, false, SUB, C, N>(keys, buf, h0, min, base);
+                        let (to, high) = (keys.as_mut_ptr(), base + bits);
+                        pass::<false, true, SUB, C, N>(bslice(), to, h1, min, high);
                     },
                     (true, false) | (false, true) => {
-                        let (heads, shift) = if p0 { (h0, base) } else { (h1, base + 8) };
-                        pass::<true, true, SUB, C>(keys, buf, heads, min, shift);
+                        let (heads, shift) = if p0 { (h0, base) } else { (h1, base + bits) };
+                        pass::<true, true, SUB, C, N>(keys, buf, heads, min, shift);
                         keys.copy_from_slice(bslice());
                     },
                     (false, false) => {
@@ -650,7 +736,7 @@ macro_rules! dlsd_sort_small {
 
         /// Exclusive prefix sums in place (the bucket heads).
         #[inline(always)]
-        fn exclusive_sums<C: SmallCounter>(t: &mut [C; 256]) {
+        fn exclusive_sums<C: SmallCounter, const N: usize>(t: &mut [C; N]) {
             let mut sum = C::ZERO;
             for c in t.iter_mut() {
                 let v = *c;
@@ -659,7 +745,7 @@ macro_rules! dlsd_sort_small {
             }
         }
 
-        /// One stable scatter pass on the byte at `shift` of `above` (the
+        /// One stable scatter pass on the digit at `shift` of `above` (the
         /// library's pass: 4 keys read before their stores, 4 equal digits
         /// in one head update), on the caller's local heads (inlined: they
         /// stay addressed on its frame).
@@ -669,16 +755,22 @@ macro_rules! dlsd_sort_small {
         /// `dst` valid for `src.len()` writes, not overlapping `src`; `heads`
         /// the exclusive sums of this digit over the keys of `src`.
         #[inline(always)]
-        unsafe fn pass<const FIRST: bool, const LAST: bool, const SUB: bool, C: SmallCounter>(
+        unsafe fn pass<
+            const FIRST: bool,
+            const LAST: bool,
+            const SUB: bool,
+            C: SmallCounter,
+            const N: usize,
+        >(
             src: &[$uint],
             dst: *mut $uint,
-            h: &mut [C; 256],
+            h: &mut [C; N],
             min: $uint,
             shift: u32,
         ) {
             let key = |v: $uint| if FIRST { w::encode_key(v) } else { v };
             let out = |k: $uint| if LAST { w::decode_key(k) } else { k };
-            let dig = |k: $uint| above::<SUB>(k, min, shift) as u8 as usize;
+            let dig = |k: $uint| low_digit::<N>(above::<SUB>(k, min, shift));
             let mut blocks = src.chunks_exact(4);
             // SAFETY (all writes): each head plus the keys of its bucket
             // already written is an unused position below `src.len()`.

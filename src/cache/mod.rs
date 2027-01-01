@@ -45,8 +45,8 @@ pub enum Budget {
     Lsd11,
     /// 32-bit integers: rollercoaster instead of the fused LSD (`devour::chain32`).
     Roller32,
-    /// 64-bit integers: rollercoaster instead of the DLSD (`devour::chain64`).
-    Roller64,
+    /// 64-bit keys: pantagruel instead of the DLSD (`devour::chain64`).
+    Split64,
     /// 128-bit integers: rollercoaster instead of the DLSD (`wide128`).
     Roller128,
     /// DLSD on integers: the same.
@@ -69,7 +69,7 @@ pub enum Budget {
 pub const BUDGETS: [(Budget, &str); 10] = [
     (Budget::Lsd11, "lsd11"),
     (Budget::Roller32, "roller32"),
-    (Budget::Roller64, "roller64"),
+    (Budget::Split64, "split64"),
     (Budget::Roller128, "roller128"),
     (Budget::AliasInt, "aliasint"),
     (Budget::CountLanes, "countlanes"),
@@ -273,6 +273,15 @@ pub(crate) fn l2_cores() -> usize {
         return 1;
     }
     SHARED.get_or_init(|| os::sharing(2)).filter(|&c| c > 0).unwrap_or(1)
+}
+
+/// The largest bucket that one thread sorts at once, in bytes: a third of an L2 that is the last
+/// cache (Snapdragon X, 12 MiB: 4), an eighth of an L3, further away (Ryzen 9 3950X, 16 MiB: 2;
+/// Core Ultra 185H, 24 MiB: 3); 1 MiB at least.
+pub(crate) fn bucket_bytes() -> usize {
+    let (l2, largest) = (l2_bytes(), largest_bytes());
+    let share = if largest > l2 { (largest / 8).max(l2 / 3) } else { l2 / 3 };
+    share.max(1 << 20)
 }
 
 /// A core's share of the largest cache it reaches, in bytes, when every core works: the L3 or

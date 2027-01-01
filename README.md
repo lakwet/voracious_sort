@@ -92,10 +92,23 @@ processors.
 | turbosort | 0.2.2 | 2.5 times |
 | blazing-radix | 0.1.0 | 1.3 times |
 
-It wins or ties against the best of them in 9 cases out of 10. It still loses
-on some short arrays (1 000 keys or fewer). Where, by how much, and how it is
-measured: [BENCHMARKS.md](BENCHMARKS.md), or cell by cell in the
-[viewer](https://voracioussort.fr/viewer.html).
+It wins or ties against the best of them in 9 cases out of 10. Where it does
+not, by how much, and how it is measured: [BENCHMARKS.md](BENCHMARKS.md), or
+cell by cell in the [viewer](https://voracioussort.fr/viewer.html).
+
+**3.0.1**, January 2027, `u32` only for now (the other types follow), median of
+1 862 comparisons: 49 distributions, 50 to 30 million keys, an Apple M2 and a
+Core Ultra 9 185H.
+
+| Against | Version | Voracious 3.0.1 is faster by |
+|---|---|---|
+| glidesort | 0.1.2 | 6.0 times |
+| `slice::sort_unstable` | Rust 1.100 | 4.0 times |
+| turbosort | 0.2.2 | 2.6 times |
+| tessera-order | 0.2.0 | 2.0 times |
+| blazing-radix | 0.1.0 | 1.9 times |
+
+It wins or ties against the best of them in 86 cases out of 100.
 
 **Several threads**, voracious 3.0.0, median of 6 894 comparisons: integers of
 32 and 64 bits, `f32`, `f64` and `char`, 32 to 71 distributions, 50 000 to 2

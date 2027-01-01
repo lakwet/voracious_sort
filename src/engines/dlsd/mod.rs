@@ -38,6 +38,21 @@ pub(crate) const MAX_DIGIT_BITS: u32 = 12;
 /// 0.80 of the time (Snapdragon X), Composite 0.88-0.90 (Ryzen); from every
 /// size, 2 000 keys lost up to 1.3x (2 048 buckets for 2 000 keys).
 pub(crate) const WHOLE_KEY_MIN: usize = crate::engines::lsd::WIDE_MIN;
+/// The bits of each of the two digits that sort `n` random keys in the least time, `log_n` the bits
+/// of `n`: six bits more than it takes to count the keys, in all. Narrower, the keys left to the
+/// finish cost more than wider tables do. Random `u64`, a bare sort of two digits (Snapdragon X /
+/// Core Ultra 185H, ns a key): 5000 keys, 8 bits 2.40 / 3.08, 9 bits 2.11 / 2.85; 10 000, 9 bits
+/// 2.21 / 2.98, 10 bits 2.07 / 2.99; 50 000, 10 bits 2.51 / 3.42, 11 bits 2.50 / 3.20. In the sort,
+/// 3000 keys of 62 shapes: 51 faster, none slower (Snapdragon X). With a small L2, which the keys,
+/// their buffer and 1024 write streams overflow, no wider than 8 bits past 4096 keys: the sample
+/// decides alone (i5-4690K, 10 000 keys: 10 bits 1.09 of the time of 9).
+pub(crate) fn filled_digit(log_n: u32) -> u32 {
+    match crate::cache::small_l2() && log_n > 12 {
+        true => 8,
+        false => ((log_n + 6) / 2).clamp(8, 11),
+    }
+}
+
 /// Widest digit of the whole-key layout: the fused LSD's (2048 buckets).
 /// With `MAX_DIGIT_BITS` (12) the 64-bit leaves of 1M-2M keys took 5 passes
 /// of 12 bits instead of 6 of 11 (Clusters, Composite 1.07-1.17x slower on
@@ -87,7 +102,7 @@ const BYTES_MIN: usize = 1000;
 /// 64-bit keys: a prefix beyond this many bits when the sample missed an
 /// outlier (its span 12 bits short of the range) becomes one top digit, the
 /// groups then sorted on their own range (`prefix_from_sample`); up to
-/// `TOP_DIGIT_KEYS` keys (the rollercoaster's leaves lost 14 cells at 100M).
+/// `TOP_DIGIT_KEYS` keys.
 const TOP_DIGIT_BITS: u32 = 32;
 const TOP_DIGIT_KEYS: usize = 8192;
 // The last prefix was forced to one top digit (`passes_and_finish` then
@@ -100,15 +115,12 @@ thread_local! {
     pub(crate) static FORCED_TOP: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
-/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a
-/// constant run of `GAP_BITS` bits or more take digits placed on the
-/// varying bits (`sort_gapped`). Cold, Fields 64 against the plain prefix:
-/// Surface 2000-100k 0.39-0.84 (500 1.13, 1000 level), Ryzen 4096-100k
-/// 0.53-0.87 (500-1000 1.09-1.19, 2000 level), Haswell 8192-100k 0.69-0.96
-/// (500-4096 1.08-1.29). No upper bound since its digits are placed by the
-/// rules of `gapped_digits` (Snowflake 150 000-262 144 0.65-0.70 of the
-/// plain prefix on the Surface, which the fixed `GAPPED_MAX` of 131 072
-/// left to it).
+/// From `GAPPED_MIN` keys, 64-bit integer keys whose varying bits hold a constant run of `GAP_BITS`
+/// bits or more take digits placed on the varying bits (`sort_gapped`). Cold, bit fields and
+/// Snowflake identifiers of 2048 (x86: 4096) to 262 144 keys: 0.39-0.96 of the plain prefix's time
+/// on a Snapdragon X, a Ryzen 9 3950X, an i5-4690K and a Core Ultra 185H. On x86 they gain from 2048
+/// keys too, but the bits that vary may leave many keys together: records sorted by rounded floats
+/// took twice the time from 2048 to 4096 (Ryzen 9 3950X).
 const GAPPED_MIN: usize = if cfg!(target_arch = "aarch64") { 1 << 11 } else { 1 << 12 };
 /// Shortest constant run inside the varying bits that `sort_gapped` skips:
 /// half a byte digit, a size of the digits, not of an input. A skipped run
@@ -342,23 +354,13 @@ dlsd_width_stack32!(u32, wu32, s32u_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 dlsd_width_stack32!(u32, wi32, s32i_bmi2, alias_min_bytes_int, 16; tf "bmi2");
 
-/// x86-64 generic builds: whether the BMI2 twins run: the CPU has BMI2 and
-/// is an Intel core (read once). Its shifts by a register (`shrx`) cost 1
-/// uop where `shr r, cl` costs 3 on Intel cores, and the DLSD's digits are
-/// shifted by run-time amounts
-/// (i5-4690K, generic build: 18-27 % of the DLSD's and LSD's hot-loop
-/// samples on them). With the twin, lost cells against blazing at 1k keys:
-/// i5-4690K f32 27 -> 16, u32 36 -> 20, i32 39 -> 26 (10k u32 12 -> 4);
-/// Core Ultra 185H u32 25 -> 15, i32 25 -> 18, f32 16 -> 13; Ryzen 9 3950X
-/// (AMD: `shr r, cl` is 1 uop) neutral. The 64-bit DLSD's twins (`du64_bmi2`,
-/// `di64_bmi2`): i5-4690K i64 / u64, two code placements, won 26-37 of 61-62
-/// shapes per size from 5k to 1M keys, none lost; without them, the hot
-/// loops came from the legacy decoder in three placements out of four (10 G
-/// uops against 0.9 G with the twin, i64 10k), the 2.1.9 loss on that CPU.
-/// AMD cores (Zen: `shr r, cl` is 1 uop) keep the plain modules: there the
-/// twin gains nothing and only moves the code (Ryzen 9 3950X, 500 / 1k
-/// 64-bit keys: 9-14 shapes lost by 3-23 % in each code placement; u32
-/// Timestamps 1M, 4 % since the 32-bit LSD's twin).
+/// x86-64 generic builds: whether the BMI2 twins run: the CPU has BMI2 and is an Intel core (read
+/// once). Its shifts by a register (`shrx`) cost 1 uop where `shr r, cl` costs 3 on Intel cores,
+/// and the DLSD's digits are shifted by run-time amounts. On an i5-4690K, those shifts were 18-27
+/// % of the hot loops' samples, and the 64-bit twins won 26-37 of 61-62 shapes per size from 5k to
+/// 1M keys in two code placements, none lost; 32-bit keys gain on a Core Ultra 185H too. AMD cores
+/// (`shr r, cl` is 1 uop) keep the plain modules: the twin gains nothing there and only moves the
+/// code.
 #[cfg(all(target_arch = "x86_64", not(target_feature = "bmi2")))]
 #[inline(always)]
 pub(crate) fn bmi2() -> bool {

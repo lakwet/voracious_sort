@@ -139,14 +139,14 @@ fn raw_chain_and_sort_total_order() {
     }
 }
 
-/// The rollercoaster of the raw chain (`chain64::cf64`, float digit width):
+/// The engine of the large arrays in the raw chain (`chain64::cf64`):
 /// reached from 2^18 keys on x86 with a small cache forced, 327 680 on ARM;
 /// spread raw bits (NaNs included), floats of both signs over a few
 /// exponents (the top digit concentrated; both signs: the flipped path)
 /// and positive ones on one exponent (the raw path), against `total_cmp`,
 /// bit for bit.
 #[test]
-fn raw_chain_rollercoaster_total_order() {
+fn raw_chain_large_total_order() {
     let _cache = ForcedCache::new(16 << 10);
     let mut r = Rng(9);
     let n = 330_000;
@@ -234,7 +234,7 @@ fn spread_floats(r: &mut Rng, n: usize) -> Vec<f64> {
     (0..n).map(|_| ((r.next() >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 1e6 + 0.25).collect()
 }
 
-/// `zeros_aside`: from 64 keys to `ZEROS_ASIDE_MAX - 1`, at least 8 zeros of
+/// `zeros_aside`: from 64 keys to `ZEROS_ASIDE_MAX`, at least 8 zeros of
 /// both signs at the 64 sample positions set them aside and sort the rest
 /// (total order, bit for bit, a NaN and an extra zero elsewhere included);
 /// 7 sample zeros, zeros of one sign, or a size out of the band refuse and
@@ -256,13 +256,13 @@ fn zeros_aside_needs_both_signs_in_the_sample() {
         }
         v
     };
-    for n in [64, 65, 1000, 4095] {
+    for n in [64, 65, 1000, 4096, 8192] {
         let v = case(&mut r, n, 4, 4);
         let (mut got, want) = bits_and_sorted(&v);
         assert!(zeros_aside(&mut got), "n={}", n);
         assert_eq!(got, want, "n={}", n);
     }
-    for (n, neg, pos) in [(1000, 3, 4), (1000, 0, 8), (1000, 8, 0), (63, 4, 4), (4096, 4, 4)] {
+    for (n, neg, pos) in [(1000, 3, 4), (1000, 0, 8), (1000, 8, 0), (63, 4, 4), (8193, 4, 4)] {
         let mut v = case(&mut r, n.max(64), neg, pos);
         v.truncate(n);
         let (mut got, _) = bits_and_sorted(&v);
@@ -330,7 +330,7 @@ fn split_by_sign_takes_narrow_sides_only() {
     assert!(!sign_stats([1u64 << 63, 0].iter().copied()).narrow_sides());
 }
 
-/// `flip_step`: below the chain's rollercoaster size it refuses untouched;
+/// `flip_step`: below the size of the chain's large arrays it refuses untouched;
 /// at 330 000 keys of both signs (small cache forced) it flips where the
 /// flip pays (ARM, 4 KiB pages) and leaves the keys in the total order.
 #[test]
@@ -338,7 +338,7 @@ fn flip_step_where_it_pays() {
     use crate::pipelines::devour::chain64::cf64;
     let _cache = ForcedCache::new(16 << 10);
     let mut r = Rng(23);
-    let short = spread_floats(&mut r, cf64::roller_from() - 1);
+    let short = spread_floats(&mut r, cf64::split_from() - 1);
     let (mut b, _) = bits_and_sorted(&short);
     let before = b.clone();
     assert!(!flip_step(as_i64(&mut b)));
@@ -372,15 +372,15 @@ fn scope_marks_the_top_slice_only() {
     assert!(!is_top(&a));
 }
 
-/// The float profile: the ARM rollercoaster threshold by page size; the
+/// The float profile: the ARM threshold of the large arrays by page size; the
 /// whole sort keeps the total order on a grid of both signs from the flip's
 /// size (the grid is counted before any flip) and on signed zeros around
 /// the zeros' band.
 #[test]
 fn profile_and_float_steps_end_to_end() {
-    use super::profile::roller_from_arm;
+    use super::profile::split_from_arm;
     let large = crate::cache::large_pages();
-    assert_eq!(roller_from_arm(), if large { 5 << 16 } else { 1 << 17 });
+    assert_eq!(split_from_arm(), if large { 5 << 16 } else { 1 << 17 });
     let _cache = ForcedCache::new(16 << 10);
     let mut r = Rng(24);
     let grid: Vec<f64> = (0..330_000).map(|_| ((r.next() % 256) as f64 - 128.0) * 0.25).collect();
@@ -755,12 +755,12 @@ fn float_order_positives_down() {
     assert_eq!(order_of(&down), FloatOrder::Unsorted);
 }
 
-/// `flip_step` at the chain's rollercoaster size: not one key under it; from it on, where the flip
-/// pays.
+/// `flip_step` at the size of the chain's large arrays: not one key under it; from it on, where the
+/// flip pays.
 #[test]
 fn flip_step_from_its_size() {
     let mut r = Rng(59);
-    let from = cf64::roller_from();
+    let from = cf64::split_from();
     let (mut under, _) = bits_and_sorted(&spread_floats(&mut r, from - 1));
     assert!(!flip_step(as_i64(&mut under)));
     let (mut at, want) = bits_and_sorted(&spread_floats(&mut r, from));

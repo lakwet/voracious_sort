@@ -192,3 +192,83 @@ fn exact_count_stack_matches_exact_count() {
     assert!(exact_count_stack(&mut got, 0u64, budget + 1, |k| k, |k| k).is_none());
     assert!(got == keys);
 }
+
+/// Counters of one byte: as the standard sort, a value counted 255, 256, 257 times and many more,
+/// values never seen, keys given in several pieces.
+#[test]
+fn byte_counts() {
+    let mut r = Rng(31);
+    for width in [1usize, 2, 300, 1000, 1024] {
+        for many in [0usize, 1, 254, 255, 256, 257, 511, 512, 70_000] {
+            let mut keys: Vec<u32> = (0..2000).map(|_| (r.next() % width as u64) as u32).collect();
+            keys.extend((0..many).map(|_| width as u32 / 2));
+            (1..keys.len()).for_each(|i| keys.swap(i, (r.next() % (i as u64 + 1)) as usize));
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let mut counts = ByteCounts::new(width.next_power_of_two());
+            keys.chunks(777).for_each(|keys| counts.add(keys, |key| key as usize));
+            counts.write(&mut keys, width, |value| value as u32);
+            assert!(keys == want, "{} values, one {} times more", width, many);
+        }
+    }
+}
+
+/// As `byte_counts`, for Miri: the surplus of a value written over, to the last key.
+#[test]
+fn miri_byte_counts() {
+    for (width, step) in [(1usize, 1usize), (64, 1), (60, 7), (9, 2)] {
+        for n in [1usize, 7, 64, 300] {
+            let keys: Vec<u64> = (0..n).map(|i| (i * step % width) as u64).collect();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            let mut counts = ByteCounts::new(width.next_power_of_two());
+            counts.add(&keys, |key| key as usize);
+            counts.write(&mut got, width, |value| value as u64);
+            assert!(got == want, "{} keys, {} values", n, width);
+        }
+    }
+}
+
+/// `write_values` on counters of every shape, empty at both ends and in between, few keys a value
+/// or many, against a plain loop: as many keys as there are, from any place.
+fn values_written<K: Copy + PartialEq + std::fmt::Debug>(
+    values: &[usize],
+    key: impl Fn(usize) -> K + Copy,
+) {
+    let mut r = Rng(21);
+    for &values in values {
+        for mean in [0, 1, 2, 5, 12, 40, 200] {
+            for (before, after) in [(0, 0), (values / 3, 0), (values / 4, values / 4), (values, 0)]
+            {
+                let counts: Vec<u32> = (0..values)
+                    .map(|value| match (before..values - after).contains(&value) {
+                        true => (r.next() % (2 * mean + 1)) as u32,
+                        false => 0,
+                    })
+                    .collect();
+                let of = |(value, &count): (usize, &u32)| vec![key(value); count as usize];
+                let want: Vec<K> = counts.iter().enumerate().flat_map(of).collect();
+                let mut got = vec![key(0); want.len() + 3];
+                let end = write_values(&mut got[..want.len() + 3], 3, &counts, key);
+                assert_eq!(end, want.len() + 3);
+                assert!(got[3..] == want[..], "{} values, {} keys each", values, mean);
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_values_written() {
+    let sizes = [1, 2, 7, 100, 256, 1000];
+    values_written(&sizes, |value| value as u16);
+    values_written(&sizes, |value| value as u32 + 7);
+    values_written(&sizes, |value| (value as u64) << 40);
+    values_written(&sizes, |value| value as u128);
+}
+
+#[test]
+fn miri_counted_values_written() {
+    values_written(&[9], |value| value as u16);
+    values_written(&[12], |value| value as u32);
+    values_written(&[12], |value| value as u64);
+}

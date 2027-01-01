@@ -5,12 +5,23 @@
 
 /// Sorts `arr`: a sorting network up to `NETWORK_MAX` keys, else the chain.
 pub(crate) fn sort(arr: &mut [Key]) {
-    if arr.len() <= NETWORK_MAX {
+    if arr.len() > NETWORK_MAX {
+        sort_large(arr);
+    } else if !tiny(arr, 0) {
         trace!("network");
         network_sort(bits_of(arr), codec, codec);
-    } else {
-        sort_large(arr);
     }
+}
+
+/// At most `1 << blocks_log` blocks sorted by the networks, then merged (`engines::tiny`): false,
+/// nothing done, when the array is not small enough.
+#[inline(always)]
+fn tiny(arr: &mut [Key], blocks_log: u32) -> bool {
+    let sorted = crate::engines::tiny::sort32(bits_of(arr), codec(0), blocks_log);
+    if sorted {
+        trace!("tiny");
+    }
+    sorted
 }
 
 /// Arrays beyond the sorting network.
@@ -18,7 +29,9 @@ pub(crate) fn sort(arr: &mut [Key]) {
 fn sort_large(arr: &mut [Key]) {
     let n = arr.len();
     chain! {
-        "merge_small" if n <= MERGE_MAX => do { merge_sort(bits_of(arr), codec, codec) };
+        "merge_small" if n <= MERGE_MAX && !crate::engines::tiny::available() => do {
+            merge_sort(bits_of(arr), codec, codec)
+        };
     }
     let Some(known) = order_steps(arr) else {
         return;
@@ -26,12 +39,15 @@ fn sort_large(arr: &mut [Key]) {
     // A sorted head of half the array: its tail first, then one
     // merge (the whole path).
     let head = known.ascending_prefix >= n / 2;
+    if tiny(arr, FEW_BLOCKS_LOG) || (!head && tiny(arr, FEW_BLOCKS_LOG + 1)) {
+        return;
+    }
     if (DIRECT_MIN..=DIRECT_MAX).contains(&n) && !head && simd::available() {
         direct(arr);
         return;
     }
     chain! {
-        "std_small" if n <= SMALL => do { arr.sort_unstable() };
+        "std_small" if n <= SMALL && !head => do { arr.sort_unstable() };
     }
     if n <= LIGHT_MAX && !head {
         if n <= SHORT32_MAX {
@@ -70,16 +86,10 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
         trace!("equal_xor");
         return None;
     }
-    // An array ending lower than it starts scanned descending
-    // first, reversed when sorted so, before the
-    // spread probes of `presorted` (Surface: Desc 5k-100k 1.07-1.23
-    // to a tie). Below 262 144 keys only (Surface 1M: 1.20 against
-    // 0.94; the probes first avoid a long failed scan there).
-    // With SIMD (ARM, x86 AVX2), the 32-bit chain's rule: the
-    // check fused with the reversal from 1024 keys below 262 144,
-    // and in `presorted`'s probes branch from 262 144 (cold Sorted
-    // desc 10k-10M: Ryzen 0.38-0.66, Haswell 0.55-0.63, Surface
-    // 0.53-0.90).
+    // The 32-bit chain's rule (`chain32`): an array ending lower than it starts scanned descending
+    // first, before the spread probes of `presorted`, below 262 144 keys; with SIMD the check
+    // fused with the reversal, from 1024 keys here and in `presorted`'s probes branch from 262
+    // 144.
     let simd = crate::detectors::inspect::presorted::simd_desc();
     if simd && (1024..262_144).contains(&n) && arr[0] > arr[n - 1]
         && crate::detectors::inspect::presorted::reversed_if_desc(arr)
@@ -131,7 +141,8 @@ fn order_steps(arr: &mut [Key]) -> Option<Unsorted> {
     // values within a range narrower than n (Binary) left to the
     // range count (Ryzen: Binary 500 1.23-1.27 through few4).
     let probes = cfg!(target_arch = "aarch64") || n >= PROBES_X86_MIN;
-    if probes && n > 128 && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
+    let few_from = most_keys(FEW_BLOCKS_LOG).max(128);
+    if probes && n > few_from && n <= SHORT32_MAX && few_probes(bits_of(arr)) && probe8(arr) {
         return None;
     }
     Some(known)
@@ -225,6 +236,9 @@ pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
             trace!("light_dense");
             return;
         }
+    }
+    if tiny(arr, BLOCKS_LOG) {
+        return;
     }
     sort_chunk(bits_of(arr), &mut Vec::new());
 }

@@ -152,16 +152,10 @@ fn window_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const R
         lanes = new_lanes;
     }
     let cut = window_offset(split.max(base), base).min(width);
-    let mut start = 0;
-    for d in (cut..width).chain(0..cut) {
-        let c = counts[d];
-        if c != 0 {
-            let c = c as usize;
-            fill_run(keys, start, c, decode(U::from_u64(base + d as u64)));
-            start += c;
-        }
-    }
-    debug_assert_eq!(start, n);
+    let key = |d: usize| decode(U::from_u64(base + d as u64));
+    let start = write_values(keys, 0, &counts[cut..width], |d| key(cut + d));
+    let end = write_values(keys, start, &counts[..cut], key);
+    debug_assert_eq!(end, n);
     true
 }
 
@@ -222,6 +216,70 @@ pub(crate) fn fill_run<U: Copy>(keys: &mut [U], start: usize, c: usize, v: U) {
         }
     } else {
         keys[start..end].fill(v);
+    }
+}
+
+/// Writes over `keys`, from `start` on, each value as many times as `counts` says, `key` telling
+/// which one; the place after the last. The values that are not there before the first and after
+/// the last, half of a counting window, cost a comparison each. A function of its own: set in some
+/// of its callers, its loop took twice the time (300 `u32` of 100 values, Apple M2: 2.8 ns a key
+/// for 1.2).
+#[inline(never)]
+fn write_values<K: Copy>(
+    keys: &mut [K],
+    mut start: usize,
+    counts: &[u32],
+    key: impl Fn(usize) -> K,
+) -> usize {
+    let Some(first) = counts.iter().position(|&count| count != 0) else {
+        return start;
+    };
+    let last = counts.iter().rposition(|&count| count != 0).unwrap_or(first);
+    if size_of::<K>() < 4 {
+        // As many values as keys or more, most of the time, for so few bits: those that are not
+        // there would each cost a write (50 000 `u16` of a sensor: 1.3 ns a key for 0.6, Apple M2).
+        for (value, &count) in counts[..last + 1].iter().enumerate().skip(first) {
+            if count != 0 {
+                fill_run(keys, start, count as usize, key(value));
+                start += count as usize;
+            }
+        }
+        return start;
+    }
+    macro_rules! write {
+        ($bytes:literal) => {
+            for (value, &count) in counts[..last + 1].iter().enumerate().skip(first) {
+                write_run::<K, $bytes>(keys, start, count as usize, key(value));
+                start += count as usize;
+            }
+        };
+    }
+    match short_runs::<K>(keys.len(), last + 1 - first) {
+        true => write!(32),
+        false => write!(64),
+    }
+    start
+}
+
+/// Whether 32 bytes hold most runs of `keys` keys of `values` values: twice the mean one.
+fn short_runs<K>(keys: usize, values: usize) -> bool {
+    2 * size_of::<K>() * (keys / values.max(1)) <= 32
+}
+
+/// `fill_run` of a value that may not be there: `BYTES` are written each time, the next values
+/// write over the surplus, and nothing asks whether `c` is 0. Where about half the values are
+/// there, at random, the processor guesses wrong every other time. 3 million `u32`, a key a value
+/// at random: 6.1 ns a key with the question, 0.9 without (Snapdragon X), 3.9 and 1.0 (Core Ultra
+/// 185H). All there, 10 keys each: 1.3 ns a value with the question, 0.9 without, 1.2 when 32 bytes
+/// are written and not 64 (Apple M2); 2 keys each: 1.1 by 32, 1.5 by 64 (i5-4690K).
+#[inline(always)]
+fn write_run<U: Copy, const BYTES: usize>(keys: &mut [U], start: usize, c: usize, v: U) {
+    let most = (BYTES / size_of::<U>()).max(1);
+    if c <= most && start + most <= keys.len() {
+        // SAFETY: `most` places from `start` on, in `keys`.
+        (0..most).for_each(|i| unsafe { *keys.get_unchecked_mut(start + i) = v });
+    } else {
+        fill_run(keys, start, c, v);
     }
 }
 
@@ -430,6 +488,11 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     let lanes = lanes_for(width, n);
     // Tables of a power of two: offsets masked, no bound check.
     let size = width.next_power_of_two();
+    if lanes == 1 && in_bytes(width) {
+        let mut counts = ByteCounts::new(size);
+        counts.add(keys, |k| encode(k).to_u64().wrapping_sub(base) as usize);
+        return counts.write(keys, width, |d| decode(U::from_u64(base + d as u64)));
+    }
     let mut counts = vec![0u32; size * lanes];
     if RUNS && lanes == 4 {
         count_masked_runs::<U, E, 8>(keys, encode, base, size, &mut counts);
@@ -444,15 +507,81 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
             }
         }
     }
-    let mut start = 0;
-    for (d, &c) in counts[..width].iter().enumerate() {
-        if c != 0 {
-            let c = c as usize;
-            fill_run(keys, start, c, decode(U::from_u64(base + d as u64)));
-            start += c;
+    let end = write_values(keys, 0, &counts[..width], |d| decode(U::from_u64(base + d as u64)));
+    debug_assert_eq!(end, n);
+}
+
+/// Whether `width` counters are of one byte (`ByteCounts`): those of four would not fit in half the
+/// L2.
+pub(crate) fn in_bytes(width: usize) -> bool { 4 * width > crate::cache::l2_bytes() / 2 }
+
+/// Counters of one byte, four times as many in a cache as counters of `u32`. One that passes 255
+/// starts again from 0; its value is then noted in a list.
+pub(crate) struct ByteCounts {
+    low: Vec<u8>,
+    /// A value each time its counter started again: for one key in 256 at most.
+    again: Vec<u32>,
+}
+
+impl ByteCounts {
+    /// `size` counters, a power of two, 2^32 at most.
+    pub(crate) fn new(size: usize) -> Self {
+        assert!(size.is_power_of_two() && size as u64 <= 1 << 32);
+        Self { low: vec![0; size], again: Vec::new() }
+    }
+
+    /// Counts `keys` by their value, which `value` tells, masked.
+    #[inline(always)]
+    pub(crate) fn add<K: Copy>(&mut self, keys: &[K], value: impl Fn(K) -> usize) {
+        let mask = self.low.len() - 1;
+        let low = self.low.as_mut_ptr();
+        for &key in keys {
+            let value = value(key) & mask;
+            // SAFETY: masked: under the length, a power of two.
+            let again = unsafe {
+                let counter = low.add(value);
+                *counter = (*counter).wrapping_add(1);
+                *counter == 0
+            };
+            if again {
+                self.note(value);
+            }
         }
     }
-    debug_assert_eq!(start, n);
+
+    #[cold]
+    #[inline(never)]
+    fn note(&mut self, value: usize) { self.again.push(value as u32) }
+
+    /// The `width` first values, each as many times as it was counted, over `keys`.
+    #[inline(never)]
+    pub(crate) fn write<K: Copy>(mut self, keys: &mut [K], width: usize, key: impl Fn(usize) -> K) {
+        self.again.sort_unstable();
+        let mut again = self.again.iter().map(|&value| value as usize).peekable();
+        let mut start = 0;
+        macro_rules! write {
+            ($write:expr) => {
+                for (value, &low) in self.low[..width].iter().enumerate() {
+                    let mut count = usize::from(low);
+                    while again.next_if_eq(&value).is_some() {
+                        count += 256;
+                    }
+                    $write(keys, start, count, value);
+                    start += count;
+                }
+            };
+        }
+        if short_runs::<K>(keys.len(), width) {
+            write!(|keys: &mut [K], start, count, value| {
+                write_run::<K, 32>(keys, start, count, key(value))
+            });
+        } else {
+            write!(|keys: &mut [K], start, count, value| {
+                write_run::<K, 64>(keys, start, count, key(value))
+            });
+        }
+        debug_assert_eq!(start, keys.len());
+    }
 }
 
 /// `exact_count` with its tables on the stack (`STACK_BUDGET` bytes, `None`
@@ -496,14 +625,8 @@ pub(crate) fn exact_count_stack<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Co
             }
         }
     }
-    let mut start = 0;
-    for (d, &c) in counts[..width].iter().enumerate() {
-        if c != 0 {
-            fill_run(keys, start, c as usize, decode(U::from_u64(base + d as u64)));
-            start += c as usize;
-        }
-    }
-    debug_assert_eq!(start, n);
+    let end = write_values(keys, 0, &counts[..width], |d| decode(U::from_u64(base + d as u64)));
+    debug_assert_eq!(end, n);
     Some(())
 }
 

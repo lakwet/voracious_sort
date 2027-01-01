@@ -35,7 +35,7 @@ fn short32(arr: &mut [Key]) {
     }
     // 8 spread probes only here (wide keys): Binary, Sparse, Few 4
     // 1.4-2.1x faster at 300-500 keys.
-    if probe8(arr) {
+    if probe8(arr) || tiny(arr, BLOCKS_LOG) {
         return;
     }
     trace!("short32_dlsd");

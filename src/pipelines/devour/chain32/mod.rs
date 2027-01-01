@@ -1,22 +1,15 @@
 //! The u32 / i32 decision chain (`chain32!`, instances `cu32` and `ci32`).
 //!
-//! 1. at most `NETWORK_MAX` keys: a sorting network; up to `MERGE_MAX`:
-//!    blocks and a merge, except on AArch64;
-//! 2. already sorted, reversed or constant arrays (one scan);
-//! 3. up to `DIRECT_MAX` keys: comparison networks in SIMD registers
-//!    (`simd32`), the range checked in the registers (a narrow one counted);
-//! 4. up to `SMALL` keys: `sort_unstable` (no AVX2, or a long sorted head);
-//! 5. up to `SHORT32_MAX` keys: `short32`, one inspection pass and few
-//!    questions;
-//! 6. up to `LIGHT_MAX` keys: the light chain (range and few on the spread
-//!    sample, then the engine);
-//! 7. beyond: the radix path (`path`), with the detectors (`detect`) and the
-//!    engine of each chunk (`sort_chunk`): the vectorised quicksort where the CPU runs it
-//!    (`engines::vquick`, x86 with AVX2), a radix sort elsewhere.
-//!
-//! Choices per architecture (`cfg!`): the direct networks up to 512 keys on
-//! x86, up to 256 keys on ARM; the networks in `short32` and its short
-//! radix sort on x86 only.
+//! 1. at most `NETWORK_MAX` keys: a sorting network;
+//! 2. already sorted, reversed or constant arrays (one scan), a rise then a fall;
+//! 3. comparison networks in SIMD registers, by blocks merged two by two (`tiny`: AVX2, NEON), a
+//!    narrow range counted; `SMALL` keys at most without them: `sort_unstable`;
+//! 4. up to `SHORT32_MAX` keys: `short32`, one inspection pass and few questions;
+//! 5. up to `LIGHT_MAX` keys: the light chain (range and few on the spread sample, then the
+//!    engine);
+//! 6. beyond: the radix path (`path`), with the detectors (`detect`) and the engine of each chunk
+//!    (`sort_chunk`): the vectorised quicksort where the CPU runs it (`engines::vquick`, x86 with
+//!    AVX2), a radix sort elsewhere.
 //!
 //! The module orders the steps; its detectors are in `detectors/chain32.rs` and its own
 //! engines in `engines/chain32.rs` (macros invoked in the module, on its aliases).
@@ -52,6 +45,10 @@ macro_rules! chain32 {
             use crate::pipelines::devour::DevourSort;
             use crate::engines::counting::exact_count;
             use crate::engines::small::{merge_sort, network_sort, MERGE_MAX, NETWORK_MAX};
+            use crate::engines::tiny::{
+                most_keys_32 as most_keys, BLOCKS_LOG_32 as BLOCKS_LOG,
+                FEW_BLOCKS_LOG_32 as FEW_BLOCKS_LOG,
+            };
             use crate::engines::merge::{self, merge_runs};
             use crate::detectors::verge::verge_sort_preprocessing_runs;
 
@@ -109,8 +106,7 @@ macro_rules! chain32 {
             const DLSD_MAX: usize = 262_144;
 
             /// Up to this many keys a chunk's DLSD is that of the small arrays (`small_dlsd`):
-            /// the same engine, after the type's own one if it has one. `TWO_DIGITS` starts
-            /// over it.
+            /// the same engine, after the type's own one if it has one.
             const SMALL_DLSD_MAX: usize = 2048;
 
             /// The reduced-buffer LSD in this size range (cold, two code
@@ -122,13 +118,14 @@ macro_rules! chain32 {
             const REDUCED_KEYS: std::ops::Range<usize> = 50_000..65_536;
 
             /// The keys that a radix sort of two passes (`two_digits`) takes less time on than the
-            /// vectorised quicksort, which partitions them once per doubling of their number: over
-            /// what `small_dlsd` takes (`SMALL_DLSD_MAX`), and as long as the radix sort's buffer
-            /// does not come fresh from the system. Keys of 16 to 20 bits against the quicksort,
-            /// 5000 to 20 000 of them: x0.67 to x1 on a Ryzen 9 3950X, x0.86 to x1.1 on a Core
-            /// Ultra 185H; 1000 and 40 000: x1.1 to x1.6.
+            /// vectorised quicksort, which partitions them once per doubling of their number: from
+            /// the keys that the dense ranges are looked for (under them, integers in a dense range
+            /// but for a few take 0.66 of the time by the quicksort, 2500 and 3000 on an i5-4690K),
+            /// and as long as the radix sort's buffer does not come fresh from the system. Keys of
+            /// 16 to 20 bits against the quicksort, 5000 to 20 000 of them: x0.67 to x1 on a Ryzen
+            /// 9 3950X, x0.86 to x1.1 on a Core Ultra 185H; 1000 and 40 000: x1.1 to x1.6.
             const TWO_DIGITS: std::ops::Range<usize> =
-                SMALL_DLSD_MAX + 1..crate::cache::FRESH_BUFFER / size_of::<u32>();
+                DENSE_MIN..crate::cache::FRESH_BUFFER / size_of::<u32>();
 
             /// Spans the reduced-buffer LSD takes, in bits: two balanced
             /// digits of at most 11 bits (12 + 12 lost on uniform 24-bit keys:

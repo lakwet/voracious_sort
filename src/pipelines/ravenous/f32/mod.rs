@@ -55,7 +55,13 @@ thread_local! {
 pub(crate) fn sort(arr: &mut [f32]) { sort_bits(f32_bits::bits(arr)) }
 
 /// f32 raw bits sorted in the total order.
-pub(super) fn sort_bits(b: &mut [u32]) { sort_by(b, cf32::sort) }
+pub(super) fn sort_bits(b: &mut [u32]) {
+    if crate::engines::tiny::block32(b, f32_bits::encode, f32_bits::decode) {
+        trace!("tiny");
+    } else {
+        sort_by(b, cf32::sort)
+    }
+}
 
 /// Sorts `arr` as `sort`, with `engine` (a sort in the total order) in place of the chain's
 /// own engines: what the detectors leave in disorder is sorted by it. `quick`: it is one
@@ -203,15 +209,12 @@ fn all_equal(b: &[u32]) -> bool {
     rest.iter().all(|&k| k == first)
 }
 
-/// Keys of both signs at the ends, sorted in the float order (first key
-/// negative) or reversed (first key positive; then reversed here), or
-/// negatives only sorted in the float order: in the i32 order the negatives
-/// run the other way, so the chain's order steps see neither (1k: the DLSD,
-/// 4.5 ns per key against 0.1 sorted; 10k-1M reversed: the runs merge,
-/// 0.95-1.17). A first key negative and a prefix of half the array or more
-/// in the float order (`order::tail_first`): the tail sorted, then merged
-/// in that order. Pairs compared in blocks of 64, one exit per block: random
-/// keys leave at the first block.
+/// Keys of both signs at the ends, sorted in the float order (first key negative) or reversed
+/// (first key positive; then reversed here), or negatives only sorted in the float order: in the
+/// i32 order the negatives run the other way, so the chain's order steps see neither. A first key
+/// negative and a prefix of half the array or more in the float order (`order::tail_first`): the
+/// tail sorted, then merged in that order. Pairs compared in blocks of 64, one exit per block:
+/// random keys leave at the first block.
 pub(super) fn across_zero(b: &mut [u32]) -> bool {
     let n = b.len();
     if n < 2 {

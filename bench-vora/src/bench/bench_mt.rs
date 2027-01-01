@@ -1,27 +1,25 @@
 //! The official benchmark of the multithread sort (`make bench-mt`, `make bench-mt T=u32`):
 //! `voracious_mt()` as called against the crates that sort on several threads (rayon, rdst,
-//! tessera-order) and voracious 1.2.2, each where it takes the type. No low memory mode, ours
-//! nor another's.
+//! tessera-order), each where it takes the type. No low memory mode, ours nor another's.
 //!
 //! Decided with the library's author on 2026-12-31:
 //! - types: every integer and float of 32 and 64 bits; `char`, up to 100 million keys; the
-//!   arrays of a fixed length (`BENCH_TYPES=arrays`), up to 100 million arrays;
+//!   arrays of a fixed length (`u32x2`: `[u32; 2]`), up to 100 million arrays;
 //! - sizes: tiny (50 000 to 400 000), small (500 000 to 30 million), medium (50 to 800 million),
 //!   giant (1 to 5 billion, and 10 billion), as far as the memory allows;
 //! - shapes: all of the generators up to a billion keys; over it eight of them, made in place
 //!   (`GIANT`): even, two bells, Zipf, few values, nearly sorted, dates, clusters;
-//! - as many threads as physical cores, the same pool for every sort but that of 1.x, which starts
-//!   its own at each call, in its time; the multithread sort asks
+//! - as many threads as physical cores, the same pool for every sort; the multithread sort asks
 //!   for no number and takes fewer on small arrays, by its own rule;
 //! - generic build only (what a user of the crate gets).
 //!
 //! The same two files as `bench_cpu` (see there), one pair per type. Up to a billion keys each
 //! sort takes a fresh copy of the same arrays, made outside the timer, the sorts in an order that
 //! turns; over it each sort has the array made again, where it is. Each result is checked in the
-//! first measurement: its order and the sum of its keys, mixed. `v1` gets no time where it
-//! fails (it mixes -0.0 and 0.0).
+//! first measurement: its order and the sum of its keys, mixed. A sort that fails gets no
+//! time.
 //!
-//! Settings: `BENCH_TYPES` (`u32,u64,...`, `arrays`), `BENCH_SIZES` (instead of the list),
+//! Settings: `BENCH_TYPES` (`u32,u64x2,...`), `BENCH_SIZES` (instead of the list),
 //! `BENCH_MAX` (the largest one),
 //! `BENCH_THREADS` (instead of the physical cores), `BENCH_REPS` (measurements at most),
 //! `BENCH_MEM_MB` (instead of nine tenths of the RAM), `BENCH_OUT`, `BENCH_NAME`, `BENCH_FILE`
@@ -37,7 +35,6 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 use rdst::RadixSort as _;
 use voracious_radix_sort::Voracious;
-use voracious_v1::{RadixSort as V1, Radixable};
 
 use super::fresh_pages::{peak, reset_peak};
 
@@ -122,12 +119,11 @@ over the distributions, and on how many of them voracious is faster (a
 tie: within 3 %, or 2 ns per sort).
 
 The sorts, all on several threads: voracious (`voracious_mt().sort()`),
-rayon (`par_sort_unstable`), rdst, tessera-order, and voracious 1.2.2 (v1).
+rayon (`par_sort_unstable`), rdst and tessera-order.
 
 How it is measured:
   - one pool of as many threads as the machine has physical cores, for
-    every sort but v1, which starts as many of its own at each call, in its
-    time; voracious takes fewer of them on small arrays, by itself;
+    every sort; voracious takes fewer of them on small arrays, by itself;
   - every sort sorts the same arrays, on fresh copies made outside the
     timer; over a billion keys, the array is made again for each sort;
   - no buffer is kept from one sort to the next: each pays its own memory;
@@ -148,12 +144,12 @@ ratio to voracious (> 1: voracious is faster). The memory counts the blocks of
 what is written (two sorts under 10 MiB are not to be ranked by it).
 
 The sorts: voracious (`voracious_mt().low_memory(true).sort()`), the same
-without `low_memory` (default), rdst with its low memory tuner, tessera-order,
-voracious 1.2.2 (v1) and rayon (`par_sort_unstable`), which have no such mode.
+without `low_memory` (default), rdst with its low memory tuner, tessera-order
+and rayon (`par_sort_unstable`), which have no such mode.
 
-How it is measured: one pool of as many threads as physical cores (v1 starts
-its own at each call); the array is made again, in place, for each sort; the median of 7 measurements to 1
-by the size; each result is checked (its order, the sum of its keys). The
+How it is measured: one pool of as many threads as physical cores; the array
+is made again, in place, for each sort; the median of 7 measurements to 1 by
+the size; each result is checked (its order, the sum of its keys). The
 kinds of keys are those that make a sort move every key.
 ";
 
@@ -182,14 +178,13 @@ fn low_memory(r: &mut Report) {
         false => SIZES.iter().copied().filter(|&n| n <= most).collect(),
     };
     macro_rules! low {
-        ($name:literal, $t:ty, $rayon:expr, $rdst:expr, $tessera:expr, $v1:expr) => {
+        ($name:literal, $t:ty, $rayon:expr, $rdst:expr, $tessera:expr) => {
             if types.is_empty() || types.split(',').any(|t| t.trim() == $name) {
                 let sorts: Vec<Sort<$t>> = vec![
                     ("voracious", |a| a.voracious_mt().low_memory(true).sort()),
                     ("default", |a| a.voracious_mt().sort()),
                     ("rdst", $rdst),
                     ("tessera", $tessera),
-                    ("v1", $v1),
                     ("rayon", $rayon),
                 ];
                 let (label, memory) = (concat!($name, " low"), concat!($name, " low MiB"));
@@ -204,8 +199,7 @@ fn low_memory(r: &mut Report) {
             low!(
                 $name, $t, $rayon,
                 |a| a.radix_sort_builder().with_low_mem_tuner().sort(),
-                |a| tessera_order::par_sort(a),
-                |a| V1::voracious_mt_sort(a, threads())
+                |a| tessera_order::par_sort(a)
             );
         )*};
     }
@@ -221,16 +215,14 @@ fn low_memory(r: &mut Report) {
         [f64; 2],
         |a| a.par_sort_unstable_by(Key::order),
         |a| Whole::of(a).radix_sort_builder().with_low_mem_tuner().sort(),
-        |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1])),
-        |a| V1::voracious_mt_sort(Whole::of(a), threads())
+        |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1]))
     );
     low!(
         "u64x2",
         [u64; 2],
         |a| a.par_sort_unstable(),
         |a| Whole::of(a).radix_sort_builder().with_low_mem_tuner().sort(),
-        |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1])),
-        |a| V1::voracious_mt_sort(Whole::of(a), threads())
+        |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1]))
     );
 }
 
@@ -305,13 +297,6 @@ impl<E: Coded, const N: usize> Whole<E, N> {
         // SAFETY: a transparent struct of the same array; same borrow.
         unsafe { &mut *(arrays as *mut [[E; N]] as *mut [Self]) }
     }
-
-    /// The array as one integer (of 16 bytes at most), in its order.
-    #[inline(always)]
-    fn packed(&self) -> u128 {
-        let bits = 8 * std::mem::size_of::<E>() as u32;
-        self.0.iter().fold(0, |all, x| all.unbounded_shl(bits) | u128::from(x.coded()))
-    }
 }
 impl<E: Coded, const N: usize> PartialEq for Whole<E, N> {
     fn eq(&self, other: &Self) -> bool { self.0.order(&other.0).is_eq() }
@@ -327,17 +312,9 @@ impl<E: Coded, const N: usize> rdst::RadixKey for Whole<E, N> {
         (self.0[N - 1 - level / size].coded() >> (8 * (level % size))) as u8
     }
 }
-impl<E: Coded, const N: usize> Radixable<u128> for Whole<E, N> {
-    type Key = u128;
-    #[inline(always)]
-    fn key(&self) -> u128 { self.packed() }
-}
 
 /// A sort to measure: its name, its call.
 type Sort<T> = (&'static str, fn(&mut [T]));
-
-/// The threads of the pool, which the 1.x sort asks for.
-fn threads() -> usize { rayon::current_num_threads() }
 
 /// The memory that a cell takes beside the sorts' buffers fits in the machine's.
 fn fits(bytes: usize) -> bool {
@@ -743,8 +720,7 @@ pub fn run() {
                     $t,
                     $rayon,
                     ("rdst", |a| a.radix_sort_unstable()),
-                    ("tessera", |a| tessera_order::par_sort(a)),
-                    ("v1", |a| V1::voracious_mt_sort(a, threads()))
+                    ("tessera", |a| tessera_order::par_sort(a))
                 );
                 title(r, label, shapes.len(), &sorts);
                 let copied = number("BENCH_COPIED").unwrap_or(COPIED);
@@ -803,8 +779,7 @@ pub fn run() {
         let sorts = sorts!(
             char,
             |a| a.par_sort_unstable(),
-            ("tessera", |a| tessera_order::par_sort(a)),
-            ("v1", |a| V1::voracious_mt_sort(a, threads()))
+            ("tessera", |a| tessera_order::par_sort(a))
         );
         title(r, "char mt", shapes.len(), &sorts);
         copied_sizes(r, "char mt", &shapes, &sorts, &sizes(MOST_OTHERS));
@@ -812,7 +787,7 @@ pub fn run() {
 
     macro_rules! arrays {
         ($e:ty, $n:literal, $rayon:expr $(, $more:expr)*) => {
-            if wants("arrays") {
+            if wants(concat!(stringify!($e), "x", stringify!($n))) {
                 type A = [$e; $n];
                 let label = concat!("[", stringify!($e), "; ", stringify!($n), "] mt");
                 let shape = |name: &'static str| -> Box<dyn Fn(usize) -> Vec<A>> {
@@ -830,15 +805,14 @@ pub fn run() {
             }
         };
     }
-    // `tessera-order` takes tuples, and voracious 1.2.2 integers: 128 bits at most.
+    // `tessera-order` takes tuples: 128 bits at most.
     macro_rules! two {
         ($e:ty, $rayon:expr) => {
             arrays!(
                 $e,
                 2,
                 $rayon,
-                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1]))),
-                ("v1", |a| V1::voracious_mt_sort(Whole::of(a), threads()))
+                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1])))
             )
         };
     }
@@ -848,8 +822,7 @@ pub fn run() {
                 $e,
                 3,
                 $rayon,
-                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1], k[2]))),
-                ("v1", |a| V1::voracious_mt_sort(Whole::of(a), threads()))
+                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1], k[2])))
             )
         };
     }
@@ -859,8 +832,7 @@ pub fn run() {
                 $e,
                 4,
                 $rayon,
-                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1], k[2], k[3]))),
-                ("v1", |a| V1::voracious_mt_sort(Whole::of(a), threads()))
+                ("tessera", |a| tessera_order::par_sort_by_key(a, |k| (k[0], k[1], k[2], k[3])))
             )
         };
     }
@@ -878,8 +850,7 @@ pub fn run() {
         u8,
         16,
         |a| a.par_sort_unstable(),
-        ("tessera", |a| tessera_order::par_sort(a)),
-        ("v1", |a| V1::voracious_mt_sort(Whole::of(a), threads()))
+        ("tessera", |a| tessera_order::par_sort(a))
     );
     arrays!(
         u16,
@@ -887,8 +858,7 @@ pub fn run() {
         |a| a.par_sort_unstable(),
         ("tessera", |a| tessera_order::par_sort_by_key(a, |k| {
             (k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7])
-        })),
-        ("v1", |a| V1::voracious_mt_sort(Whole::of(a), threads()))
+        }))
     );
     arrays!(u64, 3, |a| a.par_sort_unstable());
     arrays!(f64, 3, |a| a.par_sort_unstable_by(Key::order));

@@ -25,26 +25,43 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         trace!("narrow_trend");
         return;
     }
-    // Keys over many orders of magnitude: their magnitude first, then the
-    // DLSD on each class (`engines::magnitude`; cold, log-uniform keys
-    // 1M-3M: Surface 0.53-0.61, i5-4690K 0.56).
-    if n >= roller_from() && magnitude::pays(bits, enc64) {
+    // Keys over many orders of magnitude, not enough of them for pantagruel's cut by magnitude to
+    // fill its buckets: their magnitude first, then the DLSD on each class (`engines::magnitude`).
+    if n >= split_from()
+        && n < MAGNITUDES_SPLIT
+        && magnitude::pays(bits, enc64)
+    {
         trace!("magnitude");
         magnitude::sort(bits, enc64, |class: &mut [u64]| dd::dlsd_with(class, buffer));
-    } else if n >= roller_from() {
-        trace!("roller");
-        rr::roller(bits);
-    } else if n >= DENSE_MIN {
+    } else if n >= split_from() {
+        trace!("pantagruel");
+        // SAFETY: `Key` is `u64`, or `i64`, whose bits these are; same borrow.
+        let keys = unsafe { &mut *(bits as *mut [u64] as *mut [Key]) };
+        pantagruel::sort(keys, crate::cache::bucket_bytes());
+    } else if n > crate::engines::tiny::MERGED_MOST {
         // The DLSD, unless its own sorted sample shows tight
-        // clusters.
-        if dlsd_unless(bits, buffer, |sample: &[u64]| clustered(sample)) {
+        // clusters, or packets.
+        let short = n <= pantagruel::one_bucket_most();
+        let refused = |sample: &[u64]| clustered(sample) || (short && packed(sample));
+        if dlsd_unless(bits, buffer, refused) {
             trace!("dlsd");
         } else if magnitude::pays(bits, enc64) {
             // Clustered by magnitude (log-uniform keys): each class on its
             // own (10 000-300 000: Surface 0.59-0.89, i5-4690K 0.47-0.75),
             // the other clustered samples by the whole-key LSD.
             trace!("magnitude");
-            magnitude::sort(bits, enc64, |class: &mut [u64]| dd::dlsd_with(class, buffer));
+            magnitude::sort(bits, enc64, |class: &mut [u64]| {
+                // A class of a few dozen keys: the networks, not a whole DLSD (5000 log-uniform
+                // keys: 0.67 of the time, i5-4690K; 0.72, Apple M2).
+                if !crate::engines::tiny::sort64(class, enc64, enc64) {
+                    dd::dlsd_with(class, buffer)
+                }
+            });
+        } else if short {
+            trace!("packets");
+            // SAFETY: as above.
+            let keys = unsafe { &mut *(bits as *mut [u64] as *mut [Key]) };
+            pantagruel::one_bucket(keys);
         } else {
             trace!("lsd_clustered");
             ww::lsd(bits);
@@ -54,6 +71,12 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         dlsd_small(bits, buffer);
     }
 }
+
+/// From this many keys over many orders of magnitude, `pantagruel` cuts them by magnitude: ten of
+/// the buckets it aims at. Against `engines::magnitude`, which copies the array twice (i5-4690K,
+/// log-uniform `u64`): 300 000 keys 1.10 of the time, 500 000 0.83, 1 million 0.74, 10 million
+/// 0.83.
+const MAGNITUDES_SPLIT: usize = 400_000;
 
 /// The radix path (copy of `pipelines::path`); the first matching
 /// rule wins. `most`: the levels of runs merged at most, the array sorted whole over them.
