@@ -272,3 +272,22 @@ fn miri_counted_values_written() {
     values_written(&[12], |value| value as u32);
     values_written(&[12], |value| value as u64);
 }
+
+/// Few keys for each value and a table of `WIDE_TABLE` bytes: counters of one byte; the order is
+/// the same on both sides of each limit.
+#[test]
+fn few_keys_counted_in_bytes() {
+    let width = WIDE_TABLE / 4;
+    assert!(!few_keys_in_bytes(width, width) && few_keys_in_bytes(width, width + 1));
+    assert!(!few_keys_in_bytes(2 * width, width + 1));
+    let mut r = Rng(3);
+    for width in [width - 1, width, width + 1, 2 * width] {
+        for n in [width / 2, width, width * 3 / 2, width * 3 / 2 + 2, 3 * width] {
+            let mut keys: Vec<u32> = (0..n).map(|_| (r.next() % width as u64) as u32).collect();
+            let mut want = keys.clone();
+            want.sort_unstable();
+            exact_count(&mut keys, 0, width, |k| k, |k| k);
+            assert!(keys == want, "{} keys, {} values", n, width);
+        }
+    }
+}

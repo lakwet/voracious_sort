@@ -4,6 +4,7 @@
 //! cannot be read.
 
 mod aliasing;
+pub(crate) mod fresh;
 mod os;
 #[cfg(test)] mod tests;
 
@@ -186,6 +187,17 @@ thread_local! {
 /// `TEST_CACHE`) take them on any CPU.
 #[inline]
 pub(crate) fn small_l2() -> bool {
+    // The proofs hold for both answers; the system files that tell, they would read for ever.
+    #[cfg(kani)]
+    return kani::any();
+    #[cfg(not(kani))]
+    small_l2_read()
+}
+
+/// `small_l2`, as the tests or the system say.
+#[cfg(not(kani))]
+#[inline]
+fn small_l2_read() -> bool {
     #[cfg(test)]
     {
         let forced = TEST_CACHE.with(|c| c.get());

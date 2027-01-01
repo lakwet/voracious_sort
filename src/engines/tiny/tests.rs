@@ -110,10 +110,10 @@ fn tiny_counted() {
             let mut want = keys.clone();
             let narrow = far.is_none() && width <= n;
             // Compared by `flip`, these keys go from the largest ones to the smallest: not narrow.
-            assert!(!counted(&mut got, &flip, &flip) || width <= 20, "{} keys, {}", n, width);
+            assert!(!counted(&mut got, &flip, &flip, 1) || width <= 20, "{} keys, {}", n, width);
             got.clone_from(&keys);
             assert_eq!(
-                counted(&mut got, &|k| k, &|k| k),
+                counted(&mut got, &|k| k, &|k| k, 1),
                 narrow,
                 "{} keys, {}, {:?}",
                 n,
@@ -223,5 +223,35 @@ fn miri_tiny() {
             let done = sort32(&mut got, 1 << 31, BLOCKS_LOG_32);
             assert!(got == if done { &want[..] } else { &keys[..] }, "i32, {} keys", n);
         }
+    }
+}
+
+/// 64-bit keys of a few values, near one another: counted, by an encoding that turns bits over and by
+/// one that does not; far from one another: refused and left as they were, over two blocks of keys.
+#[test]
+fn few_values_counted_or_refused() {
+    let mut r = Rng(41);
+    for n in [1usize, 60, 65, 100, 128, 129, 150, 200, 256] {
+        for values in [1u64, 2, 12, 16] {
+            for apart in [1, 3, 1 << 40] {
+                let keys: Vec<u64> =
+                    (0..n).map(|_| (1 << 50) + r.next() % values * apart).collect();
+                for flip in [0, 1 << 63, u64::MAX] {
+                    check(&keys, |key| key ^ flip, |code| code ^ flip);
+                }
+                // The order of the floats: their bits all turned over under a sign.
+                let code = |bits: u64| bits ^ ((bits as i64 >> 63) as u64 | 1 << 63);
+                let bits = |code: u64| code ^ ((!code as i64 >> 63) as u64 | 1 << 63);
+                let signed: Vec<u64> = keys.iter().map(|&k| k ^ (k & 1) << 63).collect();
+                check(&signed, code, bits);
+            }
+        }
+    }
+    fn check(keys: &[u64], encode: impl Fn(u64) -> u64 + Copy, decode: impl Fn(u64) -> u64) {
+        let (mut got, mut want) = (keys.to_vec(), keys.to_vec());
+        if sort64(&mut got, encode, decode) {
+            want.sort_unstable_by_key(|&key| encode(key));
+        }
+        assert!(got == want, "{} keys, {:x}..", keys.len(), keys[0]);
     }
 }

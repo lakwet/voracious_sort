@@ -28,25 +28,62 @@ pub(crate) fn globally_ordered<U: Copy + PartialOrd>(bits: &[U]) -> bool {
 /// over their range would: a digit of 11 bits more. The keys are in packets, or fields of a few
 /// values stand before others.
 pub(crate) fn packed(sample: &[u64]) -> bool {
-    let mut shared: Vec<u32> =
-        sample.windows(2).filter(|p| p[0] != p[1]).map(|p| (p[0] ^ p[1]).leading_zeros()).collect();
-    if shared.len() < 8 {
+    let shared = Shared::of(sample);
+    if shared.pairs < 8 {
         return false;
     }
     let all = (sample[0] ^ sample[sample.len() - 1]).leading_zeros();
-    let half = shared.len() / 2;
-    let median = *shared.select_nth_unstable(half).1;
+    let median = shared.of_rank(shared.pairs / 2);
     // Eight packets or more: two or three are sorted as well by the digits that skip what is
     // between.
-    let jumps = shared.iter().filter(|&&s| s + 11 < median).count();
+    let apart = median.saturating_sub(11);
+    if shared.under(apart) < 8 || median - all <= shared.pairs.ilog2() + 11 {
+        return false;
+    }
     // No packet of an eighth of the keys: set apart from the others, it is still to be sorted, and
     // each of its keys has waited for the place of the one before.
     let (mut run, mut largest) = (1, 1);
     for p in sample.windows(2) {
-        run = if (p[0] ^ p[1]).leading_zeros() + 11 < median { 1 } else { run + 1 };
+        run = if (p[0] ^ p[1]).leading_zeros() < apart { 1 } else { run + 1 };
         largest = largest.max(run);
     }
-    jumps >= 8 && median - all > shared.len().ilog2() + 11 && largest < (sample.len() / 8).max(8)
+    largest < (sample.len() / 8).max(8)
+}
+
+/// How many bits from the top the neighbours of a sorted sample share, equal ones left out: the
+/// pairs counted by this number of bits. No allocation and no sort: on a few thousand keys they
+/// cost as much as a pass of the sort that the answer chooses.
+struct Shared {
+    by_bits: [u32; 65],
+    pairs: usize,
+}
+
+impl Shared {
+    #[inline(always)]
+    fn of<U: Key>(sample: &[U]) -> Self {
+        let mut by_bits = [0; 65];
+        for p in sample.windows(2) {
+            by_bits[(p[0].to_u64() ^ p[1].to_u64()).leading_zeros() as usize] += 1;
+        }
+        // Equal keys share their 64 bits.
+        let equal = std::mem::take(&mut by_bits[64]);
+        Self { by_bits, pairs: sample.len().saturating_sub(1) - equal as usize }
+    }
+
+    /// The bits shared by the pair of this rank, the pairs that share the fewest first.
+    fn of_rank(&self, rank: usize) -> u32 {
+        let mut before = 0;
+        for (bits, &pairs) in self.by_bits.iter().enumerate() {
+            before += pairs as usize;
+            if before > rank {
+                return bits as u32;
+            }
+        }
+        64
+    }
+
+    /// The pairs that share fewer than `bits` bits.
+    fn under(&self, bits: u32) -> u32 { self.by_bits[..bits as usize].iter().sum() }
 }
 
 /// Tight clusters (many groups of nearby keys spread over the whole
@@ -61,23 +98,11 @@ pub(crate) fn packed(sample: &[u64]) -> bool {
 /// sign bit of both keys of a pair leaves their XOR unchanged), the one the
 /// DLSD sizes its prefix on (`dlsd_unless`).
 pub(crate) fn clustered<U: Key>(sample: &[U]) -> bool {
-    let mut need: Vec<u32> = Vec::with_capacity(sample.len());
-    for p in sample.windows(2) {
-        let (a, b) = (p[0].to_u64(), p[1].to_u64());
-        if a != b {
-            need.push((a ^ b).leading_zeros());
-        }
-    }
-    let m = need.len();
-    if m < 8 {
-        return false;
-    }
-    let need = &mut need[..];
-    // `need` holds the bits each pair shares from the top (the bits it needs
-    // to be told apart, minus one): its 95th percentile against its median.
-    let shared_p95 = *need.select_nth_unstable(m * 95 / 100).1;
-    let shared_p50 = *need.select_nth_unstable(m / 2).1;
-    shared_p95 > shared_p50 + 22
+    let shared = Shared::of(sample);
+    let m = shared.pairs;
+    // The bits each pair shares from the top (the bits it needs to be told apart, minus one): their
+    // 95th percentile against their median.
+    m >= 8 && shared.of_rank(m * 95 / 100) > shared.of_rank(m / 2) + 22
 }
 
 #[cfg(test)] mod tests;

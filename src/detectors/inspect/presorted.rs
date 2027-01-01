@@ -780,7 +780,32 @@ fn scan_ascending<T: PartialOrd>(arr: &[T], probes: Option<Probes>) -> Result<()
 /// exit inside a block (vectorized), an exit between blocks.
 #[inline]
 fn all_equal<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
-    let (blocks, rest) = arr.as_chunks::<64>();
+    #[cfg(target_arch = "x86_64")]
+    if arr.len() > EQUAL_LONG && avx2() {
+        // SAFETY: the CPU has AVX2.
+        return unsafe { all_equal_avx2(arr, first) };
+    }
+    equal_by::<64, T>(arr, first)
+}
+
+/// The fewest keys that the AVX2 form of `all_equal` is called for (32 bits, Ryzen 9 3950X: 1000
+/// keys 1.14 of the time, 2000 1.02, 5000 0.72, and no less beyond).
+#[cfg(target_arch = "x86_64")]
+const EQUAL_LONG: usize = 3000;
+
+/// `all_equal` compiled for AVX2, blocks of 128 (Ryzen 9 3950X, `u32`: 0.4 of the time in the L1
+/// and the L2, 0.9 over the caches).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline(never)]
+unsafe fn all_equal_avx2<T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
+    equal_by::<128, T>(arr, first)
+}
+
+/// `all_equal` by blocks of `B`.
+#[inline(always)]
+fn equal_by<const B: usize, T: Copy + PartialEq>(arr: &[T], first: T) -> bool {
+    let (blocks, rest) = arr.as_chunks::<B>();
     for block in blocks {
         if !block.iter().fold(true, |all, &v| all & (v == first)) {
             return false;

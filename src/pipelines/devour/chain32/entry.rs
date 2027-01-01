@@ -235,6 +235,10 @@ pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
         early = Some(sample);
     }
     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
+    if plateaus(arr, probes.equal()) {
+        trace!("light_plateaus");
+        return;
+    }
     // Nearly all pairs in one direction (30 of 32: saw teeth show
     // about 28): the near-sorted repair alone (no Verge: saw teeth
     // and runs cost 1.2-3x on the whole path).

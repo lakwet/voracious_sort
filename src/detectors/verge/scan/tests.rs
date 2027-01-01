@@ -42,3 +42,37 @@ fn against_plain_scans() {
         }
     }
 }
+
+/// Long runs, which the AVX2 twins go on with on x86-64: broken at every place or nowhere, from
+/// several starts, on keys compared with and without a sign, and floats.
+#[test]
+fn long_runs_end_where_they_break() {
+    macro_rules! check {
+        ($t:ty, $low:expr) => {{
+            // Over the fewest keys of the AVX2 scans (`LONGER`), whatever the start.
+            let n = 1400;
+            for broken in (1..n).chain([n]) {
+                // The second run starts under the first key.
+                let at =
+                    |i: usize| if i < broken { i as i64 } else { i as i64 - broken as i64 - 1 };
+                let key = |i: usize| ($low + at(i)) as $t;
+                let up: Vec<$t> = (0..n).map(key).collect();
+                let down: Vec<$t> = up.iter().rev().copied().collect();
+                for start in [0, 1, 63, 64, 65, 300] {
+                    let end = if start < broken { broken } else { n };
+                    assert_eq!(explore_forward_asc(&up, start), end, "{} {}", broken, start);
+                    assert_eq!(explore_forward_asc_by::<16, _>(&up, start), end);
+                    let end = if start < n - broken { n - broken } else { n };
+                    assert_eq!(explore_forward_desc(&down, start), end, "{} {}", broken, start);
+                    assert_eq!(explore_forward_desc_by::<16, _>(&down, start), end);
+                }
+            }
+        }};
+    }
+    check!(u32, (1i64 << 31) - 300);
+    check!(i32, -300);
+    check!(u64, i64::MAX - 1000);
+    check!(i64, -300);
+    check!(f32, -300);
+    check!(f64, -300);
+}

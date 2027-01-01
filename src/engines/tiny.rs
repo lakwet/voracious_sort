@@ -55,12 +55,16 @@ trait Bits: Key + Ord + std::ops::BitXor<Output = Self> {
     /// Fewest keys per value for which they are counted faster than sorted by blocks (Snapdragon X,
     /// 300 keys of 256 values: 32 bits 2.7 ns a key counted, 1.7 by blocks; 64 bits 3.1 and 3.4).
     const KEYS_PER_VALUE: usize;
+    const ALL: Self;
     /// The most keys that the networks sort at once; 0: there are none on this CPU.
     fn at_once() -> usize;
     /// `other - self`, `usize::MAX` when it does not fit.
     fn distance(self, other: Self) -> usize;
     /// One of 64 places, by a product: near keys fall far from one another.
     fn place(self) -> u32;
+    /// The smallest and the largest of `keys`, each with the bits of `flip` turned over, where a
+    /// vector loop finds them; `None`: a loop over the keys.
+    fn ends(_keys: &[Self], _flip: Self) -> Option<(Self, Self)> { None }
     /// What the networks are told of the keys: the bits in which they may differ, the lowest ones,
     /// when knowing them pays, else all (64 bits); those flipped to compare them, `flip` (32 bits).
     fn told(keys: &[Self], flip: Self) -> Self;
@@ -77,6 +81,7 @@ trait Bits: Key + Ord + std::ops::BitXor<Output = Self> {
 }
 
 impl Bits for u64 {
+    const ALL: u64 = u64::MAX;
     const KEYS_PER_VALUE: usize = 1;
     #[inline]
     fn at_once() -> usize { micro::most64() }
@@ -84,6 +89,10 @@ impl Bits for u64 {
     fn distance(self, other: u64) -> usize { usize::try_from(other - self).unwrap_or(usize::MAX) }
     #[inline]
     fn place(self) -> u32 { (self.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as u32 }
+    #[inline(always)]
+    fn ends(keys: &[u64], flip: u64) -> Option<(u64, u64)> {
+        super::dlsd::min_max_u64_simd(keys, flip)
+    }
     /// x86 compares and exchanges floats in two instructions, integers in five (Core Ultra 9 185H,
     /// 160 to 440 keys of at most 52 bits: 0.89 to 0.91 of the time); ARM needs three.
     #[inline]
@@ -108,6 +117,7 @@ impl Bits for u64 {
 }
 
 impl Bits for u32 {
+    const ALL: u32 = u32::MAX;
     const KEYS_PER_VALUE: usize = 1;
     #[inline]
     fn at_once() -> usize { micro::most32() }
@@ -142,8 +152,8 @@ pub(crate) fn block_64() -> usize { micro::most64() }
 pub(crate) fn available() -> bool { micro::most64() > 0 }
 
 /// Sorts raw bits of 64 bits by `encode`, whose order is that of the keys, `decode` its inverse.
-/// False, nothing done: too many of them, a few values that come back over and over, or no networks
-/// on this CPU.
+/// False, nothing done: too many of them, a few values that come back over and over and lie far
+/// from one another, or no networks on this CPU.
 #[inline]
 pub(crate) fn sort64(
     bits: &mut [u64],
@@ -152,7 +162,25 @@ pub(crate) fn sort64(
 ) -> bool {
     let (n, most) = (bits.len(), u64::at_once() * BLOCKS_64);
     let few = n <= most && n > u64::at_once() << FEW_BLOCKS_LOG_64 && few_values(bits);
-    !few && sort(bits, encode, decode, 0, most, ORDER_MAX)
+    // Within few values too, counted (Ryzen 9 3950X, 150 keys of 12 values: 1.5 ns each against
+    // 3.7).
+    match few {
+        true => counted(bits, &encode, &decode, 1),
+        false => sort(bits, encode, decode, 0, most, ORDER_MAX),
+    }
+}
+
+/// Counts raw bits of 64 bits by `encode`, a flip of some bits or not, when they lie within fewer
+/// values than there are keys, and 8 of them within `least` values at least. False, nothing done:
+/// they do not.
+#[inline(never)]
+pub(crate) fn counted64(
+    bits: &mut [u64],
+    encode: impl Fn(u64) -> u64,
+    decode: impl Fn(u64) -> u64,
+    least: usize,
+) -> bool {
+    counted(bits, &encode, &decode, least)
 }
 
 /// As `sort64`, up to `MERGED_MOST` keys, for those that a radix sort reads too many times: its
@@ -272,7 +300,7 @@ fn sort<T: Bits>(
         return false;
     }
     if n > at_once {
-        if counted(bits, &code, &key) {
+        if counted(bits, &code, &key, 1) {
             return true;
         }
         by_blocks::<T, ROOM>(bits, encode, decode, flip);
@@ -284,17 +312,28 @@ fn sort<T: Bits>(
 
 /// More than a block of keys within few values, `KEYS_PER_VALUE` keys for each one or more:
 /// counted. The bounds are read on 8 spread keys first, on all of them when these ones are near
-/// enough.
+/// enough, and not within fewer values than `least`.
 #[inline(always)]
-fn counted<T: Bits>(bits: &mut [T], encode: &impl Fn(T) -> T, decode: &impl Fn(T) -> T) -> bool {
+fn counted<T: Bits>(
+    bits: &mut [T],
+    encode: &impl Fn(T) -> T,
+    decode: &impl Fn(T) -> T,
+    least: usize,
+) -> bool {
     let n = bits.len();
     let bounds = |(low, high): (T, T), key: T| (low.min(encode(key)), high.max(encode(key)));
     let first = encode(bits[0]);
     let spread = (1..8).fold((first, first), |b, i| bounds(b, bits[i * (n - 1) / 7]));
-    if spread.0.distance(spread.1) >= n / T::KEYS_PER_VALUE {
+    // Fewer values than `least` among these ones: fewer among all, or one that most keys have.
+    let seen = spread.0.distance(spread.1);
+    if seen >= n / T::KEYS_PER_VALUE || seen.saturating_add(1) < least {
         return false;
     }
-    let (low, high) = bits.iter().fold(spread, |b, &key| bounds(b, key));
+    // An encoding that turns bits over, and nothing else.
+    let (zero, one) = (T::from_u64(0), T::from_u64(1));
+    let flips = encode(one) == one ^ encode(zero) && encode(T::ALL) == T::ALL ^ encode(zero);
+    let ends = if flips { T::ends(bits, encode(zero)) } else { None };
+    let (low, high) = ends.unwrap_or_else(|| bits.iter().fold(spread, |b, &key| bounds(b, key)));
     let width = low.distance(high);
     let narrow = width < n / T::KEYS_PER_VALUE;
     if narrow && exact_count_stack(bits, low, width + 1, encode, decode).is_none() {

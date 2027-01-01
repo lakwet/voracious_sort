@@ -7,13 +7,14 @@ use super::*;
 use crate::testing::Rng;
 
 /// Small blocks and buckets, so that arrays of a few thousand keys are cut several times.
-const SMALL: Plan = Plan { block: 128, finish: 1 << 10, aim: 60, most: 5, widest: 6 };
+const SMALL: Plan = Plan { block: 128, finish: 1 << 10, aim: 60, most: 5, widest: 6, few: false };
 /// Blocks of one key or two, deep splits.
-const TINY: Plan = Plan { block: 16, finish: 256, aim: 8, most: 3, widest: 3 };
+const TINY: Plan = Plan { block: 16, finish: 256, aim: 8, most: 3, widest: 3, few: false };
 /// The sizes of a machine with an L2 of 2 MiB.
-const LARGE: Plan = Plan { block: 16 << 10, finish: 1 << 20, aim: 40_000, most: 8, widest: 12 };
+const LARGE: Plan =
+    Plan { block: 16 << 10, finish: 1 << 20, aim: 40_000, most: 8, widest: 12, few: false };
 /// More buckets than an uneven cut may have.
-const MANY: Plan = Plan { block: 128, finish: 1 << 10, aim: 20, most: 10, widest: 6 };
+const MANY: Plan = Plan { block: 128, finish: 1 << 10, aim: 20, most: 10, widest: 6, few: false };
 
 /// Bits of every kind of array that the engine may be given, or that a detector missed.
 fn shapes(n: usize) -> Vec<(&'static str, Vec<u64>)> {
@@ -228,7 +229,7 @@ fn pantagruel_cut_by_liars() {
     let (space, mut value) = (Space::new(&mut keys, plan), u64::MAX);
     let (head, blocks, tail) = space.ends();
     let (start, end) = (head.end, head.end + blocks * block);
-    let step = |keys: usize| keys.div_ceil(super::cut::looks(keys));
+    let step = |keys: usize| keys.div_ceil(super::cut::looks(keys, false));
     // The places in the order that the keys go to their bucket: the ends, then the blocks.
     let mut at: Vec<usize> = head.chain(tail).chain(start..end).collect();
     drop(space);
@@ -331,9 +332,9 @@ fn miri_pantagruel_packets() { packets(&[5, 40], &[22]) }
 /// Once and a half the cache, in keys of 4 bytes; never with a small L2 or large pages.
 #[test]
 fn pantagruel_from_32() {
-    assert_eq!(from_32(12 << 20, false, false), 4_718_592);
-    assert_eq!(from_32(24 << 20, true, false), usize::MAX);
-    assert_eq!(from_32(24 << 20, false, true), usize::MAX);
+    assert_eq!(from_32(12 << 20, false), 4_718_592);
+    assert_eq!(from_32(24 << 20, true), usize::MAX);
+    assert_eq!(from_32(16 << 20, false), 6_291_456);
 }
 
 /// One bucket for Miri, 32 and 64 bits.

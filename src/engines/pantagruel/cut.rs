@@ -9,8 +9,13 @@ use super::float::{Float, VALUES};
 use super::Plan;
 
 /// Keys to look at among `keys`: about one in a thousand, enough for 256 buckets to have 16 each,
-/// not so many that sorting them shows.
-pub(super) fn looks(keys: usize) -> usize { (keys / 1024).clamp(1 << 12, 1 << 14) }
+/// not so many that sorting them shows. `few`: one in 64, when there are not many buckets.
+pub(super) fn looks(keys: usize, few: bool) -> usize {
+    match few {
+        true => (keys / 64).clamp(1 << 8, 1 << 12),
+        false => (keys / 1024).clamp(1 << 12, 1 << 14),
+    }
+}
 
 /// The bits looked at to cut unevenly, as few as do: a table of a page to begin with, which the L1
 /// holds; of 256 KiB at most, for floats, whose exponent takes the first 11 or 12.
@@ -19,8 +24,8 @@ const FINE: [u32; 4] = [12, 14, 16, 18];
 /// The most buckets of an uneven cut: a byte tells the bucket of a value.
 const MOST: usize = 1 << u8::BITS;
 
-/// The fewest bits of a split.
-const LEAST: u32 = 5;
+/// The fewest bits of a split; of one of few keys.
+const LEAST: [u32; 2] = [5, 3];
 
 /// How many times the mean a bucket holds before the keys are uneven: twice is common in a sample
 /// of 16 keys per bucket. Unless it holds no more than the keys aimed at: nothing is then to be
@@ -67,7 +72,9 @@ impl Cut {
         }
         let bits = keys.div_ceil(plan.aim).next_power_of_two().trailing_zeros();
         // Fewer than 32 buckets: a read and a write of the keys for too little.
-        let bits = bits.clamp(LEAST.min(plan.most), plan.most).min(vary.count_ones());
+        let bits = bits
+            .clamp(LEAST[usize::from(plan.few)].min(plan.most), plan.most)
+            .min(vary.count_ones());
         let level = Digit::of(vary, bits);
         // A share of the sample, from a number of keys.
         let share = |of: usize| (of as u64 * sample.len() as u64).div_ceil(keys as u64) as usize;
@@ -187,7 +194,8 @@ fn seen(digit: Digit, sample: &[u64]) -> Vec<usize> {
 mod tests {
     use super::*;
 
-    const PLAN: Plan = Plan { block: 4096, finish: 1 << 20, aim: 40_000, most: 8, widest: 12 };
+    const PLAN: Plan =
+        Plan { block: 4096, finish: 1 << 20, aim: 40_000, most: 8, widest: 12, few: false };
 
     /// The cut of ten million keys told by `sample`; its buckets are in the order of the keys, and
     /// the keys of one differ in no other bit than those it tells.
