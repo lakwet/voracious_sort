@@ -77,3 +77,15 @@ fn long_runs_end_where_they_break() {
     check!(f32, -300);
     check!(f64, -300);
 }
+
+/// The types whose scans have a twin for AVX2: the numbers of 8 bytes at most.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn twins_for_numbers_only() {
+    const {
+        assert!(in_registers::<u8>() && in_registers::<i16>() && in_registers::<char>());
+        assert!(in_registers::<f32>() && in_registers::<u64>() && in_registers::<f64>());
+        assert!(!in_registers::<[f32; 2]>() && !in_registers::<[u16; 2]>());
+        assert!(!in_registers::<[u8; 8]>() && !in_registers::<u128>());
+    }
+}

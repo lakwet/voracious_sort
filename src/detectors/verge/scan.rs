@@ -73,7 +73,7 @@ macro_rules! forward {
         #[inline]
         pub fn $name<T: PartialOrd>(arr: &[T], start: usize) -> usize {
             #[cfg(target_arch = "x86_64")]
-            if arr.len() > start + LONGER && x86_detected!("avx2") {
+            if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
                 return $long(arr, start);
             }
             scan_forward(arr, start, |a, b| a $ok b)
@@ -98,6 +98,13 @@ macro_rules! forward {
         }
     };
 }
+
+/// Whether the registers compare several of these keys at once: numbers of 8 bytes at most, not
+/// arrays, compared one element after the other (`[f32; 2]` in order: the twins take 1.6 times as
+/// long), nor 128 bits. A number is aligned on its size.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+const fn in_registers<T>() -> bool { size_of::<T>() <= 8 && align_of::<T>() == size_of::<T>() }
 
 /// Pairs in order before the AVX2 twin of a scan is called, and compared at once by it: an array in
 /// disorder leaves before.
@@ -157,7 +164,7 @@ fn scan_forward_by<const B: usize, T, F: Fn(&T, &T) -> bool>(
 #[inline]
 pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if arr.len() > start + LONGER && x86_detected!("avx2") {
+    if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
         return asc_long(arr, start);
     }
     scan_forward_by::<B, T, _>(arr, start, |a, b| a <= b)
@@ -167,7 +174,7 @@ pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: u
 #[inline]
 pub fn explore_forward_desc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
-    if arr.len() > start + LONGER && x86_detected!("avx2") {
+    if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
         return desc_long(arr, start);
     }
     scan_forward_by::<B, T, _>(arr, start, |a, b| a >= b)
