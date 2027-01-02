@@ -147,6 +147,24 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 - `python tools/gen_networks.py`: generates the sorting networks of the small
   arrays (`src/engines/small/networks.rs`).
 
+## Results of 3.0.2, one thread
+
+50 to 30 million keys, cold, against the best other crate of each cell; the other
+types are added as they are measured. Cells won / tied / lost:
+
+| Processor | `u32` | `u64` |
+|---|---|---|
+| Ryzen 9 3950X | 857 / 38 / 36 (4 % lost) | 889 / 111 / 178 (15 % lost) |
+| Apple M2 | 724 / 110 / 97 (10 % lost) | 934 / 118 / 126 (11 % lost) |
+| Snapdragon X | 745 / 89 / 97 (10 % lost) | |
+| Core Ultra 9 185H | 752 / 51 / 128 (14 % lost) | 783 / 140 / 255 (22 % lost) |
+
+Mostly lost: arrays of 50 to 1 000 keys of 64 bits nearly in order, or with many
+repeats, and `u64` of 10 000 to 200 000 keys on the Core Ultra 9 (24 to 31 % of the
+cells of each size). The files are in
+[`resultsbenchs/benchmark_3_0_2/`](resultsbenchs/benchmark_3_0_2/). The memory of
+the Ryzen runs at 2133 MT/s, its default.
+
 ## Results of 3.0.1, one thread
 
 `u32`, `u64` and `f32` on an Apple M2 and a Core Ultra 9 185H; other types may be
