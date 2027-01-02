@@ -156,7 +156,7 @@ types are added as they are measured. Cells won / tied / lost:
 |---|---|---|
 | Ryzen 9 3950X | 857 / 38 / 36 (4 % lost) | 889 / 111 / 178 (15 % lost) |
 | Apple M2 | 724 / 110 / 97 (10 % lost) | 934 / 118 / 126 (11 % lost) |
-| Snapdragon X | 745 / 89 / 97 (10 % lost) | |
+| Snapdragon X | 745 / 89 / 97 (10 % lost) | 894 / 113 / 171 (15 % lost) |
 | Core Ultra 9 185H | 752 / 51 / 128 (14 % lost) | 783 / 140 / 255 (22 % lost) |
 
 Mostly lost: arrays of 50 to 1 000 keys of 64 bits nearly in order, or with many
