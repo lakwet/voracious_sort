@@ -49,7 +49,7 @@ dependencies = [
  "tessera-order",
  "turbosort",
  "voracious_radix_sort 1.2.2",
- "voracious_radix_sort 3.0.1",
+ "voracious_radix_sort 3.0.2",
 ]
 
 [[package]]
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "voracious_radix_sort"
-version = "3.0.1"
+version = "3.0.2"
 dependencies = [
  "rayon",
 ]

@@ -63,3 +63,58 @@ fn packed_shapes() {
     assert!(sample(&mut |r| far(r, 2)));
     assert!(!packed(&[1, 2, 3]), "too few keys to tell");
 }
+
+/// The bits shared by the neighbours that differ, in order.
+fn shared_in_order(sample: &[u64]) -> Vec<u32> {
+    let differ = sample.windows(2).filter(|p| p[0] != p[1]);
+    let mut shared: Vec<u32> = differ.map(|p| (p[0] ^ p[1]).leading_zeros()).collect();
+    shared.sort_unstable();
+    shared
+}
+
+/// `clustered` and `packed` say what the same rules say on the sorted list of the shared bits, on
+/// keys of every kind: spread, in packets, in clusters, repeated.
+#[test]
+fn shared_bits_counted_as_sorted() {
+    let (mut yes, mut state) = ([0, 0], 7u64);
+    let mut next = || {
+        state =
+            state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        state ^ (state >> 31)
+    };
+    for round in 0..4000 {
+        let n = [1, 2, 8, 9, 10, 16, 64, 65, 200][round % 9];
+        let (packets, low) = (1 + next() % 40, next() % 64);
+        let mut sample: Vec<u64> = (0..n)
+            .map(|_| match round % 4 {
+                0 => next(),
+                1 => (next() % packets).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (next() >> low),
+                2 => next() % packets,
+                _ if next() % 10 == 0 => next(),
+                _ => ((next() % packets) << 40) | (next() % 1000),
+            })
+            .collect();
+        sample.sort_unstable();
+        let shared = shared_in_order(&sample);
+        let (m, all) = (shared.len(), (sample[0] ^ sample[n - 1]).leading_zeros());
+        let tight = m >= 8 && shared[m * 95 / 100] > shared[m / 2] + 22;
+        let apart = m >= 8 && {
+            let median = shared[m / 2];
+            let mut packets = vec![1];
+            for p in sample.windows(2) {
+                match (p[0] ^ p[1]).leading_zeros() + 11 < median {
+                    true => packets.push(1),
+                    false => *packets.last_mut().unwrap() += 1,
+                }
+            }
+            shared.iter().filter(|&&s| s + 11 < median).count() >= 8
+                && median - all > m.ilog2() + 11
+                && *packets.iter().max().unwrap() < (n / 8).max(8)
+        };
+        assert_eq!(clustered(&sample), tight, "clustered, round {}", round);
+        assert_eq!(packed(&sample), apart, "packed, round {}", round);
+        yes[0] += tight as usize;
+        yes[1] += apart as usize;
+    }
+    assert!(yes[0] > 50 && yes[1] > 50, "both answers seen: {:?}", yes);
+}

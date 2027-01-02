@@ -1429,14 +1429,16 @@ fn log_uniform64(r: &mut Rng, n: usize) -> Vec<u64> {
 /// (`magnitude_late`), uniform keys at the size of pantagruel and tight
 /// clusters (not by magnitude: the whole-key LSD). With `v2_trace`: the
 /// magnitude classes on log-uniform keys from 10 000 keys and on the
-/// adversary from `split_from()` on, none below `DENSE_MIN`, none on
-/// uniform keys or the clusters; the clusters' LSD from `DENSE_MIN` to
-/// 10 000; pantagruel on uniform keys.
+/// adversary from `split_from()` on, none on uniform keys or the clusters;
+/// 10 000 clustered keys in packets or by the LSD; pantagruel on uniform keys.
 #[test]
 fn sort_chunk_magnitude_branches() {
     use super::chain64::{ci64, cu64};
     use crate::detectors::special::DENSE_MIN;
     let mut r = Rng(71);
+    // The paths of a buffer whose pages are not new; of the others:
+    // `few_keys_when_the_pages_are_new`.
+    crate::cache::fresh::FORCED.with(|forced| forced.set(Some(false)));
     let large = cu64::split_from();
     let sizes = [DENSE_MIN - 1, DENSE_MIN, DENSE_MIN + 1, 10_000, large - 1, large, large + 1];
     for n in sizes {
@@ -1472,19 +1474,19 @@ fn sort_chunk_magnitude_branches() {
                 "log" | "late" if n >= large => assert!(magnitude, "{} n={}", what, n),
                 "log" if n >= 10_000 => assert!(magnitude, "n={}: {:?}", n, steps),
                 "uniform" | "clusters" => assert!(!magnitude, "{} n={}", what, n),
-                _ if n < DENSE_MIN => assert!(!magnitude, "{} n={}", what, n),
                 _ => {},
             }
-            // Clustered, not by magnitude: the whole-key LSD from `DENSE_MIN`.
-            let lsd = steps.contains(&"lsd_clustered");
-            if what == "clusters" && n <= 10_000 {
-                assert_eq!(lsd, n >= DENSE_MIN, "n={}: {:?}", n, steps);
+            // Clustered, not by magnitude: cut in packets, or by the whole-key LSD.
+            if what == "clusters" && n == 10_000 {
+                let apart = steps.contains(&"packets") || steps.contains(&"lsd_clustered");
+                assert!(apart, "n={}: {:?}", n, steps);
             }
             if what == "uniform" && n >= large {
                 assert!(steps.contains(&"pantagruel"), "n={}: {:?}", n, steps);
             }
         }
     }
+    crate::cache::fresh::FORCED.with(|forced| forced.set(None));
 }
 
 /// The short-tail step of the 8- and 16-bit chains: sorted keys
@@ -1639,4 +1641,122 @@ fn short_runs_of_every_lengths() {
         }
     }
     assert_eq!(cases, 12_341);
+}
+
+/// The 64-bit sorts from the fewest keys of `pantagruel::few` to where the whole engine starts, the
+/// buffer's pages said new, then not: the same order as `sort_unstable`, and with `v2_trace` the
+/// few keys' engine on random keys when they are new only.
+#[test]
+fn few_keys_when_the_pages_are_new() {
+    use super::chain64::{cf64, ci64, cu64};
+    use crate::cache::fresh::FORCED;
+    use crate::engines::pantagruel::FEW_FROM;
+    let mut r = Rng(97);
+    for n in [FEW_FROM - 1, FEW_FROM, FEW_FROM + 1, 50_000, 100_001] {
+        let centers: Vec<u64> = (0..64).map(|_| r.next()).collect();
+        let random: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let shapes: [(&str, Vec<u64>); 6] = [
+            ("random", random.clone()),
+            ("log", log_uniform64(&mut r, n)),
+            ("clusters", random.iter().map(|k| centers[(k % 64) as usize] ^ (k >> 52)).collect()),
+            ("zero", random.iter().map(|k| (k >> 40).wrapping_sub(1 << 23)).collect()),
+            (
+                "one far",
+                random
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| if i == n / 2 { *k } else { k >> 30 })
+                    .collect(),
+            ),
+            ("two", random.iter().map(|k| (k & 1) << 63 | k >> 20).collect()),
+        ];
+        for (what, keys) in &shapes {
+            let mut want = keys.clone();
+            want.sort_unstable();
+            let signed: Vec<i64> = keys.iter().map(|&k| k as i64).collect();
+            let mut want_i = signed.clone();
+            want_i.sort_unstable();
+            let floats: Vec<f64> = signed.iter().map(|&k| k as f64 / 7.0).collect();
+            let mut want_f = floats.clone();
+            want_f.sort_unstable_by(f64::total_cmp);
+            for new in [true, false] {
+                FORCED.with(|forced| forced.set(Some(new)));
+                let (mut got, mut got_i, mut got_f) =
+                    (keys.clone(), signed.clone(), floats.clone());
+                let steps = steps_of(|| cu64::sort(&mut got));
+                ci64::sort(&mut got_i);
+                crate::pipelines::ravenous::f64::sort(&mut got_f);
+                FORCED.with(|forced| forced.set(None));
+                assert!(got == want, "u64 {} n={} new={}", what, n, new);
+                assert!(got_i == want_i, "i64 {} n={} new={}", what, n, new);
+                let same = got_f.iter().zip(&want_f).all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "f64 {} n={} new={}", what, n, new);
+                let few = n >= FEW_FROM && new && n < cu64::split_from();
+                if let (Some(steps), "random") = (steps, *what) {
+                    assert_eq!(steps.contains(&"pantagruel_few"), few, "n={}: {:?}", n, steps);
+                }
+            }
+        }
+    }
+    let _ = cf64::split_from;
+}
+
+/// Long runs of one key from 1000 keys on, in the small sorts of 32 and 64 bits; 999 and 1000 keys.
+#[test]
+fn plateaus_in_small_arrays() {
+    use super::chain32::cu32;
+    use super::chain64::cu64;
+    let mut r = Rng(5);
+    for n in [999usize, 1000, 1001, 1500, 2048, 3000] {
+        for run in [1usize, 40, 200] {
+            let keys: Vec<u64> =
+                (0..n).map(|i| ((i / run) as u64).wrapping_mul(0x9E37_79B9)).collect();
+            for swaps in [0, 1, 30] {
+                let mut keys = keys.clone();
+                (0..swaps).for_each(|_| keys.swap((r.next() % n as u64) as usize, n / 3));
+                let (mut got, mut want) = (keys.clone(), keys.clone());
+                want.sort_unstable();
+                cu64::sort(&mut got);
+                assert!(got == want, "u64 n={} runs of {} {} swaps", n, run, swaps);
+                let mut got: Vec<u32> = keys.iter().map(|&k| k as u32).collect();
+                let mut want = got.clone();
+                want.sort_unstable();
+                cu32::sort(&mut got);
+                assert!(got == want, "u32 n={} runs of {} {} swaps", n, run, swaps);
+            }
+        }
+    }
+}
+
+/// Keys of a narrow range at the sizes of the short sort of 32 bits, the widths on both sides of
+/// what it counts, and the small sort of 64 bits from 1025 to 2048 keys likewise.
+#[test]
+fn narrow_ranges_counted_or_not() {
+    use super::chain32::{ci32, cu32};
+    use super::chain64::{ci64, cu64};
+    let mut r = Rng(13);
+    for n in [300usize, 400, 417, 450, 500, 512, 513, 600, 1024, 1025, 1500, 2048] {
+        for width in [2, 255, 256, 257, n / 2, n - 1, n, n + 1, 1023, 1024, 5000] {
+            let keys: Vec<u64> = (0..n).map(|_| (1 << 20) + r.next() % width as u64).collect();
+            let (mut got, mut want) = (keys.clone(), keys.clone());
+            want.sort_unstable();
+            cu64::sort(&mut got);
+            assert!(got == want, "u64 n={} width={}", n, width);
+            macro_rules! check {
+                ($t:ty, $chain:ident) => {
+                    let mut got: Vec<$t> = keys
+                        .iter()
+                        .map(|&k| k as $t - (1 << 20) - width as $t / 2 * (<$t>::MIN != 0) as $t)
+                        .collect();
+                    let mut want = got.clone();
+                    want.sort_unstable();
+                    $chain::sort(&mut got);
+                    assert!(got == want, "{} n={} width={}", stringify!($t), n, width);
+                };
+            }
+            check!(u32, cu32);
+            check!(i32, ci32);
+            check!(i64, ci64);
+        }
+    }
 }

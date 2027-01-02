@@ -212,8 +212,9 @@ fn narrow16(arr: &[Key]) -> bool {
 
 /// The light chain (`SHORT32_MAX` to `LIGHT_MAX` keys): few4 and range first
 /// when 16 spread keys show a narrow span, the near-sorted repair when nearly
-/// all spread pairs go one way, then few4, range, a dominant value, few, dense
-/// on the spread sample; then the engine (no plateaus, heavy, Verge).
+/// all spread pairs go one way, long runs of one key, then few4, range, a
+/// dominant value, few, dense on the spread sample; then the engine (no heavy,
+/// no Verge).
 pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
     let n = arr.len();
     // few4 and a narrow range before the near-sorted repair (saw teeth: the
@@ -235,6 +236,10 @@ pub(crate) fn light(arr: &mut [Key], known: Unsorted) {
         early = Some(sample);
     }
     let probes = known.probes.unwrap_or_else(|| probe_pairs(arr));
+    if plateaus(arr, probes.equal()) {
+        trace!("light_plateaus");
+        return;
+    }
     // Nearly all pairs in one direction (30 of 32: saw teeth show
     // about 28): the near-sorted repair alone (no Verge: saw teeth
     // and runs cost 1.2-3x on the whole path).

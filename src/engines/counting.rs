@@ -488,10 +488,8 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     let lanes = lanes_for(width, n);
     // Tables of a power of two: offsets masked, no bound check.
     let size = width.next_power_of_two();
-    if lanes == 1 && in_bytes(width) {
-        let mut counts = ByteCounts::new(size);
-        counts.add(keys, |k| encode(k).to_u64().wrapping_sub(base) as usize);
-        return counts.write(keys, width, |d| decode(U::from_u64(base + d as u64)));
+    if lanes == 1 && (in_bytes(width) || few_keys_in_bytes(n, width)) {
+        return exact_count_bytes(keys, base, width, encode, decode);
     }
     let mut counts = vec![0u32; size * lanes];
     if RUNS && lanes == 4 {
@@ -511,9 +509,40 @@ fn exact_count_with<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy, const RU
     debug_assert_eq!(end, n);
 }
 
+/// `exact_count` with counters of one byte. Apart on x86: beside the loops of the others, it made
+/// the compiler write worse ones for `i32` (i5-4690K, 1500 to 5000 keys within 100 values: 1.35 of
+/// the time). Not on ARM, where setting it apart does so for `f64` (Snapdragon X, whole numbers
+/// under 100: 1.17).
+#[cfg_attr(target_arch = "x86_64", inline(never))]
+#[cfg_attr(not(target_arch = "x86_64"), inline(always))]
+fn exact_count_bytes<U: Key, E: Fn(U) -> U + Copy, D: Fn(U) -> U + Copy>(
+    keys: &mut [U],
+    base: u64,
+    width: usize,
+    encode: E,
+    decode: D,
+) {
+    let mut counts = ByteCounts::new(width.next_power_of_two());
+    counts.add(keys, |k| encode(k).to_u64().wrapping_sub(base) as usize);
+    counts.write(keys, width, |d| decode(U::from_u64(base + d as u64)));
+}
+
 /// Whether `width` counters are of one byte (`ByteCounts`): those of four would not fit in half the
 /// L2.
 pub(crate) fn in_bytes(width: usize) -> bool { 4 * width > crate::cache::l2_bytes() / 2 }
+
+/// As `in_bytes` for `n` keys, hardly more than the values (under 1.5 for each one), as soon as
+/// counters of four bytes take `WIDE_TABLE`: in an isolated sort their pages are new, and a fault
+/// for each costs as much as the sort (Ryzen 9 3950X, 0..n: 20 000 keys 1.9 ns each on pages that
+/// served already, 3.8 on new ones, 2.1 with one byte on both; Apple M2, 100 000 keys: 1.24 against
+/// 1.45). With more keys for each value, the counters of one byte wait for one another (Ryzen, 500
+/// 000 keys on 65 536 values: 1.1 to 1.4 ns with four bytes, 1.8 with one).
+fn few_keys_in_bytes(n: usize, width: usize) -> bool { 2 * n < 3 * width && 4 * width > WIDE_TABLE }
+
+/// Twice the L1 data cache of the x86-64 cores (32 KiB, 48 since Ice Lake), that of Apple's fast
+/// cores on ARM: a smaller table is served as fast with counters of four bytes, which need no list
+/// (M2, 20 000 keys: 0.93 of the time).
+const WIDE_TABLE: usize = if cfg!(target_arch = "aarch64") { 128 << 10 } else { 64 << 10 };
 
 /// Counters of one byte, four times as many in a cache as counters of `u32`. One that passes 255
 /// starts again from 0; its value is then noted in a list.

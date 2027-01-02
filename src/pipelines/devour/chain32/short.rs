@@ -10,18 +10,22 @@
 /// short radix sort up to `SHORT_MAX` keys; else the DLSD.
 pub(crate) fn short32(arr: &mut [Key]) {
     let n = arr.len();
-    if profile::NET_NARROW
+    let narrow = profile::NET_NARROW
         && n <= simd::SIMD_MAX
         && simd::available()
-        && net_narrow(bits_of(arr))
-    {
+        && net_narrow(bits_of(arr));
+    if narrow && cfg!(not(target_arch = "aarch64")) {
         trace!("short32_net");
         direct(arr);
         return;
     }
+    // ARM: narrow keys counted, or sorted as the wide ones. The networks of `direct` are behind
+    // the radix sort there (Snapdragon X, 450 and 500 keys: 4.2 ns each against 2.1).
+    if narrow && counted_within(arr) {
+        return;
+    }
     if cfg!(target_arch = "aarch64")
-        && profile::SKIP_SCAN
-        && probes_wide(bits_of(arr))
+        && (narrow || (profile::SKIP_SCAN && probes_wide(bits_of(arr))))
     {
         if probe8(arr) {
             return;

@@ -163,7 +163,8 @@ impl<T: Word> Space<T> {
         let array = self.array();
         // SAFETY: keys of the array, written by none yet.
         let looked = |i: usize| unsafe { *array.add(i) }.wide();
-        let sample: Vec<u64> = (0..keys).step_by(keys.div_ceil(looks(keys))).map(looked).collect();
+        let step = keys.div_ceil(looks(keys, self.plan.few));
+        let sample: Vec<u64> = (0..keys).step_by(step).map(looked).collect();
         let cut = Cut::new(&self.plan, keys, vary, &sample, false);
         let mut split = Split::new(self, cut);
         for end in [head, tail] {
@@ -185,8 +186,8 @@ impl<T: Word> Space<T> {
     /// A bucket too large for the cache, cut again from its blocks: as `split_array`; `even`: see
     /// `Cut::new`.
     pub(super) fn split_list(&mut self, list: List, vary: u64, even: bool) -> Vec<(List, u64)> {
-        let step = list.keys.div_ceil(looks(list.keys));
-        let mut sample = Vec::with_capacity(looks(list.keys));
+        let looks = looks(list.keys, self.plan.few);
+        let (step, mut sample) = (list.keys.div_ceil(looks), Vec::with_capacity(looks));
         self.blocks(list, |keys| sample.extend(keys.iter().step_by(step).map(|k| k.wide())));
         let cut = Cut::new(&self.plan, list.keys, vary, &sample, even);
         let mut split = Split::new(self, cut);
