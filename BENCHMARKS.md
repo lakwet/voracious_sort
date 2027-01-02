@@ -152,16 +152,17 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 50 to 30 million keys, cold, against the best other crate of each cell; the other
 types are added as they are measured. Cells won / tied / lost:
 
-| Processor | `u32` | `u64` |
-|---|---|---|
-| Ryzen 9 3950X | 857 / 38 / 36 (4 % lost) | 889 / 111 / 178 (15 % lost) |
-| Apple M2 | 724 / 110 / 97 (10 % lost) | 934 / 118 / 126 (11 % lost) |
-| Snapdragon X | 745 / 89 / 97 (10 % lost) | 894 / 113 / 171 (15 % lost) |
-| Core Ultra 9 185H | 752 / 51 / 128 (14 % lost) | 783 / 140 / 255 (22 % lost) |
+| Processor | `u32` | `u64` | `f32` | `f64` |
+|---|---|---|---|---|
+| Ryzen 9 3950X | 857 / 38 / 36 (4 % lost) | 889 / 111 / 178 (15 % lost) | 1021 / 31 / 31 (3 % lost) | 1235 / 15 / 42 (3 % lost) |
+| Apple M2 | 724 / 110 / 97 (10 % lost) | 934 / 118 / 126 (11 % lost) | 938 / 60 / 85 (8 % lost) | 1249 / 10 / 33 (3 % lost) |
+| Snapdragon X | 745 / 89 / 97 (10 % lost) | 894 / 113 / 171 (15 % lost) | 964 / 46 / 73 (7 % lost) | 1227 / 25 / 40 (3 % lost) |
+| Core Ultra 9 185H | 752 / 51 / 128 (14 % lost) | 783 / 140 / 255 (22 % lost) | 996 / 23 / 64 (6 % lost) | 1206 / 21 / 65 (5 % lost) |
 
 Mostly lost: arrays of 50 to 1 000 keys of 64 bits nearly in order, or with many
 repeats, and `u64` of 10 000 to 200 000 keys on the Core Ultra 9 (24 to 31 % of the
-cells of each size). The files are in
+cells of each size). Of the floats: numbers on both sides of zero, nearly in order,
+and arrays in order or all equal (x86-64). The files are in
 [`resultsbenchs/benchmark_3_0_2/`](resultsbenchs/benchmark_3_0_2/). The memory of
 the Ryzen runs at 2133 MT/s, its default.
 
