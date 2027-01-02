@@ -64,8 +64,8 @@ fn sort_chunk(bits: &mut [u32], _: &mut Vec<std::mem::MaybeUninit<u32>>) {
 
 /// Where the integers go to the split by blocks (`pantagruel`).
 fn blocks_from() -> usize {
-    use crate::cache::{large_pages, largest_bytes, small_l2};
-    crate::engines::pantagruel::from_32(largest_bytes(), small_l2(), large_pages())
+    use crate::cache::{largest_bytes, small_l2};
+    crate::engines::pantagruel::from_32(largest_bytes(), small_l2())
 }
 
 /// Whether two digits seem to hold all that tells `bits` apart, on a sample of them: at most

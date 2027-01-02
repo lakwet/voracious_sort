@@ -147,10 +147,29 @@ Each run writes two files in `resultsbenchs/<cpu>/` (the processor's name, no ma
 - `python tools/gen_networks.py`: generates the sorting networks of the small
   arrays (`src/engines/small/networks.rs`).
 
+## Results of 3.0.2, one thread
+
+50 to 30 million keys, cold, against the best other crate of each cell; the other
+types are added as they are measured. Cells won / tied / lost:
+
+| Processor | `u32` | `u64` | `f32` | `f64` |
+|---|---|---|---|---|
+| Ryzen 9 3950X | 857 / 38 / 36 (4 % lost) | 889 / 111 / 178 (15 % lost) | 1021 / 31 / 31 (3 % lost) | 1235 / 15 / 42 (3 % lost) |
+| Apple M2 | 724 / 110 / 97 (10 % lost) | 934 / 118 / 126 (11 % lost) | 938 / 60 / 85 (8 % lost) | 1249 / 10 / 33 (3 % lost) |
+| Snapdragon X | 745 / 89 / 97 (10 % lost) | 894 / 113 / 171 (15 % lost) | 964 / 46 / 73 (7 % lost) | 1227 / 25 / 40 (3 % lost) |
+| Core Ultra 9 185H | 752 / 51 / 128 (14 % lost) | 783 / 140 / 255 (22 % lost) | 996 / 23 / 64 (6 % lost) | 1206 / 21 / 65 (5 % lost) |
+
+Mostly lost: arrays of 50 to 1 000 keys of 64 bits nearly in order, or with many
+repeats, and `u64` of 10 000 to 200 000 keys on the Core Ultra 9 (24 to 31 % of the
+cells of each size). Of the floats: numbers on both sides of zero, nearly in order,
+and arrays in order or all equal (x86-64). The files are in
+[`resultsbenchs/benchmark_3_0_2/`](resultsbenchs/benchmark_3_0_2/). The memory of
+the Ryzen runs at 2133 MT/s, its default.
+
 ## Results of 3.0.1, one thread
 
-For now `u32` on an Apple M2 and a Core Ultra 9 185H, and `u64` on the M2; the
-other types are added here as they are measured. 50 to 30 million keys, cold.
+`u32`, `u64` and `f32` on an Apple M2 and a Core Ultra 9 185H, `f64` on the latter.
+50 to 30 million keys, cold.
 Against the best other crate of each cell (tessera-order among them, which the
 results of 2.1.13 below did not have):
 
@@ -159,9 +178,14 @@ results of 2.1.13 below did not have):
 | `u32`, Apple M2 | 693 | 128 | 110 (12 %) |
 | `u32`, Core Ultra 9 185H | 729 | 54 | 148 (16 %) |
 | `u64`, Apple M2 | 920 | 118 | 140 (12 %) |
+| `u64`, Core Ultra 9 185H | 752 | 144 | 282 (24 %) |
+| `f32`, Apple M2 | 940 | 57 | 86 (8 %) |
+| `f32`, Core Ultra 9 185H | 993 | 24 | 66 (6 %) |
+| `f64`, Core Ultra 9 185H | 1161 | 34 | 97 (8 %) |
 
-Mostly lost: arrays already in order (x86-64), permutations of 0..n, and some
-shapes of 200 to 1 000 keys. The files are in
+Mostly lost: arrays already in order (x86-64), permutations of 0..n, some shapes
+of 200 to 1 000 keys, and `u64` of 10 000 to 200 000 keys on the Core Ultra 9
+(27 to 34 % of the cells of each size). The files are in
 [`resultsbenchs/benchmark_3_0_1/`](resultsbenchs/benchmark_3_0_1/).
 
 ## Results of 3.0.0, several threads

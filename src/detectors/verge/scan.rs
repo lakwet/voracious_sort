@@ -63,17 +63,66 @@ fn scan_backward<T, F: Fn(&T, &T) -> bool>(arr: &[T], start: usize, min: usize, 
     i
 }
 
-#[inline]
-/// End (exclusive) of the ascending, descending or constant run from
-/// `start`; the backward scans: its start, not below `min`.
-pub fn explore_forward_asc<T: PartialOrd>(arr: &[T], start: usize) -> usize {
-    scan_forward(arr, start, |a, b| a <= b)
+/// Defines a forward scan, and on x86-64 the one of long arrays, which its twin compiled for AVX2
+/// takes over once `LONG` pairs are in order: registers twice as wide, and compares of unsigned
+/// keys that the baseline has not (two instructions more per register). Out of line, both: the scan
+/// of short arrays stays as small as it was where it is called.
+macro_rules! forward {
+    ($(#[$doc:meta])* $name:ident, $long:ident, $twin:ident, $ok:tt) => {
+        $(#[$doc])*
+        #[inline]
+        pub fn $name<T: PartialOrd>(arr: &[T], start: usize) -> usize {
+            #[cfg(target_arch = "x86_64")]
+            if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
+                return $long(arr, start);
+            }
+            scan_forward(arr, start, |a, b| a $ok b)
+        }
+
+        /// The scan of more than `LONGER` keys, by a CPU with AVX2.
+        #[cfg(target_arch = "x86_64")]
+        #[inline(never)]
+        fn $long<T: PartialOrd>(arr: &[T], start: usize) -> usize {
+            assert!(x86_detected!("avx2"));
+            let end = start + LONG + 1;
+            let run = scan_forward(&arr[..end], start, |a, b| a $ok b);
+            // SAFETY: the CPU has AVX2.
+            if run < end { run } else { unsafe { $twin(arr, end - 1) } }
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2")]
+        #[inline(never)]
+        unsafe fn $twin<T: PartialOrd>(arr: &[T], start: usize) -> usize {
+            scan_forward_by::<LONG, T, _>(arr, start, |a, b| a $ok b)
+        }
+    };
 }
 
-#[inline]
-pub fn explore_forward_desc<T: PartialOrd>(arr: &[T], start: usize) -> usize {
-    scan_forward(arr, start, |a, b| a >= b)
-}
+/// Whether the registers compare several of these keys at once: numbers of 8 bytes at most, not
+/// arrays, compared one element after the other (`[f32; 2]` in order: the twins take 1.6 times as
+/// long), nor 128 bits. A number is aligned on its size.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+const fn in_registers<T>() -> bool { size_of::<T>() <= 8 && align_of::<T>() == size_of::<T>() }
+
+/// Pairs in order before the AVX2 twin of a scan is called, and compared at once by it: an array in
+/// disorder leaves before.
+#[cfg(target_arch = "x86_64")]
+const LONG: usize = 64;
+
+/// The fewest pairs left for which the twin pays its call (keys in order, of 32 and 64 bits, in two
+/// code placements: 700 of them 0.91 to 1.16 of the time with it, 2000 0.57 to 0.93, 10 000 0.56 to
+/// 0.9; Ryzen 9 3950X and i5-4690K).
+#[cfg(target_arch = "x86_64")]
+const LONGER: usize = 1000;
+
+forward!(
+    /// End (exclusive) of the ascending, descending or constant run from
+    /// `start`; the backward scans: its start, not below `min`.
+    explore_forward_asc, asc_long, asc_avx2, <=
+);
+forward!(explore_forward_desc, desc_long, desc_avx2, >=);
 
 /// `scan_forward` with `B` pairs per block (two arrays of `B` keys offset by
 /// one, so no bound check either): 16 for 64-bit keys on ARM.
@@ -110,15 +159,24 @@ fn scan_forward_by<const B: usize, T, F: Fn(&T, &T) -> bool>(
     n
 }
 
-/// `explore_forward_asc` with `B` pairs per block.
+/// `explore_forward_asc` with `B` pairs per block; on x86-64 with AVX2, over `LONGER` keys, by
+/// `asc_long` whatever `B` is.
 #[inline]
 pub fn explore_forward_asc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
+        return asc_long(arr, start);
+    }
     scan_forward_by::<B, T, _>(arr, start, |a, b| a <= b)
 }
 
-/// `explore_forward_desc` with `B` pairs per block.
+/// `explore_forward_desc` with `B` pairs per block; over `LONGER` keys as `explore_forward_asc_by`.
 #[inline]
 pub fn explore_forward_desc_by<const B: usize, T: PartialOrd>(arr: &[T], start: usize) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if in_registers::<T>() && arr.len() > start + LONGER && x86_detected!("avx2") {
+        return desc_long(arr, start);
+    }
     scan_forward_by::<B, T, _>(arr, start, |a, b| a >= b)
 }
 

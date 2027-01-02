@@ -24,33 +24,44 @@ macro_rules! engines_32_char {
         /// values, counted instead.
         fn direct(arr: &mut [Key]) {
             let n = arr.len();
-            let r = if cfg!(target_arch = "aarch64") && n > 128 {
-                let (lo, hi) = bits_of(arr)
-                    .iter()
-                    .fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
-                if ((hi - lo) as usize) < n {
-                    Some((lo, hi))
-                } else {
+            if cfg!(target_arch = "aarch64") && n > 128 {
+                if !counted_within(arr) {
+                    trace!("simd32_direct");
                     simd::sort(bits_of(arr), codec(0));
-                    None
                 }
-            } else {
-                simd::sort_or_range(bits_of(arr), codec(0), n)
-            };
-            match r {
+                return;
+            }
+            match simd::sort_or_range(bits_of(arr), codec(0), n) {
                 None => {
                     trace!("simd32_direct");
                 },
-                Some((lo, hi)) if hi - lo < 256 => {
-                    trace!("simd32_count");
-                    // SAFETY: the exact bounds of the keys (`sort_or_range`),
-                    // 256 apart at most.
-                    unsafe { count_stack(bits_of(arr), lo, (hi - lo) as usize + 1) };
-                },
-                Some((lo, hi)) => {
-                    trace!("simd32_count");
-                    exact_count(bits_of(arr), lo, (hi - lo) as usize + 1, codec, codec);
-                },
+                Some((lo, hi)) => count_between(arr, lo, hi),
+            }
+        }
+
+        /// Whether the keys lie within fewer values than there are keys, in one pass over them:
+        /// then counted.
+        fn counted_within(arr: &mut [Key]) -> bool {
+            let (lo, hi) = bits_of(arr)
+                .iter()
+                .fold((u32::MAX, 0u32), |(l, h), &b| (l.min(codec(b)), h.max(codec(b))));
+            let counted = ((hi - lo) as usize) < arr.len();
+            if counted {
+                count_between(arr, lo, hi);
+            }
+            counted
+        }
+
+        /// The keys counted, `lo` and `hi` their exact bounds (encoded).
+        #[inline(always)]
+        fn count_between(arr: &mut [Key], lo: u32, hi: u32) {
+            trace!("simd32_count");
+            let values = (hi - lo) as usize + 1;
+            if values <= 256 {
+                // SAFETY: the exact bounds of the keys, 256 values at most.
+                unsafe { count_stack(bits_of(arr), lo, values) };
+            } else {
+                exact_count(bits_of(arr), lo, values, codec, codec);
             }
         }
     };

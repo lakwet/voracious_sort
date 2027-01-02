@@ -38,6 +38,13 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
         // SAFETY: `Key` is `u64`, or `i64`, whose bits these are; same borrow.
         let keys = unsafe { &mut *(bits as *mut [u64] as *mut [Key]) };
         pantagruel::sort(keys, crate::cache::bucket_bytes());
+    } else if n >= pantagruel::FEW_FROM
+        && !in_packets(bits)
+        && crate::cache::fresh::dear_pages(buffer, n)
+    {
+        trace!("pantagruel_few");
+        // SAFETY: as above.
+        pantagruel::few(unsafe { &mut *(bits as *mut [u64] as *mut [Key]) });
     } else if n > crate::engines::tiny::MERGED_MOST {
         // The DLSD, unless its own sorted sample shows tight
         // clusters, or packets.
@@ -59,17 +66,34 @@ fn sort_chunk(bits: &mut [u64], buffer: &mut Vec<MaybeUninit<u64>>) {
             });
         } else if short {
             trace!("packets");
+            // These two take a buffer of their own: this one goes back first, for its memory to
+            // serve again (i5-4690K, kept: twice the time).
+            *buffer = Vec::new();
             // SAFETY: as above.
             let keys = unsafe { &mut *(bits as *mut [u64] as *mut [Key]) };
             pantagruel::one_bucket(keys);
         } else {
             trace!("lsd_clustered");
+            *buffer = Vec::new();
             ww::lsd(bits);
         }
     } else {
         trace!("dlsd");
         dlsd_small(bits, buffer);
     }
+}
+
+/// Whether a sample of the keys shows them in packets, far from one another, and not over many orders
+/// of magnitude: the split of few keys would cut them again and again. The DLSD and what follows it
+/// take them, new pages or not (fields of a few values before others, 30 000 keys: i5-4690K 9.9 ns
+/// each for 14.6, Ryzen 9 3950X 9.6 for 10.8).
+#[inline(never)]
+fn in_packets(bits: &[u64]) -> bool {
+    use crate::detectors::special::spread_at;
+    let mut sample: [u64; 256] =
+        std::array::from_fn(|i| code(bits[spread_at(i, bits.len())]));
+    sample.sort_unstable();
+    packed(&sample) && !magnitude::pays(bits, enc64)
 }
 
 /// From this many keys over many orders of magnitude, `pantagruel` cuts them by magnitude: ten of

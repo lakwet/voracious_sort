@@ -7,7 +7,7 @@
 //!   `min` and the mask again from the stack every 4 keys on x86); 2: those digits read on the
 //!   encoded key itself when every key shares the bits above;
 //! - 4: 16-bit counters and heads (ARM and the Intel cores of `small_l2`; slower on the Ryzen);
-//! - 8: a span below n / 2 (below n up to 1024 keys), known from min / max, counted; 16: at most 4
+//! - 8: a span below n, known from min / max, counted; 16: at most 4
 //!   values in the prefix's sample, each seen twice, counted (one pass checks every key, else the
 //!   DLSD goes on);
 //! - 32: one histogram lane per byte (x86: half the counters to zero; slower on ARM);
@@ -329,14 +329,12 @@ macro_rules! dlsd_sort_small {
             if range == 0 {
                 return true;
             }
-            // A span below n / 2 (n up to 1024 keys: a value seen twice on the average is counted
-            // in half the time of two passes), known from min / max: counted (Surface cold: Int
-            // 0..n counted at 2000-3000 keys 1.36-1.53x the DLSD, as the light chain measured).
-            let span_max = if n <= 1024 { n } else { n / 2 };
+            // A span below n, known from min / max: counted, in less time than two passes take
+            // (Snapdragon X, 1100 to 2000 keys, two to eight for each value: 0.73 to 0.82 of it).
             // Mode 256: the count's tables on the stack when they fit.
             if mode & 8 != 0
                 && mode & 256 != 0
-                && range < span_max as $uint
+                && range < n as $uint
                 && crate::engines::counting::exact_count_stack(
                     keys,
                     min,
@@ -348,7 +346,7 @@ macro_rules! dlsd_sort_small {
             {
                 return true;
             }
-            if mode & 8 != 0 && range < span_max as $uint {
+            if mode & 8 != 0 && range < n as $uint {
                 crate::engines::counting::exact_count(
                     keys,
                     min,

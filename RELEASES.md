@@ -1,3 +1,24 @@
+# Version **3.0.2** (2027-01-02)
+
+The sort on one thread again, where 3.0.1 was still slow. Nothing changes in
+the API, nor in the order of the results.
+
+- **64-bit keys from 20 000 to about 200 000**: the first time that a program
+  writes to new memory, the system has to prepare it, which cost more than
+  the sort. The sort now asks a few pages of its buffer whether they are new,
+  and takes an engine that needs little memory when they are.
+- **Small arrays of 64-bit keys**: those within a narrow range are counted at
+  once, from 129 keys.
+- **Long runs of the same key** are found from 1000 keys, 2000 before.
+- **Arrays in order, in reverse order or all equal**: read with AVX2 on
+  x86-64, from 1000 to 3000 keys.
+- **32-bit keys on ARM64**: arrays of about 400 to 500 keys no longer go
+  through the old networks; on a system with large memory pages (Apple), the
+  large arrays take the engine of 3.0.1.
+- **Keys of many values, each seen once or so**: counters of one byte more
+  often, which take four times less memory.
+- On systems where a program may have no clock, nothing asks for the time.
+
 # Version **3.0.1** (2027-01-01)
 
 The sort on one thread, faster, above all on small arrays. Nothing changes in

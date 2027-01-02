@@ -1,5 +1,10 @@
 //! Long runs of equal keys.
 
+/// The fewest keys looked at. Under them, comparing the spread pairs for this alone costs more than
+/// what the other engines lose (Snapdragon X, 700 keys of 64 bits: 40 shapes of 133 slower; 1000 to
+/// 2000, 50 keys a value: 0.15 to 0.35 of the time).
+const PLATEAUS_MIN: usize = 1000;
+
 /// Long runs of equal keys (values held for a while, repeated blocks): when
 /// at least 31 of 32 spread adjacent pairs are equal, one scan lists the
 /// runs (giving up beyond n / 32 of them, nothing written), the (value,
@@ -9,7 +14,7 @@
 /// repair are equal.
 pub(crate) fn plateaus<T: Copy + Ord>(arr: &mut [T], equal: usize) -> bool {
     let n = arr.len();
-    if n < 1024 || equal < 31 {
+    if n < PLATEAUS_MIN || equal < 31 {
         return false;
     }
     let max = n / 32;

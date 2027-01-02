@@ -148,6 +148,8 @@ pub(crate) struct Plan {
     pub(crate) most: u32,
     /// The most bits of the one digit of a bucket; over it, two digits.
     pub(crate) widest: u32,
+    /// Few keys: a split looks at fewer of them, and may make fewer buckets.
+    pub(crate) few: bool,
 }
 
 impl Plan {
@@ -158,9 +160,24 @@ impl Plan {
     /// are then small enough, and not with 256: a second cut costs still more.
     pub(crate) fn of(bytes: usize, finish: usize) -> Self {
         let most = if bytes >> 8 > finish && bytes >> 9 <= finish { 9 } else { 8 };
-        Self { block: 16 << 10, finish, aim: 40_000, most, widest: 12 }
+        Self { block: 16 << 10, finish, aim: 40_000, most, widest: 12, few: false }
     }
 }
+
+/// Few 64-bit keys, in buckets that the L1 holds, whose split takes little memory. Beside an array
+/// whose pages would all be new, against the DLSD with such a buffer (Ryzen 9 3950X, random keys):
+/// 20 000 to 200 000 of them 4.5 to 5.3 ns each against 6.5 to 6.8. Buckets of 2000 keys: 1.15 of
+/// the time; of 8000, an exponential law takes twice as much.
+const FEW: Plan =
+    Plan { block: 4 << 10, finish: 64_000, aim: 4000, most: 8, widest: 12, few: true };
+
+/// The fewest keys that `few` pays for: five of its buckets. At 17 000 it was ahead of the DLSD on
+/// half the shapes.
+pub(crate) const FEW_FROM: usize = 5 * FEW.aim;
+
+/// Sorts `keys` with little memory beside them, which is not worth it when a buffer as large as the
+/// array costs nothing (`cache::fresh`).
+pub(crate) fn few<T: Word>(keys: &mut [T]) { sort_with(keys, FEW) }
 
 /// Whether to run the loops of the engine compiled for the shifts by a register in one step (BMI2;
 /// three before). Core Ultra 185H, a million keys: 0.87 of the time (`u32`), 0.95 (`u64`), level at
@@ -218,10 +235,10 @@ pub(crate) fn sort<T: Word>(keys: &mut [T], finish: usize) {
 /// shapes, faster / level / slower: Snapdragon X (12 MiB) 3 million `u32` 19 / 28 / 2, 10 million
 /// 17 / 31 / 1; Core Ultra 185H (24 MiB) 3 million 17 / 25 / 7, 10 million 17 / 27 / 5, 100 million
 /// 10 / 2 / 1 (random keys 0.75 of the time). Never with a small L2 (i5-4690K, 256 KiB: level at
-/// best, 100 million random keys 1.2), nor with large pages, where the other engines miss the TLB
-/// less.
-pub(crate) fn from_32(cache: usize, small_l2: bool, large_pages: bool) -> usize {
-    match small_l2 || large_pages {
+/// best, 100 million random keys 1.2). With large pages too (Apple M2, L2 of 16 MiB): 5 million 15
+/// / 30 / 4, 30 million 12 / 35 / 2, keys in clusters 1.4 of the time.
+pub(crate) fn from_32(cache: usize, small_l2: bool) -> usize {
+    match small_l2 {
         true => usize::MAX,
         false => cache / 2 * 3 / size_of::<u32>(),
     }

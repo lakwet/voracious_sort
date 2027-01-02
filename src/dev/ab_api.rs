@@ -275,7 +275,7 @@ pub fn ab_pantagruel_u64(keys: &mut [u64], plan: &str) {
     match sizes[..] {
         [block, finish, aim, most, widest] => {
             let (most, widest) = (most as u32, widest as u32);
-            sort_with(keys, Plan { block, finish, aim, most, widest })
+            sort_with(keys, Plan { block, finish, aim, most, widest, few: false })
         },
         _ => sort(keys, crate::cache::bucket_bytes()),
     }

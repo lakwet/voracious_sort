@@ -277,3 +277,24 @@ fn repair_clear_limits() {
     let (sorted, equal) = repair_nearly_sorted_clear(&mut random, probed(7, 0));
     assert_eq!((sorted, equal), (false, 25));
 }
+
+/// Keys all equal but one, at every place that a block, its end or the rest holds, in arrays on both
+/// sides of the fewest keys of the AVX2 form.
+#[test]
+fn all_equal_but_one() {
+    macro_rules! check {
+        ($($t:ty),*) => {$(
+            for n in [1usize, 2, 63, 64, 65, 2999, 3000, 3001, 3100, 3201] {
+                let mut keys = vec![7 as $t; n];
+                assert!(all_equal(&keys, 7 as $t), "{} keys", n);
+                let near = |at: usize| at < 130 || at + 130 > n || at % 128 < 2;
+                for at in (0..n).filter(|&at| near(at)) {
+                    keys[at] = 8 as $t;
+                    assert!(!all_equal(&keys, 7 as $t), "{} keys, another at {}", n, at);
+                    keys[at] = 7 as $t;
+                }
+            }
+        )*};
+    }
+    check!(u8, u16, u32, i32, u64, i64, f32, f64);
+}
