@@ -87,6 +87,20 @@ fn sorts_16(sizes: impl Iterator<Item = usize>) {
     }
 }
 
+/// `block64`: sorts up to one block where the CPU has the networks, leaves more keys as they were.
+#[test]
+fn tiny_one_block_64() {
+    let (mut r, most) = (Rng(162), micro::most64());
+    for n in 0..=most.max(60) + 2 {
+        let keys: Vec<u64> = (0..n).map(|_| r.next()).collect();
+        let (mut got, mut want) = (keys.clone(), keys.clone());
+        want.sort_unstable_by_key(|key| !key);
+        let done = block64(&mut got, |key| !key, |code| !code);
+        assert_eq!(done, most > 0 && n <= most, "{} keys", n);
+        assert!(got == if done { want } else { keys }, "{} keys", n);
+    }
+}
+
 #[test]
 fn miri_tiny_16() { sorts_16(vec![1, 33, 50, 112, 200].into_iter()) }
 
@@ -226,7 +240,7 @@ fn miri_tiny() {
     }
 }
 
-/// 64-bit keys of a few values, near one another: counted, by an encoding that turns bits over and by
+/// 64-bit keys of few values near one another: counted, by an encoding that turns bits over and by
 /// one that does not; far from one another: refused and left as they were, over two blocks of keys.
 #[test]
 fn few_values_counted_or_refused() {
