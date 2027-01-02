@@ -1,4 +1,4 @@
-# Version **3.0.2** (unreleased)
+# Version **3.0.2** (2027-01-02)
 
 The sort on one thread again, where 3.0.1 was still slow. Nothing changes in
 the API, nor in the order of the results.
